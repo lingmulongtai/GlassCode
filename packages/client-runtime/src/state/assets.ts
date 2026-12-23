@@ -13,16 +13,20 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
@@ -256,6 +260,37 @@ export function makeRevisionedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
+function originOfHttpBaseUrl(httpBaseUrl: string): string {
+  try {
+    return new URL(httpBaseUrl).origin;
+  } catch {
+    return httpBaseUrl;
+  }
+}
+
+function resolveSupervisorOrigin(
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  prepared: Option.Option<PreparedConnection>,
+): string | null {
+  if (Option.isSome(prepared)) {
+    return originOfHttpBaseUrl(prepared.value.httpBaseUrl);
+  }
+  if (supervisor.target._tag === "PrimaryConnectionTarget") {
+    return originOfHttpBaseUrl(supervisor.target.httpBaseUrl);
+  }
+  return null;
+}
+
+function assetMintCacheKey(environmentId: EnvironmentId, resource: AssetResource): string {
+  return JSON.stringify([environmentId, resource]);
+}
+
+interface CachedAssetMint {
+  session: RpcSession.RpcSession | null;
+  readonly origin: string | null;
+  readonly localOrigin: string | null;
+}
+
 export function createAssetEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | AssetUrlMinter.AssetUrlMinter | R,
@@ -266,16 +301,62 @@ export function createAssetEnvironmentAtoms<R, E>(
     readonly httpBaseUrl: string;
   } | null>,
 ) {
-  const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
+  const mintedByRegistry = new WeakMap<AtomRegistry.AtomRegistry, Map<string, CachedAssetMint>>();
+  const mintMapFor = (registry: AtomRegistry.AtomRegistry) => {
+    let map = mintedByRegistry.get(registry);
+    if (map === undefined) {
+      map = new Map();
+      mintedByRegistry.set(registry, map);
+    }
+    return map;
+  };
+  const execute = Effect.fn("assets.createUrl")(function* (
+    input: AssetCreateUrlInput,
+    _emit: (value: AssetCreateUrlResult) => Effect.Effect<void>,
+    previous: Option.Option<AssetCreateUrlResult>,
+  ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const atomRegistry = yield* AtomRegistry.AtomRegistry;
+    const local = localMediaEnvironment ? atomRegistry.get(localMediaEnvironment) : null;
+    const localOrigin = local ? originOfHttpBaseUrl(local.httpBaseUrl) : null;
+    const [currentSessionOption, currentPrepared, now] = yield* Effect.all([
+      SubscriptionRef.get(supervisor.session),
+      SubscriptionRef.get(supervisor.prepared),
+      Clock.currentTimeMillis,
+    ]);
+    const currentSession = Option.getOrNull(currentSessionOption);
+    const currentOrigin = resolveSupervisorOrigin(supervisor, currentPrepared);
+    const cacheKey = assetMintCacheKey(supervisor.target.environmentId, input.resource);
+    const mintMap = mintMapFor(atomRegistry);
+    const lastMint = mintMap.get(cacheKey);
+    // Avoid storm-re-minting on WS reconnect when the cached URL still targets the same origin
+    // with plenty of life left. Explicit refreshes run on the same session and always mint anew.
+    if (
+      Option.isSome(previous) &&
+      lastMint !== undefined &&
+      currentSession !== null &&
+      lastMint.session !== currentSession &&
+      currentOrigin !== null &&
+      lastMint.origin === currentOrigin &&
+      lastMint.localOrigin === localOrigin &&
+      previous.value.expiresAt - now > KEEP_URL_MIN_LIFE_MS
+    ) {
+      lastMint.session = currentSession;
+      return previous.value;
+    }
+
     const minter = yield* AssetUrlMinter.AssetUrlMinter;
     const result = yield* minter.mint(input).pipe(Effect.result);
-    if (Result.isSuccess(result)) return result.success;
+    if (Result.isSuccess(result)) {
+      mintMap.set(cacheKey, {
+        session: currentSession,
+        origin: currentOrigin,
+        localOrigin,
+      });
+      return result.success;
+    }
     const error = result.failure;
     const resource = input.resource;
-    const local = localMediaEnvironment
-      ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
-      : null;
     if (
       !local ||
       local.environmentId === supervisor.target.environmentId ||
@@ -295,6 +376,11 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
+    mintMap.set(cacheKey, {
+      session: currentSession,
+      origin: currentOrigin,
+      localOrigin,
+    });
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
@@ -326,6 +412,14 @@ export function createAssetEnvironmentAtoms<R, E>(
 
   return {
     createUrl,
+    invalidate: (
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly resource: AssetResource },
+    ) => {
+      mintedByRegistry
+        .get(registry)
+        ?.delete(assetMintCacheKey(target.environmentId, target.resource));
+    },
     createUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;

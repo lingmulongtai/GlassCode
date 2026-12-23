@@ -36,6 +36,7 @@ import {
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
+import { environmentSessionGenerationAtom } from "./runtime.ts";
 
 describe("project favicon URLs", () => {
   it.effect("mints one URL per environment, folder and icon path, shared by its readers", () => {
@@ -274,6 +275,168 @@ describe("asset URL requests", () => {
       }
       expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
+  );
+
+  it.effect(
+    "skips storm re-minting on same-origin reconnect when cached URLs have >5m left, but re-mints on origin change or explicit refresh",
+    () =>
+      Effect.gen(function* () {
+        let mintCount = 0;
+        let nextExpiresAt = 4_000_000_000_000;
+        const makeSession = () =>
+          ({
+            client: {
+              [WS_METHODS.assetsCreateUrl]: () =>
+                Effect.sync(() => {
+                  mintCount += 1;
+                  return {
+                    relativeUrl: `/api/assets/tok-${mintCount}/shot.png`,
+                    expiresAt: nextExpiresAt,
+                  };
+                }),
+            },
+          }) as unknown as RpcSession.RpcSession;
+
+        const target = new PrimaryConnectionTarget({
+          environmentId: remote,
+          label: "Remote",
+          httpBaseUrl: "https://origin-a.example.test",
+          wsBaseUrl: "wss://origin-a.example.test",
+        });
+        const sessionRef = yield* SubscriptionRef.make(Option.some(makeSession()));
+        const preparedRef = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+          Option.some({
+            environmentId: remote,
+            label: "Remote",
+            httpBaseUrl: "https://origin-a.example.test",
+            socketUrl: "wss://origin-a.example.test",
+            httpAuthorization: null,
+            target,
+          }),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          }),
+          session: sessionRef,
+          prepared: preparedRef,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
+        const run: Registry["run"] = (_id, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const followStream: Registry["followStream"] = (_id, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          run,
+          followStream,
+        } as unknown as Registry);
+
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const atomRuntime = Atom.runtime(
+          AssetUrlMinter.layer.pipe(
+            Layer.provideMerge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
+        );
+        const atoms = createAssetEnvironmentAtoms(atomRuntime);
+        const sessionGen = environmentSessionGenerationAtom(atomRuntime, remote);
+        const unmountGen = registry.mount(sessionGen);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountGen));
+
+        const resource = {
+          _tag: "media-file" as const,
+          threadId: ThreadId.make("thread-reconnect"),
+          path: "docs/shot.png",
+        };
+        const atom = atoms.createUrl({ environmentId: remote, input: { resource } });
+        const unmount = registry.mount(atom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmount));
+
+        const awaitSessionGen = (expected: number) =>
+          Stream.runHead(
+            AtomRegistry.toStream(registry, sessionGen).pipe(
+              Stream.filter((count) => count >= expected),
+            ),
+          );
+        const awaitSettledUrl = (expectedUrl: string) =>
+          Stream.runHead(
+            AtomRegistry.toStream(registry, atom).pipe(
+              Stream.filter(
+                (result) =>
+                  result._tag === "Success" &&
+                  !result.waiting &&
+                  result.value.relativeUrl === expectedUrl,
+              ),
+            ),
+          );
+
+        const first = yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+        expect(first.relativeUrl).toBe("/api/assets/tok-1/shot.png");
+        expect(mintCount).toBe(1);
+        yield* awaitSessionGen(1);
+
+        // Same-origin WS reconnect: should reuse cached URL with zero extra RPCs.
+        yield* SubscriptionRef.set(sessionRef, Option.some(makeSession()));
+        yield* awaitSessionGen(2);
+        for (let i = 0; i < 5; i += 1) yield* Effect.yieldNow;
+        const afterReconnect = yield* AtomRegistry.getResult(registry, atom, {
+          suspendOnWaiting: true,
+        });
+        expect(afterReconnect.relativeUrl).toBe("/api/assets/tok-1/shot.png");
+        expect(mintCount).toBe(1);
+
+        // Explicit refresh on the same session must mint a fresh URL.
+        registry.refresh(atom);
+        yield* awaitSettledUrl("/api/assets/tok-2/shot.png");
+        expect(mintCount).toBe(2);
+
+        // Reconnect onto a different HTTP origin must mint against the new origin.
+        yield* SubscriptionRef.set(
+          preparedRef,
+          Option.some({
+            environmentId: remote,
+            label: "Remote",
+            httpBaseUrl: "https://origin-b.example.test",
+            socketUrl: "wss://origin-b.example.test",
+            httpAuthorization: null,
+            target,
+          }),
+        );
+        yield* SubscriptionRef.set(sessionRef, Option.some(makeSession()));
+        yield* awaitSessionGen(3);
+        yield* awaitSettledUrl("/api/assets/tok-3/shot.png");
+        expect(mintCount).toBe(3);
+
+        // Explicit invalidate forces a fresh mint even on a same-origin reconnect.
+        atoms.invalidate(registry, { environmentId: remote, resource });
+        yield* SubscriptionRef.set(sessionRef, Option.some(makeSession()));
+        yield* awaitSessionGen(4);
+        yield* awaitSettledUrl("/api/assets/tok-4/shot.png");
+        expect(mintCount).toBe(4);
+
+        // Cached URL within 5 minutes of expiry re-mints on same-origin reconnect.
+        nextExpiresAt = 1_000;
+        registry.refresh(atom);
+        yield* awaitSettledUrl("/api/assets/tok-5/shot.png");
+        expect(mintCount).toBe(5);
+
+        nextExpiresAt = 4_000_000_000_000;
+        yield* SubscriptionRef.set(sessionRef, Option.some(makeSession()));
+        yield* awaitSessionGen(5);
+        yield* awaitSettledUrl("/api/assets/tok-6/shot.png");
+        expect(mintCount).toBe(6);
+      }),
   );
 });
 

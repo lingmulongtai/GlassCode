@@ -798,9 +798,14 @@ it("matches full structure comparisons across streamed, batched, and reordered u
 });
 
 describe("deriveWorkspaceMutationId", () => {
-  const item = (id: string, type: string, status: string) =>
+  const item = (id: string, type: string, status: string, toolName?: string) =>
     ({
-      item: { id: TurnItemId.make(id), type, status },
+      item: {
+        id: TurnItemId.make(id),
+        type,
+        status,
+        ...(toolName !== undefined ? { toolName } : {}),
+      },
     }) as unknown as ThreadStructureVisibleTurnItem;
 
   it("keys on the latest finished command or file change and the latest checkpoint", () => {
@@ -820,6 +825,42 @@ describe("deriveWorkspaceMutationId", () => {
         null,
       ),
     ).toBe(JSON.stringify(["mcp", null]));
+  });
+
+  it("ignores read-only dynamic tools while bumping on mutating tools and subagents", () => {
+    const base = [item("edit", "file_change", "completed")];
+    const baseId = deriveWorkspaceMutationId(base, null);
+    for (const toolName of [
+      "read_file",
+      "Read",
+      "view_image",
+      "grep",
+      "glob",
+      "list_dir",
+      "search",
+    ]) {
+      expect(
+        deriveWorkspaceMutationId(
+          [...base, item(`ro-${toolName}`, "dynamic_tool", "completed", toolName)],
+          null,
+        ),
+      ).toBe(baseId);
+      expect(
+        deriveWorkspaceMutationId(
+          [item(`ro-running-${toolName}`, "dynamic_tool", "running", toolName), ...base],
+          null,
+        ),
+      ).toBe(baseId);
+    }
+    expect(
+      deriveWorkspaceMutationId(
+        [...base, item("write", "dynamic_tool", "completed", "write_file")],
+        null,
+      ),
+    ).toBe(JSON.stringify(["write", null]));
+    expect(deriveWorkspaceMutationId([...base, item("sub", "subagent", "completed")], null)).toBe(
+      JSON.stringify(["sub", null]),
+    );
   });
 
   it("changes when an earlier background tool finishes after a later one", () => {

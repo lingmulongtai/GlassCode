@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -22,6 +22,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { useDeadlinePassed } from "../lib/clock";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -55,9 +56,47 @@ export function useAssetUrlState(
   return useDerivedAssetUrlState(environmentId, resource, revision, true);
 }
 
+const EXPIRED_ASSET_URL_SKEW_MS = 15_000;
+const EXPIRED_REFRESH_COOLDOWN_MS = 60_000;
+
+interface RefreshedExpiredRecord {
+  readonly tokenKey: string;
+  readonly refreshedAt: number;
+}
+
+const refreshedExpiredByResource = new Map<string, RefreshedExpiredRecord>();
+const refreshedExpiredListeners = new Set<() => void>();
+
+function notifyRefreshedExpired() {
+  for (const listener of refreshedExpiredListeners) listener();
+}
+
+function subscribeRefreshedExpired(listener: () => void) {
+  refreshedExpiredListeners.add(listener);
+  return () => {
+    refreshedExpiredListeners.delete(listener);
+  };
+}
+
+function recordExpiredRefresh(resourceKey: string, tokenKey: string) {
+  if (refreshedExpiredByResource.size >= 512 && !refreshedExpiredByResource.has(resourceKey)) {
+    const oldest = refreshedExpiredByResource.keys().next().value;
+    if (oldest !== undefined) refreshedExpiredByResource.delete(oldest);
+  }
+  refreshedExpiredByResource.set(resourceKey, { tokenKey, refreshedAt: Date.now() });
+  notifyRefreshedExpired();
+}
+
+function clearExpiredRefresh(resourceKey: string) {
+  if (refreshedExpiredByResource.delete(resourceKey)) {
+    notifyRefreshedExpired();
+  }
+}
+
 /**
  * {@link useAssetUrlState} for an image shown in place: once resolved, the URL stays through a
- * dropped connection, so the loaded image stays on screen until the host refuses it.
+ * dropped connection, so the loaded image stays on screen until the host refuses it or its
+ * signed token expires.
  */
 export function useImageAssetUrlState(
   environmentId: EnvironmentId | null,
@@ -67,8 +106,12 @@ export function useImageAssetUrlState(
   const state = useDerivedAssetUrlState(environmentId, resource, revision, false);
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
+  const shownExpired = useDeadlinePassed(
+    shown !== null ? shown.state.expiresAt - EXPIRED_ASSET_URL_SKEW_MS : null,
+  );
+  const activeShown = shown !== null && shown.key === key && !shownExpired ? shown : null;
   const next = retainShownAssetUrl(
-    shown,
+    activeShown,
     key,
     state,
     state._tag === "Failure" && state.reason !== "disconnected",
@@ -100,12 +143,20 @@ function useDerivedAssetUrlState(
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
   const connectionPhase = fileEnvironment.connection?.phase ?? "available";
-  const result = useAtomValue(
+  const baseAtom =
     blocked !== null || environmentId === null || resource === null
+      ? null
+      : assetEnvironment.createUrl({ environmentId, input: { resource } });
+  const result = useAtomValue(
+    baseAtom === null
       ? EMPTY_ASSET_URL_ATOM
       : revision === undefined
-        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+        ? baseAtom
+        : revisionedAssetUrl({
+            environmentId: environmentId!,
+            input: { resource: resource! },
+            revision,
+          }),
   );
   const shared =
     blocked ??
@@ -113,10 +164,64 @@ function useDerivedAssetUrlState(
       result,
       preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
     );
+  const resourceKey =
+    environmentId !== null && resource !== null ? JSON.stringify([environmentId, resource]) : null;
+  const expiredTokenKey = shared._tag === "Success" ? `${shared.url}@${shared.expiresAt}` : null;
+  const isExpired = useDeadlinePassed(
+    shared._tag === "Success" ? shared.expiresAt - EXPIRED_ASSET_URL_SKEW_MS : null,
+  );
+  const refreshedRecord = useSyncExternalStore(
+    subscribeRefreshedExpired,
+    () => (resourceKey !== null ? (refreshedExpiredByResource.get(resourceKey) ?? null) : null),
+    () => null,
+  );
+  const cooldownExpired = useDeadlinePassed(
+    refreshedRecord !== null ? refreshedRecord.refreshedAt + EXPIRED_REFRESH_COOLDOWN_MS : null,
+  );
+  const alreadyRefreshedExpired =
+    isExpired &&
+    refreshedRecord !== null &&
+    (refreshedRecord.tokenKey === expiredTokenKey || !cooldownExpired);
+  const shouldRefreshExpired =
+    isExpired &&
+    !result.waiting &&
+    !alreadyRefreshedExpired &&
+    connectionPhase === "connected" &&
+    environmentId !== null &&
+    resource !== null &&
+    resourceKey !== null &&
+    expiredTokenKey !== null &&
+    baseAtom !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Triggers an imperative refresh in the external atom registry when a signed URL expires while mounted or suspended.
+  useEffect(() => {
+    if (shouldRefreshExpired) {
+      recordExpiredRefresh(resourceKey, expiredTokenKey);
+      assetEnvironment.invalidate?.(appAtomRegistry, { environmentId, resource });
+      appAtomRegistry.refresh(baseAtom);
+      return;
+    }
+    if (!isExpired && shared._tag === "Success" && resourceKey !== null) {
+      clearExpiredRefresh(resourceKey);
+    }
+  }, [
+    baseAtom,
+    environmentId,
+    expiredTokenKey,
+    isExpired,
+    resource,
+    resourceKey,
+    shared._tag,
+    shouldRefreshExpired,
+  ]);
+  const hideExpired = isExpired && (result.waiting || !alreadyRefreshedExpired);
+  const effectiveShared =
+    hideExpired || (shared._tag === "Failure" && result.waiting)
+      ? ({ _tag: "Loading" } as const)
+      : shared;
   return deriveAssetUrlState({
     connectionPhase,
     requiresConnection,
-    shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
+    shared: effectiveShared,
   });
 }
 
@@ -150,6 +255,7 @@ export function useRefreshAssetUrlSuccess(
   });
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
+    assetEnvironment.invalidate?.(appAtomRegistry, { environmentId, resource });
     const state = assetUrlStateFromResult(
       await createUrl({ environmentId, input: { resource } }),
       httpBaseUrl,
@@ -205,6 +311,9 @@ export async function resolveCachedOrFreshAssetUrl(
       AsyncResult.isFailure(cached) ||
       (AsyncResult.isSuccess(cached) &&
         cached.value.expiresAt - Date.now() <= MIN_CACHED_ASSET_URL_LIFE_MS);
+  }
+  if (shouldRefresh) {
+    assetEnvironment.invalidate?.(appAtomRegistry, { environmentId, resource });
   }
   const result = await executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",

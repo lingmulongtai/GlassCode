@@ -55,11 +55,40 @@ const EMPTY_THREAD_STRUCTURE_TURN_ITEMS: ReadonlyArray<ThreadStructureVisibleTur
   Object.freeze([]);
 const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Object.freeze([]);
 
+const READ_ONLY_DYNAMIC_TOOL_TOKENS: ReadonlySet<string> = new Set([
+  "read",
+  "readfile",
+  "viewimage",
+  "viewfile",
+  "grep",
+  "grepsearch",
+  "ripgrep",
+  "rg",
+  "glob",
+  "find",
+  "findbyname",
+  "findfiles",
+  "listdir",
+  "listdirectory",
+  "ls",
+  "search",
+  "searchfiles",
+  "codesearch",
+  "websearch",
+  "webfetch",
+]);
+
+function isReadOnlyDynamicTool(toolName: string | null | undefined): boolean {
+  if (!toolName) return false;
+  const trimmed = toolName.trim();
+  if (!trimmed || /__|[./]/u.test(trimmed)) return false;
+  return READ_ONLY_DYNAMIC_TOOL_TOKENS.has(trimmed.replace(/[_\s-]/gu, "").toLowerCase());
+}
+
 /**
- * Changes when the agent may have changed the workspace, so file views and host images refresh.
- * File tools are explicit; commands, MCP or dynamic tools and subagents are included because
- * they can mutate the workspace without reporting the paths they touched. Tools still running
- * before the latest settled one are counted, so a background tool that finishes late changes it.
+ * Changes when the agent may have mutated the workspace, so file views and host images refresh.
+ * Read-only dynamic tools are skipped; unsettled mutating tools before the latest settled one are
+ * counted so a background tool finishing late changes it.
  */
 export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
@@ -76,6 +105,9 @@ export function deriveWorkspaceMutationId(
       item.type !== "dynamic_tool" &&
       item.type !== "subagent"
     ) {
+      continue;
+    }
+    if (item.type === "dynamic_tool" && isReadOnlyDynamicTool(item.toolName)) {
       continue;
     }
     if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
