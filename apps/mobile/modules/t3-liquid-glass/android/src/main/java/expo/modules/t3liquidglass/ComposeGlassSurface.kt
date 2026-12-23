@@ -180,6 +180,8 @@ private class ComposeWindowBackdropTracker {
   var lastBleedPx: Int = 32
   var lastPosInRootX: Float = 0f
   var lastPosInRootY: Float = 0f
+  var lastConsumedBounds: GlassIntRect = GlassIntRect()
+  var lastInViewport: Boolean = true
   var inScopeRevision: Long = 0L
   var lastEffectivelyVisible: Boolean = true
   var skippedPriorSiblingsOnLastDraw: Boolean = false
@@ -446,9 +448,19 @@ fun ComposeGlassSurface(
           !T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop &&
           isViewEffectivelyVisible(hostView)
         ) {
-          backdropTick++
-          enclosingLocalBackdrop?.bumpExternalInvalidation()
-          runCatching { Snapshot.sendApplyNotifications() }
+          val trackedBounds = windowTracker.lastConsumedBounds
+          val rootView = if (hostView.isAttachedToWindow) hostView.rootView else null
+          val offScreen =
+            !trackedBounds.isEmpty &&
+              rootView != null &&
+              rootView.width > 0 &&
+              rootView.height > 0 &&
+              !trackedBounds.overlaps(0, 0, rootView.width, rootView.height)
+          if (!offScreen) {
+            backdropTick++
+            enclosingLocalBackdrop?.bumpExternalInvalidation()
+            runCatching { Snapshot.sendApplyNotifications() }
+          }
         }
       }
       val notifyContentBeforeDraw: (View?) -> Unit = {
@@ -497,6 +509,7 @@ fun ComposeGlassSurface(
       onDispose {
         contentConsumerHolder.wallpaperRegistration = null
         contentConsumerHolder.registration = null
+        windowTracker.lastInViewport = true
         windowTracker.skippedPriorSiblingsOnLastDraw = false
         T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
         priorSiblingBackdrop.clear()
@@ -562,13 +575,87 @@ fun ComposeGlassSurface(
         if (becameEffectivelyVisible) {
           windowTracker.lastEffectivelyVisible = true
           contentConsumerHolder.wallpaperRegistration?.setVisible(true)
-          contentConsumerHolder.registration?.setVisible(true)
         }
         hostView.getLocationInWindow(preDrawLoc)
         val newHostX = preDrawLoc[0]
         val newHostY = preDrawLoc[1]
+        val prevPosInRootX = windowTracker.lastPosInRootX
+        val prevPosInRootY = windowTracker.lastPosInRootY
+        val livePosInRoot = position.coordinates?.takeIf { it.isAttached }?.positionInRoot()
+        val currentPosInRootX = livePosInRoot?.x ?: prevPosInRootX
+        val currentPosInRootY = livePosInRoot?.y ?: prevPosInRootY
+        val posInRootMoved =
+          currentPosInRootX != prevPosInRootX || currentPosInRootY != prevPosInRootY
+        if (livePosInRoot != null) {
+          windowTracker.lastPosInRootX = currentPosInRootX
+          windowTracker.lastPosInRootY = currentPosInRootY
+        }
         val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
-        val moved = newHostX != windowTracker.lastHostWindowX || newHostY != windowTracker.lastHostWindowY
+        val moved =
+          newHostX != windowTracker.lastHostWindowX ||
+            newHostY != windowTracker.lastHostWindowY ||
+            posInRootMoved
+        val consumerLeft = (newHostX + currentPosInRootX).roundToInt()
+        val consumerTop = (newHostY + currentPosInRootY).roundToInt()
+        val hasConsumerSize = windowTracker.lastConsumerW > 0 && windowTracker.lastConsumerH > 0
+        val newConsumerBounds =
+          if (hasConsumerSize) {
+            GlassIntRect(
+              left = consumerLeft,
+              top = consumerTop,
+              right = consumerLeft + windowTracker.lastConsumerW,
+              bottom = consumerTop + windowTracker.lastConsumerH,
+            )
+          } else {
+            GlassIntRect()
+          }
+        val hasTrackedBounds =
+          hasConsumerSize &&
+            windowTracker.lastHostWindowX != Int.MIN_VALUE &&
+            windowTracker.lastHostWindowY != Int.MIN_VALUE
+        val rootView = hostView.rootView
+        val viewportW = if (hostView.isAttachedToWindow) rootView?.width ?: 0 else 0
+        val viewportH = if (hostView.isAttachedToWindow) rootView?.height ?: 0 else 0
+        val hasValidViewport = viewportW > 0 && viewportH > 0
+        val oldVisible = windowTracker.lastInViewport
+        val newVisible =
+          if (hasValidViewport && hasTrackedBounds) {
+            newConsumerBounds.overlaps(0, 0, viewportW, viewportH)
+          } else {
+            true
+          }
+        val viewportVisibilityChanged = newVisible != oldVisible
+        // Completely off-screen surfaces need no scope republish or Compose snapshot invalidation.
+        if (!oldVisible && !newVisible && !becameEffectivelyVisible) {
+          if (moved) {
+            windowTracker.lastHostWindowX = newHostX
+            windowTracker.lastHostWindowY = newHostY
+            windowTracker.lastConsumedBounds = newConsumerBounds
+          }
+          windowTracker.pendingScrollInvalidation = false
+          return@OnPreDrawListener true
+        }
+        // Exit frame (or became effectively visible while still off-screen): mark consumer invisible
+        // and sync bounds without wasting a GPU backdrop redraw.
+        if (!newVisible) {
+          windowTracker.pendingScrollInvalidation = false
+          windowTracker.lastHostWindowX = newHostX
+          windowTracker.lastHostWindowY = newHostY
+          windowTracker.lastConsumedBounds = newConsumerBounds
+          windowTracker.lastInViewport = false
+          if (wantsContentBackdrop && hasConsumerSize) {
+            contentConsumerHolder.registration?.updateBounds(
+              windowX = consumerLeft,
+              windowY = consumerTop,
+              width = windowTracker.lastConsumerW,
+              height = windowTracker.lastConsumerH,
+              bleedPx = windowTracker.lastBleedPx,
+              visible = false,
+              windowToken = hostView.windowToken,
+            )
+          }
+          return@OnPreDrawListener true
+        }
         val wpToken = wallpaperSlot.windowToken
         val hostToken = hostView.windowToken
         val originDeltaX: Int
@@ -593,17 +680,10 @@ fun ComposeGlassSurface(
             wallpaperSlot.windowY != windowTracker.lastWallpaperWindowY ||
             originDeltaX != windowTracker.lastWallpaperOriginDeltaX ||
             originDeltaY != windowTracker.lastWallpaperOriginDeltaY
-        val consumerLeft = (newHostX + windowTracker.lastPosInRootX).roundToInt()
-        val consumerTop = (newHostY + windowTracker.lastPosInRootY).roundToInt()
         val sampledContentVersion =
-          if (wantsContentBackdrop && windowTracker.lastConsumerW > 0 && windowTracker.lastConsumerH > 0) {
+          if (wantsContentBackdrop && hasConsumerSize) {
             T3GlassBackdropRegistry.sampledScopesVersionFor(
-              consumerBounds = GlassIntRect(
-                left = consumerLeft,
-                top = consumerTop,
-                right = consumerLeft + windowTracker.lastConsumerW,
-                bottom = consumerTop + windowTracker.lastConsumerH,
-              ),
+              consumerBounds = newConsumerBounds,
               consumerWindowToken = hostToken,
               consumerView = hostView,
             )
@@ -617,6 +697,7 @@ fun ComposeGlassSurface(
             !(T3GlassBackdropRegistry.isTransitionPulseActive() && hasSubOpaqueAlphaAncestor(hostView, 0.98f))
         if (
           moved ||
+          viewportVisibilityChanged ||
           wallpaperChanged ||
           contentChanged ||
           scrollDirty ||
@@ -626,6 +707,10 @@ fun ComposeGlassSurface(
           windowTracker.pendingScrollInvalidation = false
           windowTracker.lastHostWindowX = newHostX
           windowTracker.lastHostWindowY = newHostY
+          if (hasConsumerSize) {
+            windowTracker.lastConsumedBounds = newConsumerBounds
+          }
+          windowTracker.lastInViewport = true
           windowTracker.lastWallpaperVersion = wallpaperSlot.version
           windowTracker.lastWallpaperPositionVersion = wallpaperSlot.positionVersion
           windowTracker.lastWallpaperWindowX = wallpaperSlot.windowX
@@ -635,21 +720,30 @@ fun ComposeGlassSurface(
           if (wantsContentBackdrop) {
             windowTracker.lastContentVersion = sampledContentVersion
           }
-          if (
-            (moved || becameEffectivelyVisible) &&
-            wantsContentBackdrop &&
-            windowTracker.lastConsumerW > 0 &&
-            windowTracker.lastConsumerH > 0
-          ) {
-            contentConsumerHolder.registration?.updateBounds(
-              windowX = consumerLeft,
-              windowY = consumerTop,
-              width = windowTracker.lastConsumerW,
-              height = windowTracker.lastConsumerH,
-              bleedPx = windowTracker.lastBleedPx,
-              visible = true,
-              windowToken = hostToken,
-            )
+          if (wantsContentBackdrop && hasConsumerSize) {
+            if (moved || becameEffectivelyVisible || viewportVisibilityChanged) {
+              contentConsumerHolder.registration?.updateBounds(
+                windowX = consumerLeft,
+                windowY = consumerTop,
+                width = windowTracker.lastConsumerW,
+                height = windowTracker.lastConsumerH,
+                bleedPx = windowTracker.lastBleedPx,
+                visible = true,
+                windowToken = hostToken,
+              )
+            }
+            if (!oldVisible && newVisible) {
+              val safeBleed = windowTracker.lastBleedPx.coerceAtLeast(0)
+              T3GlassBackdropRegistry.requestRepublishScopesOverlapping(
+                left = consumerLeft - safeBleed,
+                top = consumerTop - safeBleed,
+                right = consumerLeft + windowTracker.lastConsumerW + safeBleed,
+                bottom = consumerTop + windowTracker.lastConsumerH + safeBleed,
+                consumerWindowToken = hostToken,
+              )
+            }
+          } else if (becameEffectivelyVisible && wantsContentBackdrop) {
+            contentConsumerHolder.registration?.setVisible(true)
           }
           backdropTick++
           enclosingLocalBackdrop?.bumpExternalInvalidation()
@@ -828,6 +922,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     right = consumerX + consumerW,
     bottom = consumerY + consumerH,
   )
+  if (wantsNativeBackdrop) {
+    windowTracker.lastConsumedBounds = consumerBounds
+  }
   val outermostScope =
     if (wantsNativeBackdrop) GlassPriorSiblingBackdrop.findOutermostBackdropScope(hostView) else null
   val rawScopes =
@@ -899,6 +996,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       windowTracker.lastContentVersion = sampledContentVersion
     }
   }
+  val drawRootView = if (hostView.isAttachedToWindow) hostView.rootView else null
+  val isInViewport =
+    drawRootView == null ||
+      drawRootView.width <= 0 ||
+      drawRootView.height <= 0 ||
+      consumerBounds.overlaps(0, 0, drawRootView.width, drawRootView.height)
+  if (wantsNativeBackdrop) {
+    windowTracker.lastInViewport = isInViewport
+  }
   if (contentConsumer != null) {
     val bleedPx = (radius * 2.5f).toInt().coerceAtLeast(32)
     windowTracker.lastBleedPx = bleedPx
@@ -912,7 +1018,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       width = consumerW,
       height = consumerH,
       bleedPx = bleedPx,
-      visible = true,
+      visible = isInViewport,
       windowToken = hostToken,
     )
   }

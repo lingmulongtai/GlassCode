@@ -41,7 +41,12 @@ import {
   type FilePreviewSource,
 } from "../../components/ui/FilePreviewModal";
 import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../components/ui/GlassSurface";
-import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useGlassHeaderTopInset,
+  useHasHostedGlassHeaderOverlay,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import { Menu } from "../../components/ui/Menu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { androidWallpaperTextShadow, PickerGlassCard } from "../../components/ui/PickerGlassCard";
@@ -52,6 +57,7 @@ import {
   ScreenScrollViewSurface,
 } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   assetImageCacheKey,
@@ -62,6 +68,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -145,12 +152,15 @@ const GRID_HORIZONTAL_PADDING = 16;
 const SELECTION_BAR_MAX_WIDTH = 520;
 const SELECTION_BAR_SCROLL_CLEARANCE = 132;
 const GALLERY_LIST_DRAW_DISTANCE = 360;
+const DOC_ROW_ESTIMATED_HEIGHT = 64;
+const LINK_ROW_ESTIMATED_HEIGHT = 84;
+const ANDROID_GLASS_HEADER_FALLBACK_HEIGHT = 84;
 
 type GalleryListItem =
   | {
-      readonly kind: "media-section-header";
+      readonly kind: "section-header";
       readonly key: string;
-      readonly section: ThreadGalleryTimeSection<ThreadGalleryMediaItem>;
+      readonly section: ThreadGalleryTimeSection<ThreadGalleryItemBase>;
       readonly firstSection: boolean;
     }
   | {
@@ -160,16 +170,18 @@ type GalleryListItem =
       readonly isLastRowInSection: boolean;
     }
   | {
-      readonly kind: "doc-section";
+      readonly kind: "doc-row";
       readonly key: string;
-      readonly section: ThreadGalleryTimeSection<ThreadGalleryDocItem>;
-      readonly firstSection: boolean;
+      readonly item: ThreadGalleryDocItem;
+      readonly isFirst: boolean;
+      readonly isLast: boolean;
     }
   | {
-      readonly kind: "link-section";
+      readonly kind: "link-row";
       readonly key: string;
-      readonly section: ThreadGalleryTimeSection<ThreadGalleryLinkItem>;
-      readonly firstSection: boolean;
+      readonly item: ThreadGalleryLinkItem;
+      readonly isFirst: boolean;
+      readonly isLast: boolean;
     };
 
 // Subscribe to quietThreadAtom so streamed tokens do not re-parse markdown AST, while still
@@ -319,19 +331,65 @@ function resolveDocBadgeTone(extension: string): DocBadgeTone {
   return DOC_BADGE_TONES.neutral!;
 }
 
+const shortItemDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getShortItemDateFormatter(locale: string, sameYear: boolean): Intl.DateTimeFormat | null {
+  const cacheKey = `${locale}\u0000${sameYear ? "1" : "0"}`;
+  const cached = shortItemDateFormatterCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  try {
+    const formatter = new Intl.DateTimeFormat(locale || undefined, {
+      month: "short",
+      day: "numeric",
+      ...(sameYear ? {} : { year: "numeric" }),
+    });
+    if (shortItemDateFormatterCache.size >= 16) {
+      shortItemDateFormatterCache.clear();
+    }
+    shortItemDateFormatterCache.set(cacheKey, formatter);
+    return formatter;
+  } catch {
+    return null;
+  }
+}
+
 function formatShortItemDate(timestampMs: number, nowMs: number, locale: string): string | null {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return null;
   const itemDate = new Date(timestampMs);
   const sameYear = itemDate.getFullYear() === new Date(nowMs).getFullYear();
+  const formatter = getShortItemDateFormatter(locale, sameYear);
+  if (formatter === null) return null;
   try {
-    return new Intl.DateTimeFormat(locale || undefined, {
-      month: "short",
-      day: "numeric",
-      ...(sameYear ? {} : { year: "numeric" }),
-    }).format(itemDate);
+    return formatter.format(itemDate);
   } catch {
     return null;
   }
+}
+
+function groupedCardRowStyle(isFirst: boolean, isLast: boolean, isDark: boolean) {
+  return {
+    borderTopLeftRadius: isFirst ? 22 : 0,
+    borderTopRightRadius: isFirst ? 22 : 0,
+    borderBottomLeftRadius: isLast ? 22 : 0,
+    borderBottomRightRadius: isLast ? 22 : 0,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: isFirst ? StyleSheet.hairlineWidth : 0,
+    borderBottomWidth: isLast ? StyleSheet.hairlineWidth : 0,
+    borderColor:
+      Platform.OS === "android"
+        ? isDark
+          ? "rgba(255, 255, 255, 0.12)"
+          : "rgba(17, 17, 20, 0.10)"
+        : isDark
+          ? "rgba(255, 255, 255, 0.10)"
+          : "rgba(17, 17, 20, 0.08)",
+    ...(Platform.OS === "android"
+      ? {
+          backgroundColor: isDark ? "rgba(18, 22, 34, 0.78)" : "rgba(255, 255, 255, 0.86)",
+        }
+      : undefined),
+  };
 }
 
 function isSafeHttpUrl(url: string): boolean {
@@ -384,40 +442,24 @@ function SourceFilterPill(props: {
 
   const surface =
     Platform.OS === "android" ? (
-      <GlassSurface
-        tuningGroup="controls"
-        backdropChannel="wallpaper"
-        forceNested={false}
-        cornerRadius={999}
-        tintColor={
-          props.selected
-            ? themeColorWithAlpha(props.accentPrimary, 0.88)
-            : props.isDark
-              ? "rgba(24, 30, 48, 0.42)"
-              : "rgba(255, 255, 255, 0.66)"
-        }
-        fallbackColor={
-          props.selected
+      <View
+        className="min-h-9 items-center justify-center rounded-full px-3.5 py-1.5"
+        style={{
+          backgroundColor: props.selected
             ? themeColorWithAlpha(props.accentPrimary, 0.92)
             : props.isDark
-              ? "rgba(24, 28, 42, 0.72)"
-              : "rgba(255, 255, 255, 0.86)"
-        }
-        rimColor={
-          props.selected
+              ? "rgba(24, 30, 44, 0.76)"
+              : "rgba(255, 255, 255, 0.84)",
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: props.selected
             ? themeColorWithAlpha(props.accentPrimary, props.isDark ? 0.76 : 0.62)
             : props.isDark
-              ? "rgba(255, 255, 255, 0.2)"
-              : "rgba(17, 17, 20, 0.12)"
-        }
-        shadeColor={!props.selected && props.isDark ? "rgba(10, 13, 22, 0.4)" : undefined}
-        blurRadius={12}
-        refraction={0.22}
-        shaderRimShine={0.18}
-        className="min-h-9 items-center justify-center rounded-full px-3.5 py-1.5"
+              ? "rgba(255, 255, 255, 0.18)"
+              : "rgba(17, 17, 20, 0.12)",
+        }}
       >
         {pillContent}
-      </GlassSurface>
+      </View>
     ) : (
       <View
         className={cn(
@@ -600,12 +642,19 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
         ? assetUrl.url
         : item.directUri
       : item.directUri;
-  const retriedUrisRef = useRef(new Set<string>());
+  const retriedRef = useRef<{ itemId: string; uris: Set<string> }>({
+    itemId: "",
+    uris: new Set(),
+  });
   const [refreshed, setRefreshed] = useState<{
+    readonly forItemId: string;
     readonly forUri: string;
     readonly uri: string;
   } | null>(null);
-  const activeUri = baseUri !== null && refreshed?.forUri === baseUri ? refreshed.uri : baseUri;
+  const activeUri =
+    baseUri !== null && refreshed?.forItemId === item.id && refreshed.forUri === baseUri
+      ? refreshed.uri
+      : baseUri;
   const cacheKey =
     item.imageResource !== null && assetUrl._tag === "Success"
       ? assetImageCacheKey(
@@ -614,10 +663,13 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
           assetUrl.fileRevision,
         )
       : undefined;
-  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{
+    readonly forItemId: string;
+    readonly uri: string;
+  } | null>(null);
   const unavailable =
     (item.imageResource !== null && assetUrl._tag === "Failure" && item.directUri === null) ||
-    (activeUri !== null && failedUri === activeUri);
+    (activeUri !== null && failed?.forItemId === item.id && failed.uri === activeUri);
   const isSvg =
     item.mimeType?.toLowerCase() === "image/svg+xml" || /\.svg(?:[?#]|$)/i.test(item.name);
   const tileSource =
@@ -636,30 +688,37 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
       : null;
   const handleImageError = () => {
     if (activeUri === null) return;
+    const expectedItemId = item.id;
     const imageResource = item.imageResource;
+    if (retriedRef.current.itemId !== expectedItemId) {
+      retriedRef.current = { itemId: expectedItemId, uris: new Set() };
+    }
+    const retriedUris = retriedRef.current.uris;
     if (
       imageResource !== null &&
       baseUri !== null &&
-      !retriedUrisRef.current.has(baseUri) &&
-      !retriedUrisRef.current.has(activeUri)
+      !retriedUris.has(baseUri) &&
+      !retriedUris.has(activeUri)
     ) {
-      retriedUrisRef.current.add(baseUri);
-      retriedUrisRef.current.add(activeUri);
+      retriedUris.add(baseUri);
+      retriedUris.add(activeUri);
       void refreshAssetUrl(imageResource.environmentId, imageResource.resource)
         .then((nextUri) => {
           if (nextUri !== null && nextUri !== activeUri) {
-            retriedUrisRef.current.add(nextUri);
-            setRefreshed({ forUri: baseUri, uri: nextUri });
+            if (retriedRef.current.itemId === expectedItemId) {
+              retriedRef.current.uris.add(nextUri);
+            }
+            setRefreshed({ forItemId: expectedItemId, forUri: baseUri, uri: nextUri });
           } else {
-            setFailedUri(activeUri);
+            setFailed({ forItemId: expectedItemId, uri: activeUri });
           }
         })
         .catch(() => {
-          setFailedUri(activeUri);
+          setFailed({ forItemId: expectedItemId, uri: activeUri });
         });
       return;
     }
-    setFailedUri(activeUri);
+    setFailed({ forItemId: expectedItemId, uri: activeUri });
   };
   const preview = resolveThreadGalleryImagePreview(item);
   const sourceIdentifier = preview !== null ? filePreviewSourceIdentifier(preview) : null;
@@ -674,12 +733,12 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
     tileSource !== null && !unavailable ? (
       <Image
         source={tileSource}
-        recyclingKey={tileSource.cacheKey ?? tileSource.uri}
+        recyclingKey={`${item.id}:${tileSource.cacheKey ?? tileSource.uri}`}
         contentFit="cover"
         cachePolicy="memory-disk"
         allowDownscaling
         enforceEarlyResizing
-        transition={150}
+        transition={0}
         accessible={false}
         onError={handleImageError}
         style={StyleSheet.absoluteFill}
@@ -1512,7 +1571,19 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
   const scrollBottomInset = use(ScreenScrollViewBottomInset);
   const scrollMaxWidth = use(ScreenScrollViewMaxWidth);
   const scrollSurface = use(ScreenScrollViewSurface);
-  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const contentTopInset = useContentTopInset();
+  const outerGlassHeaderTopInset = useGlassHeaderTopInset();
+  const hostedGlassHeaderOverlay = useHasHostedGlassHeaderOverlay();
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  const hostsAndroidGlassHeaderOverlay = Platform.OS === "android" && !hostedGlassHeaderOverlay;
+  const effectiveGlassHeaderTopInset = hostsAndroidGlassHeaderOverlay
+    ? measuredHeaderHeight > 0
+      ? measuredHeaderHeight
+      : Math.max(insets.top, 12) + ANDROID_GLASS_HEADER_FALLBACK_HEIGHT
+    : outerGlassHeaderTopInset;
+  useRegisterFloatingOverlayChrome(hostsAndroidGlassHeaderOverlay, {
+    topHeight: effectiveGlassHeaderTopInset,
+  });
   const { width: windowWidth } = useWindowDimensions();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
@@ -2351,11 +2422,11 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
 
   const listItems = useMemo<readonly GalleryListItem[]>(() => {
     if (activeFilteredCount === 0) return [];
+    const rows: GalleryListItem[] = [];
     if (activeTab === "media") {
-      const rows: GalleryListItem[] = [];
       mediaSections.forEach((section, sectionIndex) => {
         rows.push({
-          kind: "media-section-header",
+          kind: "section-header",
           key: `media-header:${section.key}`,
           section,
           firstSection: sectionIndex === 0,
@@ -2373,19 +2444,45 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
       return rows;
     }
     if (activeTab === "docs") {
-      return docSections.map((section, sectionIndex) => ({
-        kind: "doc-section",
-        key: `doc-section:${section.key}`,
+      docSections.forEach((section, sectionIndex) => {
+        rows.push({
+          kind: "section-header",
+          key: `doc-header:${section.key}`,
+          section,
+          firstSection: sectionIndex === 0,
+        });
+        const count = section.items.length;
+        section.items.forEach((docItem, index) => {
+          rows.push({
+            kind: "doc-row",
+            key: `doc-row:${section.key}:${docItem.id}`,
+            item: docItem,
+            isFirst: index === 0,
+            isLast: index === count - 1,
+          });
+        });
+      });
+      return rows;
+    }
+    linkSections.forEach((section, sectionIndex) => {
+      rows.push({
+        kind: "section-header",
+        key: `link-header:${section.key}`,
         section,
         firstSection: sectionIndex === 0,
-      }));
-    }
-    return linkSections.map((section, sectionIndex) => ({
-      kind: "link-section",
-      key: `link-section:${section.key}`,
-      section,
-      firstSection: sectionIndex === 0,
-    }));
+      });
+      const count = section.items.length;
+      section.items.forEach((linkItem, index) => {
+        rows.push({
+          kind: "link-row",
+          key: `link-row:${section.key}:${linkItem.id}`,
+          item: linkItem,
+          isFirst: index === 0,
+          isLast: index === count - 1,
+        });
+      });
+    });
+    return rows;
   }, [activeFilteredCount, activeTab, mediaSections, docSections, linkSections, columns]);
 
   const listExtraData = useMemo(
@@ -2421,9 +2518,16 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
     ],
   );
 
+  const getFixedItemSize = (item: GalleryListItem): number | undefined => {
+    if (item.kind === "media-row") {
+      return tileSize + (item.isLastRowInSection ? 0 : GRID_GAP);
+    }
+    return undefined;
+  };
+
   const renderGalleryListItem = ({ item }: { readonly item: GalleryListItem }) => {
     switch (item.kind) {
-      case "media-section-header": {
+      case "section-header": {
         const allSectionSelected =
           selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
         return (
@@ -2456,7 +2560,7 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
               paddingBottom: item.isLastRowInSection ? 0 : GRID_GAP,
             }}
           >
-            {item.items.map((mediaItem) => {
+            {item.items.map((mediaItem, columnIndex) => {
               const selected = selectionMode && effectiveSelectedIds.has(mediaItem.id);
               const showBadge =
                 mediaItem.primarySource !== "final" ||
@@ -2466,9 +2570,11 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
                 mediaItem.messageId !== null
                   ? mediaMenuActions.withJump
                   : mediaMenuActions.withoutJump;
+              // Slot-keyed children let LegendList recycle tile views in place instead of remounting.
+              const slotKey = `${columnIndex}:${mediaItem.mediaKind}`;
               return mediaItem.mediaKind === "video" ? (
                 <GalleryVideoTile
-                  key={mediaItem.id}
+                  key={slotKey}
                   item={mediaItem}
                   tileSize={tileSize}
                   isDark={isDark}
@@ -2482,7 +2588,7 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
                 />
               ) : (
                 <GalleryImageTile
-                  key={mediaItem.id}
+                  key={slotKey}
                   item={mediaItem}
                   tileSize={tileSize}
                   isDark={isDark}
@@ -2499,89 +2605,71 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
           </View>
         );
 
-      case "doc-section": {
-        const allSectionSelected =
-          selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
+      case "doc-row": {
+        const docItem = item.item;
+        const docActionsForKind = docMenuActions[docItem.target.kind];
         return (
-          <View className="gap-2.5 px-4" style={{ paddingTop: item.firstSection ? 0 : 20 }}>
-            <SectionHeaderRow
-              title={item.section.title}
-              count={item.section.items.length}
-              isDark={isDark}
-              selectionMode={selectionMode}
-              allSelected={allSectionSelected}
-              items={item.section.items}
-              onToggleSelectSection={handleToggleSectionItems}
-            />
-            <PickerGlassCard cornerRadius={22}>
-              {item.section.items.map((docItem, index) => {
-                const docActionsForKind = docMenuActions[docItem.target.kind];
-                return (
-                  <GalleryDocRow
-                    key={docItem.id}
-                    item={docItem}
-                    showTopBorder={index > 0}
-                    dividerColor={dividerColor}
-                    isDark={isDark}
-                    accentPrimary={accentPrimary}
-                    selectionMode={selectionMode}
-                    selected={selectionMode && effectiveSelectedIds.has(docItem.id)}
-                    sourceLabel={sourceFilterLabel(docItem.primarySource)}
-                    nowMs={nowMs}
-                    locale={locale}
-                    menuActions={
-                      docItem.messageId !== null
-                        ? docActionsForKind.withJump
-                        : docActionsForKind.withoutJump
-                    }
-                    onPressItem={handleDocRowPress}
-                    onMenuAction={handleDocMenuAction}
-                  />
-                );
-              })}
-            </PickerGlassCard>
+          <View className="px-4">
+            <View
+              className={
+                Platform.OS === "android" ? "overflow-hidden" : "overflow-hidden bg-grouped-card"
+              }
+              style={groupedCardRowStyle(item.isFirst, item.isLast, isDark)}
+            >
+              <GalleryDocRow
+                item={docItem}
+                showTopBorder={!item.isFirst}
+                dividerColor={dividerColor}
+                isDark={isDark}
+                accentPrimary={accentPrimary}
+                selectionMode={selectionMode}
+                selected={selectionMode && effectiveSelectedIds.has(docItem.id)}
+                sourceLabel={sourceFilterLabel(docItem.primarySource)}
+                nowMs={nowMs}
+                locale={locale}
+                menuActions={
+                  docItem.messageId !== null
+                    ? docActionsForKind.withJump
+                    : docActionsForKind.withoutJump
+                }
+                onPressItem={handleDocRowPress}
+                onMenuAction={handleDocMenuAction}
+              />
+            </View>
           </View>
         );
       }
 
-      case "link-section": {
-        const allSectionSelected =
-          selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
+      case "link-row": {
+        const linkItem = item.item;
         return (
-          <View className="gap-2.5 px-4" style={{ paddingTop: item.firstSection ? 0 : 20 }}>
-            <SectionHeaderRow
-              title={item.section.title}
-              count={item.section.items.length}
-              isDark={isDark}
-              selectionMode={selectionMode}
-              allSelected={allSectionSelected}
-              items={item.section.items}
-              onToggleSelectSection={handleToggleSectionItems}
-            />
-            <PickerGlassCard cornerRadius={22}>
-              {item.section.items.map((linkItem, index) => (
-                <GalleryLinkRow
-                  key={linkItem.id}
-                  item={linkItem}
-                  showTopBorder={index > 0}
-                  dividerColor={dividerColor}
-                  isDark={isDark}
-                  accentPrimary={accentPrimary}
-                  selectionMode={selectionMode}
-                  selected={selectionMode && effectiveSelectedIds.has(linkItem.id)}
-                  sourceLabel={sourceFilterLabel(linkItem.primarySource)}
-                  nowMs={nowMs}
-                  locale={locale}
-                  menuActions={
-                    linkItem.messageId !== null
-                      ? linkMenuActions.withJump
-                      : linkMenuActions.withoutJump
-                  }
-                  onPressItem={handleLinkRowPress}
-                  onMenuAction={handleLinkMenuAction}
-                />
-              ))}
-            </PickerGlassCard>
+          <View className="px-4">
+            <View
+              className={
+                Platform.OS === "android" ? "overflow-hidden" : "overflow-hidden bg-grouped-card"
+              }
+              style={groupedCardRowStyle(item.isFirst, item.isLast, isDark)}
+            >
+              <GalleryLinkRow
+                item={linkItem}
+                showTopBorder={!item.isFirst}
+                dividerColor={dividerColor}
+                isDark={isDark}
+                accentPrimary={accentPrimary}
+                selectionMode={selectionMode}
+                selected={selectionMode && effectiveSelectedIds.has(linkItem.id)}
+                sourceLabel={sourceFilterLabel(linkItem.primarySource)}
+                nowMs={nowMs}
+                locale={locale}
+                menuActions={
+                  linkItem.messageId !== null
+                    ? linkMenuActions.withJump
+                    : linkMenuActions.withoutJump
+                }
+                onPressItem={handleLinkRowPress}
+                onMenuAction={handleLinkMenuAction}
+              />
+            </View>
           </View>
         );
       }
@@ -2590,8 +2678,8 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
 
   const baseTopPadding = Platform.OS === "android" ? 12 : 8;
   const listTopPadding =
-    Platform.OS === "android" && glassHeaderTopInset > 0
-      ? glassHeaderTopInset + baseTopPadding
+    Platform.OS === "android" && effectiveGlassHeaderTopInset > 0
+      ? effectiveGlassHeaderTopInset + baseTopPadding
       : baseTopPadding;
 
   const listHeaderElement = (
@@ -2607,7 +2695,7 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
         }}
       >
         <SegmentedControl
-          variant="standalone"
+          variant={Platform.OS === "android" ? "card" : "standalone"}
           role="tab"
           options={tabOptions}
           selected={activeTab}
@@ -2660,32 +2748,42 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
 
   const listFooterElement = threadHistory.hasMoreHistory ? (
     <View className="items-center gap-2 px-4 pt-5">
-      <PickerGlassCard cornerRadius={999}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Load earlier messages`}
-          accessibilityState={{
-            busy: threadHistory.loading,
-            disabled: threadHistory.loading,
-          }}
-          disabled={threadHistory.loading}
-          onPress={() => void handleLoadEarlier()}
-          className="min-h-11 flex-row items-center justify-center gap-2 px-5 py-2.5 active:opacity-75 disabled:opacity-60"
-        >
-          {threadHistory.loading ? (
-            <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
-          ) : (
-            <SymbolView
-              name="arrow.clockwise"
-              size={15}
-              tintColorClassName="accent-foreground-secondary"
-            />
-          )}
-          <Text className="font-t3-medium text-sm text-foreground">
-            {threadHistory.loading ? gt`Loading earlier messages…` : gt`Load earlier messages`}
-          </Text>
-        </Pressable>
-      </PickerGlassCard>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Load earlier messages`}
+        accessibilityState={{
+          busy: threadHistory.loading,
+          disabled: threadHistory.loading,
+        }}
+        disabled={threadHistory.loading}
+        onPress={() => void handleLoadEarlier()}
+        className={cn(
+          "min-h-11 flex-row items-center justify-center gap-2 rounded-full px-5 py-2.5 active:opacity-75 disabled:opacity-60",
+          Platform.OS !== "android" && "border border-border bg-grouped-card",
+        )}
+        style={
+          Platform.OS === "android"
+            ? {
+                backgroundColor: isDark ? "rgba(24, 30, 44, 0.78)" : "rgba(255, 255, 255, 0.86)",
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(17, 17, 20, 0.12)",
+              }
+            : undefined
+        }
+      >
+        {threadHistory.loading ? (
+          <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+        ) : (
+          <SymbolView
+            name="arrow.clockwise"
+            size={15}
+            tintColorClassName="accent-foreground-secondary"
+          />
+        )}
+        <Text className="font-t3-medium text-sm text-foreground">
+          {threadHistory.loading ? gt`Loading earlier messages…` : gt`Load earlier messages`}
+        </Text>
+      </Pressable>
       {historyErrorMessage !== null ? (
         <Text accessibilityRole="alert" className="px-4 text-center text-xs text-danger-foreground">
           {historyErrorMessage}
@@ -2701,55 +2799,64 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
     </Text>
   ) : null;
 
-  return (
-    <View collapsable={false} className="flex-1 bg-sheet android:bg-transparent">
-      <AppBar
-        title={headerTitle}
-        subtitle={threadTitle ?? undefined}
-        onBack={selectionMode ? handleExitSelection : handleBack}
-        guardBack={selectionMode}
-        actions={headerActions}
-        hideBottomBorder
+  const appBar = (
+    <AppBar
+      title={headerTitle}
+      subtitle={threadTitle ?? undefined}
+      onBack={selectionMode ? handleExitSelection : handleBack}
+      guardBack={selectionMode}
+      actions={headerActions}
+      hideBottomBorder
+    />
+  );
+
+  const screenBody = (
+    <ScreenContent>
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        recycleItems
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
+        contentInset={
+          Platform.OS === "ios" ? { top: contentTopInset, bottom: scrollBottomInset } : undefined
+        }
+        showsVerticalScrollIndicator={false}
+        className={Platform.OS === "ios" && scrollSurface ? cn(scrollSurface, "flex-1") : "flex-1"}
+        contentContainerStyle={[
+          scrollMaxWidth !== null
+            ? { width: "100%", maxWidth: scrollMaxWidth, alignSelf: "center" as const }
+            : undefined,
+          {
+            paddingTop: listTopPadding,
+            paddingBottom:
+              Math.max(insets.bottom, 20) +
+              24 +
+              (selectionMode ? SELECTION_BAR_SCROLL_CLEARANCE : 0),
+          },
+        ]}
+        data={listItems}
+        extraData={listExtraData}
+        keyExtractor={(item) => item.key}
+        getItemType={(item) => item.kind}
+        estimatedItemSize={
+          activeTab === "media"
+            ? tileSize + GRID_GAP
+            : activeTab === "docs"
+              ? DOC_ROW_ESTIMATED_HEIGHT
+              : LINK_ROW_ESTIMATED_HEIGHT
+        }
+        getFixedItemSize={getFixedItemSize}
+        drawDistance={GALLERY_LIST_DRAW_DISTANCE}
+        ListHeaderComponent={listHeaderElement}
+        ListEmptyComponent={activeFilteredCount === 0 ? renderEmptyState() : null}
+        ListFooterComponent={listFooterElement}
+        renderItem={renderGalleryListItem}
       />
+    </ScreenContent>
+  );
 
-      <ScreenContent>
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          contentInsetAdjustmentBehavior="automatic"
-          contentInset={
-            Platform.OS === "ios" && scrollBottomInset > 0
-              ? { bottom: scrollBottomInset }
-              : undefined
-          }
-          showsVerticalScrollIndicator={false}
-          className={
-            Platform.OS === "ios" && scrollSurface ? cn(scrollSurface, "flex-1") : "flex-1"
-          }
-          contentContainerStyle={[
-            scrollMaxWidth !== null
-              ? { width: "100%", maxWidth: scrollMaxWidth, alignSelf: "center" as const }
-              : undefined,
-            {
-              paddingTop: listTopPadding,
-              paddingBottom:
-                Math.max(insets.bottom, 20) +
-                24 +
-                (selectionMode ? SELECTION_BAR_SCROLL_CLEARANCE : 0),
-            },
-          ]}
-          data={listItems}
-          extraData={listExtraData}
-          keyExtractor={(item) => item.key}
-          getItemType={(item) => item.kind}
-          estimatedItemSize={tileSize + GRID_GAP}
-          drawDistance={GALLERY_LIST_DRAW_DISTANCE}
-          ListHeaderComponent={listHeaderElement}
-          ListEmptyComponent={activeFilteredCount === 0 ? renderEmptyState() : null}
-          ListFooterComponent={listFooterElement}
-          renderItem={renderGalleryListItem}
-        />
-      </ScreenContent>
-
+  const floatingOverlays = (
+    <>
       {!supportsDownloads ? (
         // Keep the iPad Share Sheet anchor mounted after handleExitSelection() unmounts GallerySelectionBar.
         <View
@@ -2810,6 +2917,39 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
         onOpenFile={handleOpenWorkspaceFile}
         onJumpToMessage={handleJumpToMessage}
       />
+    </>
+  );
+
+  if (hostsAndroidGlassHeaderOverlay) {
+    return (
+      <GlassHeaderOverlayHostedContext value={true}>
+        <GlassHeaderTopInsetContext value={effectiveGlassHeaderTopInset}>
+          <View collapsable={false} className="relative flex-1 bg-transparent">
+            {screenBody}
+            <View
+              pointerEvents="box-none"
+              style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+              onLayout={(event) => {
+                const next = Math.round(event.nativeEvent.layout.height);
+                if (next > 0 && Math.abs(next - measuredHeaderHeight) > 1) {
+                  setMeasuredHeaderHeight(next);
+                }
+              }}
+            >
+              {appBar}
+            </View>
+            {floatingOverlays}
+          </View>
+        </GlassHeaderTopInsetContext>
+      </GlassHeaderOverlayHostedContext>
+    );
+  }
+
+  return (
+    <View collapsable={false} className="flex-1 bg-sheet android:bg-transparent">
+      {appBar}
+      {screenBody}
+      {floatingOverlays}
     </View>
   );
 }
