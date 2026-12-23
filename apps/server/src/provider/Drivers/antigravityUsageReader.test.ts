@@ -15,6 +15,7 @@ import * as Tracer from "effect/Tracer";
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
 import {
+  antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -231,6 +232,33 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            6,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-neon-xhigh"),
+                ...protoBytes(4, [...protoNumber(2, 15), ...protoText(11, "response-xhigh")]),
+              ]),
+            ),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            7,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-neon-c"),
+                ...protoBytes(4, [...protoNumber(2, 25), ...protoText(11, "response-c")]),
+              ]),
+            ),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            8,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-hydrogen-tiered-high"),
+                ...protoBytes(4, [...protoNumber(2, 30), ...protoText(11, "response-tiered")]),
+              ]),
+            ),
+          ]);
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
@@ -243,6 +271,9 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
           ["gemini-4-neon-h", "gemini-4-neon"],
+          ["gemini-4-neon-xhigh", "gemini-4-neon"],
+          ["gemini-4-neon-c", "gemini-4-neon"],
+          ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
         ],
       );
       const table = parseRateTable({
@@ -250,16 +281,218 @@ describe("readAntigravityUsage", () => {
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+        "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 6e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(5).fill("modelPriced"),
+        Array(8).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
+      for (const [index, expected] of [
+        7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6, 30e-6, 50e-6, 30e-6,
+      ].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("normalizes stacked effort and routing suffixes without stripping non-Gemini -h or unrelated -max ids", () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["gemini-4-neon-xhigh", "gemini-4-neon"],
+      ["gemini-4-neon-max", "gemini-4-neon"],
+      ["gemini-4-neon-c", "gemini-4-neon"],
+      ["gemini-4-neon-b", "gemini-4-neon"],
+      ["gemini-4-neon-h", "gemini-4-neon"],
+      ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
+      ["gemini-4-neon-tiered-xhigh", "gemini-4-neon"],
+      ["claude-opus-5-5-xhigh", "claude-opus-5-5"],
+      ["claude-opus-5-5-max", "claude-opus-5-5"],
+      ["qwen3-max", "qwen3-max"],
+      ["qwen3-max-thinking", "qwen3-max"],
+      ["glm-4.7-h", "glm-4.7-h"],
+      ["gemini-3-flash-agent-a", "gemini-3.5-flash"],
+      ["gemini-3.7-flash-safety-le", "gemini-3.7-flash"],
+      ["gemini-pro-orchestrator-neon", "gemini-4-neon"],
+      ["gemini-pro-orchestrator-argon", "gemini-4-argon"],
+      ["gemini-pro-orchestrator-g1-pro", "gemini-4-argon"],
+      ["gemini-pro-orchestrator", "gemini-4-carbon"],
+      ["gemini-3-flash-high", "gemini-3-flash-preview"],
+    ];
+    for (const [input, expected] of cases) {
+      assert.strictEqual(antigravityRateModel(input), expected, input);
+    }
+  });
+
+  it.effect(
+    "resolves mixed gemini-4-neon/xhigh under modelId 1535 and unnamed 1530/1534 steps",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const dbPath = path.join(dir, "neon-1535.db");
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-4-neon", "gemini-4-neon-xhigh"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1535),
+                    ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `named-${idx}`)]),
+                  ]),
+                ),
+              ]);
+            }
+            for (const [idx, modelId] of [
+              [5, 1535],
+              [6, 1530],
+              [7, 1534],
+            ] as const) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(9, [
+                    ...protoNumber(1, modelId),
+                    ...protoNumber(2, 10),
+                    ...protoText(11, `unnamed-${modelId}`),
+                  ]),
+                ),
+              ]);
+            }
+          }),
+        );
+        const cache = makeAntigravityUsageCache();
+        const result = yield* readAntigravityUsage(dir, 0, cache);
+        assert.deepStrictEqual(result.errors, []);
+        const byKey = new Map(
+          records(result).map((record) => [
+            record.dedupeKey,
+            { model: record.model, rateModel: record.rateModel ?? record.model },
+          ]),
+        );
+        assert.deepStrictEqual(byKey.get("antigravity:11:named-0"), {
+          model: "gemini-4-neon",
+          rateModel: "gemini-4-neon",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:named-1"), {
+          model: "gemini-4-neon-xhigh",
+          rateModel: "gemini-4-neon",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:unnamed-1535"), {
+          model: "gemini-4-neon",
+          rateModel: "gemini-4-neon",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:unnamed-1530"), {
+          model: "gemini-4-hydrogen",
+          rateModel: "gemini-4-hydrogen",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:unnamed-1534"), {
+          model: "gemini-4-neon",
+          rateModel: "gemini-4-neon",
+        });
+        const cachedModels = [...cache.databases.values()][0]?.data?.models;
+        assert.strictEqual(cachedModels?.get(1535), "gemini-4-neon");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "prefers the canonical base model regardless of record or database order for shared modelId 1535",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const singleDir = yield* tempDir;
+        yield* seedDatabase(path.join(singleDir, "single.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-4-neon-xhigh", "gemini-4-neon"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1535),
+                    ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `single-${idx}`)]),
+                  ]),
+                ),
+              ]);
+            }
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              5,
+              new Uint8Array(
+                protoBytes(9, [
+                  ...protoNumber(1, 1535),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "single-unnamed"),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const singleCache = makeAntigravityUsageCache();
+        const singleResult = yield* readAntigravityUsage(singleDir, 0, singleCache);
+        assert.deepStrictEqual(singleResult.errors, []);
+        assert.strictEqual(
+          records(singleResult).find(
+            (record) => record.dedupeKey === "antigravity:11:single-unnamed",
+          )?.model,
+          "gemini-4-neon",
+        );
+        assert.strictEqual(
+          [...singleCache.databases.values()][0]?.data?.models.get(1535),
+          "gemini-4-neon",
+        );
+
+        const multiDir = yield* tempDir;
+        yield* seedDatabase(path.join(multiDir, "a-variant.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "gemini-4-neon-xhigh"),
+                  ...protoNumber(3, 1535),
+                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, "multi-variant")]),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(9, [
+                  ...protoNumber(1, 1535),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "multi-unnamed"),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(multiDir, "b-base.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "gemini-4-neon"),
+                  ...protoNumber(3, 1535),
+                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, "multi-base")]),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const multiResult = yield* readAntigravityUsage(multiDir, 0);
+        assert.deepStrictEqual(multiResult.errors, []);
+        assert.strictEqual(
+          records(multiResult).find((record) => record.dedupeKey === "antigravity:11:multi-unnamed")
+            ?.model,
+          "gemini-4-neon",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -474,19 +707,24 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
-        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
-        const staleModels = {
-          ...encodedPayload.databases[corruptedKey],
-          m: [[1532, null]],
-        };
-        assert.strictEqual(
-          decodeAntigravityUsageCache({
-            ...encodedPayload,
-            version: 2,
-            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
-          }).size,
-          0,
-        );
+        // Stale v2/v3 caches hold model-id maps learned before gemini-*-b/c/xhigh resolved to their base model.
+        for (const [staleVersion, poisonedId] of [
+          [2, 1532],
+          [3, 1535],
+        ] as const) {
+          const staleModels = {
+            ...encodedPayload.databases[corruptedKey],
+            m: [[poisonedId, null]],
+          };
+          assert.strictEqual(
+            decodeAntigravityUsageCache({
+              ...encodedPayload,
+              version: staleVersion,
+              databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
+            }).size,
+            0,
+          );
+        }
 
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(

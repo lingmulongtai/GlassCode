@@ -1344,6 +1344,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           { _tag: "draft-workspace-file" as const, cwd: root, path: `assets/${name}` },
         ]) {
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
+          expect(result.fileRevision).toEqual(expect.any(String));
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const token = suffix.slice(0, suffix.indexOf("/"));
           expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalPath });
@@ -1351,6 +1352,48 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(yield* resolveAsset(token, "private.docx")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         }
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("versions non-HTML workspace files by file changes rather than by re-signing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-file-revision-" });
+      const firstTime = DateTime.toDateUtc(DateTime.makeUnsafe(1_000_000));
+      const secondTime = DateTime.toDateUtc(DateTime.makeUnsafe(2_000_000));
+      for (const name of ["slides.pptx", "report.pdf", "diagram.png", "notes.docx"]) {
+        const filePath = path.join(root, name);
+        yield* fs.writeFileString(filePath, "original");
+        yield* fs.utimes(filePath, firstTime, firstTime);
+        const input = {
+          resource: {
+            _tag: "workspace-file" as const,
+            threadId: ThreadId.make("thread-1"),
+            path: name,
+          },
+          workspaceRoot: root,
+        };
+        const original = yield* issueAssetUrl(input);
+        expect(original.fileRevision).toEqual(expect.any(String));
+
+        yield* TestClock.adjust("1 minute");
+        const renewed = yield* issueAssetUrl(input);
+        expect(renewed.relativeUrl).not.toBe(original.relativeUrl);
+        expect(renewed.fileRevision).toBe(original.fileRevision);
+
+        yield* fs.writeFileString(filePath, "modified-bytes");
+        yield* fs.utimes(filePath, secondTime, secondTime);
+        const edited = yield* issueAssetUrl(input);
+        expect(edited.fileRevision).not.toBe(original.fileRevision);
+
+        const replacement = path.join(root, `replacement-${name}`);
+        yield* fs.writeFileString(replacement, "modified-bytes");
+        yield* fs.utimes(replacement, secondTime, secondTime);
+        yield* fs.rename(replacement, filePath);
+        const replaced = yield* issueAssetUrl(input);
+        expect(replaced.fileRevision).not.toBe(edited.fileRevision);
       }
     }).pipe(Effect.provide(layerTest)),
   );

@@ -153,37 +153,45 @@ const MODEL_IDS: Record<number, string> = {
   1525: "gemini-4-hydrogen",
   1526: "gemini-4-hydrogen",
   1527: "gemini-4-hydrogen",
+  1530: "gemini-4-hydrogen",
   1532: "gemini-4-neon",
   1533: "gemini-4-neon",
+  1534: "gemini-4-neon",
+  1535: "gemini-4-neon",
   1537: "gemini-pro-orchestrator-neon",
   1667: "gemini-pro-orchestrator",
   1669: "gemini-4-hydrogen-orchestrator",
   1681: "gemini-pro-orchestrator-argon",
 };
 
-// Effort and routing variants share the base model's price. `-h` is
-// Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
+const ANTIGRAVITY_VARIANT_SUFFIX =
+  /-(?:extra-low|xhigh|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/;
+const GEMINI_ROUTING_BUCKET = /-[abch]$/;
+const MAX_EFFORT_SUFFIX = /-max$/;
+
+// Effort and routing variants share the base model's price. Single-letter routing buckets
+// (-a/-b/-c/-h) are Gemini-only (e.g. glm-4.7-h), and -max is Gemini/Claude-only (e.g. qwen3-max).
 export const antigravityRateModel = (model: string) => {
-  const base =
-    model.startsWith("gemini-") && /-[bh]$/.test(model)
-      ? model.slice(0, -2)
-      : model.replace(
-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-          "",
-        );
-  return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
-    ? "gemini-3.5-flash"
-    : model === "gemini-3.7-flash-safety-le"
-      ? "gemini-3.7-flash"
-      : model === "gemini-pro-orchestrator-neon"
-        ? "gemini-4-neon"
-        : model === "gemini-pro-orchestrator-argon" || model === "gemini-pro-orchestrator-g1-pro"
-          ? "gemini-4-argon"
-          : model === "gemini-pro-orchestrator"
-            ? "gemini-4-carbon"
-            : base === "gemini-3-flash"
-              ? "gemini-3-flash-preview"
-              : base;
+  if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) return "gemini-3.5-flash";
+  if (model === "gemini-3.7-flash-safety-le") return "gemini-3.7-flash";
+  if (model === "gemini-pro-orchestrator-neon") return "gemini-4-neon";
+  if (model === "gemini-pro-orchestrator-argon" || model === "gemini-pro-orchestrator-g1-pro") {
+    return "gemini-4-argon";
+  }
+  if (model === "gemini-pro-orchestrator") return "gemini-4-carbon";
+
+  let base = model;
+  while (true) {
+    let next = base;
+    if (next.startsWith("gemini-")) next = next.replace(GEMINI_ROUTING_BUCKET, "");
+    if (next.startsWith("gemini-") || next.startsWith("claude-")) {
+      next = next.replace(MAX_EFFORT_SUFFIX, "");
+    }
+    next = next.replace(ANTIGRAVITY_VARIANT_SUFFIX, "");
+    if (next === base) break;
+    base = next;
+  }
+  return base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
 };
 
 function withRateModel(record: UsageRecord): UsageRecord {
@@ -216,14 +224,21 @@ function isConcreteModel(model: string): boolean {
 
 function rememberModel(models: Map<number, string | null>, id: number, model: string | null) {
   const previous = models.get(id);
-  if (previous === undefined) models.set(id, model);
-  else if (
-    previous !== model &&
-    (previous === null ||
-      model === null ||
-      antigravityRateModel(previous) !== antigravityRateModel(model))
-  )
+  if (previous === undefined) {
+    models.set(id, model);
+    return;
+  }
+  if (previous === model || previous === null) return;
+  if (model === null) {
     models.set(id, null);
+    return;
+  }
+  const rateModel = antigravityRateModel(previous);
+  if (rateModel !== antigravityRateModel(model)) {
+    models.set(id, null);
+  } else if (previous !== rateModel && (model === rateModel || model.length < previous.length)) {
+    models.set(id, model);
+  }
 }
 
 interface Metadata {
@@ -568,7 +583,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 3 as const;
+const ANTIGRAVITY_CACHE_VERSION = 4 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
