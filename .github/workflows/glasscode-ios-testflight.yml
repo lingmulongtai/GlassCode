@@ -41,7 +41,7 @@ jobs:
   build-ios-testflight:
     name: Build & Upload GlassCode iOS to TestFlight
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       APP_VARIANT: production
       EXPO_NO_GIT_STATUS: "1"
@@ -239,6 +239,25 @@ jobs:
       - name: Archive and export signed iOS IPA
         run: |
           set -euo pipefail
+          # Busy macOS CI runners (especially Intel) can starve ExpoModulesMacros scan-modules past its hardcoded 5s timeout.
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const pnpmDir = "node_modules/.pnpm";
+            if (fs.existsSync(pnpmDir)) {
+              for (const entry of fs.readdirSync(pnpmDir)) {
+                if (!entry.startsWith("expo-modules-autolinking@")) continue;
+                const file = path.join(pnpmDir, entry, "node_modules/expo-modules-autolinking/build/platforms/apple/moduleScanner.js");
+                if (!fs.existsSync(file)) continue;
+                const src = fs.readFileSync(file, "utf8");
+                const next = src.replace(/timeout:\s*5000\b/, "timeout: 60000");
+                if (next !== src) {
+                  fs.writeFileSync(file, next);
+                  console.log("Raised ExpoModulesMacros scanModules timeout to 60000ms in", file);
+                }
+              }
+            }
+          '
           xcodebuild archive \
             -workspace apps/mobile/ios/GlassCode.xcworkspace \
             -scheme GlassCode \
