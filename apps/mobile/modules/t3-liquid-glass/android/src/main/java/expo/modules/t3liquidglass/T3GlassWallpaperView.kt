@@ -12,6 +12,7 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.view.View
 import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
@@ -49,6 +50,9 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val cropMatrix = Matrix()
   private val windowLocation = IntArray(2)
+  private val rootWindowLocation = IntArray(2)
+  private val rootScreenLocation = IntArray(2)
+  private val windowScreenOrigin = IntArray(2)
   private val backdropNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassWallpaper") else null
 
@@ -61,14 +65,62 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private var dirty: Boolean = true
   private var lastW: Int = 0
   private var lastH: Int = 0
+  private var lastWindowX: Int = Int.MIN_VALUE
+  private var lastWindowY: Int = Int.MIN_VALUE
+  private var lastWindowScreenOriginX: Int = Int.MIN_VALUE
+  private var lastWindowScreenOriginY: Int = Int.MIN_VALUE
+  private var notifiedDirtyBeforeDraw: Boolean = false
   private var notifyPosted: Boolean = false
   private var preDrawRegistered: Boolean = false
   private val backdropInvalidator: () -> Unit = { post { markBackdropDirty() } }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (dirty && isAttachedToWindow && width > 0 && height > 0) {
-      // Invalidate overlapping glass views before performDraw so wallpaper updates land on the same frame.
-      T3GlassBackdropRegistry.notifyWallpaperChangingBeforeDraw()
+    if (
+      !isViewEffectivelyVisible(this) ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      return@OnPreDrawListener true
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      return@OnPreDrawListener true
+    }
+    val node = backdropNode ?: return@OnPreDrawListener true
+    if (dirty || lastW != width || lastH != height) {
+      if (!notifiedDirtyBeforeDraw) {
+        notifiedDirtyBeforeDraw = true
+        // Invalidate overlapping glass views before performDraw so wallpaper updates land on the same frame.
+        T3GlassBackdropRegistry.notifyWallpaperChangingBeforeDraw()
+      }
+    } else if (node.hasDisplayList() && T3GlassBackdropRegistry.wallpaper.renderNode === node) {
+      getLocationInWindow(windowLocation)
+      computeWindowScreenOrigin(this, rootWindowLocation, rootScreenLocation, windowScreenOrigin)
+      val nextWindowX = windowLocation[0]
+      val nextWindowY = windowLocation[1]
+      val nextScreenOriginX = windowScreenOrigin[0]
+      val nextScreenOriginY = windowScreenOrigin[1]
+      val nextWindowToken = windowToken
+      if (
+        nextWindowX != lastWindowX ||
+        nextWindowY != lastWindowY ||
+        nextScreenOriginX != lastWindowScreenOriginX ||
+        nextScreenOriginY != lastWindowScreenOriginY ||
+        nextWindowToken != T3GlassBackdropRegistry.wallpaper.windowToken
+      ) {
+        lastWindowX = nextWindowX
+        lastWindowY = nextWindowY
+        lastWindowScreenOriginX = nextScreenOriginX
+        lastWindowScreenOriginY = nextScreenOriginY
+        T3GlassBackdropRegistry.wallpaper.updatePosition(
+          node = node,
+          x = nextWindowX,
+          y = nextWindowY,
+          windowToken = nextWindowToken,
+          windowScreenOriginX = nextScreenOriginX,
+          windowScreenOriginY = nextScreenOriginY,
+        )
+        T3GlassBackdropRegistry.notifyWallpaperChangingBeforeDraw()
+      }
     }
     true
   }
@@ -84,6 +136,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
 
   private fun markBackdropDirty() {
     dirty = true
+    notifiedDirtyBeforeDraw = false
     invalidate()
   }
 
@@ -173,6 +226,11 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     loadingUri = null
     removeCallbacks(notifyRunnable)
     notifyPosted = false
+    lastWindowX = Int.MIN_VALUE
+    lastWindowY = Int.MIN_VALUE
+    lastWindowScreenOriginX = Int.MIN_VALUE
+    lastWindowScreenOriginY = Int.MIN_VALUE
+    notifiedDirtyBeforeDraw = false
     if (T3GlassBackdropRegistry.wallpaper.activeInvalidator === backdropInvalidator) {
       T3GlassBackdropRegistry.wallpaper.activeInvalidator = null
     }
@@ -188,9 +246,12 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && canvas.isHardwareAccelerated) {
       val needsRecord = dirty || lastW != width || lastH != height || !node.hasDisplayList()
       if (needsRecord) {
+        getLocationInWindow(windowLocation)
+        computeWindowScreenOrigin(this, rootWindowLocation, rootScreenLocation, windowScreenOrigin)
         lastW = width
         lastH = height
         dirty = false
+        notifiedDirtyBeforeDraw = false
         val recordedOk = runCatching {
           T3GlassBackdropRegistry.wallpaper.isRecording = true
           try {
@@ -201,19 +262,25 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
           } finally {
             T3GlassBackdropRegistry.wallpaper.isRecording = false
           }
-          getLocationInWindow(windowLocation)
           T3GlassBackdropRegistry.wallpaper.updateSnapshot(
             node = node,
             x = windowLocation[0],
             y = windowLocation[1],
             w = width,
             h = height,
+            windowToken = windowToken,
+            windowScreenOriginX = windowScreenOrigin[0],
+            windowScreenOriginY = windowScreenOrigin[1],
           )
           true
         }.onFailure {
           Log.e("T3GlassWallpaper", "Failed to record wallpaper RenderNode", it)
         }.getOrDefault(false)
         if (recordedOk) {
+          lastWindowX = windowLocation[0]
+          lastWindowY = windowLocation[1]
+          lastWindowScreenOriginX = windowScreenOrigin[0]
+          lastWindowScreenOriginY = windowScreenOrigin[1]
           scheduleNotifyPublished()
         } else {
           drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
@@ -226,6 +293,10 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
         drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
       }
     } else {
+      lastW = width
+      lastH = height
+      dirty = false
+      notifiedDirtyBeforeDraw = false
       drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
     }
   }

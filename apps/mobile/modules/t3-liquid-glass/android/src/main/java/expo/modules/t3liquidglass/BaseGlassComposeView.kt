@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -73,6 +74,12 @@ abstract class BaseGlassComposeView(
   private var postSyncScheduled = false
   private var pendingForceSync = false
   private var frameSyncScheduled = false
+  private var preDrawRegistered = false
+
+  private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+    updateHostBackdropVisibility()
+    true
+  }
 
   private val reduceMotionObserver =
     object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -158,6 +165,7 @@ abstract class BaseGlassComposeView(
   fun disposeHostedComposition() {
     boundLifecycleOwner = null
     hostBackdropVisible = false
+    unregisterPreDrawListener()
     unregisterReduceMotionObserver()
     removeCallbacks(postSyncRunnable)
     postSyncScheduled = false
@@ -252,10 +260,35 @@ abstract class BaseGlassComposeView(
     }
   }
 
+  private fun registerPreDrawListener() {
+    if (preDrawRegistered) return
+    val observer = viewTreeObserver
+    if (observer.isAlive) {
+      observer.addOnPreDrawListener(preDrawListener)
+      preDrawRegistered = true
+    }
+  }
+
+  private fun unregisterPreDrawListener() {
+    if (!preDrawRegistered) return
+    val observer = viewTreeObserver
+    if (observer.isAlive) {
+      observer.removeOnPreDrawListener(preDrawListener)
+    }
+    preDrawRegistered = false
+  }
+
   private fun updateHostBackdropVisibility(winVisibility: Int = windowVisibility) {
-    val visible = isAttachedToWindow && winVisibility == View.VISIBLE && isShown
+    val visible = isViewEffectivelyVisible(this, winVisibility)
     if (hostBackdropVisible != visible) {
       hostBackdropVisible = visible
+    }
+  }
+
+  override fun setAlpha(alpha: Float) {
+    super.setAlpha(alpha)
+    if (isAttachedToWindow) {
+      updateHostBackdropVisibility()
     }
   }
 
@@ -277,6 +310,7 @@ abstract class BaseGlassComposeView(
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    registerPreDrawListener()
     updateHostBackdropVisibility()
     updateHostReduceMotion()
     registerReduceMotionObserver()
@@ -287,6 +321,7 @@ abstract class BaseGlassComposeView(
 
   override fun onDetachedFromWindow() {
     hostBackdropVisible = false
+    unregisterPreDrawListener()
     unregisterReduceMotionObserver()
     removeCallbacks(postSyncRunnable)
     postSyncScheduled = false

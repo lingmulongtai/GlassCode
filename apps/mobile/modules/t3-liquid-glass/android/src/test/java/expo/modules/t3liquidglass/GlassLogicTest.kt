@@ -1586,4 +1586,407 @@ class GlassLogicTest {
     assertEquals(GlassIntRect(), screenBounds.intersect(GlassIntRect(1200, 0, 1400, 300)))
     assertEquals(headerBounds, clampConsumerBoundsToScope(headerBounds, GlassIntRect()))
   }
+
+  @Test
+  fun computeViewToWindowValuesFromGlobalStripsMultiWindowScreenOffsetAndScale() {
+    fun translateMatrix(tx: Float, ty: Float): FloatArray = floatArrayOf(
+      1f, 0f, tx,
+      0f, 1f, ty,
+      0f, 0f, 1f,
+    )
+
+    fun scaleMatrix(sx: Float, sy: Float): FloatArray = floatArrayOf(
+      sx, 0f, 0f,
+      0f, sy, 0f,
+      0f, 0f, 1f,
+    )
+
+    fun mul(a: FloatArray, b: FloatArray): FloatArray =
+      FloatArray(9).also { multiplyMatrix3x3(a, b, it) }
+
+    fun assertMatrixEquals(expected: FloatArray, actual: FloatArray, eps: Float = 0.001f) {
+      for (i in 0 until 9) {
+        assertEquals("index $i", expected[i], actual[i], eps)
+      }
+    }
+
+    val out = FloatArray(9)
+    val pt = FloatArray(2)
+
+    // 1. Fullscreen identity root (0, 0) preserves child translation, scale, and rotation.
+    val childTransform = FloatArray(9)
+    composeHierarchyTransform(
+      listOf(
+        GlassViewTransformNode(
+          left = 40f,
+          top = 120f,
+          scaleX = 1.25f,
+          scaleY = 0.75f,
+          rotationDeg = 30f,
+          pivotX = 50f,
+          pivotY = 25f,
+        ),
+      ),
+      childTransform,
+    )
+    val identity = FloatArray(9).also { setIdentityMatrix3x3(it) }
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = childTransform,
+        rootGlobalValues = identity,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = 0,
+        outValues = out,
+      ),
+    )
+    assertMatrixEquals(childTransform, out)
+
+    // 2. Freeform pop-up window offset (68, 465) strips screen offset completely -> (40, 120).
+    val freeformRoot = translateMatrix(68f, 465f)
+    val freeformView = mul(freeformRoot, translateMatrix(40f, 120f))
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = freeformView,
+        rootGlobalValues = freeformRoot,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = 0,
+        outValues = out,
+      ),
+    )
+    assertTrue(mapPoint3x3(out, 0f, 0f, pt))
+    assertEquals(40f, pt[0], 0.001f)
+    assertEquals(120f, pt[1], 0.001f)
+    assertMatrixEquals(translateMatrix(40f, 120f), out)
+
+    // 3. Right-half split-screen offset (1080, 0) -> exact (40, 80) window coordinates.
+    val splitRoot = translateMatrix(1080f, 0f)
+    val splitView = mul(splitRoot, translateMatrix(40f, 80f))
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = splitView,
+        rootGlobalValues = splitRoot,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = 0,
+        outValues = out,
+      ),
+    )
+    assertTrue(mapPoint3x3(out, 0f, 0f, pt))
+    assertEquals(40f, pt[0], 0.001f)
+    assertEquals(80f, pt[1], 0.001f)
+    assertMatrixEquals(translateMatrix(40f, 80f), out)
+
+    // 4. Scaled OEM Freeform window T(68, 465) * S(0.8) strips both offset and window scale
+    // while preserving the child's own translation/scale/rotation.
+    val scaledFreeformRoot = mul(translateMatrix(68f, 465f), scaleMatrix(0.8f, 0.8f))
+    val scaledFreeformView = mul(scaledFreeformRoot, childTransform)
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = scaledFreeformView,
+        rootGlobalValues = scaledFreeformRoot,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = 0,
+        outValues = out,
+      ),
+    )
+    assertMatrixEquals(childTransform, out)
+
+    // 5. adjustPan (rootWindow = (0, -200)) combined with Freeform offset (68, 265) -> (40, -80).
+    val pannedFreeformRoot = translateMatrix(68f, 265f)
+    val pannedFreeformView = mul(pannedFreeformRoot, translateMatrix(40f, 120f))
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = pannedFreeformView,
+        rootGlobalValues = pannedFreeformRoot,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = -200,
+        outValues = out,
+      ),
+    )
+    assertTrue(mapPoint3x3(out, 0f, 0f, pt))
+    assertEquals(40f, pt[0], 0.001f)
+    assertEquals(-80f, pt[1], 0.001f)
+    assertMatrixEquals(translateMatrix(40f, -80f), out)
+
+    // 6. Non-identity rootLocalValues (e.g. root scale/pivot animation) is preserved cleanly
+    // even under a scaled Freeform window and projective row translation.
+    val rootLocal = FloatArray(9)
+    localNodeMatrix3x3(
+      GlassViewTransformNode(scaleX = 0.9f, scaleY = 0.9f, pivotX = 500f, pivotY = 1000f),
+      rootLocal,
+    )
+    val animatedRootGlobal = mul(scaledFreeformRoot, rootLocal)
+    val childInRoot = translateMatrix(100f, 200f)
+    val animatedViewGlobal = mul(animatedRootGlobal, childInRoot)
+    val expectedWithRootLocal = mul(translateMatrix(0f, -50f), mul(rootLocal, childInRoot))
+    assertTrue(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = animatedViewGlobal,
+        rootGlobalValues = animatedRootGlobal,
+        rootLocalValues = rootLocal,
+        rootWindowX = 0,
+        rootWindowY = -50,
+        outValues = out,
+      ),
+    )
+    assertMatrixEquals(expectedWithRootLocal, out)
+    assertTrue(mapPoint3x3(out, 0f, 0f, pt))
+    assertEquals(140f, pt[0], 0.001f)
+    assertEquals(230f, pt[1], 0.001f)
+
+    // 7. Degenerate zero-scale rootGlobalValues returns false without crashing.
+    val zeroScaleRoot = scaleMatrix(0f, 0f)
+    assertFalse(
+      computeViewToWindowValuesFromGlobal(
+        viewGlobalValues = freeformView,
+        rootGlobalValues = zeroScaleRoot,
+        rootLocalValues = null,
+        rootWindowX = 0,
+        rootWindowY = 0,
+        outValues = out,
+      ),
+    )
+  }
+
+  @Test
+  fun canReuseWallpaperOutputDuringSlideAllowsOnlyPureTranslationDuringActivePulse() {
+    val resting = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        1f, 0f, 32f,
+        0f, 1f, 240f,
+        0f, 0f, 1f,
+      ),
+    )
+    val slidHorizontally = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        1f, 0f, -280f,
+        0f, 1f, 240f,
+        0f, 0f, 1f,
+      ),
+    )
+    val slidBothAxes = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        1f, 0f, -120f,
+        0f, 1f, 288f,
+        0f, 0f, 1f,
+      ),
+    )
+    val scaled = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        0.92f, 0f, 32f,
+        0f, 0.92f, 240f,
+        0f, 0f, 1f,
+      ),
+    )
+    val rotated = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        0.985f, -0.174f, 32f,
+        0.174f, 0.985f, 240f,
+        0f, 0f, 1f,
+      ),
+    )
+    val projective = GlassTransformKey.fromMatrixValues(
+      floatArrayOf(
+        1f, 0f, 32f,
+        0f, 1f, 240f,
+        0.001f, 0f, 1f,
+      ),
+    )
+
+    // Pure translation slide during transition pulse on wallpaper-only card with valid baked output.
+    assertTrue(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+    assertTrue(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidBothAxes,
+      ),
+    )
+
+    // Scale, rotation, or projective change must not reuse baked output.
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = scaled,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = rotated,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = projective,
+      ),
+    )
+
+    // Content channel, missing wallpaper, missing output layer, changed non-transform state,
+    // or inactive transition pulse must all return false.
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = true,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = false,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = false,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = true,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = false,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+    assertFalse(
+      canReuseWallpaperOutputDuringSlide(
+        isTransitionActive = false,
+        hasContent = false,
+        hasWallpaper = true,
+        hasValidOutputLayer = true,
+        sameNonTransformState = true,
+        previousTransformKey = resting,
+        currentTransformKey = slidHorizontally,
+      ),
+    )
+  }
+
+  @Test
+  fun crossWindowOriginDeltaReturnsZeroForSameOrNullWindowAndExactDeltaAcrossWindows() {
+    val activityToken = Any()
+    val modalDialogToken = Any()
+
+    // Same window always returns 0 regardless of screen origin values.
+    assertEquals(
+      0,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 68,
+        consumerWindowToken = activityToken,
+        consumerScreenOrigin = 68,
+      ),
+    )
+    assertEquals(
+      0,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 0,
+        consumerWindowToken = activityToken,
+        consumerScreenOrigin = 200,
+      ),
+    )
+
+    // Null tokens conservatively return 0.
+    assertEquals(
+      0,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = null,
+        sourceScreenOrigin = 0,
+        consumerWindowToken = modalDialogToken,
+        consumerScreenOrigin = 600,
+      ),
+    )
+    assertEquals(
+      0,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 68,
+        consumerWindowToken = null,
+        consumerScreenOrigin = 600,
+      ),
+    )
+
+    // Cross-window Modal/Dialog returns exact (sourceScreenOrigin - consumerScreenOrigin).
+    assertEquals(
+      -100,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 68,
+        consumerWindowToken = modalDialogToken,
+        consumerScreenOrigin = 168,
+      ),
+    )
+    assertEquals(
+      -600,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 0,
+        consumerWindowToken = modalDialogToken,
+        consumerScreenOrigin = 600,
+      ),
+    )
+    assertEquals(
+      120,
+      computeCrossWindowOriginDelta(
+        sourceWindowToken = activityToken,
+        sourceScreenOrigin = 465,
+        consumerWindowToken = modalDialogToken,
+        consumerScreenOrigin = 345,
+      ),
+    )
+  }
 }

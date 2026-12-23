@@ -161,6 +161,7 @@ private class ComposePositionHolder {
 }
 
 private class ComposeContentConsumerHolder {
+  var wallpaperRegistration: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   var registration: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
 }
 
@@ -168,15 +169,20 @@ private class ComposeWindowBackdropTracker {
   var lastHostWindowX: Int = Int.MIN_VALUE
   var lastHostWindowY: Int = Int.MIN_VALUE
   var lastWallpaperVersion: Long = Long.MIN_VALUE
+  var lastWallpaperPositionVersion: Long = Long.MIN_VALUE
   var lastContentVersion: Long = -1L
   var lastWallpaperWindowX: Int = Int.MIN_VALUE
   var lastWallpaperWindowY: Int = Int.MIN_VALUE
+  var lastWallpaperOriginDeltaX: Int = 0
+  var lastWallpaperOriginDeltaY: Int = 0
   var lastConsumerW: Int = 0
   var lastConsumerH: Int = 0
   var lastBleedPx: Int = 32
   var lastPosInRootX: Float = 0f
   var lastPosInRootY: Float = 0f
   var inScopeRevision: Long = 0L
+  var lastEffectivelyVisible: Boolean = true
+  var skippedPriorSiblingsOnLastDraw: Boolean = false
 
   @Volatile
   var pendingScrollInvalidation: Boolean = false
@@ -393,6 +399,9 @@ fun ComposeGlassSurface(
   val windowTracker = remember { ComposeWindowBackdropTracker() }
   val priorSiblingBackdrop = remember { GlassPriorSiblingBackdrop() }
   val hostLoc = remember { IntArray(2) }
+  val drawRootWindowLoc = remember { IntArray(2) }
+  val drawRootScreenLoc = remember { IntArray(2) }
+  val drawWindowScreenOrigin = remember { IntArray(2) }
   val outlinePath = remember { Path() }
   val hostView = LocalView.current
   val hostVisible = LocalGlassHostVisible.current
@@ -400,16 +409,31 @@ fun ComposeGlassSurface(
   val wantsNativeBackdrop = nativeChannel != GlassBackdropChannel.NONE
   val wantsContentBackdrop = nativeChannel.samplesContent
   var backdropTick by remember { mutableIntStateOf(0) }
+  val transitionSettleCallback = remember(hostView, enclosingLocalBackdrop) {
+    {
+      if (windowTracker.skippedPriorSiblingsOnLastDraw && isViewEffectivelyVisible(hostView)) {
+        windowTracker.skippedPriorSiblingsOnLastDraw = false
+        backdropTick++
+        enclosingLocalBackdrop?.bumpExternalInvalidation()
+        runCatching { Snapshot.sendApplyNotifications() }
+      }
+    }
+  }
   DisposableEffect(hostView, wantsNativeBackdrop, wantsContentBackdrop, hostVisible, enclosingLocalBackdrop) {
     if (!wantsNativeBackdrop || !hostVisible) {
+      contentConsumerHolder.wallpaperRegistration = null
       contentConsumerHolder.registration = null
+      windowTracker.skippedPriorSiblingsOnLastDraw = false
+      T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
       priorSiblingBackdrop.clear()
       onDispose {}
     } else {
       val notifyBackdropChanged = {
         val apply: () -> Unit = {
-          backdropTick++
-          enclosingLocalBackdrop?.bumpExternalInvalidation()
+          if (isViewEffectivelyVisible(hostView)) {
+            backdropTick++
+            enclosingLocalBackdrop?.bumpExternalInvalidation()
+          }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
           apply()
@@ -420,9 +444,7 @@ fun ComposeGlassSurface(
       val notifyWallpaperBeforeDraw: (View?) -> Unit = {
         if (
           !T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop &&
-          hostView.isAttachedToWindow &&
-          hostView.windowVisibility == View.VISIBLE &&
-          hostView.isShown
+          isViewEffectivelyVisible(hostView)
         ) {
           backdropTick++
           enclosingLocalBackdrop?.bumpExternalInvalidation()
@@ -432,9 +454,7 @@ fun ComposeGlassSurface(
       val notifyContentBeforeDraw: (View?) -> Unit = {
         if (
           !T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop &&
-          hostView.isAttachedToWindow &&
-          hostView.windowVisibility == View.VISIBLE &&
-          hostView.isShown
+          isViewEffectivelyVisible(hostView)
         ) {
           windowTracker.inScopeRevision++
           backdropTick++
@@ -442,8 +462,10 @@ fun ComposeGlassSurface(
           runCatching { Snapshot.sendApplyNotifications() }
         }
       }
+      val initialVisible = isViewEffectivelyVisible(hostView)
+      windowTracker.lastEffectivelyVisible = initialVisible
       val wallpaperReg = T3GlassBackdropRegistry.wallpaper.registerConsumer(
-        visible = true,
+        visible = initialVisible,
         consumerView = hostView,
         needsScopeSnapshot = false,
         needsInScopeUpdates = false,
@@ -456,7 +478,7 @@ fun ComposeGlassSurface(
       val contentReg =
         if (wantsContentBackdrop) {
           T3GlassBackdropRegistry.content.registerConsumer(
-            visible = true,
+            visible = initialVisible,
             consumerView = hostView,
             needsScopeSnapshot = true,
             needsInScopeUpdates = false,
@@ -467,10 +489,16 @@ fun ComposeGlassSurface(
         } else {
           null
         }
+      contentConsumerHolder.wallpaperRegistration = wallpaperReg
       contentConsumerHolder.registration = contentReg
-      notifyBackdropChanged()
+      if (initialVisible) {
+        notifyBackdropChanged()
+      }
       onDispose {
+        contentConsumerHolder.wallpaperRegistration = null
         contentConsumerHolder.registration = null
+        windowTracker.skippedPriorSiblingsOnLastDraw = false
+        T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
         priorSiblingBackdrop.clear()
         wallpaperReg.dispose()
         contentReg?.dispose()
@@ -482,13 +510,14 @@ fun ComposeGlassSurface(
       onDispose {}
     } else {
       val preDrawLoc = IntArray(2)
+      val preDrawRootWindowLoc = IntArray(2)
+      val preDrawRootScreenLoc = IntArray(2)
+      val preDrawWindowOrigin = IntArray(2)
       val scrollListener =
         if (wantsContentBackdrop) {
           ViewTreeObserver.OnScrollChangedListener {
             if (
-              hostView.isAttachedToWindow &&
-              hostView.windowVisibility == View.VISIBLE &&
-              hostView.isShown &&
+              isViewEffectivelyVisible(hostView) &&
               GlassPriorSiblingBackdrop.findOutermostBackdropScope(hostView) == null
             ) {
               windowTracker.pendingScrollInvalidation = true
@@ -498,23 +527,72 @@ fun ComposeGlassSurface(
           null
         }
       val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-        if (
-          T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop ||
-          !hostView.isAttachedToWindow ||
-          hostView.windowVisibility != View.VISIBLE ||
-          !hostView.isShown
-        ) {
+        if (T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop) {
           return@OnPreDrawListener true
+        }
+        if (!isViewEffectivelyVisible(hostView)) {
+          if (windowTracker.lastEffectivelyVisible) {
+            windowTracker.lastEffectivelyVisible = false
+            contentConsumerHolder.wallpaperRegistration?.setVisible(false)
+            val contentReg = contentConsumerHolder.registration
+            if (contentReg != null) {
+              if (
+                windowTracker.lastHostWindowX != Int.MIN_VALUE &&
+                windowTracker.lastHostWindowY != Int.MIN_VALUE &&
+                windowTracker.lastConsumerW > 0 &&
+                windowTracker.lastConsumerH > 0
+              ) {
+                contentReg.updateBounds(
+                  windowX = (windowTracker.lastHostWindowX + windowTracker.lastPosInRootX).roundToInt(),
+                  windowY = (windowTracker.lastHostWindowY + windowTracker.lastPosInRootY).roundToInt(),
+                  width = windowTracker.lastConsumerW,
+                  height = windowTracker.lastConsumerH,
+                  bleedPx = windowTracker.lastBleedPx,
+                  visible = false,
+                  windowToken = hostView.windowToken,
+                )
+              } else {
+                contentReg.setVisible(false)
+              }
+            }
+          }
+          return@OnPreDrawListener true
+        }
+        val becameEffectivelyVisible = !windowTracker.lastEffectivelyVisible
+        if (becameEffectivelyVisible) {
+          windowTracker.lastEffectivelyVisible = true
+          contentConsumerHolder.wallpaperRegistration?.setVisible(true)
+          contentConsumerHolder.registration?.setVisible(true)
         }
         hostView.getLocationInWindow(preDrawLoc)
         val newHostX = preDrawLoc[0]
         val newHostY = preDrawLoc[1]
         val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
         val moved = newHostX != windowTracker.lastHostWindowX || newHostY != windowTracker.lastHostWindowY
+        val wpToken = wallpaperSlot.windowToken
+        val hostToken = hostView.windowToken
+        val originDeltaX: Int
+        val originDeltaY: Int
+        if (wpToken != null && hostToken != null && wpToken != hostToken) {
+          computeWindowScreenOrigin(
+            hostView,
+            preDrawRootWindowLoc,
+            preDrawRootScreenLoc,
+            preDrawWindowOrigin,
+          )
+          originDeltaX = wallpaperSlot.originDeltaXFor(hostToken, preDrawWindowOrigin[0])
+          originDeltaY = wallpaperSlot.originDeltaYFor(hostToken, preDrawWindowOrigin[1])
+        } else {
+          originDeltaX = 0
+          originDeltaY = 0
+        }
         val wallpaperChanged =
           wallpaperSlot.version != windowTracker.lastWallpaperVersion ||
+            wallpaperSlot.positionVersion != windowTracker.lastWallpaperPositionVersion ||
             wallpaperSlot.windowX != windowTracker.lastWallpaperWindowX ||
-            wallpaperSlot.windowY != windowTracker.lastWallpaperWindowY
+            wallpaperSlot.windowY != windowTracker.lastWallpaperWindowY ||
+            originDeltaX != windowTracker.lastWallpaperOriginDeltaX ||
+            originDeltaY != windowTracker.lastWallpaperOriginDeltaY
         val consumerLeft = (newHostX + windowTracker.lastPosInRootX).roundToInt()
         val consumerTop = (newHostY + windowTracker.lastPosInRootY).roundToInt()
         val sampledContentVersion =
@@ -526,7 +604,7 @@ fun ComposeGlassSurface(
                 right = consumerLeft + windowTracker.lastConsumerW,
                 bottom = consumerTop + windowTracker.lastConsumerH,
               ),
-              consumerWindowToken = hostView.windowToken,
+              consumerWindowToken = hostToken,
               consumerView = hostView,
             )
           } else {
@@ -534,17 +612,35 @@ fun ComposeGlassSurface(
           }
         val contentChanged = wantsContentBackdrop && sampledContentVersion != windowTracker.lastContentVersion
         val scrollDirty = windowTracker.pendingScrollInvalidation
-        if (moved || wallpaperChanged || contentChanged || scrollDirty) {
+        val priorSiblingsResumed =
+          windowTracker.skippedPriorSiblingsOnLastDraw &&
+            !(T3GlassBackdropRegistry.isTransitionPulseActive() && hasSubOpaqueAlphaAncestor(hostView, 0.98f))
+        if (
+          moved ||
+          wallpaperChanged ||
+          contentChanged ||
+          scrollDirty ||
+          becameEffectivelyVisible ||
+          priorSiblingsResumed
+        ) {
           windowTracker.pendingScrollInvalidation = false
           windowTracker.lastHostWindowX = newHostX
           windowTracker.lastHostWindowY = newHostY
           windowTracker.lastWallpaperVersion = wallpaperSlot.version
+          windowTracker.lastWallpaperPositionVersion = wallpaperSlot.positionVersion
           windowTracker.lastWallpaperWindowX = wallpaperSlot.windowX
           windowTracker.lastWallpaperWindowY = wallpaperSlot.windowY
+          windowTracker.lastWallpaperOriginDeltaX = originDeltaX
+          windowTracker.lastWallpaperOriginDeltaY = originDeltaY
           if (wantsContentBackdrop) {
             windowTracker.lastContentVersion = sampledContentVersion
           }
-          if (moved && wantsContentBackdrop && windowTracker.lastConsumerW > 0 && windowTracker.lastConsumerH > 0) {
+          if (
+            (moved || becameEffectivelyVisible) &&
+            wantsContentBackdrop &&
+            windowTracker.lastConsumerW > 0 &&
+            windowTracker.lastConsumerH > 0
+          ) {
             contentConsumerHolder.registration?.updateBounds(
               windowX = consumerLeft,
               windowY = consumerTop,
@@ -552,7 +648,7 @@ fun ComposeGlassSurface(
               height = windowTracker.lastConsumerH,
               bleedPx = windowTracker.lastBleedPx,
               visible = true,
-              windowToken = hostView.windowToken,
+              windowToken = hostToken,
             )
           }
           backdropTick++
@@ -610,6 +706,10 @@ fun ComposeGlassSurface(
           windowTracker = windowTracker,
           priorSiblingBackdrop = priorSiblingBackdrop,
           hostLoc = hostLoc,
+          rootWindowLoc = drawRootWindowLoc,
+          rootScreenLoc = drawRootScreenLoc,
+          windowScreenOrigin = drawWindowScreenOrigin,
+          transitionSettleCallback = transitionSettleCallback,
           position = position,
           blurLayer = blurLayer,
           lens = lens,
@@ -645,6 +745,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   windowTracker: ComposeWindowBackdropTracker,
   priorSiblingBackdrop: GlassPriorSiblingBackdrop,
   hostLoc: IntArray,
+  rootWindowLoc: IntArray,
+  rootScreenLoc: IntArray,
+  windowScreenOrigin: IntArray,
+  transitionSettleCallback: () -> Unit,
   position: ComposePositionHolder,
   blurLayer: GraphicsLayer,
   lens: GlassLens?,
@@ -662,6 +766,30 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         drawRect(effectiveTint)
       }
       return true
+    }
+    return false
+  }
+  val isConsumerVisible = hostVisible && isViewEffectivelyVisible(hostView)
+  if (!isConsumerVisible) {
+    if (contentConsumer != null) {
+      if (
+        windowTracker.lastHostWindowX != Int.MIN_VALUE &&
+        windowTracker.lastHostWindowY != Int.MIN_VALUE &&
+        windowTracker.lastConsumerW > 0 &&
+        windowTracker.lastConsumerH > 0
+      ) {
+        contentConsumer.updateBounds(
+          windowX = (windowTracker.lastHostWindowX + windowTracker.lastPosInRootX).roundToInt(),
+          windowY = (windowTracker.lastHostWindowY + windowTracker.lastPosInRootY).roundToInt(),
+          width = windowTracker.lastConsumerW,
+          height = windowTracker.lastConsumerH,
+          bleedPx = windowTracker.lastBleedPx,
+          visible = false,
+          windowToken = hostView.windowToken,
+        )
+      } else {
+        contentConsumer.setVisible(false)
+      }
     }
     return false
   }
@@ -712,8 +840,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     } else {
       emptyList()
     }
+  val skipPriorSiblingsDuringFade =
+    T3GlassBackdropRegistry.isTransitionPulseActive() &&
+      hasSubOpaqueAlphaAncestor(hostView, 0.98f)
   val priorSiblingSignature =
-    if (wantsNativeBackdrop && wantsContentBackdrop && outermostScope != null) {
+    if (wantsNativeBackdrop && wantsContentBackdrop && outermostScope != null && !skipPriorSiblingsDuringFade) {
       priorSiblingBackdrop.collect(
         consumerView = hostView,
         outermostScope = outermostScope,
@@ -724,6 +855,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       priorSiblingBackdrop.clear()
       0L
     }
+  val skippedPriorSiblings =
+    skipPriorSiblingsDuringFade && wantsNativeBackdrop && wantsContentBackdrop && outermostScope != null
+  windowTracker.skippedPriorSiblingsOnLastDraw = skippedPriorSiblings
+  if (skippedPriorSiblings) {
+    T3GlassBackdropRegistry.addTransitionSettleCallback(transitionSettleCallback)
+  } else {
+    T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
+  }
   val drawableScopes = priorSiblingBackdrop.filterUncoveredScopes(rawScopes)
   val hasContentScopes = drawableScopes.isNotEmpty()
   val hasPriorSiblings = priorSiblingBackdrop.isNotEmpty
@@ -733,11 +872,29 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   val canSampleNative = wantsNativeBackdrop && (hasWallpaper || hasContent)
   val drawNativeLayer = canSampleNative && (!canSampleLocal || compositeNativeBehindLocal || hasWallpaper)
 
+  val wpToken = wallpaperSlot.windowToken
+  val hostToken = hostView.windowToken
+  val consumerOriginX: Int
+  val consumerOriginY: Int
+  if (hasWallpaper && wpToken != null && hostToken != null && wpToken != hostToken) {
+    computeWindowScreenOrigin(hostView, rootWindowLoc, rootScreenLoc, windowScreenOrigin)
+    consumerOriginX = windowScreenOrigin[0]
+    consumerOriginY = windowScreenOrigin[1]
+  } else {
+    consumerOriginX = 0
+    consumerOriginY = 0
+  }
+  val wallpaperOriginDeltaX = wallpaperSlot.originDeltaXFor(hostToken, consumerOriginX)
+  val wallpaperOriginDeltaY = wallpaperSlot.originDeltaYFor(hostToken, consumerOriginY)
+
   val radius = material.frost.dp.toPx().coerceAtLeast(0f)
   if (wantsNativeBackdrop) {
     windowTracker.lastWallpaperVersion = wallpaperSlot.version
+    windowTracker.lastWallpaperPositionVersion = wallpaperSlot.positionVersion
     windowTracker.lastWallpaperWindowX = wallpaperSlot.windowX
     windowTracker.lastWallpaperWindowY = wallpaperSlot.windowY
+    windowTracker.lastWallpaperOriginDeltaX = wallpaperOriginDeltaX
+    windowTracker.lastWallpaperOriginDeltaY = wallpaperOriginDeltaY
     if (wantsContentBackdrop) {
       windowTracker.lastContentVersion = sampledContentVersion
     }
@@ -745,8 +902,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   if (contentConsumer != null) {
     val bleedPx = (radius * 2.5f).toInt().coerceAtLeast(32)
     windowTracker.lastBleedPx = bleedPx
-    val isConsumerVisible =
-      hostVisible && hostView.isAttachedToWindow && hostView.windowVisibility == View.VISIBLE && hostView.isShown
     contentConsumer.setSamplingRoles(
       needsScopeSnapshot = wantsContentBackdrop,
       needsInScopeUpdates = outermostScope != null && hasPriorSiblings,
@@ -757,8 +912,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       width = consumerW,
       height = consumerH,
       bleedPx = bleedPx,
-      visible = isConsumerVisible,
-      windowToken = hostView.windowToken,
+      visible = true,
+      windowToken = hostToken,
     )
   }
 
@@ -819,8 +974,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       windowTokenIdentity = if (drawNativeLayer) System.identityHashCode(hostView.windowToken) else 0,
       hasWallpaper = drawNativeLayer && hasWallpaper,
       hasContent = drawNativeLayer && hasContent,
-      wallpaperWindowX = if (drawNativeLayer && hasWallpaper) wallpaperSlot.windowX else 0,
-      wallpaperWindowY = if (drawNativeLayer && hasWallpaper) wallpaperSlot.windowY else 0,
+      wallpaperWindowX = if (drawNativeLayer && hasWallpaper) wallpaperSlot.windowX + wallpaperOriginDeltaX else 0,
+      wallpaperWindowY = if (drawNativeLayer && hasWallpaper) wallpaperSlot.windowY + wallpaperOriginDeltaY else 0,
       subPixelXBits = if (drawNativeLayer) subX.toRawBits() else 0,
       subPixelYBits = if (drawNativeLayer) subY.toRawBits() else 0,
       veilColor = effectiveVeilColor,
@@ -848,13 +1003,27 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
               try {
                 if (hasWallpaper) {
                   if (canPreBlurWallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    usedPreBlurredWallpaper =
-                      wallpaperSlot.drawBlurredInto(nativeCanvas, consumerX, consumerY, radius)
+                    usedPreBlurredWallpaper = wallpaperSlot.drawBlurredInto(
+                      canvas = nativeCanvas,
+                      consumerWindowX = consumerX,
+                      consumerWindowY = consumerY,
+                      blurRadiusPx = radius,
+                      consumerWindowToken = hostToken,
+                      consumerScreenOriginX = consumerOriginX,
+                      consumerScreenOriginY = consumerOriginY,
+                    )
                   }
                   if (usedPreBlurredWallpaper) {
                     anyDrawn = true
                   } else {
-                    anyDrawn = wallpaperSlot.drawInto(nativeCanvas, consumerX, consumerY) || anyDrawn
+                    anyDrawn = wallpaperSlot.drawInto(
+                      canvas = nativeCanvas,
+                      consumerWindowX = consumerX,
+                      consumerWindowY = consumerY,
+                      consumerWindowToken = hostToken,
+                      consumerScreenOriginX = consumerOriginX,
+                      consumerScreenOriginY = consumerOriginY,
+                    ) || anyDrawn
                   }
                 }
                 if (AndroidColor.alpha(effectiveVeilColor) > 0) {

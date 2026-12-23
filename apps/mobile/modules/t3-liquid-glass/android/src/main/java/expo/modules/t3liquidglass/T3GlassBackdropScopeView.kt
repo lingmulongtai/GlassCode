@@ -512,6 +512,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   private var observersRegistered = false
   private var globalLayoutRegistered = false
+  private var wasEffectivelyVisible = false
   private var descendantInvalidatePending = false
   private var pendingContentRecord = false
   private var pendingInsideNotify = false
@@ -683,10 +684,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
     if (
-      !isAttachedToWindow ||
       !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
+      !isViewEffectivelyVisible(this) ||
       localRecording ||
       hostsWebView
     ) {
@@ -775,16 +774,42 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       refreshHostsWebView()
     }
     val slot = T3GlassBackdropRegistry.content
+    val effectivelyVisible = isViewEffectivelyVisible(this)
     if (
-      !isAttachedToWindow ||
       !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
+      !effectivelyVisible ||
       hostsWebView ||
       width <= 0 ||
       height <= 0
     ) {
+      if (wasEffectivelyVisible) {
+        wasEffectivelyVisible = false
+        pendingInsideNotify = false
+        pendingContentRecord = false
+        pendingDirtySource = null
+        pendingFullDirty = false
+        pendingBoundedBeforeDrawNotify = false
+        hasPendingDirtyBounds = false
+        if (active && !hostsWebView && T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+          T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(
+            scope = this,
+            dirtySource = null,
+            dirtyBounds = null,
+            notifySnapshots = true,
+            notifyInScope = false,
+          )
+        }
+      }
       return@OnPreDrawListener true
+    }
+    val becameEffectivelyVisible = !wasEffectivelyVisible
+    wasEffectivelyVisible = true
+    if (becameEffectivelyVisible && (unrecordedFullDirty || hasUnrecordedDirtyBounds)) {
+      pendingFullDirty = true
+      pendingBoundedBeforeDrawNotify = false
+      pendingDirtySource = null
+      hasPendingDirtyBounds = false
+      pendingContentRecord = true
     }
     val hasSnapshot = T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
     val hasInside = T3GlassBackdropRegistry.hasVisibleInScopeListeners(this)
@@ -802,8 +827,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val nextBounds = computeTransformedWindowBounds(workMatrixValues, width.toFloat(), height.toFloat())
     val nextKey = GlassTransformKey.fromMatrixValues(workMatrixValues)
     val nextState = captureTransitionState(nextBounds.left, nextBounds.top)
-    val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(width)
-    val onScreen = !nextBounds.isEmpty && nextBounds.left < screenW && nextBounds.right > 0
+    val windowW =
+      (rootView?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
+        .coerceAtLeast(width)
+    val onScreen = !nextBounds.isEmpty && nextBounds.left < windowW && nextBounds.right > 0
 
     val prevState = publishedState
     val transformChanged =
@@ -892,10 +919,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
       slot.bumpVersion()
     }
-    if (transformChanged || pendingContentRecord || pendingInsideNotify || needsInitialRecord) {
+    if (
+      transformChanged ||
+      pendingContentRecord ||
+      pendingInsideNotify ||
+      needsInitialRecord ||
+      (becameEffectivelyVisible && hasSnapshot && hasDisplayList)
+    ) {
       val dirtySource = if (pendingFullDirty) null else pendingDirtySource
       val notifyDirtyBounds =
-        if (pendingFullDirty || transformChanged || needsInitialRecord || !hasPendingDirtyBounds) {
+        if (pendingFullDirty || transformChanged || needsInitialRecord || becameEffectivelyVisible || !hasPendingDirtyBounds) {
           null
         } else {
           GlassIntRect(
@@ -905,7 +938,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
             bottom = pendingDirtyBounds.bottom,
           )
         }
-      val notifySnapshots = transformChanged || pendingContentRecord || needsInitialRecord
+      val notifySnapshots = transformChanged || pendingContentRecord || needsInitialRecord || becameEffectivelyVisible
       val notifyInScope = transformChanged || pendingInsideNotify
       T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(
         scope = this,
@@ -1114,11 +1147,14 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         refreshHostsWebView()
       }
     }
+    if (!isViewEffectivelyVisible(this)) {
+      if (hasRecordedDisplayList) {
+        unrecordedFullDirty = true
+      }
+      return
+    }
     if (
-      !isAttachedToWindow ||
       !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
       localRecording ||
       hostsWebView ||
       unchangedScrollShell
@@ -1302,10 +1338,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   internal fun refreshTransitionFrame(): Boolean {
     if (
-      !isAttachedToWindow ||
       !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
+      !isViewEffectivelyVisible(this) ||
       hostsWebView ||
       width <= 0 ||
       height <= 0 ||
@@ -1348,9 +1382,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     consumerWindowToken: Any?,
   ): Boolean {
     if (
-      !isAttachedToWindow ||
       !active ||
-      !isShown ||
+      !isViewEffectivelyVisible(this) ||
       localRecording ||
       hostsWebView
     ) {
@@ -1482,6 +1515,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       webViewTracker.clear()
       scrollTracker.clear()
       hostsWebView = false
+      wasEffectivelyVisible = false
       descendantInvalidatePending = false
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
@@ -1508,6 +1542,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     webViewTracker.clear()
     scrollTracker.clear()
     hostsWebView = false
+    wasEffectivelyVisible = false
     descendantInvalidatePending = false
     pendingContentRecord = false
     val boundedNotifiedBeforeDraw = pendingBoundedBeforeDrawNotify && !pendingFullDirty
@@ -1574,7 +1609,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!active ||
       hostsWebView ||
       localRecording ||
-      windowVisibility != View.VISIBLE ||
+      !isViewEffectivelyVisible(this) ||
       !needsSnapshot ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
       node == null ||

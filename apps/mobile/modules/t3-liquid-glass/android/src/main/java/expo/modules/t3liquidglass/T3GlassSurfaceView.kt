@@ -102,6 +102,33 @@ internal fun shouldScheduleGlassOutputLayerPromotion(
 internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
   abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
 
+internal fun canReuseWallpaperOutputDuringSlide(
+  isTransitionActive: Boolean,
+  hasContent: Boolean,
+  hasWallpaper: Boolean,
+  hasValidOutputLayer: Boolean,
+  sameNonTransformState: Boolean,
+  previousTransformKey: GlassTransformKey,
+  currentTransformKey: GlassTransformKey,
+): Boolean {
+  if (
+    !isTransitionActive ||
+    hasContent ||
+    !hasWallpaper ||
+    !hasValidOutputLayer ||
+    !sameNonTransformState
+  ) {
+    return false
+  }
+  return currentTransformKey.m0 == previousTransformKey.m0 &&
+    currentTransformKey.m1 == previousTransformKey.m1 &&
+    currentTransformKey.m3 == previousTransformKey.m3 &&
+    currentTransformKey.m4 == previousTransformKey.m4 &&
+    currentTransformKey.m6 == previousTransformKey.m6 &&
+    currentTransformKey.m7 == previousTransformKey.m7 &&
+    currentTransformKey.m8 == previousTransformKey.m8
+}
+
 internal data class GlassViewportSlice(
   val sliceTop: Int,
   val sliceHeight: Int,
@@ -700,6 +727,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val radii = FloatArray(8)
   private val rimRadii = FloatArray(8)
   private val rootWindowLocation = IntArray(2)
+  private val rootScreenLocation = IntArray(2)
+  private val windowScreenOrigin = IntArray(2)
   private val preDrawMatrix = Matrix()
   private val preDrawMatrixValues = FloatArray(9)
   private val drawMatrix = Matrix()
@@ -724,6 +753,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var lastDrawnWidth: Int = -1
   private var lastDrawnHeight: Int = -1
   private var lastDrawnCorners: GlassCornerRadiiPx? = null
+  private var lastDrawnWallpaperPositionVersion: Long = -1L
+  private var lastDrawnWallpaperOriginDeltaX: Int = 0
+  private var lastDrawnWallpaperOriginDeltaY: Int = 0
   private var preDrawRegistered: Boolean = false
   private var localPropRevision: Long = 0L
 
@@ -733,6 +765,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedLensW: Int = -1
   private var cachedLensH: Int = -1
   private var cachedWallpaperVersion: Long = -1L
+  private var cachedWallpaperPositionVersion: Long = -1L
+  private var cachedWallpaperOriginDeltaX: Int = 0
+  private var cachedWallpaperOriginDeltaY: Int = 0
   private var cachedContentVersion: Long = -1L
   private var cachedScopeLocalVersion: Long = -1L
   private var cachedPriorSiblingSignature: Long = 0L
@@ -815,6 +850,38 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var lastSyncedConsumerVisible: Boolean = false
   private var cachedHasHeaderSurfaceAncestor: Boolean = false
   private var hasHeaderSurfaceAncestorCached: Boolean = false
+  private var needsPostTransitionSettle: Boolean = false
+  private val transitionSettleCallback: () -> Unit = {
+    if (needsPostTransitionSettle) {
+      needsPostTransitionSettle = false
+      if (isConsumerVisible()) {
+        invalidate()
+      }
+    }
+  }
+
+  private fun schedulePostTransitionSettle() {
+    if (needsPostTransitionSettle) return
+    needsPostTransitionSettle = true
+    T3GlassBackdropRegistry.addTransitionSettleCallback(transitionSettleCallback)
+  }
+
+  private fun clearPostTransitionSettle() {
+    if (!needsPostTransitionSettle) return
+    needsPostTransitionSettle = false
+    T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
+  }
+
+  private fun resolveConsumerScreenOriginFor(wallpaperSlot: T3GlassBackdropRegistry.Slot) {
+    val wpToken = wallpaperSlot.windowToken
+    val ownToken = windowToken
+    if (wpToken != null && ownToken != null && wpToken != ownToken) {
+      computeWindowScreenOrigin(this, rootWindowLocation, rootScreenLocation, windowScreenOrigin)
+    } else {
+      windowScreenOrigin[0] = 0
+      windowScreenOrigin[1] = 0
+    }
+  }
 
   private fun cancelPendingOutputLayerPromotion() {
     if (!outputLayerPromotePending) return
@@ -858,11 +925,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     invalidate()
   }
 
-  private fun isConsumerVisible(): Boolean =
-    isAttachedToWindow && isShown && windowVisibility == View.VISIBLE && width > 0 && height > 0
+  private fun isConsumerVisible(winVisibility: Int = windowVisibility): Boolean =
+    width > 0 && height > 0 && isViewEffectivelyVisible(this, winVisibility)
 
-  private fun syncConsumerVisibility() {
-    val visible = isConsumerVisible()
+  private fun syncConsumerVisibility(winVisibility: Int = windowVisibility) {
+    val visible = isConsumerVisible(winVisibility)
     val becameVisible = !lastSyncedConsumerVisible && visible
     lastSyncedConsumerVisible = visible
     if (becameVisible && backdropChannel.samplesContent) {
@@ -873,8 +940,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     contentConsumer?.setVisible(visible)
   }
 
+  override fun setAlpha(alpha: Float) {
+    super.setAlpha(alpha)
+    syncConsumerVisibility()
+  }
+
   private fun invalidateForBackdropBeforeDraw() {
-    if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return
+    if (!isViewEffectivelyVisible(this)) return
     cachedLensValid = false
     cachedOutputValid = false
     invalidate()
@@ -883,7 +955,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private fun invalidateForWallpaperAsync() {
     val action = {
       updatePreDrawTracking()
-      if (cachedWallpaperVersion != T3GlassBackdropRegistry.wallpaper.version || !cachedLensValid) {
+      val wp = T3GlassBackdropRegistry.wallpaper
+      if (
+        cachedWallpaperVersion != wp.version ||
+        cachedWallpaperPositionVersion != wp.positionVersion ||
+        !cachedLensValid
+      ) {
         cachedLensValid = false
         cachedOutputValid = false
         invalidate()
@@ -1051,11 +1128,31 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) {
+    if (width <= 0 || height <= 0 || !isViewEffectivelyVisible(this)) {
+      if (lastSyncedConsumerVisible) {
+        lastSyncedConsumerVisible = false
+        wallpaperConsumer?.setVisible(false)
+        contentConsumer?.updateBounds(
+          windowX = lastDrawnWindowBounds.left,
+          windowY = lastDrawnWindowBounds.top,
+          width = lastDrawnWindowBounds.width,
+          height = lastDrawnWindowBounds.height,
+          bleedPx = lastConsumerBleedPx,
+          visible = false,
+          windowToken = windowToken,
+        )
+      }
       return@OnPreDrawListener true
     }
-    if (width <= 0 || height <= 0) {
-      return@OnPreDrawListener true
+    val becameVisible = !lastSyncedConsumerVisible
+    if (becameVisible) {
+      lastSyncedConsumerVisible = true
+      wallpaperConsumer?.setVisible(true)
+      contentConsumer?.setVisible(true)
+      if (backdropChannel.samplesContent) {
+        cachedLensValid = false
+        cachedOutputValid = false
+      }
     }
     val density = resources.displayMetrics.density
     val nextCorners = resolveCurrentCornerRadiiPx(width.toFloat(), height.toFloat(), density)
@@ -1084,14 +1181,29 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       height.toFloat(),
     )
 
+    val wp = T3GlassBackdropRegistry.wallpaper
+    resolveConsumerScreenOriginFor(wp)
+    val consumerOriginX = windowScreenOrigin[0]
+    val consumerOriginY = windowScreenOrigin[1]
+    val nextWallpaperOriginDeltaX = wp.originDeltaXFor(windowToken, consumerOriginX)
+    val nextWallpaperOriginDeltaY = wp.originDeltaYFor(windowToken, consumerOriginY)
+    val wallpaperPositionChanged =
+      wp.renderNode != null &&
+        (
+          wp.positionVersion != lastDrawnWallpaperPositionVersion ||
+            nextWallpaperOriginDeltaX != lastDrawnWallpaperOriginDeltaX ||
+            nextWallpaperOriginDeltaY != lastDrawnWallpaperOriginDeltaY
+          )
+
     val transformChanged = nextTransformKey != lastDrawnTransformKey
     val geometryOrAlphaChanged =
       nextAlphaQuantized != lastDrawnAlphaQuantized ||
         width != lastDrawnWidth ||
         height != lastDrawnHeight ||
-        nextCorners != lastDrawnCorners
+        nextCorners != lastDrawnCorners ||
+        wallpaperPositionChanged
 
-    if (transformChanged || geometryOrAlphaChanged) {
+    if (becameVisible || transformChanged || geometryOrAlphaChanged) {
       if (backdropChannel.samplesContent) {
         contentConsumer?.updateBounds(
           windowX = nextBounds.left,
@@ -1106,10 +1218,51 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else if (geometryOrAlphaChanged) {
         invalidate()
       } else {
-        val wp = T3GlassBackdropRegistry.wallpaper
-        if (wp.renderNode != null && wp.width > 0 && wp.height > 0) {
-          val newVisible = nextBounds.overlaps(wp.windowX, wp.windowY, wp.width, wp.height)
-          val oldVisible = lastDrawnWindowBounds.overlaps(wp.windowX, wp.windowY, wp.width, wp.height)
+        // Pure translation slide on a wallpaper-only card during transition pulse: let hwui slide
+        // the already-baked GPU compositing layer without invalidating or running AGSL per frame,
+        // then snap refraction once when the transition pulse ends.
+        val prevLensTransformKey = cachedLensTransformKey
+        val outNode = cachedOutputNode
+        val hasValidBakedOutput =
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            outNode != null &&
+            cachedOutputValid &&
+            outNode.hasDisplayList() &&
+            cachedSliceTop == 0 &&
+            cachedSliceH == height
+        val sameNonTransformState =
+          cachedLensValid &&
+            cachedEffectValid &&
+            cachedLensW == width &&
+            cachedLensH == height &&
+            cachedLensAlphaQuantized == nextAlphaQuantized &&
+            cachedWallpaperVersion == wp.version &&
+            cachedWallpaperPositionVersion == wp.positionVersion &&
+            cachedWallpaperOriginDeltaX == nextWallpaperOriginDeltaX &&
+            cachedWallpaperOriginDeltaY == nextWallpaperOriginDeltaY &&
+            cachedStyleRevision == T3GlassRuntimeState.revision &&
+            cachedPropRevision == localPropRevision
+        val reuseOutput =
+          backdropChannel == GlassBackdropChannel.WALLPAPER &&
+            prevLensTransformKey != null &&
+            canReuseWallpaperOutputDuringSlide(
+              isTransitionActive = T3GlassBackdropRegistry.isTransitionPulseActive(),
+              hasContent = false,
+              hasWallpaper = !wp.isRecording && wp.renderNode != null,
+              hasValidOutputLayer = hasValidBakedOutput,
+              sameNonTransformState = sameNonTransformState,
+              previousTransformKey = prevLensTransformKey,
+              currentTransformKey = nextTransformKey,
+            )
+        if (reuseOutput) {
+          schedulePostTransitionSettle()
+        } else if (becameVisible) {
+          invalidate()
+        } else if (wp.renderNode != null && wp.width > 0 && wp.height > 0) {
+          val newVisible =
+            wp.overlapsWindowBounds(nextBounds, windowToken, consumerOriginX, consumerOriginY)
+          val oldVisible =
+            wp.overlapsWindowBounds(lastDrawnWindowBounds, windowToken, consumerOriginX, consumerOriginY)
           if (newVisible || oldVisible) {
             invalidate()
           } else {
@@ -1182,10 +1335,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    syncConsumerVisibility()
-    if (visibility == View.VISIBLE && isAttachedToWindow && isShown) {
+    syncConsumerVisibility(visibility)
+    if (visibility == View.VISIBLE && isConsumerVisible(visibility)) {
       invalidate()
     } else if (visibility != View.VISIBLE) {
+      clearPostTransitionSettle()
       cancelPendingOutputLayerPromotion()
       clearCachedOutputLayer()
     }
@@ -1194,7 +1348,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   override fun onVisibilityChanged(changedView: View, visibility: Int) {
     super.onVisibilityChanged(changedView, visibility)
     syncConsumerVisibility()
-    if (visibility == View.VISIBLE && isAttachedToWindow && windowVisibility == View.VISIBLE && isShown) {
+    if (visibility == View.VISIBLE && isConsumerVisible()) {
       invalidate()
     } else if (!isConsumerVisible()) {
       cancelPendingOutputLayerPromotion()
@@ -1212,6 +1366,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     lastDrawnWidth = -1
     lastDrawnHeight = -1
     lastDrawnCorners = null
+    lastDrawnWallpaperPositionVersion = -1L
+    lastDrawnWallpaperOriginDeltaX = 0
+    lastDrawnWallpaperOriginDeltaY = 0
     cachedLensValid = false
     disableAncestorStretchOverscroll()
     removeStyleListener = T3GlassRuntimeState.addListener { postInvalidate() }
@@ -1250,10 +1407,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     lastDrawnWidth = -1
     lastDrawnHeight = -1
     lastDrawnCorners = null
+    lastDrawnWallpaperPositionVersion = -1L
+    lastDrawnWallpaperOriginDeltaX = 0
+    lastDrawnWallpaperOriginDeltaY = 0
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
     lastLensRecordUptimeMs = Long.MIN_VALUE
+    clearPostTransitionSettle()
     cancelPendingOutputLayerPromotion()
     clearCachedOutputLayer()
     priorSiblingBackdrop.clear()
@@ -1548,18 +1709,24 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val node = lensNode ?: return LiveBackdropDrawResult.NONE
 
     // Skip GPU recording when completely outside the wallpaper viewport (e.g. offscreen pager tab).
+    resolveConsumerScreenOriginFor(wallpaperSlot)
+    val consumerOriginX = windowScreenOrigin[0]
+    val consumerOriginY = windowScreenOrigin[1]
+    val wallpaperOriginDeltaX = wallpaperSlot.originDeltaXFor(windowToken, consumerOriginX)
+    val wallpaperOriginDeltaY = wallpaperSlot.originDeltaYFor(windowToken, consumerOriginY)
     if (hasWallpaper && !hasContent) {
-      val overlapsWallpaper = windowBounds.overlaps(
-        wallpaperSlot.windowX,
-        wallpaperSlot.windowY,
-        wallpaperSlot.width,
-        wallpaperSlot.height,
+      val overlapsWallpaper = wallpaperSlot.overlapsWindowBounds(
+        bounds = windowBounds,
+        consumerWindowToken = windowToken,
+        consumerScreenOriginX = consumerOriginX,
+        consumerScreenOriginY = consumerOriginY,
       )
       if (!overlapsWallpaper) return LiveBackdropDrawResult.NONE
     }
 
     return runCatching {
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
+      val wallpaperPositionVersion = if (hasWallpaper) wallpaperSlot.positionVersion else -1L
       val contentVersion =
         if (hasContentScopes) T3GlassBackdropRegistry.sampledScopesVersion(drawableScopes) else -1L
       // Descendant in-scope dirtying is delivered per-consumer via notifyContentChangingBeforeDraw;
@@ -1579,10 +1746,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           0
         }
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
-      val viewportW = wallpaperSlot.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-      val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-      val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(viewportW)
-      val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(viewportH)
+      val windowW = rootView?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+      val windowH = rootView?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+      val viewportW = wallpaperSlot.width.takeIf { it > 0 } ?: windowW
+      val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: windowH
+      val screenW = windowW.coerceAtLeast(viewportW)
+      val screenH = windowH.coerceAtLeast(viewportH)
       val slice = computeTransformAwareViewportSlice(
         viewToWindowMatrix = drawMatrixValues,
         windowToViewMatrix = windowToViewValues,
@@ -1605,6 +1774,26 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           frostPx > 0f &&
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+      val sameNonTransformState =
+        cachedLensValid &&
+          node.hasDisplayList() &&
+          cachedLensW == width &&
+          cachedLensH == height &&
+          cachedSliceTop == sliceTop &&
+          cachedSliceH == sliceH &&
+          cachedLensAlphaQuantized == quantizedAlpha &&
+          cachedWallpaperVersion == wallpaperVersion &&
+          cachedWallpaperPositionVersion == wallpaperPositionVersion &&
+          cachedWallpaperOriginDeltaX == wallpaperOriginDeltaX &&
+          cachedWallpaperOriginDeltaY == wallpaperOriginDeltaY &&
+          cachedContentVersion == contentVersion &&
+          cachedScopeLocalVersion == scopeLocalVersion &&
+          cachedPriorSiblingSignature == priorSiblingSignature &&
+          cachedStyleRevision == styleRevision &&
+          cachedPropRevision == localPropRevision &&
+          cachedVeilColor == effectiveVeilColor &&
+          (canPreBlurWallpaper || !cachedUsedPreBlurredWallpaper)
+
       val sameGeometryAsCachedLens =
         cachedLensW == width &&
           cachedLensH == height &&
@@ -1620,18 +1809,82 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           (nowUptimeMs - lastLensRecordUptimeMs).coerceAtLeast(0L)
         }
 
-      val cacheMatches =
-        cachedLensValid &&
-          node.hasDisplayList() &&
-          sameGeometryAsCachedLens &&
-          cachedWallpaperVersion == wallpaperVersion &&
-          cachedContentVersion == contentVersion &&
-          cachedScopeLocalVersion == scopeLocalVersion &&
-          cachedPriorSiblingSignature == priorSiblingSignature &&
-          cachedStyleRevision == styleRevision &&
-          cachedPropRevision == localPropRevision &&
-          cachedVeilColor == effectiveVeilColor &&
-          (canPreBlurWallpaper || !cachedUsedPreBlurredWallpaper)
+      val cacheMatches = sameNonTransformState && cachedLensTransformKey == transformKey
+
+      // Reuse already-baked GPU compositing output on WALLPAPER cards during horizontal slide
+      // transitions instead of clearing the layer, re-recording lensNode, and re-running AGSL.
+      val outNode = cachedOutputNode
+      val prevLensTransformKey = cachedLensTransformKey
+      if (
+        !cacheMatches &&
+        backdropChannel == GlassBackdropChannel.WALLPAPER &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        outNode != null &&
+        cachedOutputValid &&
+        outNode.hasDisplayList() &&
+        prevLensTransformKey != null &&
+        cachedEffectValid &&
+        cachedEffectW == w &&
+        cachedEffectH == h &&
+        cachedEffectTl == corners.topLeft &&
+        cachedEffectTr == corners.topRight &&
+        cachedEffectBr == corners.bottomRight &&
+        cachedEffectBl == corners.bottomLeft &&
+        cachedEffectDensity == density &&
+        cachedEffectReach == material.reach &&
+        cachedEffectAlphaQuantized == quantizedAlpha &&
+        cachedEffectStyleRevision == styleRevision &&
+        cachedEffectPropRevision == localPropRevision &&
+        cachedEffectSliceH == sliceH &&
+        cachedEffectSliceTop == sliceTop &&
+        (
+          !cachedOutputIncludesChrome ||
+            (
+              cachedOutputTint == effectiveTint &&
+                cachedOutputRim == effectiveRimColor &&
+                cachedOutputHeaderScrim == headerScrim &&
+                cachedOutputOpenLeft == openLeftEdge &&
+                cachedOutputOpenRight == openRightEdge
+              )
+          ) &&
+        canReuseWallpaperOutputDuringSlide(
+          isTransitionActive = T3GlassBackdropRegistry.isTransitionPulseActive(),
+          hasContent = hasContent,
+          hasWallpaper = hasWallpaper,
+          hasValidOutputLayer = true,
+          sameNonTransformState = sameNonTransformState,
+          previousTransformKey = prevLensTransformKey,
+          currentTransformKey = transformKey,
+        )
+      ) {
+        schedulePostTransitionSettle()
+        lastDrawnWallpaperPositionVersion = wallpaperPositionVersion
+        lastDrawnWallpaperOriginDeltaX = wallpaperOriginDeltaX
+        lastDrawnWallpaperOriginDeltaY = wallpaperOriginDeltaY
+        if (cachedOutputIncludesChrome) {
+          canvas.drawRenderNode(outNode)
+          return@runCatching LiveBackdropDrawResult.COMPOSITE_WITH_RIM
+        }
+        canvas.save()
+        applyClip(canvas, w, h, corners)
+        if (sliceTop != 0) {
+          canvas.save()
+          canvas.translate(0f, sliceTop.toFloat())
+          canvas.drawRenderNode(outNode)
+          canvas.restore()
+        } else {
+          canvas.drawRenderNode(outNode)
+        }
+        if (Color.alpha(effectiveTint) > 0) {
+          fillPaint.color = effectiveTint
+          canvas.drawRect(0f, 0f, w, h, fillPaint)
+        }
+        if (headerScrim) drawHeaderScrim(canvas, h, corners, alreadyClipped = true)
+        canvas.restore()
+        return@runCatching LiveBackdropDrawResult.BACKDROP_ONLY
+      }
+
+      clearPostTransitionSettle()
 
       var usedPreBlurredWallpaper = cachedUsedPreBlurredWallpaper
       if (!cacheMatches) {
@@ -1644,7 +1897,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           if (hasWallpaper) {
             // Pre-fill offscreen voids with opaque fallback only when the lens extends beyond
             // the opaque wallpaper viewport; skip redundant full-FBO overdraw when fully covered.
-            if (!wallpaperSlot.coversWindowBounds(windowBounds)) {
+            if (
+              !wallpaperSlot.coversWindowBounds(
+                bounds = windowBounds,
+                consumerWindowToken = windowToken,
+                consumerScreenOriginX = consumerOriginX,
+                consumerScreenOriginY = consumerOriginY,
+              )
+            ) {
               recording.drawColor(
                 Color.rgb(
                   Color.red(fallbackColor),
@@ -1686,13 +1946,27 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
           if (hasWallpaper) {
             if (canPreBlurWallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-              usedPreBlurredWallpaper =
-                wallpaperSlot.drawBlurredInto(recording, 0, 0, frostPx)
+              usedPreBlurredWallpaper = wallpaperSlot.drawBlurredInto(
+                canvas = recording,
+                consumerWindowX = 0,
+                consumerWindowY = 0,
+                blurRadiusPx = frostPx,
+                consumerWindowToken = windowToken,
+                consumerScreenOriginX = consumerOriginX,
+                consumerScreenOriginY = consumerOriginY,
+              )
             }
             if (usedPreBlurredWallpaper) {
               anyDrawn = true
             } else {
-              anyDrawn = wallpaperSlot.drawInto(recording, 0, 0) || anyDrawn
+              anyDrawn = wallpaperSlot.drawInto(
+                canvas = recording,
+                consumerWindowX = 0,
+                consumerWindowY = 0,
+                consumerWindowToken = windowToken,
+                consumerScreenOriginX = consumerOriginX,
+                consumerScreenOriginY = consumerOriginY,
+              ) || anyDrawn
             }
           }
           if (Color.alpha(effectiveVeilColor) > 0) {
@@ -1727,6 +2001,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedSliceTop = sliceTop
         cachedSliceH = sliceH
         cachedWallpaperVersion = wallpaperVersion
+        cachedWallpaperPositionVersion = wallpaperPositionVersion
+        cachedWallpaperOriginDeltaX = wallpaperOriginDeltaX
+        cachedWallpaperOriginDeltaY = wallpaperOriginDeltaY
         cachedContentVersion = contentVersion
         cachedScopeLocalVersion = scopeLocalVersion
         cachedPriorSiblingSignature = priorSiblingSignature
@@ -1737,6 +2014,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedLensValid = true
         lastLensRecordUptimeMs = nowUptimeMs
       }
+      lastDrawnWallpaperPositionVersion = wallpaperPositionVersion
+      lastDrawnWallpaperOriginDeltaX = wallpaperOriginDeltaX
+      lastDrawnWallpaperOriginDeltaY = wallpaperOriginDeltaY
 
       // Evaluate RenderEffect outside display-list recording so live borderRadius animations
       // update the AGSL SDF on the same frame without re-recording the backdrop RenderNode.
@@ -1810,7 +2090,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       // Promote stationary post-RenderEffect glass to a GPU compositing layer. When unsliced,
       // bake the rounded clip, tint, header scrim, and specular rim into the layer too so steady
       // typing frames blit one unclipped texture instead of issuing per-surface CircularRRectOps.
-      val outNode = cachedOutputNode
       val isStationaryDraw = cacheMatches && effectMatches
       val useCachedOutput =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&

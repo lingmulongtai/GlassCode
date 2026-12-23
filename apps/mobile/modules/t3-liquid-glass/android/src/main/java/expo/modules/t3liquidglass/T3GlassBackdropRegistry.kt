@@ -360,46 +360,199 @@ internal fun computeTransformedWindowBounds(m: FloatArray, width: Float, height:
   )
 }
 
+private class ViewToWindowMathScratch {
+  val invRoot = FloatArray(9)
+  val rel = FloatArray(9)
+}
+
+private val viewToWindowMathScratch = object : ThreadLocal<ViewToWindowMathScratch>() {
+  override fun initialValue(): ViewToWindowMathScratch = ViewToWindowMathScratch()
+}
+
+private class ViewToWindowMatrixScratch {
+  val viewChain = ArrayList<View>(24)
+  val rootLocalValues = FloatArray(9)
+}
+
+private val viewToWindowMatrixScratch = object : ThreadLocal<ViewToWindowMatrixScratch>() {
+  override fun initialValue(): ViewToWindowMatrixScratch = ViewToWindowMatrixScratch()
+}
+
+internal fun isViewEffectivelyVisible(
+  view: View,
+  windowVisibilityOverride: Int = view.windowVisibility,
+): Boolean {
+  if (!view.isAttachedToWindow || windowVisibilityOverride != View.VISIBLE || !view.isShown) {
+    return false
+  }
+  var cur: View? = view
+  while (cur != null) {
+    if (cur.alpha <= 0.001f) return false
+    cur = cur.parent as? View
+  }
+  return true
+}
+
+internal fun hasSubOpaqueAlphaAncestor(view: View, threshold: Float = 0.98f): Boolean {
+  var cur: View? = view
+  while (cur != null) {
+    if (cur.alpha < threshold) return true
+    cur = cur.parent as? View
+  }
+  return false
+}
+
+internal fun computeCrossWindowOriginDelta(
+  sourceWindowToken: Any?,
+  sourceScreenOrigin: Int,
+  consumerWindowToken: Any?,
+  consumerScreenOrigin: Int,
+): Int =
+  if (
+    sourceWindowToken != null &&
+    consumerWindowToken != null &&
+    sourceWindowToken != consumerWindowToken
+  ) {
+    sourceScreenOrigin - consumerScreenOrigin
+  } else {
+    0
+  }
+
+internal fun computeWindowScreenOrigin(
+  view: View,
+  outWindow: IntArray,
+  outScreen: IntArray,
+  outOrigin: IntArray,
+) {
+  val root = view.rootView ?: view
+  root.getLocationInWindow(outWindow)
+  root.getLocationOnScreen(outScreen)
+  outOrigin[0] = outScreen[0] - outWindow[0]
+  outOrigin[1] = outScreen[1] - outWindow[1]
+}
+
+/**
+ * Converts Android's API 29+ screen-space global matrices into window coordinates by removing
+ * ViewRootImpl's screen origin offset and any OEM Freeform window scale, then reapplying the
+ * root view's local transform and untransformed window origin (e.g. adjustPan).
+ */
+internal fun computeViewToWindowValuesFromGlobal(
+  viewGlobalValues: FloatArray,
+  rootGlobalValues: FloatArray,
+  rootLocalValues: FloatArray?,
+  rootWindowX: Int,
+  rootWindowY: Int,
+  outValues: FloatArray,
+): Boolean {
+  val scratch = viewToWindowMathScratch.get()!!
+  val invRoot = scratch.invRoot
+  if (!invertMatrix3x3(rootGlobalValues, invRoot)) {
+    return false
+  }
+  val rel = scratch.rel
+  multiplyMatrix3x3(invRoot, viewGlobalValues, rel)
+  if (rootLocalValues != null) {
+    multiplyMatrix3x3(rootLocalValues, rel, rel)
+  }
+  val tx = rootWindowX.toFloat()
+  val ty = rootWindowY.toFloat()
+  val m6 = rel[6]
+  val m7 = rel[7]
+  val m8 = rel[8]
+  val r0 = rel[0] + tx * m6
+  val r1 = rel[1] + tx * m7
+  val r2 = rel[2] + tx * m8
+  val r3 = rel[3] + ty * m6
+  val r4 = rel[4] + ty * m7
+  val r5 = rel[5] + ty * m8
+  if (
+    !r0.isFinite() || !r1.isFinite() || !r2.isFinite() ||
+    !r3.isFinite() || !r4.isFinite() || !r5.isFinite() ||
+    !m6.isFinite() || !m7.isFinite() || !m8.isFinite()
+  ) {
+    return false
+  }
+  outValues[0] = r0; outValues[1] = r1; outValues[2] = r2
+  outValues[3] = r3; outValues[4] = r4; outValues[5] = r5
+  outValues[6] = m6; outValues[7] = m7; outValues[8] = m8
+  return true
+}
+
 internal fun computeViewToWindowMatrix(
   view: View,
   outMatrix: Matrix,
   outValues: FloatArray,
   rootWindowLocation: IntArray,
 ): Float {
-  outMatrix.reset()
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-    view.transformMatrixToGlobal(outMatrix)
-  } else {
-    accumulateViewToWindowMatrixLegacy(view, outMatrix)
-  }
-  var alphaProduct = view.alpha.coerceIn(0f, 1f)
-  var rootView: View = view
-  while (true) {
-    val parentView = rootView.parent as? View ?: break
-    alphaProduct *= parentView.alpha.coerceIn(0f, 1f)
-    rootView = parentView
-  }
-  // Align with getLocationInWindow() if ViewRootImpl pans the window (e.g. adjustPan).
-  rootView.getLocationInWindow(rootWindowLocation)
-  val rootDeltaX = rootWindowLocation[0] - rootView.left
-  val rootDeltaY = rootWindowLocation[1] - rootView.top
-  if (rootDeltaX != 0 || rootDeltaY != 0) {
-    outMatrix.postTranslate(rootDeltaX.toFloat(), rootDeltaY.toFloat())
-  }
-  outMatrix.getValues(outValues)
-  return alphaProduct
-}
-
-private fun accumulateViewToWindowMatrixLegacy(view: View, outMatrix: Matrix) {
-  val parentView = view.parent as? View
-  if (parentView != null) {
-    accumulateViewToWindowMatrixLegacy(parentView, outMatrix)
-    outMatrix.preTranslate(-parentView.scrollX.toFloat(), -parentView.scrollY.toFloat())
-  }
-  outMatrix.preTranslate(view.left.toFloat(), view.top.toFloat())
-  val vm = view.matrix
-  if (!vm.isIdentity) {
-    outMatrix.preConcat(vm)
+  val scratch = viewToWindowMatrixScratch.get()!!
+  val chain = scratch.viewChain
+  chain.clear()
+  var alphaProduct = 1f
+  var current: View = view
+  try {
+    while (true) {
+      chain.add(current)
+      alphaProduct *= current.alpha.coerceIn(0f, 1f)
+      val parentView = current.parent as? View ?: break
+      current = parentView
+    }
+    val rootView = current
+    // Compose the view->root matrix directly in window space to avoid ViewRootImpl's screen-space
+    // Freeform/split-screen origin and OEM scale without paying for global matrix inversion.
+    outMatrix.reset()
+    for (i in chain.size - 1 downTo 0) {
+      val node = chain[i]
+      if (i < chain.size - 1) {
+        val parent = chain[i + 1]
+        val sx = parent.scrollX
+        val sy = parent.scrollY
+        if (sx != 0 || sy != 0) {
+          outMatrix.preTranslate(-sx.toFloat(), -sy.toFloat())
+        }
+      }
+      val l = node.left
+      val t = node.top
+      if (l != 0 || t != 0) {
+        outMatrix.preTranslate(l.toFloat(), t.toFloat())
+      }
+      val vm = node.matrix
+      if (!vm.isIdentity) {
+        outMatrix.preConcat(vm)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val animMatrix = node.animationMatrix
+        if (animMatrix != null && !animMatrix.isIdentity) {
+          outMatrix.preConcat(animMatrix)
+        }
+      }
+    }
+    // Align with getLocationInWindow() (handles ViewRootImpl pan like adjustPan).
+    rootView.getLocationInWindow(rootWindowLocation)
+    var rootOriginWindowX = rootWindowLocation[0]
+    var rootOriginWindowY = rootWindowLocation[1]
+    val rootMatrix = rootView.matrix
+    if (!rootMatrix.isIdentity) {
+      rootMatrix.getValues(scratch.rootLocalValues)
+      val w0 = scratch.rootLocalValues[8]
+      if (w0.isFinite() && abs(w0) >= GLASS_MIN_INVERTIBLE_DET) {
+        val originX = scratch.rootLocalValues[2] / w0
+        val originY = scratch.rootLocalValues[5] / w0
+        if (originX.isFinite() && originY.isFinite()) {
+          // getLocationInWindow() already includes rootView.matrix(0, 0); subtract to avoid double-counting.
+          rootOriginWindowX = (rootWindowLocation[0] - originX).roundToInt()
+          rootOriginWindowY = (rootWindowLocation[1] - originY).roundToInt()
+        }
+      }
+    }
+    val rootDeltaX = rootOriginWindowX - rootView.left
+    val rootDeltaY = rootOriginWindowY - rootView.top
+    if (rootDeltaX != 0 || rootDeltaY != 0) {
+      outMatrix.postTranslate(rootDeltaX.toFloat(), rootDeltaY.toFloat())
+    }
+    outMatrix.getValues(outValues)
+    return alphaProduct
+  } finally {
+    chain.clear()
   }
 }
 
@@ -819,10 +972,26 @@ object T3GlassBackdropRegistry {
       private set
 
     @Volatile
+    var windowToken: Any? = null
+      private set
+
+    @Volatile
+    var windowScreenOriginX: Int = 0
+      private set
+
+    @Volatile
+    var windowScreenOriginY: Int = 0
+      private set
+
+    @Volatile
     var isRecording: Boolean = false
 
     @Volatile
     var version: Long = 0L
+      private set
+
+    @Volatile
+    var positionVersion: Long = 0L
       private set
 
     @Volatile
@@ -1204,14 +1373,54 @@ object T3GlassBackdropRegistry {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    fun updateSnapshot(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
+    fun updateSnapshot(
+      node: RenderNode,
+      x: Int,
+      y: Int,
+      w: Int,
+      h: Int,
+      windowToken: Any? = null,
+      windowScreenOriginX: Int = 0,
+      windowScreenOriginY: Int = 0,
+    ) {
       renderNode = node
       windowX = x
       windowY = y
       width = w
       height = h
+      this.windowToken = windowToken
+      this.windowScreenOriginX = windowScreenOriginX
+      this.windowScreenOriginY = windowScreenOriginY
       version += 1L
+      positionVersion += 1L
       clearBlurredCache()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    fun updatePosition(
+      node: RenderNode,
+      x: Int,
+      y: Int,
+      windowToken: Any? = null,
+      windowScreenOriginX: Int = 0,
+      windowScreenOriginY: Int = 0,
+    ) {
+      if (renderNode !== node) return
+      if (
+        windowX == x &&
+        windowY == y &&
+        this.windowToken == windowToken &&
+        this.windowScreenOriginX == windowScreenOriginX &&
+        this.windowScreenOriginY == windowScreenOriginY
+      ) {
+        return
+      }
+      windowX = x
+      windowY = y
+      this.windowToken = windowToken
+      this.windowScreenOriginX = windowScreenOriginX
+      this.windowScreenOriginY = windowScreenOriginY
+      positionVersion += 1L
     }
 
     fun bumpVersion() {
@@ -1283,10 +1492,20 @@ object T3GlassBackdropRegistry {
     fun clear(node: Any?) {
       if (renderNode !== node) return
       renderNode = null
+      windowToken = null
+      windowScreenOriginX = 0
+      windowScreenOriginY = 0
       veilColor = 0
       version += 1L
+      positionVersion += 1L
       clearBlurredCache()
     }
+
+    internal fun originDeltaXFor(consumerWindowToken: Any?, consumerScreenOriginX: Int): Int =
+      computeCrossWindowOriginDelta(windowToken, windowScreenOriginX, consumerWindowToken, consumerScreenOriginX)
+
+    internal fun originDeltaYFor(consumerWindowToken: Any?, consumerScreenOriginY: Int): Int =
+      computeCrossWindowOriginDelta(windowToken, windowScreenOriginY, consumerWindowToken, consumerScreenOriginY)
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun drawBlurredInto(
@@ -1294,6 +1513,9 @@ object T3GlassBackdropRegistry {
       consumerWindowX: Int,
       consumerWindowY: Int,
       blurRadiusPx: Float,
+      consumerWindowToken: Any? = null,
+      consumerScreenOriginX: Int = 0,
+      consumerScreenOriginY: Int = 0,
     ): Boolean {
       if (channel != GlassBackdropChannel.WALLPAPER || isRecording || blurRadiusPx <= 0f) return false
       val rawNode = renderNode as? RenderNode ?: return false
@@ -1347,8 +1569,12 @@ object T3GlassBackdropRegistry {
           ) as? BlurredWallpaperNodePair
         } ?: return@runCatching false
 
-        val dx = (windowX - consumerWindowX).toFloat()
-        val dy = (windowY - consumerWindowY).toFloat()
+        val dx = (
+          windowX - consumerWindowX + originDeltaXFor(consumerWindowToken, consumerScreenOriginX)
+        ).toFloat()
+        val dy = (
+          windowY - consumerWindowY + originDeltaYFor(consumerWindowToken, consumerScreenOriginY)
+        ).toFloat()
         canvas.save()
         canvas.translate(dx, dy)
         canvas.drawRenderNode(pair.cachedLayerNode)
@@ -1359,23 +1585,52 @@ object T3GlassBackdropRegistry {
       }.getOrDefault(false)
     }
 
-    internal fun coversWindowBounds(bounds: GlassIntRect): Boolean =
-      !bounds.isEmpty &&
-        width > 0 &&
-        height > 0 &&
-        windowX <= bounds.left &&
-        windowY <= bounds.top &&
-        windowX + width >= bounds.right &&
-        windowY + height >= bounds.bottom
+    internal fun overlapsWindowBounds(
+      bounds: GlassIntRect,
+      consumerWindowToken: Any? = null,
+      consumerScreenOriginX: Int = 0,
+      consumerScreenOriginY: Int = 0,
+    ): Boolean {
+      if (bounds.isEmpty || width <= 0 || height <= 0) return false
+      val wx = windowX + originDeltaXFor(consumerWindowToken, consumerScreenOriginX)
+      val wy = windowY + originDeltaYFor(consumerWindowToken, consumerScreenOriginY)
+      return bounds.overlaps(wx, wy, width, height)
+    }
+
+    internal fun coversWindowBounds(
+      bounds: GlassIntRect,
+      consumerWindowToken: Any? = null,
+      consumerScreenOriginX: Int = 0,
+      consumerScreenOriginY: Int = 0,
+    ): Boolean {
+      if (bounds.isEmpty || width <= 0 || height <= 0) return false
+      val wx = windowX + originDeltaXFor(consumerWindowToken, consumerScreenOriginX)
+      val wy = windowY + originDeltaYFor(consumerWindowToken, consumerScreenOriginY)
+      return wx <= bounds.left &&
+        wy <= bounds.top &&
+        wx + width >= bounds.right &&
+        wy + height >= bounds.bottom
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    fun drawInto(canvas: Canvas, consumerWindowX: Int, consumerWindowY: Int): Boolean {
+    fun drawInto(
+      canvas: Canvas,
+      consumerWindowX: Int,
+      consumerWindowY: Int,
+      consumerWindowToken: Any? = null,
+      consumerScreenOriginX: Int = 0,
+      consumerScreenOriginY: Int = 0,
+    ): Boolean {
       if (isRecording) return false
       val node = renderNode as? RenderNode ?: return false
       if (!node.hasDisplayList() || width <= 0 || height <= 0) return false
       return runCatching {
-        val dx = (windowX - consumerWindowX).toFloat()
-        val dy = (windowY - consumerWindowY).toFloat()
+        val dx = (
+          windowX - consumerWindowX + originDeltaXFor(consumerWindowToken, consumerScreenOriginX)
+        ).toFloat()
+        val dy = (
+          windowY - consumerWindowY + originDeltaYFor(consumerWindowToken, consumerScreenOriginY)
+        ).toFloat()
         canvas.save()
         canvas.translate(dx, dy)
         canvas.drawRenderNode(node)
@@ -1415,6 +1670,32 @@ object T3GlassBackdropRegistry {
   @Volatile
   private var pulseScheduled = false
 
+  private val transitionSettleCallbacks = CopyOnWriteArrayList<() -> Unit>()
+
+  fun isTransitionPulseActive(): Boolean {
+    val deadline = pulseDeadlineUptimeMs
+    return deadline > 0L && SystemClock.uptimeMillis() < deadline
+  }
+
+  internal fun addTransitionSettleCallback(callback: () -> Unit) {
+    if (!transitionSettleCallbacks.contains(callback)) {
+      transitionSettleCallbacks.add(callback)
+    }
+  }
+
+  internal fun removeTransitionSettleCallback(callback: () -> Unit) {
+    transitionSettleCallbacks.remove(callback)
+  }
+
+  internal fun notifyTransitionPulseEnded() {
+    if (transitionSettleCallbacks.isEmpty()) return
+    val callbacks = ArrayList(transitionSettleCallbacks)
+    transitionSettleCallbacks.clear()
+    for (cb in callbacks) {
+      cb()
+    }
+  }
+
   private val contentFrameCallback by lazy(LazyThreadSafetyMode.NONE) {
     Choreographer.FrameCallback {
       contentFrameCallbackScheduled = false
@@ -1441,26 +1722,32 @@ object T3GlassBackdropRegistry {
   private val transitionPulseCallback by lazy(LazyThreadSafetyMode.NONE) {
     Choreographer.FrameCallback {
       pulseScheduled = false
-      if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) {
-        pulseDeadlineUptimeMs = 0L
-        return@FrameCallback
-      }
-      val refreshedScopes = ArrayList<T3GlassBackdropScopeView>(activeContentScopes.size)
-      for (scope in activeContentScopes) {
-        if (scope.refreshTransitionFrame()) {
-          refreshedScopes.add(scope)
+      val now = SystemClock.uptimeMillis()
+      val hasContentWork = activeContentScopes.isNotEmpty() && content.hasVisibleListeners()
+      if (hasContentWork) {
+        var refreshedScopes: ArrayList<T3GlassBackdropScopeView>? = null
+        for (scope in activeContentScopes) {
+          if (scope.refreshTransitionFrame()) {
+            val list =
+              refreshedScopes ?: ArrayList<T3GlassBackdropScopeView>(activeContentScopes.size).also {
+                refreshedScopes = it
+              }
+            list.add(scope)
+          }
+        }
+        // refreshTransitionFrame already notifies synchronous beforeDraw consumers for this frame.
+        if (refreshedScopes != null && content.hasVisibleAsyncOnlyListeners()) {
+          content.notifyPublishedForScopes(refreshedScopes)
         }
       }
-      if (refreshedScopes.isNotEmpty()) {
-        content.bumpVersion()
-        content.notifyPublishedForScopes(refreshedScopes)
-      }
-      if (
-        SystemClock.uptimeMillis() < pulseDeadlineUptimeMs &&
-        activeContentScopes.isNotEmpty() &&
-        content.hasVisibleListeners()
-      ) {
+      val shouldContinue =
+        now < pulseDeadlineUptimeMs &&
+          (hasContentWork || transitionSettleCallbacks.isNotEmpty() || wallpaper.hasVisibleListeners())
+      if (shouldContinue) {
         scheduleTransitionPulseFrame()
+      } else {
+        pulseDeadlineUptimeMs = 0L
+        notifyTransitionPulseEnded()
       }
     }
   }
@@ -1516,7 +1803,13 @@ object T3GlassBackdropRegistry {
   }
 
   fun pulseTransitionFrames(durationMs: Long = 480L) {
-    if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
+    if (
+      activeContentScopes.isEmpty() &&
+      !content.hasVisibleListeners() &&
+      !wallpaper.hasVisibleListeners()
+    ) {
+      return
+    }
     val safeDuration = durationMs.coerceIn(16L, 2_000L)
     val deadline = SystemClock.uptimeMillis() + safeDuration
     if (deadline > pulseDeadlineUptimeMs) {
@@ -1530,7 +1823,7 @@ object T3GlassBackdropRegistry {
   }
 
   private fun scheduleTransitionPulseFrame() {
-    if (pulseScheduled || activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
+    if (pulseScheduled || pulseDeadlineUptimeMs <= 0L) return
     pulseScheduled = true
     Choreographer.getInstance().postFrameCallback(transitionPulseCallback)
   }
