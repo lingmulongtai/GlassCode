@@ -507,7 +507,7 @@ describe("glasscode-auto-updater", () => {
     expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
       lastSeenGlassCodeVersion: "2.4.64",
     });
-    expect(parseReleaseNoteBlocks(BUNDLED_RELEASE_NOTES["2.4.64"] ?? "")).toHaveLength(3);
+    expect(parseReleaseNoteBlocks(BUNDLED_RELEASE_NOTES["2.4.64"] ?? "")).toHaveLength(4);
   });
 
   it("opens bundled What's new immediately from About and still fetches on forceRefresh", async () => {
