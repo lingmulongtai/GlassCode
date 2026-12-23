@@ -53,6 +53,8 @@ export function AttachmentDocumentBody(props: {
   >;
   readonly name: string;
   readonly sizeBytes?: number | null;
+  readonly cacheKey?: string;
+  readonly fileRevision?: string | null;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
@@ -132,11 +134,14 @@ export function AttachmentDocumentBody(props: {
   if (isNonEpubOfficeKind(document.kind)) {
     return (
       <OfficeFilePreview
-        key={document.uri}
+        key={props.cacheKey ?? document.uri}
         uri={document.uri}
         name={props.name}
         kind={document.kind}
         sizeBytes={props.sizeBytes}
+        cacheKey={props.cacheKey}
+        fileRevision={props.fileRevision}
+        bypassCache={document.revision > 0}
         onOpenExternal={props.onOpenNative}
         onSave={props.onSave}
         saving={props.saving}

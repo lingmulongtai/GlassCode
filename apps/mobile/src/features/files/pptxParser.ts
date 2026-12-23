@@ -1,5 +1,43 @@
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 
+export {
+  parsePptxSceneFromBuffer,
+  parsePptxSceneFromExtractedPackage,
+  PPTX_SCENE_MAX_BYTES,
+} from "./pptx/parser";
+export type {
+  PptxAnimationAction,
+  PptxAnimationClass,
+  PptxAnimationDirection,
+  PptxAnimationEffect,
+  PptxAnimationStep,
+  PptxAnimationTrigger,
+  PptxAudioElement,
+  PptxCropRect,
+  PptxElement,
+  PptxExtractedEmbeddedMediaEntry,
+  PptxExtractedImageEntry,
+  PptxExtractedPackageInput,
+  PptxFill,
+  PptxGeometry,
+  PptxPictureElement,
+  PptxRect,
+  PptxRichParagraph,
+  PptxSceneDeck,
+  PptxSceneSlide,
+  PptxSceneTableCell,
+  PptxSceneTableRow,
+  PptxShapeElement,
+  PptxSlideTransition,
+  PptxStroke,
+  PptxTableElement,
+  PptxTextBody,
+  PptxTextRun,
+  PptxTransitionDirection,
+  PptxTransitionType,
+  PptxVideoElement,
+} from "./pptx/types";
+
 export const PPTX_MAX_BYTES = 100 * 1024 * 1024;
 const PPTX_MAX_SLIDES = 200;
 const PPTX_MAX_IMAGES_PER_SLIDE = 8;

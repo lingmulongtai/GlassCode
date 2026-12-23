@@ -47,6 +47,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { buildFilePreviewCacheKey } from "../../lib/filePreviewCache";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -279,6 +280,9 @@ function FileContent(props: {
   readonly fileError: string | null;
   readonly binaryFile: boolean;
   readonly fileSizeBytes?: number | null;
+  readonly officeCacheKey?: string;
+  readonly officeFileRevision?: string | null;
+  readonly bypassOfficeCache?: boolean;
   readonly onOpenExternal?: () => void;
   readonly onSaveFile?: () => void;
   readonly savingFile?: boolean;
@@ -360,6 +364,9 @@ function FileContent(props: {
         name={basename(props.relativePath)}
         kind={officeKind}
         sizeBytes={props.fileSizeBytes}
+        cacheKey={props.officeCacheKey}
+        fileRevision={props.officeFileRevision}
+        bypassCache={props.bypassOfficeCache}
         onOpenExternal={props.onOpenExternal}
         onSave={props.onSaveFile}
         saving={props.savingFile}
@@ -1007,6 +1014,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     draftCwd: threadId === null ? cwd : null,
   });
   const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
+  const officeFileRevision =
+    assetPreview._tag === "Success" ? (assetPreview.fileRevision ?? null) : null;
+  const officeCacheKey =
+    isOfficeFile && relativePath !== null
+      ? buildFilePreviewCacheKey({
+          environmentId,
+          resource: assetPreview.resource,
+          ...(assetPreviewUri !== null ? { uri: assetPreviewUri } : {}),
+          fileRevision: officeFileRevision,
+          sizeBytes: metadata.data?.byteLength ?? null,
+          fileName: basename(relativePath),
+        })
+      : undefined;
   // The server reads only UTF-8. Like web, a file it rejects is decoded from its downloaded bytes,
   // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
   const needsDecodedText =
@@ -1559,6 +1579,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           fileError={decodedTextPending || isBinaryFileError ? null : fileQuery.error}
           binaryFile={isBinaryFileError}
           fileSizeBytes={metadata.data?.byteLength ?? null}
+          officeCacheKey={officeCacheKey}
+          officeFileRevision={officeFileRevision}
+          bypassOfficeCache={previewRevision > 0}
           onOpenExternal={canOpenOrShareExternal ? handleOpenExternal : undefined}
           onSaveFile={canSaveFileToDownloads ? () => void transfers.saveToDownloads() : undefined}
           savingFile={transfers.saving}

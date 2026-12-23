@@ -20,6 +20,7 @@ import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { buildFilePreviewCacheKey } from "../../lib/filePreviewCache";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -273,6 +274,13 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         ? gt`Draft attachment`
         : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
+  const previewCacheKey = buildFilePreviewCacheKey({
+    environmentId,
+    resource: localAttachment ? null : resource,
+    ...(uri ? { uri } : {}),
+    sizeBytes: sizeBytes > 0 ? sizeBytes : null,
+    fileName: params.name,
+  });
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
   const preparedConnection = usePreparedConnection(environmentId);
   const directUploadRoute = isDirectUploadConnection(
@@ -330,6 +338,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           document={document}
           name={params.name}
           sizeBytes={sizeBytes > 0 ? sizeBytes : null}
+          cacheKey={previewCacheKey}
           environmentId={environmentId}
           htmlRender={params.htmlRender === "1"}
           nativeViewer={nativeViewer}
