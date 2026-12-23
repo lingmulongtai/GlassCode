@@ -70,14 +70,21 @@ const ANDROID_FLOAT_REDUCED_CLOSE = {
   reduceMotion: ReduceMotion.Never,
 } as const;
 
-export function ThreadBrowserFloat(props: {
+interface ThreadBrowserFloatProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   /** Whether the environment serves browser tabs. */
   readonly enabled: boolean;
   readonly top: number;
   readonly onOpen: (tabId: string) => void;
-}) {
+}
+
+export function ThreadBrowserFloat(props: ThreadBrowserFloatProps) {
+  if (!props.enabled) return null;
+  return <ThreadBrowserFloatObserver {...props} />;
+}
+
+function ThreadBrowserFloatObserver(props: ThreadBrowserFloatProps) {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
   const { tabs, loaded } = useThreadServerBrowserTabs(props);
   const [tabId, setTabId] = useState<string | null>(null);
@@ -105,16 +112,15 @@ export function ThreadBrowserFloat(props: {
           );
     if (opened !== undefined) setTabId(opened.tabId);
   }
-  const focused = useIsFocused();
-  const foreground = useAppForeground();
-  const activeTab = focused ? (tabs.find((entry) => entry.tabId === tabId) ?? null) : null;
-
+  const selectedTab = tabId !== null ? (tabs.find((entry) => entry.tabId === tabId) ?? null) : null;
   // Keep the Android float mounted until its reverse geometry morph finishes.
-  const [retainedTab, setRetainedTab] = useState<PreviewSessionSnapshot | null>(activeTab);
-  if (Platform.OS === "android") {
-    if (activeTab !== null && retainedTab !== activeTab) {
-      setRetainedTab(activeTab);
-    }
+  const [androidRetained, setAndroidRetained] = useState(selectedTab !== null);
+  if (Platform.OS === "android" && selectedTab !== null && !androidRetained) {
+    setAndroidRetained(true);
+  }
+
+  if (selectedTab === null && (Platform.OS !== "android" || !androidRetained)) {
+    return null;
   }
 
   const onOpen = props.onOpen;
@@ -124,6 +130,40 @@ export function ThreadBrowserFloat(props: {
     onOpen(tabId);
   };
   const close = () => setTabId(null);
+
+  return (
+    <ActiveThreadBrowserFloat
+      environmentId={props.environmentId}
+      threadId={props.threadId}
+      selectedTab={selectedTab}
+      top={props.top}
+      onOpen={open}
+      onClose={close}
+      onAndroidExited={() => setAndroidRetained(false)}
+    />
+  );
+}
+
+function ActiveThreadBrowserFloat(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly selectedTab: PreviewSessionSnapshot | null;
+  readonly top: number;
+  readonly onOpen: () => void;
+  readonly onClose: () => void;
+  readonly onAndroidExited: () => void;
+}) {
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const activeTab = focused ? props.selectedTab : null;
+
+  // Keep the Android float mounted until its reverse geometry morph finishes.
+  const [retainedTab, setRetainedTab] = useState<PreviewSessionSnapshot | null>(activeTab);
+  if (Platform.OS === "android") {
+    if (activeTab !== null && retainedTab !== activeTab) {
+      setRetainedTab(activeTab);
+    }
+  }
 
   if (Platform.OS !== "android") {
     if (!activeTab) return null;
@@ -135,8 +175,8 @@ export function ThreadBrowserFloat(props: {
         open
         live={foreground}
         top={props.top}
-        onOpen={open}
-        onClose={close}
+        onOpen={props.onOpen}
+        onClose={props.onClose}
       />
     );
   }
@@ -151,10 +191,15 @@ export function ThreadBrowserFloat(props: {
       open={isOpen}
       live={foreground && isOpen}
       top={props.top}
-      onOpen={open}
-      onClose={close}
+      onOpen={props.onOpen}
+      onClose={props.onClose}
       onExited={() => {
-        if (!isOpen) setRetainedTab(null);
+        if (!isOpen) {
+          setRetainedTab(null);
+          if (props.selectedTab === null) {
+            props.onAndroidExited();
+          }
+        }
       }}
     />
   );

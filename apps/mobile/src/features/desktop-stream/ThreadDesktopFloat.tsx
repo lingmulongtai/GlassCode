@@ -62,7 +62,12 @@ import {
   type DesktopPointerMode,
   type DesktopStreamBudget,
 } from "./desktop-stream-document";
-import { desktopFloatStore, useDesktopFloatState } from "./desktopFloatState";
+import {
+  desktopFloatStore,
+  useDesktopFloatState,
+  type DesktopFloatMode,
+  type DesktopFloatSnapshot,
+} from "./desktopFloatState";
 import {
   DesktopStreamWebView,
   type DesktopStreamRef,
@@ -181,6 +186,42 @@ function OpenDesktopStream({
 }
 
 export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
+  const snapshot = useDesktopFloatState();
+  const matchesEnvironment = snapshot.environmentId === props.environmentId;
+  const activeSource = matchesEnvironment ? snapshot.activeSource : null;
+  const mode = matchesEnvironment ? snapshot.mode : "closed";
+  const wantsVisible = activeSource !== null && (mode === "pip" || mode === "full");
+  const isOpen = activeSource !== null && mode !== "closed";
+  const [retainingClose, setRetainingClose] = useState(wantsVisible);
+  if (wantsVisible && !retainingClose) {
+    setRetainingClose(true);
+  } else if (!activeSource && retainingClose) {
+    setRetainingClose(false);
+  }
+
+  if (!activeSource || (!isOpen && !retainingClose)) {
+    return null;
+  }
+
+  return (
+    <ThreadDesktopFloatBody
+      {...props}
+      snapshot={snapshot}
+      activeSource={activeSource}
+      mode={mode}
+      onHideFinished={() => setRetainingClose(false)}
+    />
+  );
+}
+
+function ThreadDesktopFloatBody(
+  props: ThreadDesktopFloatProps & {
+    readonly snapshot: DesktopFloatSnapshot;
+    readonly activeSource: DesktopCaptureSource;
+    readonly mode: DesktopFloatMode;
+    readonly onHideFinished: () => void;
+  },
+) {
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const reduceMotion = useReduceMotionEnabled();
@@ -189,10 +230,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const safeInsets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((state) => (state.isVisible ? state.height : 0));
 
-  const snapshot = useDesktopFloatState();
-  const matchesEnvironment = snapshot.environmentId === props.environmentId;
-  const activeSource = matchesEnvironment ? snapshot.activeSource : null;
-  const mode = matchesEnvironment ? snapshot.mode : "closed";
+  const { snapshot, activeSource, mode, onHideFinished } = props;
 
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savedFloat = AsyncResult.isSuccess(preferences) ? preferences.value.deviceFloat : undefined;
@@ -473,7 +511,10 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
       const nextScale = computeNextPresetScale(currentScale);
       persistOrientationScale(corner, nextScale, aspect);
     },
-    onHideFinished: () => setRetainedVisible(false),
+    onHideFinished: () => {
+      setRetainedVisible(false);
+      onHideFinished();
+    },
   });
 
   const handleContainerLayout = (event: LayoutChangeEvent) => {
@@ -635,9 +676,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
             <Animated.View
               accessible={mode === "pip"}
               accessibilityLabel={
-                mode === "pip"
-                  ? gt`${{ source: activeSource.title }}, small window`
-                  : undefined
+                mode === "pip" ? gt`${{ source: activeSource.title }}, small window` : undefined
               }
               accessibilityActions={
                 mode === "pip"

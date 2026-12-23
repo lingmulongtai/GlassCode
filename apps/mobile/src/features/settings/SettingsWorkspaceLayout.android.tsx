@@ -266,6 +266,10 @@ function AndroidSettingsStackStage({
     }
     pendingDepthSv.set(-1);
 
+    if (previousDepth === targetDepth && Math.abs(depthSv.get() - targetDepth) < 0.001) {
+      return;
+    }
+
     if (hasBase) {
       if (previousDepth === 0 && targetDepth > 0) {
         recordHomeTransitionStart(true);
@@ -279,7 +283,12 @@ function AndroidSettingsStackStage({
     }
 
     const duration = scaleAnimationDuration(STACK_SLIDE_DURATION_MS, animationSpeed);
-    pulseNativeGlassBackdrop(duration + 140);
+    // createWorkspaceStackNavigator.android already pulses 520ms/420ms on route changes; only
+    // extend when a slowed animationSpeed outlasts the navigator pulse.
+    const navigatorPulseMs = targetDepth > 0 ? 520 : 420;
+    if (duration + 140 > navigatorPulseMs) {
+      pulseNativeGlassBackdrop(duration + 140);
+    }
     depthSv.set(
       withTiming(
         targetDepth,
@@ -358,7 +367,10 @@ function AndroidSettingsStackStage({
         ),
       );
       if (shouldPop) {
-        runOnJS(pulseSettingsBackdrop)(snapDuration + 140);
+        const navigatorPulseMs = nextDepth > 0 ? 520 : 420;
+        if (snapDuration + 140 > navigatorPulseMs) {
+          runOnJS(pulseSettingsBackdrop)(snapDuration + 140);
+        }
         runOnJS(dismissKeyboardAndGoBack)();
       }
     })
@@ -383,6 +395,8 @@ function AndroidSettingsStackStage({
               },
             ),
           );
+        } else {
+          runOnJS(finishTransition)(target, hasBase);
         }
       }
     });

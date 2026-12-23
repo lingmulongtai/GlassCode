@@ -134,7 +134,7 @@ it("suppresses the Android feed skeleton when messages are already loaded and an
     }),
   ).toBe(true);
 
-  // iOS preserves existing settling skeleton behavior.
+  // Warm iOS threads with cached messages skip flashing the spinner during bottom-landing settle.
   expect(
     shouldShowThreadFeedSkeleton({
       isAndroid: false,
@@ -143,6 +143,18 @@ it("suppresses the Android feed skeleton when messages are already loaded and an
       hasWorktreeSetup: false,
       activeWorkStartedAt: null,
       contentPresentationKind: "ready",
+    }),
+  ).toBe(false);
+
+  // Cold iOS threads with no messages yet still show the loading skeleton.
+  expect(
+    shouldShowThreadFeedSkeleton({
+      isAndroid: false,
+      settling: false,
+      presentedFeedLength: 0,
+      hasWorktreeSetup: false,
+      activeWorkStartedAt: null,
+      contentPresentationKind: "loading",
     }),
   ).toBe(true);
 

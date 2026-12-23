@@ -217,6 +217,7 @@ interface HomeScreenProps {
 }
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 76;
+const HOME_VISIBLE_LAYOUT_ANIMATION_SETTLE_MS = 320;
 
 type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
@@ -291,6 +292,24 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
+  // Suppress row LinearTransition while hidden and across the back-slide settle window so queued
+  // thread reorders flush instantly on Frame 0 instead of animating over the stack transition.
+  const [rowLayoutAnimationSettled, setRowLayoutAnimationSettled] = useState(props.visible);
+  const [observedVisibleForLayout, setObservedVisibleForLayout] = useState(props.visible);
+  if (observedVisibleForLayout !== props.visible) {
+    setObservedVisibleForLayout(props.visible);
+    if (rowLayoutAnimationSettled) {
+      setRowLayoutAnimationSettled(false);
+    }
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-enables row LinearTransition after the back-slide transition settles
+  useEffect(() => {
+    if (!props.visible || rowLayoutAnimationSettled) return;
+    const timer = setTimeout(() => {
+      setRowLayoutAnimationSettled(true);
+    }, HOME_VISIBLE_LAYOUT_ANIMATION_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [props.visible, rowLayoutAnimationSettled]);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const containerClassName = "flex-1 bg-transparent";
@@ -1316,7 +1335,9 @@ export function HomeScreen(props: HomeScreenProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={
+                  props.visible && rowLayoutAnimationSettled ? THREAD_LIST_ROW_LAYOUT : undefined
+                }
                 ref={listRef}
                 alwaysBounceVertical
                 refreshControl={refreshControl}

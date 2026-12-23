@@ -81,8 +81,9 @@ export function shouldFinishThreadFeedLanding(input: {
 }
 
 /**
- * Shows the chat feed skeleton only when messages are genuinely missing on Android; cached/loaded
- * feeds (`presentedFeedLength > 0`) reveal directly without flashing a spinner over ready content.
+ * Shows the chat feed skeleton only when messages are genuinely missing; cached/loaded feeds
+ * (`presentedFeedLength > 0`) skip mounting a transient spinner while LegendList settles at the
+ * bottom (keeping iOS's `opacity: 0` scroll-jump guard intact).
  */
 export function shouldShowThreadFeedSkeleton(input: {
   readonly isAndroid: boolean;
@@ -97,9 +98,7 @@ export function shouldShowThreadFeedSkeleton(input: {
     !input.hasWorktreeSetup &&
     input.activeWorkStartedAt === null &&
     input.contentPresentationKind === "loading";
-  if (missingDataLoading) return true;
-  if (input.isAndroid) return false;
-  return input.settling;
+  return missingDataLoading;
 }
 
 /**

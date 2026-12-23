@@ -1,6 +1,7 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
+import { NavigationRouteContext } from "@react-navigation/native";
 import { use, useState, type ReactNode } from "react";
-import { StyleSheet, View, type ColorValue } from "react-native";
+import { StyleSheet, useWindowDimensions, View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { IosGlassHeaderBackdrop } from "../features/liquid-glass/IosGlassHeaderBackdrop";
 import { IosGlassWallpaperBackdrop } from "../features/liquid-glass/GlassWallpaperBackdrop";
@@ -13,6 +14,59 @@ import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
 } from "./v5-workspace-context";
+
+const MAX_COMPACT_METRICS_ENTRIES = 32;
+const compactMetricsCache = new Map<string, NativeLayoutMetrics>();
+
+function sameNativeLayoutMetrics(
+  a: NativeLayoutMetrics | null,
+  b: NativeLayoutMetrics | null,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  if (
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.hasHinge !== b.hasHinge ||
+    a.horizontalSizeClass !== b.horizontalSizeClass ||
+    a.verticalBarEdge !== b.verticalBarEdge ||
+    a.bottomBarInset !== b.bottomBarInset ||
+    a.safeArea.top !== b.safeArea.top ||
+    a.safeArea.bottom !== b.safeArea.bottom ||
+    a.safeArea.left !== b.safeArea.left ||
+    a.safeArea.right !== b.safeArea.right ||
+    a.reservedRegions.length !== b.reservedRegions.length
+  ) {
+    return false;
+  }
+  return a.reservedRegions.every((region, index) => {
+    const other = b.reservedRegions[index];
+    return (
+      other !== undefined &&
+      region.kind === other.kind &&
+      region.x === other.x &&
+      region.y === other.y &&
+      region.width === other.width &&
+      region.height === other.height
+    );
+  });
+}
+
+function readCompactMetrics(key: string): NativeLayoutMetrics | null {
+  return compactMetricsCache.get(key) ?? null;
+}
+
+function writeCompactMetrics(key: string, next: NativeLayoutMetrics): void {
+  const existing = compactMetricsCache.get(key) ?? null;
+  if (!sameNativeLayoutMetrics(existing, next)) {
+    compactMetricsCache.set(key, next);
+  }
+  while (compactMetricsCache.size > MAX_COMPACT_METRICS_ENTRIES) {
+    const oldest = compactMetricsCache.keys().next().value;
+    if (oldest === undefined) break;
+    compactMetricsCache.delete(oldest);
+  }
+}
 
 export function NativeColumnContent(props: {
   readonly children: ReactNode;
@@ -30,18 +84,41 @@ export function NativeColumnContent(props: {
 }) {
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const shared = use(WorkspaceColumnMetricsContext);
+  const route = use(NavigationRouteContext);
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const [measured, setMeasured] = useState<NativeLayoutMetrics | null>(null);
+  const routeName = route?.name;
+  const compactKey =
+    props.column === undefined &&
+    !props.inFormSheet &&
+    routeName !== undefined &&
+    windowWidth > 0 &&
+    windowHeight > 0
+      ? `compact:${routeName}:${props.showHeaderBackdrop === false ? "no-header" : "header"}:${props.insetHorizontally === false ? "full" : "inset"}:${Math.round(windowWidth)}x${Math.round(windowHeight)}`
+      : null;
+  const cachedMetrics =
+    props.column !== undefined
+      ? (shared?.byColumn.get(props.column) ?? null)
+      : compactKey !== null
+        ? readCompactMetrics(compactKey)
+        : null;
+  const [measured, setMeasured] = useState<NativeLayoutMetrics | null>(cachedMetrics);
   const onMetrics = (next: NativeLayoutMetrics) => {
     // A hidden tab's insets lack the bars UIKit lays out only for the selected tab.
     if (tabActivity && !tabActivity.isActive()) return;
-    setMeasured(next);
-    if (props.column !== undefined) shared?.publish(props.column, next);
+    setMeasured((current) => (sameNativeLayoutMetrics(current, next) ? current : next));
+    if (props.column !== undefined) {
+      shared?.publish(props.column, next);
+    } else if (compactKey !== null) {
+      writeCompactMetrics(compactKey, next);
+    }
   };
-  const metrics =
-    measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
+  const metrics = measured ?? cachedMetrics;
   const usesGlassBackdrop = !props.backgroundColor || props.backgroundColor === "transparent";
+  // Prewarmed header-only tabs never show their body, so skip spawning a hidden WKWebView.
+  const disableAsciiWebView =
+    props.disableAsciiWebView === true || tabActivity?.headerOnly === true;
   return (
     <View
       className="flex-1 bg-transparent"
@@ -73,7 +150,7 @@ export function NativeColumnContent(props: {
           }
           backdropOffsetX={props.backdropOffsetX}
           alignToWindow={props.alignBackdropToWindow}
-          disableAsciiWebView={props.disableAsciiWebView}
+          disableAsciiWebView={disableAsciiWebView}
         />
       ) : null}
       <SafeAreaProvider style={{ flex: 1 }}>
