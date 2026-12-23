@@ -51,6 +51,11 @@ import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import {
+  FLOATING_OVERLAY_BREATHING_GAP,
+  useFloatingOverlayChrome,
+} from "../../lib/floatingOverlayChrome";
+import { currentNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
@@ -73,6 +78,7 @@ import {
   computeVoiceFloatFrameGeometry,
   computeVoiceFloatMaxTickerHeight,
   resolveVoiceFloatArrowTarget,
+  resolveVoiceFloatChromeBounds,
   resolveVoiceFloatControlVisibility,
   resolveVoiceFloatEffectiveBottom,
   resolveVoiceFloatTargetWidth,
@@ -249,9 +255,12 @@ const JOB_CHIP_HEIGHT = 44;
 const RESULT_PILL_MIN_HEIGHT = 52;
 const COLLAPSED_WIDTH = VOICE_FLOAT_COLLAPSED_WIDTH;
 const RESULT_MAX_WIDTH = 420;
-const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const REDUCED_FADE_MS = 120;
 const DRAG_SYNC_WIDTH_DELTA = 16;
+
+const DRAG_SOURCE_NONE = 0;
+const DRAG_SOURCE_GRIP = 1;
+const DRAG_SOURCE_BODY = 2;
 
 const SIDE_GLIDE_SPRING: WithSpringConfig = {
   damping: 24,
@@ -259,6 +268,22 @@ const SIDE_GLIDE_SPRING: WithSpringConfig = {
   mass: 0.9,
   overshootClamping: true,
   energyThreshold: 1e-3,
+  reduceMotion: ReduceMotion.Never,
+};
+
+const VOICE_PIP_PUSHBACK_SPRING: WithSpringConfig = {
+  damping: 24,
+  stiffness: 320,
+  mass: 0.85,
+  overshootClamping: false,
+  reduceMotion: ReduceMotion.Never,
+};
+
+const VOICE_BOUNDS_PUSHBACK_SPRING: WithSpringConfig = {
+  damping: 26,
+  stiffness: 300,
+  mass: 0.85,
+  overshootClamping: true,
   reduceMotion: ReduceMotion.Never,
 };
 
@@ -294,6 +319,55 @@ const INITIAL_DRAG_STATE: VoiceFloatDragState = {
 
 function createPanGesture() {
   return Gesture.Pan();
+}
+
+type ConfigurablePanGesture = ReturnType<typeof Gesture.Pan> & {
+  activeOffsetY?: (offset: number | [number, number]) => ConfigurablePanGesture;
+  failOffsetX?: (offset: number | [number, number]) => ConfigurablePanGesture;
+  maxPointers?: (count: number) => ConfigurablePanGesture;
+};
+
+function createVerticalBodyPanGesture() {
+  let pan = Gesture.Pan() as ConfigurablePanGesture;
+  if (typeof pan.activeOffsetY === "function") {
+    pan = pan.activeOffsetY([-10, 10]);
+  }
+  if (typeof pan.failOffsetX === "function") {
+    pan = pan.failOffsetX([-16, 16]);
+  }
+  if (typeof pan.maxPointers === "function") {
+    pan = pan.maxPointers(1);
+  }
+  return pan;
+}
+
+function useSpringBottom(targetBottom: number) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const animatedBottom = useSharedValue(targetBottom);
+  const lastTargetRef = useRef(targetBottom);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated spring when the auxiliary floating surface unmounts
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(animatedBottom);
+    },
+    [animatedBottom],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- glides auxiliary voice surface cleanly out of the way when live screen chrome or anchor height changes
+  useEffect(() => {
+    if (lastTargetRef.current === targetBottom) return;
+    lastTargetRef.current = targetBottom;
+    if (reducedMotion) {
+      animatedBottom.set(targetBottom);
+      return;
+    }
+    animatedBottom.set(withSpring(targetBottom, VOICE_BOUNDS_PUSHBACK_SPRING));
+  }, [animatedBottom, reducedMotion, targetBottom]);
+
+  return useAnimatedStyle(() => ({
+    bottom: animatedBottom.value,
+  }));
 }
 
 function triggerLightHaptic(): void {
@@ -511,6 +585,8 @@ function VoiceFloatingOverlay(props: {
   const isVoiceAvailable = useVoiceInputAvailability();
   const insets = useSafeAreaInsets();
   const { width, height: windowHeight } = useWindowDimensions();
+  const chrome = useFloatingOverlayChrome();
+  const nativeMetrics = currentNativeLayoutMetrics();
   const keyboardHeight = useKeyboardState((state) => (state.isVisible ? state.height : 0));
   const { fabSize, scale } = useAndroidControlSizing();
   const floatingTabs = useAndroidFloatingTabs();
@@ -541,18 +617,35 @@ function VoiceFloatingOverlay(props: {
     void persistPreferences({ voiceFloat: next });
   };
 
-  // Default place sits above the New thread FAB.
   const floatingBarHeight = Math.max(
     60,
     floatingTabsMetrics(tabCount + 1, scale, fabSize, width - insets.left - insets.right).height,
   );
-  const defaultAbsoluteBottom =
-    Platform.OS !== "android"
-      ? Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE
-      : floatingTabs
-        ? insets.bottom + FLOATING_TABS.bottom + floatingBarHeight + 12 + fabSize + 12
-        : Math.max(insets.bottom, 16) + 16 + fabSize + 12;
-  const defaultBottomOffset = Math.max(0, defaultAbsoluteBottom - insets.bottom);
+  const chromeBounds = resolveVoiceFloatChromeBounds({
+    platformOs: Platform.OS,
+    side: floatPref.side,
+    insets,
+    chrome,
+    nativeMetrics,
+    floatingTabs,
+    floatingBarHeight,
+    fabSize,
+    floatingTabsBottom: FLOATING_TABS.bottom,
+  });
+  const defaultBottomOffset = Math.max(0, chromeBounds.minBottomClearance - insets.bottom);
+  const wideDefaultBottomOffset = Math.max(0, chromeBounds.wideMinBottomClearance - insets.bottom);
+  const keyboardAbsoluteFloor =
+    keyboardHeight > 0 ? keyboardHeight + FLOATING_OVERLAY_BREATHING_GAP : 0;
+  const wideMinAbsoluteBottom = Math.max(
+    chromeBounds.wideMinBottomClearance,
+    keyboardAbsoluteFloor,
+  );
+  const availableVerticalHeight = Math.max(
+    0,
+    windowHeight -
+      chromeBounds.topClearance -
+      Math.max(chromeBounds.minBottomClearance, keyboardAbsoluteFloor),
+  );
 
   const vertical = resolveVoiceFloatEffectiveBottom({
     storedBottomOffset: floatPref.bottom,
@@ -562,15 +655,30 @@ function VoiceFloatingOverlay(props: {
     insetBottom: insets.bottom,
     pillHeight,
     keyboardHeight,
+    minBottomClearance: chromeBounds.minBottomClearance,
+    topClearance: chromeBounds.topClearance,
+  });
+  const wideVertical = resolveVoiceFloatEffectiveBottom({
+    storedBottomOffset: floatPref.bottom,
+    defaultBottomOffset: wideDefaultBottomOffset,
+    windowHeight,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    pillHeight: PILL_HEIGHT,
+    keyboardHeight,
+    minBottomClearance: chromeBounds.wideMinBottomClearance,
+    topClearance: chromeBounds.topClearance,
   });
   const resultVertical = resolveVoiceFloatEffectiveBottom({
     storedBottomOffset: floatPref.bottom,
-    defaultBottomOffset,
+    defaultBottomOffset: wideDefaultBottomOffset,
     windowHeight,
     insetTop: insets.top,
     insetBottom: insets.bottom,
     pillHeight: RESULT_PILL_MIN_HEIGHT,
     keyboardHeight,
+    minBottomClearance: chromeBounds.wideMinBottomClearance,
+    topClearance: chromeBounds.topClearance,
   });
 
   // Stack floating surfaces cleanly from bottom up so capture, background jobs, results, and banners never overlap.
@@ -588,6 +696,8 @@ function VoiceFloatingOverlay(props: {
           insetTop: insets.top,
           insetBottom: insets.bottom,
           hasAnchor: hasStackAnchor,
+          minAbsoluteBottom: wideMinAbsoluteBottom,
+          topClearance: chromeBounds.topClearance,
         })
       : stackBottom;
   if (props.stackedJob !== null) {
@@ -607,6 +717,8 @@ function VoiceFloatingOverlay(props: {
             insetTop: insets.top,
             insetBottom: insets.bottom,
             hasAnchor: true,
+            minAbsoluteBottom: wideMinAbsoluteBottom,
+            topClearance: chromeBounds.topClearance,
           })
         : resultVertical.absoluteBottom
       : stackBottom;
@@ -624,6 +736,8 @@ function VoiceFloatingOverlay(props: {
     insetTop: insets.top,
     insetBottom: insets.bottom,
     hasAnchor: hasStackAnchor,
+    minAbsoluteBottom: wideMinAbsoluteBottom,
+    topClearance: chromeBounds.topClearance,
   });
   if (props.warningVisible) {
     stackBottom = warningBottom;
@@ -639,6 +753,8 @@ function VoiceFloatingOverlay(props: {
     insetTop: insets.top,
     insetBottom: insets.bottom,
     hasAnchor: hasStackAnchor,
+    minAbsoluteBottom: wideMinAbsoluteBottom,
+    topClearance: chromeBounds.topClearance,
   });
 
   return (
@@ -647,6 +763,8 @@ function VoiceFloatingOverlay(props: {
         <AutoStopWarningHost
           side={floatPref.side}
           bottom={warningBottom}
+          insetLeft={chromeBounds.insetLeft}
+          insetRight={chromeBounds.insetRight}
           isDark={isDark}
           onExtend={() => session.extendAutoStop()}
         />
@@ -655,6 +773,8 @@ function VoiceFloatingOverlay(props: {
         <AutoStopNoticeBanner
           side={floatPref.side}
           bottom={noticeBottom}
+          insetLeft={chromeBounds.insetLeft}
+          insetRight={chromeBounds.insetRight}
           minutes={props.notice.minutes}
           isDark={isDark}
           onContinue={() => void session.continueAfterAutoStop()}
@@ -665,6 +785,8 @@ function VoiceFloatingOverlay(props: {
         <BackgroundVoiceJobChip
           side={floatPref.side}
           bottom={jobChipBottom}
+          insetLeft={chromeBounds.insetLeft}
+          insetRight={chromeBounds.insetRight}
           job={props.stackedJob}
           extraCount={props.stackedJobExtraCount}
           isDark={isDark}
@@ -681,8 +803,12 @@ function VoiceFloatingOverlay(props: {
           storedBottomOffset={floatPref.bottom}
           effectiveBottomOffset={vertical.effectiveBottomOffset}
           absoluteBottom={vertical.absoluteBottom}
+          wideAbsoluteBottom={wideVertical.absoluteBottom}
           minBottomOffset={vertical.keyboardMinBottomOffset}
           maxBottomOffset={vertical.maxBottomOffset}
+          insetLeft={chromeBounds.insetLeft}
+          insetRight={chromeBounds.insetRight}
+          availableVerticalHeight={availableVerticalHeight}
           exitingSendStatus={props.exitingSendStatus}
           onExitComplete={props.onExitComplete}
           expanded={props.expanded}
@@ -699,6 +825,8 @@ function VoiceFloatingOverlay(props: {
         <VoiceResultPill
           side={floatPref.side}
           bottom={resultBottom}
+          insetLeft={chromeBounds.insetLeft}
+          insetRight={chromeBounds.insetRight}
           result={props.result}
           isDark={isDark}
           isVoiceAvailable={isVoiceAvailable}
@@ -716,6 +844,8 @@ function VoiceFloatingOverlay(props: {
 function AutoStopWarningHost(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
   readonly isDark: boolean;
   readonly onExtend: () => void;
 }) {
@@ -725,6 +855,8 @@ function AutoStopWarningHost(props: {
     <AutoStopWarningPrompt
       side={props.side}
       bottom={props.bottom}
+      insetLeft={props.insetLeft}
+      insetRight={props.insetRight}
       secondsRemaining={secondsRemaining}
       isDark={props.isDark}
       onExtend={props.onExtend}
@@ -759,12 +891,14 @@ function LiveDictationTranscriptTicker(props: {
 function AutoStopWarningPrompt(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
   readonly secondsRemaining: number;
   readonly isDark: boolean;
   readonly onExtend: () => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
+  const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
   const isGlass = isAndroid || isIos;
@@ -801,12 +935,12 @@ function AutoStopWarningPrompt(props: {
   return (
     <Animated.View
       entering={isAndroid ? undefined : ENTERING}
-      style={{
-        bottom: props.bottom,
-        ...(props.side === "left"
-          ? { left: Math.max(insets.left, 16) }
-          : { right: Math.max(insets.right, 16) }),
-      }}
+      style={[
+        bottomStyle,
+        props.side === "left"
+          ? { left: Math.max(props.insetLeft, 16) }
+          : { right: Math.max(props.insetRight, 16) },
+      ]}
       className={cn(
         "absolute rounded-full",
         !isGlass && "border border-border bg-card shadow-md shadow-black/10",
@@ -842,13 +976,15 @@ function AutoStopWarningPrompt(props: {
 function AutoStopNoticeBanner(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
   readonly minutes: number;
   readonly isDark: boolean;
   readonly onContinue: () => void;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
+  const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
   const isGlass = isAndroid || isIos;
@@ -894,11 +1030,13 @@ function AutoStopNoticeBanner(props: {
     <Animated.View
       entering={isAndroid ? undefined : ENTERING}
       pointerEvents="box-none"
-      style={{
-        bottom: props.bottom,
-        left: Math.max(insets.left, 16),
-        right: Math.max(insets.right, 16),
-      }}
+      style={[
+        bottomStyle,
+        {
+          left: Math.max(props.insetLeft, 16),
+          right: Math.max(props.insetRight, 16),
+        },
+      ]}
       className={cn("absolute", props.side === "left" ? "items-start" : "items-end")}
     >
       <View
@@ -939,6 +1077,8 @@ function AutoStopNoticeBanner(props: {
 function BackgroundVoiceJobChip(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
   readonly job: VoiceProcessingJobSnapshot;
   readonly extraCount: number;
   readonly isDark: boolean;
@@ -948,7 +1088,7 @@ function BackgroundVoiceJobChip(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
+  const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
   const isGlass = isAndroid || isIos;
@@ -1083,11 +1223,13 @@ function BackgroundVoiceJobChip(props: {
     <Animated.View
       entering={isAndroid ? undefined : ENTERING}
       pointerEvents="box-none"
-      style={{
-        bottom: props.bottom,
-        left: Math.max(insets.left, 16),
-        right: Math.max(insets.right, 16),
-      }}
+      style={[
+        bottomStyle,
+        {
+          left: Math.max(props.insetLeft, 16),
+          right: Math.max(props.insetRight, 16),
+        },
+      ]}
       className={cn("absolute", props.side === "left" ? "items-start" : "items-end")}
     >
       <View
@@ -1133,6 +1275,8 @@ function BackgroundVoiceJobChip(props: {
 function VoiceResultPill(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
   readonly result: VoiceDictationResult;
   readonly isDark: boolean;
   readonly isVoiceAvailable: boolean;
@@ -1143,7 +1287,7 @@ function VoiceResultPill(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
+  const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
   const isGlass = isAndroid || isIos;
@@ -1248,11 +1392,13 @@ function VoiceResultPill(props: {
     <Animated.View
       entering={isAndroid ? undefined : ENTERING}
       pointerEvents="box-none"
-      style={{
-        bottom: props.bottom,
-        left: Math.max(insets.left, 16),
-        right: Math.max(insets.right, 16),
-      }}
+      style={[
+        bottomStyle,
+        {
+          left: Math.max(props.insetLeft, 16),
+          right: Math.max(props.insetRight, 16),
+        },
+      ]}
       className={cn("absolute", props.side === "left" ? "items-start" : "items-end")}
     >
       <View
@@ -1564,8 +1710,12 @@ function EdgeDictationPill(props: {
   readonly storedBottomOffset: number | undefined;
   readonly effectiveBottomOffset: number;
   readonly absoluteBottom: number;
+  readonly wideAbsoluteBottom: number;
   readonly minBottomOffset: number;
   readonly maxBottomOffset: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
+  readonly availableVerticalHeight: number;
   readonly exitingSendStatus: VoiceSendStatus | null;
   readonly onExitComplete: () => void;
   readonly expanded: boolean;
@@ -1599,8 +1749,8 @@ function EdgeDictationPill(props: {
 
   const availableWidth = computeVoiceFloatAvailableWidth({
     windowWidth,
-    insetLeft: insets.left,
-    insetRight: insets.right,
+    insetLeft: props.insetLeft,
+    insetRight: props.insetRight,
   });
   const minWidth = Math.min(VOICE_FLOAT_MIN_WIDTH, availableWidth);
   const targetWidth = resolveVoiceFloatTargetWidth({
@@ -1623,6 +1773,7 @@ function EdgeDictationPill(props: {
   const maxTickerHeight = computeVoiceFloatMaxTickerHeight({
     width: effectiveDisplayWidth,
     windowHeight,
+    availableHeight: props.availableVerticalHeight,
   });
   const visibility = resolveVoiceFloatControlVisibility({
     width: effectiveDisplayWidth,
@@ -1639,16 +1790,18 @@ function EdgeDictationPill(props: {
   const animatedHeight = useSharedValue(PILL_HEIGHT);
   const animatedBottom = useSharedValue(props.absoluteBottom);
   const gripActive = useSharedValue(0);
+  const wideBottomStyle = useSpringBottom(props.wideAbsoluteBottom);
 
   const draggingRef = useRef(false);
   const lastMeasuredHeightRef = useRef(PILL_HEIGHT);
   const lastSideRef = useRef<VoiceFloatSide>(side);
+  const lastAbsoluteBottomRef = useRef(props.absoluteBottom);
 
   const layoutSv = useSharedValue<PillLayoutSnapshot>({
     side,
     windowWidth,
-    insetLeft: insets.left,
-    insetRight: insets.right,
+    insetLeft: props.insetLeft,
+    insetRight: props.insetRight,
     insetBottom: insets.bottom,
     minWidth,
     maxWidth: availableWidth,
@@ -1663,8 +1816,8 @@ function EdgeDictationPill(props: {
     layoutSv.set({
       side,
       windowWidth,
-      insetLeft: insets.left,
-      insetRight: insets.right,
+      insetLeft: props.insetLeft,
+      insetRight: props.insetRight,
       insetBottom: insets.bottom,
       minWidth,
       maxWidth: availableWidth,
@@ -1759,19 +1912,17 @@ function EdgeDictationPill(props: {
     );
   }, [animatedWidth, isAndroid, reducedMotion, targetWidth]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs vertical position on keyboard open/close or rotation without mutating stored bottom
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs vertical position on chrome change, keyboard open/close, pill growth, or rotation without mutating stored bottom
   useEffect(() => {
     if (draggingRef.current) return;
+    if (Math.abs(lastAbsoluteBottomRef.current - props.absoluteBottom) < 0.5) return;
+    lastAbsoluteBottomRef.current = props.absoluteBottom;
     if (reducedMotion) {
       animatedBottom.set(props.absoluteBottom);
       return;
     }
-    animatedBottom.set(
-      isAndroid
-        ? withSpring(props.absoluteBottom, COMPOSER_SPRING_CONFIG)
-        : withTiming(props.absoluteBottom, MORPH_TIMING),
-    );
-  }, [animatedBottom, isAndroid, props.absoluteBottom, reducedMotion]);
+    animatedBottom.set(withSpring(props.absoluteBottom, VOICE_BOUNDS_PUSHBACK_SPRING));
+  }, [animatedBottom, props.absoluteBottom, reducedMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses ticker height back to PILL_HEIGHT when live transcript closes
   useEffect(() => {
@@ -1797,14 +1948,22 @@ function EdgeDictationPill(props: {
       : withTiming(target, MORPH_TIMING);
   });
 
+  const activeDragSourceSv = useSharedValue(DRAG_SOURCE_NONE);
   const dragStartRef = useSharedValue({
     width: targetWidth,
     bottomOffset: props.effectiveBottomOffset,
+    lastBottomOffset: props.effectiveBottomOffset,
     collapsed: !isWide,
     state: INITIAL_DRAG_STATE,
     lastWidthLimit: null as VoiceFloatLimitHit,
     lastBottomLimit: null as VoiceFloatLimitHit,
     lastSyncedWidth: targetWidth,
+  });
+  const bodyDragStartRef = useSharedValue({
+    bottomOffset: props.effectiveBottomOffset,
+    lastBottomOffset: props.effectiveBottomOffset,
+    state: INITIAL_DRAG_STATE,
+    lastBottomLimit: null as VoiceFloatLimitHit,
   });
 
   const handleDragStart = useEffectEvent((openedFromCollapsed: boolean, nextWidth: number) => {
@@ -1830,11 +1989,16 @@ function EdgeDictationPill(props: {
       readonly openedFromCollapsed: boolean;
       readonly width: number;
       readonly bottomOffset: number;
+      readonly targetAbsoluteBottom: number;
     }) => {
       draggingRef.current = false;
       setDragDisplayWidth(null);
+      props.onHeightChange?.(lastMeasuredHeightRef.current);
       const resized = payload.xUnlocked && (isWide || payload.openedFromCollapsed);
       if (!resized && !payload.yUnlocked) return;
+      if (payload.yUnlocked) {
+        lastAbsoluteBottomRef.current = payload.targetAbsoluteBottom;
+      }
       if (payload.openedFromCollapsed) {
         setExpanded(true);
       }
@@ -1853,9 +2017,8 @@ function EdgeDictationPill(props: {
   const [gripPanGesture] = useState(() =>
     createPanGesture()
       .onBegin(() => {
+        if (activeDragSourceSv.value !== DRAG_SOURCE_NONE) return;
         const layout = layoutSv.value;
-        cancelAnimation(animatedWidth);
-        cancelAnimation(animatedBottom);
         const startBottomOffset = Math.max(
           layout.minBottomOffset,
           Math.min(layout.maxBottomOffset, animatedBottom.value - layout.insetBottom),
@@ -1863,6 +2026,7 @@ function EdgeDictationPill(props: {
         dragStartRef.set({
           width: animatedWidth.value,
           bottomOffset: startBottomOffset,
+          lastBottomOffset: startBottomOffset,
           collapsed: !layout.isWide,
           state: INITIAL_DRAG_STATE,
           lastWidthLimit: null,
@@ -1871,14 +2035,22 @@ function EdgeDictationPill(props: {
         });
       })
       .onUpdate((event) => {
+        if (
+          activeDragSourceSv.value !== DRAG_SOURCE_NONE &&
+          activeDragSourceSv.value !== DRAG_SOURCE_GRIP
+        ) {
+          return;
+        }
         const layout = layoutSv.value;
         const start = dragStartRef.value;
+        let startWidth = start.width;
+        let startBottomOffset = start.bottomOffset;
         const step = computeVoiceFloatDragStep({
           side: layout.side,
           translationX: event.translationX,
           translationY: event.translationY,
-          startWidth: start.width,
-          startBottomOffset: start.bottomOffset,
+          startWidth,
+          startBottomOffset,
           startCollapsed: start.collapsed,
           state: start.state,
           minWidth: layout.minWidth,
@@ -1888,13 +2060,30 @@ function EdgeDictationPill(props: {
         });
 
         let syncedWidth = start.lastSyncedWidth;
+        let nextBottomOffset = step.bottomOffset;
+        let nextVisualBottomOffset = step.visualBottomOffset;
         if (step.justStarted) {
+          activeDragSourceSv.set(DRAG_SOURCE_GRIP);
           gripActive.set(withTiming(1, { duration: 100 }));
           runOnJS(handleDragStart)(step.state.openedFromCollapsed, step.width);
           syncedWidth = step.width;
         } else if (!start.state.openedFromCollapsed && step.state.openedFromCollapsed) {
           runOnJS(handleDragStart)(true, step.width);
           syncedWidth = step.width;
+        }
+
+        if (!start.state.xUnlocked && step.state.xUnlocked) {
+          cancelAnimation(animatedWidth);
+          startWidth = animatedWidth.value;
+        }
+        if (!start.state.yUnlocked && step.state.yUnlocked) {
+          cancelAnimation(animatedBottom);
+          startBottomOffset = Math.max(
+            layout.minBottomOffset,
+            Math.min(layout.maxBottomOffset, animatedBottom.value - layout.insetBottom),
+          );
+          nextBottomOffset = startBottomOffset;
+          nextVisualBottomOffset = startBottomOffset;
         }
 
         if (step.state.xUnlocked) {
@@ -1905,7 +2094,7 @@ function EdgeDictationPill(props: {
           }
         }
         if (step.state.yUnlocked) {
-          animatedBottom.set(layout.insetBottom + step.bottomOffset);
+          animatedBottom.set(layout.insetBottom + nextVisualBottomOffset);
         }
 
         const hitNewWidthLimit =
@@ -1917,8 +2106,9 @@ function EdgeDictationPill(props: {
         }
 
         dragStartRef.set({
-          width: start.width,
-          bottomOffset: start.bottomOffset,
+          width: startWidth,
+          bottomOffset: startBottomOffset,
+          lastBottomOffset: step.state.yUnlocked ? nextBottomOffset : start.lastBottomOffset,
           collapsed: start.collapsed,
           state: step.state,
           lastWidthLimit: step.widthLimit,
@@ -1927,19 +2117,141 @@ function EdgeDictationPill(props: {
         });
       })
       .onFinalize(() => {
+        const ownsDrag = activeDragSourceSv.value === DRAG_SOURCE_GRIP;
+        if (!ownsDrag && activeDragSourceSv.value !== DRAG_SOURCE_NONE) return;
+        if (ownsDrag) {
+          activeDragSourceSv.set(DRAG_SOURCE_NONE);
+        }
         gripActive.set(withTiming(0, { duration: 120 }));
         const final = dragStartRef.value;
         const layout = layoutSv.value;
+        const minAbs = layout.insetBottom + layout.minBottomOffset;
+        const maxAbs = layout.insetBottom + layout.maxBottomOffset;
         const finalBottomOffset = Math.max(
           layout.minBottomOffset,
-          Math.min(layout.maxBottomOffset, animatedBottom.value - layout.insetBottom),
+          Math.min(
+            layout.maxBottomOffset,
+            final.state.yUnlocked
+              ? final.lastBottomOffset
+              : animatedBottom.value - layout.insetBottom,
+          ),
         );
+        const targetAbs = layout.insetBottom + finalBottomOffset;
+        if (animatedBottom.value < minAbs - 0.5 || animatedBottom.value > maxAbs + 0.5) {
+          animatedBottom.set(
+            layout.reducedMotion ? targetAbs : withSpring(targetAbs, VOICE_PIP_PUSHBACK_SPRING),
+          );
+        }
         runOnJS(handleCommitDrag)({
           xUnlocked: final.state.xUnlocked,
           yUnlocked: final.state.yUnlocked,
           openedFromCollapsed: final.state.openedFromCollapsed,
           width: animatedWidth.value,
           bottomOffset: finalBottomOffset,
+          targetAbsoluteBottom: targetAbs,
+        });
+      }),
+  );
+
+  const [bodyVerticalPanGesture] = useState(() =>
+    createVerticalBodyPanGesture()
+      .onBegin(() => {
+        if (activeDragSourceSv.value !== DRAG_SOURCE_NONE) return;
+        const layout = layoutSv.value;
+        const startBottomOffset = Math.max(
+          layout.minBottomOffset,
+          Math.min(layout.maxBottomOffset, animatedBottom.value - layout.insetBottom),
+        );
+        bodyDragStartRef.set({
+          bottomOffset: startBottomOffset,
+          lastBottomOffset: startBottomOffset,
+          state: INITIAL_DRAG_STATE,
+          lastBottomLimit: null,
+        });
+      })
+      .onUpdate((event) => {
+        if (
+          activeDragSourceSv.value !== DRAG_SOURCE_NONE &&
+          activeDragSourceSv.value !== DRAG_SOURCE_BODY
+        ) {
+          return;
+        }
+        const layout = layoutSv.value;
+        const start = bodyDragStartRef.value;
+        let startBottomOffset = start.bottomOffset;
+        const step = computeVoiceFloatDragStep({
+          side: layout.side,
+          translationX: 0,
+          translationY: event.translationY,
+          startWidth: layout.minWidth,
+          startBottomOffset,
+          startCollapsed: false,
+          state: start.state,
+          minWidth: layout.minWidth,
+          maxWidth: layout.maxWidth,
+          minBottomOffset: layout.minBottomOffset,
+          maxBottomOffset: layout.maxBottomOffset,
+          lockHorizontal: true,
+        });
+
+        let nextBottomOffset = step.bottomOffset;
+        let nextVisualBottomOffset = step.visualBottomOffset;
+        if (step.justStarted) {
+          activeDragSourceSv.set(DRAG_SOURCE_BODY);
+          gripActive.set(withTiming(1, { duration: 100 }));
+          runOnJS(handleDragStart)(false, animatedWidth.value);
+        }
+        if (!start.state.yUnlocked && step.state.yUnlocked) {
+          cancelAnimation(animatedBottom);
+          startBottomOffset = Math.max(
+            layout.minBottomOffset,
+            Math.min(layout.maxBottomOffset, animatedBottom.value - layout.insetBottom),
+          );
+          nextBottomOffset = startBottomOffset;
+          nextVisualBottomOffset = startBottomOffset;
+        }
+        if (step.state.yUnlocked) {
+          animatedBottom.set(layout.insetBottom + nextVisualBottomOffset);
+        }
+
+        const hitNewBottomLimit =
+          step.bottomLimit !== null && step.bottomLimit !== start.lastBottomLimit;
+        if (hitNewBottomLimit) {
+          runOnJS(triggerLightHaptic)();
+        }
+
+        bodyDragStartRef.set({
+          bottomOffset: startBottomOffset,
+          lastBottomOffset: step.state.yUnlocked ? nextBottomOffset : start.lastBottomOffset,
+          state: step.state,
+          lastBottomLimit: step.bottomLimit,
+        });
+      })
+      .onFinalize(() => {
+        if (activeDragSourceSv.value !== DRAG_SOURCE_BODY) return;
+        activeDragSourceSv.set(DRAG_SOURCE_NONE);
+        gripActive.set(withTiming(0, { duration: 120 }));
+        const final = bodyDragStartRef.value;
+        const layout = layoutSv.value;
+        const minAbs = layout.insetBottom + layout.minBottomOffset;
+        const maxAbs = layout.insetBottom + layout.maxBottomOffset;
+        const finalBottomOffset = Math.max(
+          layout.minBottomOffset,
+          Math.min(layout.maxBottomOffset, final.lastBottomOffset),
+        );
+        const targetAbs = layout.insetBottom + finalBottomOffset;
+        if (animatedBottom.value < minAbs - 0.5 || animatedBottom.value > maxAbs + 0.5) {
+          animatedBottom.set(
+            layout.reducedMotion ? targetAbs : withSpring(targetAbs, VOICE_PIP_PUSHBACK_SPRING),
+          );
+        }
+        runOnJS(handleCommitDrag)({
+          xUnlocked: false,
+          yUnlocked: final.state.yUnlocked,
+          openedFromCollapsed: false,
+          width: animatedWidth.value,
+          bottomOffset: finalBottomOffset,
+          targetAbsoluteBottom: targetAbs,
         });
       }),
   );
@@ -2044,10 +2356,16 @@ function EdgeDictationPill(props: {
 
   if (isCaptureError && resolvedState.errorCode === "no-speech") {
     return (
-      <View
+      <Animated.View
         pointerEvents="none"
-        className="absolute inset-x-4 items-center"
-        style={{ bottom: props.absoluteBottom }}
+        className="absolute items-center"
+        style={[
+          wideBottomStyle,
+          {
+            left: Math.max(props.insetLeft, 16),
+            right: Math.max(props.insetRight, 16),
+          },
+        ]}
       >
         <ComposerDictationError
           floating
@@ -2055,7 +2373,7 @@ function EdgeDictationPill(props: {
           code={resolvedState.errorCode}
           onDismiss={cancel}
         />
-      </View>
+      </Animated.View>
     );
   }
 
@@ -2226,206 +2544,63 @@ function EdgeDictationPill(props: {
           accessibilityHint={expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`}
           onPress={() => setExpanded(!expanded)}
         />
-        <View className="h-[40px] flex-row items-center justify-between px-0.5">
-          <View className="min-w-0 flex-row items-center">
-            {expanded ? (
-              <>
-                <Pressable
-                  accessibilityLabel={gt`Cancel dictation`}
-                  accessibilityRole="button"
-                  hitSlop={{ top: 4, bottom: 4 }}
-                  className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
-                  onPress={cancel}
-                >
-                  <SymbolView
-                    name="xmark"
-                    size={14}
-                    tintColorClassName="accent-icon-muted"
-                    type="monochrome"
-                  />
-                </Pressable>
-                {renderSideArrowButton()}
-              </>
-            ) : null}
-            {!expanded || visibility.showWaveform ? (
-              <Pressable
-                accessibilityLabel={label}
-                accessibilityHint={
-                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
-                }
-                accessibilityRole="button"
-                className="h-[40px] flex-row items-center gap-1.5 pl-1 pr-1 active:opacity-70"
-                onPress={() => setExpanded(!expanded)}
-              >
-                {!expanded ? (
-                  <View className="size-2 shrink-0 rounded-full bg-danger-foreground" />
-                ) : null}
-                {visibility.showWaveform ? (
-                  <CompactVoiceWaveform audioLevels={audioLevels} />
-                ) : null}
-              </Pressable>
-            ) : null}
-          </View>
-          <View className="shrink-0 flex-row items-center">
-            {visibility.showTime ? (
-              <Pressable
-                accessibilityLabel={label}
-                accessibilityHint={
-                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
-                }
-                accessibilityRole="button"
-                className="h-[40px] justify-center px-1.5 active:opacity-70"
-                onPress={() => setExpanded(!expanded)}
-              >
-                <LiveDictationElapsedTime className="shrink-0 text-foreground-muted" />
-              </Pressable>
-            ) : null}
-            {expanded ? (
-              <View className="shrink-0 flex-row items-center">
-                <Pressable
-                  accessibilityLabel={gt`Finish dictation`}
-                  accessibilityRole="button"
-                  hitSlop={{ top: 4, bottom: 4 }}
-                  className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
-                  onPress={() => void session.stop()}
-                >
-                  <View
-                    className={cn(
-                      "size-[28px] items-center justify-center rounded-full",
-                      canSendCapture ? "bg-subtle" : "bg-primary",
-                    )}
-                  >
-                    <SymbolView
-                      name="checkmark"
-                      size={13}
-                      weight="semibold"
-                      tintColorClassName={
-                        canSendCapture ? "accent-foreground" : "accent-primary-foreground"
-                      }
-                      type="monochrome"
-                    />
-                  </View>
-                </Pressable>
-                {canSendCapture ? (
+        <GestureDetector gesture={bodyVerticalPanGesture}>
+          <View
+            collapsable={false}
+            className="h-[40px] flex-row items-center justify-between px-0.5"
+          >
+            <View className="min-w-0 flex-row items-center">
+              {expanded ? (
+                <>
                   <Pressable
-                    accessibilityLabel={gt`Finish and send`}
+                    accessibilityLabel={gt`Cancel dictation`}
                     accessibilityRole="button"
                     hitSlop={{ top: 4, bottom: 4 }}
                     className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
-                    onPress={() => void session.stopAndSend()}
+                    onPress={cancel}
                   >
-                    <View className="size-[28px] items-center justify-center rounded-full bg-primary">
-                      <SymbolView
-                        name="paperplane.fill"
-                        size={13}
-                        tintColorClassName="accent-primary-foreground"
-                        type="monochrome"
-                      />
-                    </View>
+                    <SymbolView
+                      name="xmark"
+                      size={14}
+                      tintColorClassName="accent-icon-muted"
+                      type="monochrome"
+                    />
                   </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-          </View>
-        </View>
-      </View>
-    ) : (
-      <>
-        <Animated.View
-          accessibilityElementsHidden={isWide}
-          importantForAccessibility={isWide ? "no-hide-descendants" : "auto"}
-          pointerEvents={isWide ? "none" : "auto"}
-          className="absolute bottom-0 top-0"
-          style={[contentAnchorStyle, { width: collapsedBodyWidth }, collapsedStyle]}
-        >
-          <Pressable
-            accessibilityLabel={gt`${{ status: presentation.statusLabel }}, dictating into ${{ destination: label }}`}
-            accessibilityHint={gt`Shows dictation controls`}
-            accessibilityRole="button"
-            className="flex-1 flex-row items-center justify-center gap-1 pr-1 active:opacity-70"
-            hitSlop={{ top: 4, bottom: 4 }}
-            onPress={() => setExpanded(true)}
-          >
-            {isCaptureError ? (
-              <SymbolView
-                name="exclamationmark.circle"
-                size={16}
-                tintColorClassName="accent-danger-foreground"
-                type="monochrome"
-              />
-            ) : phase === "recording" ? (
-              <>
-                <View className="size-2 shrink-0 rounded-full bg-danger-foreground" />
-                <LiveDictationElapsedTime className="text-foreground" />
-              </>
-            ) : (
-              <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-            )}
-          </Pressable>
-        </Animated.View>
-
-        <Animated.View
-          accessibilityElementsHidden={!isWide}
-          importantForAccessibility={isWide ? "auto" : "no-hide-descendants"}
-          pointerEvents={isWide ? "auto" : "none"}
-          className="absolute bottom-0 top-0 flex-row items-center justify-between px-0.5"
-          style={[contentAnchorStyle, { width: expandedBodyWidth }, expandedStyle]}
-        >
-          <View className="min-w-0 flex-1 flex-row items-center">
-            {expanded ? (
-              <>
+                  {renderSideArrowButton()}
+                </>
+              ) : null}
+              {!expanded || visibility.showWaveform ? (
                 <Pressable
-                  accessibilityLabel={
-                    isCaptureError ? gt`Dismiss voice input error` : gt`Cancel dictation`
+                  accessibilityLabel={label}
+                  accessibilityHint={
+                    expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
                   }
                   accessibilityRole="button"
-                  hitSlop={{ top: 4, bottom: 4 }}
-                  className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
-                  onPress={cancel}
+                  className="h-[40px] flex-row items-center gap-1.5 pl-1 pr-1 active:opacity-70"
+                  onPress={() => setExpanded(!expanded)}
                 >
-                  <SymbolView
-                    name="xmark"
-                    size={14}
-                    tintColorClassName="accent-icon-muted"
-                    type="monochrome"
-                  />
+                  {!expanded ? (
+                    <View className="size-2 shrink-0 rounded-full bg-danger-foreground" />
+                  ) : null}
+                  {visibility.showWaveform ? (
+                    <CompactVoiceWaveform audioLevels={audioLevels} />
+                  ) : null}
                 </Pressable>
-                {renderSideArrowButton()}
-              </>
-            ) : (
-              <View className="ml-1 mr-1.5 size-2 shrink-0 rounded-full bg-danger-foreground" />
-            )}
-            {isCaptureError || !expanded || visibility.showLabel ? (
-              <Pressable
-                accessibilityLabel={isCaptureError ? (presentation.statusLabel ?? label) : label}
-                accessibilityHint={
-                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
-                }
-                accessibilityRole="button"
-                className="min-w-0 flex-1 justify-center self-stretch px-1 active:opacity-70"
-                onPress={() => (isCaptureError ? session.openDraft() : setExpanded(!expanded))}
-              >
-                <Text
-                  className={cn(
-                    "text-xs",
-                    isCaptureError ? "text-danger-foreground" : "font-t3-medium text-foreground",
-                  )}
-                  numberOfLines={1}
-                >
-                  {isCaptureError ? presentation.statusLabel : label}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {phase === "recording" ? (
-            <View className="shrink-0 flex-row items-center">
-              {visibility.showWaveform ? (
-                <View className="mx-1 shrink-0">
-                  <CompactVoiceWaveform audioLevels={audioLevels} />
-                </View>
               ) : null}
+            </View>
+            <View className="shrink-0 flex-row items-center">
               {visibility.showTime ? (
-                <LiveDictationElapsedTime className="mx-1 shrink-0 text-foreground-muted" />
+                <Pressable
+                  accessibilityLabel={label}
+                  accessibilityHint={
+                    expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
+                  }
+                  accessibilityRole="button"
+                  className="h-[40px] justify-center px-1.5 active:opacity-70"
+                  onPress={() => setExpanded(!expanded)}
+                >
+                  <LiveDictationElapsedTime className="shrink-0 text-foreground-muted" />
+                </Pressable>
               ) : null}
               {expanded ? (
                 <View className="shrink-0 flex-row items-center">
@@ -2433,7 +2608,7 @@ function EdgeDictationPill(props: {
                     accessibilityLabel={gt`Finish dictation`}
                     accessibilityRole="button"
                     hitSlop={{ top: 4, bottom: 4 }}
-                    className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+                    className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
                     onPress={() => void session.stop()}
                   >
                     <View
@@ -2458,7 +2633,7 @@ function EdgeDictationPill(props: {
                       accessibilityLabel={gt`Finish and send`}
                       accessibilityRole="button"
                       hitSlop={{ top: 4, bottom: 4 }}
-                      className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+                      className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
                       onPress={() => void session.stopAndSend()}
                     >
                       <View className="size-[28px] items-center justify-center rounded-full bg-primary">
@@ -2474,50 +2649,202 @@ function EdgeDictationPill(props: {
                 </View>
               ) : null}
             </View>
-          ) : isCaptureError ? (
-            canRetry || openSettings ? (
-              <Pressable
-                accessibilityLabel={
-                  openSettings
-                    ? gt`Open microphone settings`
-                    : pill.rawAudio
-                      ? gt`Retry`
-                      : gt`Retry dictation`
-                }
-                accessibilityRole="button"
-                className="h-[44px] w-[36px] shrink-0 items-center justify-center active:opacity-70"
-                onPress={() => {
-                  if (!openSettings) {
-                    void session.retry();
-                    return;
-                  }
-                  cancel();
-                  void Linking.openSettings();
-                }}
-              >
-                <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
-              </Pressable>
-            ) : null
-          ) : (
-            <View
-              accessibilityLabel={
-                pill.finishAction === "send"
-                  ? gt`Transcribing and sending`
-                  : (presentation.statusLabel ?? undefined)
-              }
-              className="h-[44px] w-[36px] shrink-0 items-center justify-center"
+          </View>
+        </GestureDetector>
+      </View>
+    ) : (
+      <GestureDetector gesture={bodyVerticalPanGesture}>
+        <View collapsable={false} className="relative min-w-0 flex-1">
+          <Animated.View
+            accessibilityElementsHidden={isWide}
+            importantForAccessibility={isWide ? "no-hide-descendants" : "auto"}
+            pointerEvents={isWide ? "none" : "auto"}
+            className="absolute bottom-0 top-0"
+            style={[contentAnchorStyle, { width: collapsedBodyWidth }, collapsedStyle]}
+          >
+            <Pressable
+              accessibilityLabel={gt`${{ status: presentation.statusLabel }}, dictating into ${{ destination: label }}`}
+              accessibilityHint={gt`Shows dictation controls`}
+              accessibilityRole="button"
+              className="flex-1 flex-row items-center justify-center gap-1 pr-1 active:opacity-70"
+              hitSlop={{ top: 4, bottom: 4 }}
+              onPress={() => setExpanded(true)}
             >
-              <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              {isCaptureError ? (
+                <SymbolView
+                  name="exclamationmark.circle"
+                  size={16}
+                  tintColorClassName="accent-danger-foreground"
+                  type="monochrome"
+                />
+              ) : phase === "recording" ? (
+                <>
+                  <View className="size-2 shrink-0 rounded-full bg-danger-foreground" />
+                  <LiveDictationElapsedTime className="text-foreground" />
+                </>
+              ) : (
+                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              )}
+            </Pressable>
+          </Animated.View>
+
+          <Animated.View
+            accessibilityElementsHidden={!isWide}
+            importantForAccessibility={isWide ? "auto" : "no-hide-descendants"}
+            pointerEvents={isWide ? "auto" : "none"}
+            className="absolute bottom-0 top-0 flex-row items-center justify-between px-0.5"
+            style={[contentAnchorStyle, { width: expandedBodyWidth }, expandedStyle]}
+          >
+            <View className="min-w-0 flex-1 flex-row items-center">
+              {expanded ? (
+                <>
+                  <Pressable
+                    accessibilityLabel={
+                      isCaptureError ? gt`Dismiss voice input error` : gt`Cancel dictation`
+                    }
+                    accessibilityRole="button"
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+                    onPress={cancel}
+                  >
+                    <SymbolView
+                      name="xmark"
+                      size={14}
+                      tintColorClassName="accent-icon-muted"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                  {renderSideArrowButton()}
+                </>
+              ) : (
+                <View className="ml-1 mr-1.5 size-2 shrink-0 rounded-full bg-danger-foreground" />
+              )}
+              {isCaptureError || !expanded || visibility.showLabel ? (
+                <Pressable
+                  accessibilityLabel={isCaptureError ? (presentation.statusLabel ?? label) : label}
+                  accessibilityHint={
+                    expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
+                  }
+                  accessibilityRole="button"
+                  className="min-w-0 flex-1 justify-center self-stretch px-1 active:opacity-70"
+                  onPress={() => (isCaptureError ? session.openDraft() : setExpanded(!expanded))}
+                >
+                  <Text
+                    className={cn(
+                      "text-xs",
+                      isCaptureError ? "text-danger-foreground" : "font-t3-medium text-foreground",
+                    )}
+                    numberOfLines={1}
+                  >
+                    {isCaptureError ? presentation.statusLabel : label}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
-          )}
-        </Animated.View>
-      </>
+            {phase === "recording" ? (
+              <View className="shrink-0 flex-row items-center">
+                {visibility.showWaveform ? (
+                  <View className="mx-1 shrink-0">
+                    <CompactVoiceWaveform audioLevels={audioLevels} />
+                  </View>
+                ) : null}
+                {visibility.showTime ? (
+                  <LiveDictationElapsedTime className="mx-1 shrink-0 text-foreground-muted" />
+                ) : null}
+                {expanded ? (
+                  <View className="shrink-0 flex-row items-center">
+                    <Pressable
+                      accessibilityLabel={gt`Finish dictation`}
+                      accessibilityRole="button"
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+                      onPress={() => void session.stop()}
+                    >
+                      <View
+                        className={cn(
+                          "size-[28px] items-center justify-center rounded-full",
+                          canSendCapture ? "bg-subtle" : "bg-primary",
+                        )}
+                      >
+                        <SymbolView
+                          name="checkmark"
+                          size={13}
+                          weight="semibold"
+                          tintColorClassName={
+                            canSendCapture ? "accent-foreground" : "accent-primary-foreground"
+                          }
+                          type="monochrome"
+                        />
+                      </View>
+                    </Pressable>
+                    {canSendCapture ? (
+                      <Pressable
+                        accessibilityLabel={gt`Finish and send`}
+                        accessibilityRole="button"
+                        hitSlop={{ top: 4, bottom: 4 }}
+                        className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+                        onPress={() => void session.stopAndSend()}
+                      >
+                        <View className="size-[28px] items-center justify-center rounded-full bg-primary">
+                          <SymbolView
+                            name="paperplane.fill"
+                            size={13}
+                            tintColorClassName="accent-primary-foreground"
+                            type="monochrome"
+                          />
+                        </View>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+            ) : isCaptureError ? (
+              canRetry || openSettings ? (
+                <Pressable
+                  accessibilityLabel={
+                    openSettings
+                      ? gt`Open microphone settings`
+                      : pill.rawAudio
+                        ? gt`Retry`
+                        : gt`Retry dictation`
+                  }
+                  accessibilityRole="button"
+                  className="h-[44px] w-[36px] shrink-0 items-center justify-center active:opacity-70"
+                  onPress={() => {
+                    if (!openSettings) {
+                      void session.retry();
+                      return;
+                    }
+                    cancel();
+                    void Linking.openSettings();
+                  }}
+                >
+                  <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
+                </Pressable>
+              ) : null
+            ) : (
+              <View
+                accessibilityLabel={
+                  pill.finishAction === "send"
+                    ? gt`Transcribing and sending`
+                    : (presentation.statusLabel ?? undefined)
+                }
+                className="h-[44px] w-[36px] shrink-0 items-center justify-center"
+              >
+                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              </View>
+            )}
+          </Animated.View>
+        </View>
+      </GestureDetector>
     );
 
   const innerRow = (
     <View className="flex-1" style={{ flexDirection: side === "left" ? "row-reverse" : "row" }}>
       {gripElement}
-      <View className="relative min-w-0 flex-1">{bodyContent}</View>
+      <View collapsable={false} className="relative min-w-0 flex-1">
+        {bodyContent}
+      </View>
     </View>
   );
 

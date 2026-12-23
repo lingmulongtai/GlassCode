@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import {
+  getFloatingOverlayChromeSnapshot,
+  resetFloatingOverlayChromeForTests,
+  setFloatingOverlayChrome,
+} from "../../lib/floatingOverlayChrome";
 import {
   clampVoiceFloatWidth,
   computeVoiceFloatAuxiliaryBottom,
@@ -8,18 +13,22 @@ import {
   computeVoiceFloatDragStep,
   computeVoiceFloatFrameGeometry,
   computeVoiceFloatMaxTickerHeight,
+  computeVoiceFloatRubberBand,
   computeVoiceFloatVerticalRange,
   resolveVoiceFloatArrowTarget,
+  resolveVoiceFloatChromeBounds,
   resolveVoiceFloatControlVisibility,
   resolveVoiceFloatEffectiveBottom,
   resolveVoiceFloatTargetWidth,
   sanitizeVoiceFloatPreference,
   VOICE_FLOAT_AXIS_THRESHOLD,
+  VOICE_FLOAT_CHROME_BREATHING_GAP,
   VOICE_FLOAT_COLLAPSED_WIDTH,
   VOICE_FLOAT_MIN_BOTTOM_OFFSET,
   VOICE_FLOAT_MIN_WIDTH,
   VOICE_FLOAT_PILL_HEIGHT,
   VOICE_FLOAT_PILL_RADIUS,
+  VOICE_FLOAT_VERTICAL_OVERSHOOT,
   type VoiceFloatDragState,
 } from "./voiceFloatGeometry";
 
@@ -113,7 +122,7 @@ describe("voiceFloatGeometry", () => {
     ).toBe(300);
   });
 
-  it("enforces vertical bounds and shifts above the keyboard without changing stored bottom", () => {
+  it("enforces vertical bounds with 16dp breathing room and shifts above the keyboard without changing stored bottom", () => {
     const range = computeVoiceFloatVerticalRange({
       windowHeight: 840,
       insetTop: 44,
@@ -122,8 +131,8 @@ describe("voiceFloatGeometry", () => {
       keyboardHeight: 0,
     });
     expect(range.minBottomOffset).toBe(VOICE_FLOAT_MIN_BOTTOM_OFFSET);
-    // 840 - 44 - 64 - 24 - 44 = 664
-    expect(range.maxBottomOffset).toBe(664);
+    // Default topClearance = 44 + 64 + 16 = 124 -> maxBottomOffset = 840 - 124 - 24 - 44 = 648
+    expect(range.maxBottomOffset).toBe(648);
 
     const closed = resolveVoiceFloatEffectiveBottom({
       storedBottomOffset: 100,
@@ -138,7 +147,7 @@ describe("voiceFloatGeometry", () => {
     expect(closed.effectiveBottomOffset).toBe(100);
     expect(closed.absoluteBottom).toBe(124);
 
-    // Keyboard of 320 dp pushes a low window up to 320 + 12 - 24 = 308 dp offset, while base stays 100.
+    // Keyboard of 320 dp pushes a low window up to 320 + 16 - 24 = 312 dp offset, while base stays 100.
     const withKeyboard = resolveVoiceFloatEffectiveBottom({
       storedBottomOffset: 100,
       defaultBottomOffset: 140,
@@ -149,8 +158,8 @@ describe("voiceFloatGeometry", () => {
       keyboardHeight: 320,
     });
     expect(withKeyboard.baseBottomOffset).toBe(100);
-    expect(withKeyboard.effectiveBottomOffset).toBe(308);
-    expect(withKeyboard.absoluteBottom).toBe(332);
+    expect(withKeyboard.effectiveBottomOffset).toBe(312);
+    expect(withKeyboard.absoluteBottom).toBe(336);
 
     // Window already above keyboard stays put.
     const highWithKeyboard = resolveVoiceFloatEffectiveBottom({
@@ -175,6 +184,222 @@ describe("voiceFloatGeometry", () => {
       hasAnchor: true,
     });
     expect(auxHigh).toBe(680 - 44 - 10);
+  });
+
+  it("clamps persisted bottom offsets and tall tickers cleanly inside live bottom and top chrome clearances", () => {
+    // Android Glass Header (44 + 84 + 16 = 144) + floating tab bar & FAB (158 + 16 = 174).
+    const clampedOldPref = resolveVoiceFloatEffectiveBottom({
+      storedBottomOffset: 8,
+      defaultBottomOffset: 150,
+      windowHeight: 840,
+      insetTop: 44,
+      insetBottom: 24,
+      pillHeight: 44,
+      minBottomClearance: 174,
+      topClearance: 144,
+    });
+    expect(clampedOldPref.minBottomOffset).toBe(150);
+    expect(clampedOldPref.maxBottomOffset).toBe(840 - 144 - 24 - 44);
+    expect(clampedOldPref.baseBottomOffset).toBe(150);
+    expect(clampedOldPref.effectiveBottomOffset).toBe(150);
+    expect(clampedOldPref.absoluteBottom).toBe(174);
+
+    // Tall expanded ticker (180 dp) parked near the top pushes cleanly below the 144 dp header zone.
+    const tallTicker = resolveVoiceFloatEffectiveBottom({
+      storedBottomOffset: 620,
+      defaultBottomOffset: 150,
+      windowHeight: 840,
+      insetTop: 44,
+      insetBottom: 24,
+      pillHeight: 180,
+      minBottomClearance: 174,
+      topClearance: 144,
+    });
+    // 840 - 144 - 24 - 180 = 492 -> top edge = 24 + 492 + 180 = 696 -> 840 - 696 = 144 dp from top.
+    expect(tallTicker.maxBottomOffset).toBe(492);
+    expect(tallTicker.effectiveBottomOffset).toBe(492);
+    expect(tallTicker.absoluteBottom + 180).toBeLessThanOrEqual(840 - 144);
+    expect(tallTicker.absoluteBottom).toBeGreaterThanOrEqual(174);
+
+    // ThreadComposer clearance (164 pt on iPhone) clamps low persisted bottom cleanly above composer.
+    const overComposer = resolveVoiceFloatEffectiveBottom({
+      storedBottomOffset: 40,
+      defaultBottomOffset: 130,
+      windowHeight: 852,
+      insetTop: 59,
+      insetBottom: 34,
+      pillHeight: 44,
+      minBottomClearance: 148 + VOICE_FLOAT_CHROME_BREATHING_GAP,
+      topClearance: 103 + VOICE_FLOAT_CHROME_BREATHING_GAP,
+    });
+    expect(overComposer.minBottomOffset).toBe(130);
+    expect(overComposer.absoluteBottom).toBe(164);
+
+    // Tight landscape band caps max ticker height so the popup still fits between keyboard and header.
+    const tightTickerMax = computeVoiceFloatMaxTickerHeight({
+      width: 300,
+      windowHeight: 390,
+      availableHeight: 84,
+    });
+    expect(tightTickerMax).toBe(40);
+  });
+
+  it("keeps auxiliary voice surfaces clear of live bottom and top chrome even without an anchor pill", () => {
+    // VoiceResultPill shown alone when stored/anchor bottom is too low -> lifted to live floor (174).
+    const soloResult = computeVoiceFloatAuxiliaryBottom({
+      anchorBottom: 40,
+      anchorHeight: 44,
+      auxiliaryHeight: 52,
+      windowHeight: 840,
+      insetTop: 44,
+      insetBottom: 24,
+      hasAnchor: false,
+      minAbsoluteBottom: 174,
+      topClearance: 144,
+    });
+    expect(soloResult).toBe(174);
+
+    // AutoStopNoticeBanner shown alone near top -> clamped below topClearance (840 - 144 - 52 = 644).
+    const soloNoticeHigh = computeVoiceFloatAuxiliaryBottom({
+      anchorBottom: 720,
+      anchorHeight: 44,
+      auxiliaryHeight: 52,
+      windowHeight: 840,
+      insetTop: 44,
+      insetBottom: 24,
+      hasAnchor: false,
+      minAbsoluteBottom: 174,
+      topClearance: 144,
+    });
+    expect(soloNoticeHigh).toBe(644);
+
+    // Stacked chip above anchor near top flips below anchor, but never below minAbsoluteBottom.
+    const stackedTight = computeVoiceFloatAuxiliaryBottom({
+      anchorBottom: 190,
+      anchorHeight: 44,
+      auxiliaryHeight: 52,
+      windowHeight: 380,
+      insetTop: 44,
+      insetBottom: 24,
+      hasAnchor: true,
+      minAbsoluteBottom: 174,
+      topClearance: 144,
+    });
+    expect(stackedTight).toBeGreaterThanOrEqual(174);
+    expect(stackedTight + 52).toBeLessThanOrEqual(380 - 144);
+  });
+
+  it("applies hyperbolic iPhone PiP rubber-band resistance beyond vertical bounds while keeping clamped resting targets", () => {
+    expect(computeVoiceFloatRubberBand(200, 150, 600)).toEqual({
+      value: 200,
+      clamped: 200,
+      limitHit: null,
+    });
+    expect(computeVoiceFloatRubberBand(150, 150, 600)).toEqual({
+      value: 150,
+      clamped: 150,
+      limitHit: null,
+    });
+    expect(computeVoiceFloatRubberBand(600, 150, 600)).toEqual({
+      value: 600,
+      clamped: 600,
+      limitHit: null,
+    });
+
+    // Pushing 24 dp below min yields 50% overshoot (12 dp) and reports limitHit "min".
+    const belowHalf = computeVoiceFloatRubberBand(150 - VOICE_FLOAT_VERTICAL_OVERSHOOT, 150, 600);
+    expect(belowHalf.clamped).toBe(150);
+    expect(belowHalf.value).toBeCloseTo(138);
+    expect(belowHalf.limitHit).toBe("min");
+
+    // Pushing far below min stays strictly above min - maxOvershoot (126).
+    const belowFar = computeVoiceFloatRubberBand(-500, 150, 600);
+    expect(belowFar.clamped).toBe(150);
+    expect(belowFar.value).toBeGreaterThan(150 - VOICE_FLOAT_VERTICAL_OVERSHOOT);
+    expect(belowFar.value).toBeLessThan(150);
+    expect(belowFar.limitHit).toBe("min");
+
+    // Pushing 24 dp above max yields +12 dp visual overshoot and reports limitHit "max".
+    const aboveHalf = computeVoiceFloatRubberBand(600 + VOICE_FLOAT_VERTICAL_OVERSHOOT, 150, 600);
+    expect(aboveHalf.clamped).toBe(600);
+    expect(aboveHalf.value).toBeCloseTo(612);
+    expect(aboveHalf.limitHit).toBe("max");
+
+    // Drag step returns both clamped bottomOffset and rubber-banded visualBottomOffset.
+    const unlockY = computeVoiceFloatDragStep({
+      side: "right",
+      translationX: 0,
+      translationY: 10,
+      startWidth: 240,
+      startBottomOffset: 160,
+      startCollapsed: false,
+      state: INITIAL_DRAG,
+      minWidth: 168,
+      maxWidth: 376,
+      minBottomOffset: 150,
+      maxBottomOffset: 600,
+    });
+    expect(unlockY.state.yUnlocked).toBe(true);
+    expect(unlockY.bottomOffset).toBe(160);
+    expect(unlockY.visualBottomOffset).toBe(160);
+    expect(unlockY.bottomLimit).toBeNull();
+
+    // Dragging down 34 dp past unlock pushes raw bottom to 126 (24 dp into forbidden bottom chrome).
+    const pushDown = computeVoiceFloatDragStep({
+      side: "right",
+      translationX: 0,
+      translationY: 44,
+      startWidth: 240,
+      startBottomOffset: 160,
+      startCollapsed: false,
+      state: unlockY.state,
+      minWidth: 168,
+      maxWidth: 376,
+      minBottomOffset: 150,
+      maxBottomOffset: 600,
+    });
+    expect(pushDown.bottomOffset).toBe(150);
+    expect(pushDown.visualBottomOffset).toBeCloseTo(138);
+    expect(pushDown.bottomLimit).toBe("min");
+
+    // Dragging up past top header ceiling (raw bottom = 624 -> 24 dp above 600).
+    const pushUp = computeVoiceFloatDragStep({
+      side: "right",
+      translationX: 0,
+      translationY: -454,
+      startWidth: 240,
+      startBottomOffset: 160,
+      startCollapsed: false,
+      state: unlockY.state,
+      minWidth: 168,
+      maxWidth: 376,
+      minBottomOffset: 150,
+      maxBottomOffset: 600,
+    });
+    expect(pushUp.bottomOffset).toBe(600);
+    expect(pushUp.visualBottomOffset).toBeCloseTo(612);
+    expect(pushUp.bottomLimit).toBe("max");
+
+    // Body vertical drag locks horizontal resizing even with sideways drift.
+    const bodyDrag = computeVoiceFloatDragStep({
+      side: "right",
+      translationX: -80,
+      translationY: 34,
+      startWidth: 240,
+      startBottomOffset: 160,
+      startCollapsed: false,
+      state: unlockY.state,
+      minWidth: 168,
+      maxWidth: 376,
+      minBottomOffset: 150,
+      maxBottomOffset: 600,
+      lockHorizontal: true,
+    });
+    expect(bodyDrag.state.xUnlocked).toBe(false);
+    expect(bodyDrag.width).toBe(240);
+    expect(bodyDrag.bottomOffset).toBe(150);
+    expect(bodyDrag.visualBottomOffset).toBeLessThan(150);
+    expect(bodyDrag.bottomLimit).toBe("min");
   });
 
   it("applies independent 10 dp axis thresholds so horizontal drags do not drift vertically", () => {
@@ -424,5 +649,184 @@ describe("voiceFloatGeometry", () => {
     expect(computeVoiceFloatMaxTickerHeight({ width: 340, windowHeight: 900 })).toBeGreaterThan(
       computeVoiceFloatMaxTickerHeight({ width: 180, windowHeight: 900 }),
     );
+  });
+
+  describe("resolveVoiceFloatChromeBounds", () => {
+    afterEach(() => {
+      resetFloatingOverlayChromeForTests();
+    });
+
+    it("computes Android and iOS fallbacks with 16dp breathing room before any screen registers", () => {
+      const emptyChrome = getFloatingOverlayChromeSnapshot();
+
+      // Android floating tabs + right FAB + 84dp Glass Header.
+      const androidRight = resolveVoiceFloatChromeBounds({
+        platformOs: "android",
+        side: "right",
+        insets: { top: 44, bottom: 24, left: 0, right: 0 },
+        chrome: emptyChrome,
+        nativeMetrics: null,
+        floatingTabs: true,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      // Tab bar = 24 + 6 + 60 = 90; FAB = 90 + 56 + 12 = 158; +16 = 174.
+      expect(androidRight.minBottomClearance).toBe(174);
+      expect(androidRight.wideMinBottomClearance).toBe(174);
+      // Glass header = max(44, 12) + 84 = 128; +16 = 144.
+      expect(androidRight.topClearance).toBe(144);
+
+      // Android left side clears the floating tab bar while wide auxiliary pills still clear the right FAB.
+      const androidLeft = resolveVoiceFloatChromeBounds({
+        platformOs: "android",
+        side: "left",
+        insets: { top: 44, bottom: 24, left: 0, right: 0 },
+        chrome: emptyChrome,
+        nativeMetrics: null,
+        floatingTabs: true,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(androidLeft.minBottomClearance).toBe(90 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(androidLeft.wideMinBottomClearance).toBe(174);
+
+      // iOS right side clears the 56pt floating New Thread compose button (+128pt) + 16pt breathing room.
+      const iosRight = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "right",
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        chrome: emptyChrome,
+        nativeMetrics: null,
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(iosRight.minBottomClearance).toBe(
+        34 + 56 + 16 + 56 + VOICE_FLOAT_CHROME_BREATHING_GAP,
+      );
+      expect(iosRight.wideMinBottomClearance).toBe(34 + 128 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(iosRight.topClearance).toBe(59 + 64 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+
+      // iOS left side clears the tab bar + 16pt, while wide pills clear the right compose button too.
+      const iosLeft = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "left",
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        chrome: emptyChrome,
+        nativeMetrics: null,
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(iosLeft.minBottomClearance).toBe(34 + 56 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(iosLeft.wideMinBottomClearance).toBe(34 + 128 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+    });
+
+    it("trusts live registered chrome without phantom FAB height and respects navigation rails and iPhone Duo metrics", () => {
+      // Usage tab registered with only a tab bar (no FAB on right) -> no phantom FAB clearance.
+      setFloatingOverlayChrome("usage-screen", {
+        topHeight: 103,
+        bottomHeight: 90,
+      });
+      const usageBounds = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "right",
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        chrome: getFloatingOverlayChromeSnapshot(),
+        nativeMetrics: null,
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(usageBounds.minBottomClearance).toBe(90 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(usageBounds.wideMinBottomClearance).toBe(90 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(usageBounds.topClearance).toBe(103 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+
+      // Switching to Chats tab adds right-side floating compose button (155pt -> 171pt on right, 106pt on left).
+      setFloatingOverlayChrome("usage-screen", {
+        topHeight: 103,
+        bottomHeight: 90,
+        bottomRightHeight: 155,
+      });
+      const chatsRight = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "right",
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        chrome: getFloatingOverlayChromeSnapshot(),
+        nativeMetrics: null,
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      const chatsLeft = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "left",
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        chrome: getFloatingOverlayChromeSnapshot(),
+        nativeMetrics: null,
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(chatsRight.minBottomClearance).toBe(171);
+      expect(chatsLeft.minBottomClearance).toBe(106);
+      // Wide auxiliary pills always clear both sides' chrome (right FAB included).
+      expect(chatsLeft.wideMinBottomClearance).toBe(171);
+
+      // Android tablet with 72dp left navigation rail docks against the rail instead of overlapping it.
+      resetFloatingOverlayChromeForTests();
+      setFloatingOverlayChrome("tablet-shell", {
+        topHeight: 108,
+        bottomRightHeight: 88,
+        leftRailWidth: 72,
+      });
+      const tabletBounds = resolveVoiceFloatChromeBounds({
+        platformOs: "android",
+        side: "left",
+        insets: { top: 24, bottom: 16, left: 0, right: 0 },
+        chrome: getFloatingOverlayChromeSnapshot(),
+        nativeMetrics: null,
+        floatingTabs: true,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(tabletBounds.insetLeft).toBe(72);
+      expect(tabletBounds.insetRight).toBe(0);
+      expect(tabletBounds.minBottomClearance).toBe(VOICE_FLOAT_CHROME_BREATHING_GAP);
+      expect(tabletBounds.wideMinBottomClearance).toBe(88 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+
+      // iPhone Duo vertical rail + bottomBarInset respected even before screen chrome registers.
+      resetFloatingOverlayChromeForTests();
+      const duoBounds = resolveVoiceFloatChromeBounds({
+        platformOs: "ios",
+        side: "left",
+        insets: { top: 44, bottom: 20, left: 0, right: 0 },
+        chrome: getFloatingOverlayChromeSnapshot(),
+        nativeMetrics: {
+          width: 800,
+          height: 900,
+          hasHinge: true,
+          horizontalSizeClass: "regular",
+          verticalBarEdge: "left",
+          safeArea: { top: 44, bottom: 20, left: 68, right: 0 },
+          reservedRegions: [],
+          bottomBarInset: 36,
+        },
+        floatingTabs: false,
+        floatingBarHeight: 60,
+        fabSize: 56,
+        floatingTabsBottom: 6,
+      });
+      expect(duoBounds.insetLeft).toBe(68);
+      expect(duoBounds.minBottomClearance).toBe(36 + 56 + VOICE_FLOAT_CHROME_BREATHING_GAP);
+    });
   });
 });

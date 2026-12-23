@@ -1,3 +1,14 @@
+import {
+  FLOATING_OVERLAY_BREATHING_GAP,
+  resolveSideBottomChromeClearance,
+  type FloatingChromeSnapshot,
+} from "../../lib/floatingOverlayChrome";
+import {
+  deriveBottomControlInsets,
+  deriveContentSideInsets,
+  type NativeLayoutMetrics,
+} from "../../lib/reserved-regions";
+
 export type VoiceFloatSide = "left" | "right";
 
 export interface VoiceFloatPreference {
@@ -19,12 +30,20 @@ export const VOICE_FLOAT_PILL_RADIUS = VOICE_FLOAT_PILL_HEIGHT / 2;
 export const VOICE_FLOAT_GRIP_WIDTH = 28;
 export const VOICE_FLOAT_AXIS_THRESHOLD = 10;
 export const VOICE_FLOAT_TOP_HEADER_CLEARANCE = 64;
+export const VOICE_FLOAT_CHROME_BREATHING_GAP = FLOATING_OVERLAY_BREATHING_GAP;
+export const VOICE_FLOAT_VERTICAL_OVERSHOOT = 24;
 export const VOICE_FLOAT_MIN_BOTTOM_OFFSET = 8;
 export const VOICE_FLOAT_KEYBOARD_GAP = 12;
 export const VOICE_FLOAT_EDGE_MARGIN = 24;
 export const VOICE_FLOAT_AUXILIARY_GAP = 10;
 export const VOICE_FLOAT_A11Y_WIDTH_STEP = 24;
 export const VOICE_FLOAT_A11Y_BOTTOM_STEP = 40;
+
+const IOS_TAB_BAR_FALLBACK_HEIGHT = 56;
+const IOS_COMPOSE_BUTTON_FALLBACK_CLEARANCE = 16 + 56;
+const ANDROID_DOCKED_TAB_BAR_FALLBACK_HEIGHT = 76;
+const ANDROID_FAB_GAP_ABOVE_TABS = 12;
+const ANDROID_HEADER_FALLBACK_HEIGHT = 84;
 
 const EXPANDED_BUTTON_WIDTH = 34;
 const EXPANDED_EDGE_PADDING = 4;
@@ -117,6 +136,8 @@ export function computeVoiceFloatVerticalRange(input: {
   readonly insetBottom: number;
   readonly pillHeight: number;
   readonly keyboardHeight?: number;
+  readonly minBottomClearance?: number;
+  readonly topClearance?: number;
 }): {
   readonly minBottomOffset: number;
   readonly maxBottomOffset: number;
@@ -127,10 +148,17 @@ export function computeVoiceFloatVerticalRange(input: {
   const safeTop = Math.max(0, input.insetTop);
   const safeBottom = Math.max(0, input.insetBottom);
   const safePillHeight = Math.max(VOICE_FLOAT_PILL_HEIGHT, input.pillHeight);
-  const minBottomOffset = VOICE_FLOAT_MIN_BOTTOM_OFFSET;
+  const minBottomOffset =
+    input.minBottomClearance !== undefined && Number.isFinite(input.minBottomClearance)
+      ? Math.max(VOICE_FLOAT_MIN_BOTTOM_OFFSET, Math.round(input.minBottomClearance - safeBottom))
+      : VOICE_FLOAT_MIN_BOTTOM_OFFSET;
+  const effectiveTopClearance =
+    input.topClearance !== undefined && Number.isFinite(input.topClearance)
+      ? Math.max(safeTop, Math.round(input.topClearance))
+      : safeTop + VOICE_FLOAT_TOP_HEADER_CLEARANCE + VOICE_FLOAT_CHROME_BREATHING_GAP;
   const maxBottomOffset = Math.max(
     minBottomOffset,
-    safeHeight - safeTop - VOICE_FLOAT_TOP_HEADER_CLEARANCE - safeBottom - safePillHeight,
+    Math.round(safeHeight - effectiveTopClearance - safeBottom - safePillHeight),
   );
   const kb =
     input.keyboardHeight !== undefined && Number.isFinite(input.keyboardHeight)
@@ -140,7 +168,7 @@ export function computeVoiceFloatVerticalRange(input: {
     kb > 0
       ? Math.min(
           maxBottomOffset,
-          Math.max(minBottomOffset, kb + VOICE_FLOAT_KEYBOARD_GAP - safeBottom),
+          Math.max(minBottomOffset, Math.round(kb + VOICE_FLOAT_CHROME_BREATHING_GAP - safeBottom)),
         )
       : minBottomOffset;
   return { minBottomOffset, maxBottomOffset, keyboardMinBottomOffset };
@@ -154,6 +182,8 @@ export function resolveVoiceFloatEffectiveBottom(input: {
   readonly insetBottom: number;
   readonly pillHeight: number;
   readonly keyboardHeight?: number;
+  readonly minBottomClearance?: number;
+  readonly topClearance?: number;
 }): {
   readonly baseBottomOffset: number;
   readonly effectiveBottomOffset: number;
@@ -192,15 +222,24 @@ export function computeVoiceFloatAuxiliaryBottom(input: {
   readonly insetTop: number;
   readonly insetBottom: number;
   readonly hasAnchor: boolean;
+  readonly minAbsoluteBottom?: number;
+  readonly topClearance?: number;
 }): number {
   "worklet";
-  const minAbsoluteBottom = Math.max(0, input.insetBottom) + VOICE_FLOAT_MIN_BOTTOM_OFFSET;
+  const safeTop = Math.max(0, input.insetTop);
+  const safeBottom = Math.max(0, input.insetBottom);
+  const defaultMinAbsoluteBottom = safeBottom + VOICE_FLOAT_MIN_BOTTOM_OFFSET;
+  const minAbsoluteBottom =
+    input.minAbsoluteBottom !== undefined && Number.isFinite(input.minAbsoluteBottom)
+      ? Math.max(defaultMinAbsoluteBottom, Math.round(input.minAbsoluteBottom))
+      : defaultMinAbsoluteBottom;
+  const effectiveTopClearance =
+    input.topClearance !== undefined && Number.isFinite(input.topClearance)
+      ? Math.max(safeTop, Math.round(input.topClearance))
+      : safeTop + VOICE_FLOAT_TOP_HEADER_CLEARANCE + VOICE_FLOAT_CHROME_BREATHING_GAP;
   const maxAbsoluteBottom = Math.max(
     minAbsoluteBottom,
-    input.windowHeight -
-      Math.max(0, input.insetTop) -
-      VOICE_FLOAT_TOP_HEADER_CLEARANCE -
-      input.auxiliaryHeight,
+    Math.round(input.windowHeight - effectiveTopClearance - input.auxiliaryHeight),
   );
   if (!input.hasAnchor) {
     return Math.min(maxAbsoluteBottom, Math.max(minAbsoluteBottom, input.anchorBottom));
@@ -214,6 +253,54 @@ export function computeVoiceFloatAuxiliaryBottom(input: {
     return Math.min(maxAbsoluteBottom, below);
   }
   return Math.min(maxAbsoluteBottom, Math.max(minAbsoluteBottom, above));
+}
+
+export interface VoiceFloatRubberBandResult {
+  readonly value: number;
+  readonly clamped: number;
+  readonly limitHit: VoiceFloatLimitHit;
+}
+
+/**
+ * Hyperbolic rubber-band resistance matching iPhone PiP: tracks 1:1 inside `[min, max]` and
+ * compresses overshoot smoothly toward `±maxOvershoot` while returning the clamped resting value.
+ */
+export function computeVoiceFloatRubberBand(
+  value: number,
+  min: number,
+  max: number,
+  maxOvershoot?: number,
+): VoiceFloatRubberBandResult {
+  "worklet";
+  const safeMax = Math.max(min, max);
+  if (!Number.isFinite(value)) {
+    return { value: min, clamped: min, limitHit: "min" };
+  }
+  const effectiveOvershoot =
+    maxOvershoot !== undefined ? maxOvershoot : VOICE_FLOAT_VERTICAL_OVERSHOOT;
+  const safeOvershoot =
+    Number.isFinite(effectiveOvershoot) && effectiveOvershoot > 0 ? effectiveOvershoot : 0;
+  if (value < min) {
+    const overshoot = min - value;
+    const damped =
+      safeOvershoot > 0 ? (overshoot * safeOvershoot) / (overshoot + safeOvershoot) : 0;
+    return {
+      value: min - damped,
+      clamped: min,
+      limitHit: "min",
+    };
+  }
+  if (value > safeMax) {
+    const overshoot = value - safeMax;
+    const damped =
+      safeOvershoot > 0 ? (overshoot * safeOvershoot) / (overshoot + safeOvershoot) : 0;
+    return {
+      value: safeMax + damped,
+      clamped: safeMax,
+      limitHit: "max",
+    };
+  }
+  return { value, clamped: value, limitHit: null };
 }
 
 export interface VoiceFloatDragState {
@@ -230,6 +317,7 @@ export interface VoiceFloatDragStepResult {
   readonly state: VoiceFloatDragState;
   readonly width: number;
   readonly bottomOffset: number;
+  readonly visualBottomOffset: number;
   readonly widthLimit: VoiceFloatLimitHit;
   readonly bottomLimit: VoiceFloatLimitHit;
   readonly justStarted: boolean;
@@ -248,17 +336,19 @@ export function computeVoiceFloatDragStep(input: {
   readonly minBottomOffset: number;
   readonly maxBottomOffset: number;
   readonly axisThreshold?: number;
+  readonly verticalOvershoot?: number;
+  readonly lockHorizontal?: boolean;
 }): VoiceFloatDragStepResult {
   "worklet";
   const threshold = input.axisThreshold ?? VOICE_FLOAT_AXIS_THRESHOLD;
   const wasActive = input.state.xUnlocked || input.state.yUnlocked;
-  let xUnlocked = input.state.xUnlocked;
+  let xUnlocked = input.lockHorizontal ? false : input.state.xUnlocked;
   let yUnlocked = input.state.yUnlocked;
   let xAnchor = input.state.xAnchor;
   let yAnchor = input.state.yAnchor;
   let openedFromCollapsed = input.state.openedFromCollapsed;
 
-  if (!xUnlocked && Math.abs(input.translationX) >= threshold) {
+  if (!input.lockHorizontal && !xUnlocked && Math.abs(input.translationX) >= threshold) {
     xUnlocked = true;
     xAnchor = input.translationX;
   }
@@ -298,18 +388,19 @@ export function computeVoiceFloatDragStep(input: {
   }
 
   let bottomOffset = input.startBottomOffset;
+  let visualBottomOffset = input.startBottomOffset;
   let bottomLimit: VoiceFloatLimitHit = null;
   if (yUnlocked) {
     const rawBottom = input.startBottomOffset - effectiveDy;
-    if (rawBottom <= input.minBottomOffset) {
-      bottomOffset = input.minBottomOffset;
-      bottomLimit = "min";
-    } else if (rawBottom >= input.maxBottomOffset) {
-      bottomOffset = input.maxBottomOffset;
-      bottomLimit = "max";
-    } else {
-      bottomOffset = rawBottom;
-    }
+    const band = computeVoiceFloatRubberBand(
+      rawBottom,
+      input.minBottomOffset,
+      input.maxBottomOffset,
+      input.verticalOvershoot ?? VOICE_FLOAT_VERTICAL_OVERSHOOT,
+    );
+    bottomOffset = band.clamped;
+    visualBottomOffset = band.value;
+    bottomLimit = band.limitHit;
   }
 
   const isActive = xUnlocked || yUnlocked;
@@ -317,6 +408,7 @@ export function computeVoiceFloatDragStep(input: {
     state: { xUnlocked, yUnlocked, xAnchor, yAnchor, openedFromCollapsed },
     width,
     bottomOffset,
+    visualBottomOffset,
     widthLimit,
     bottomLimit,
     justStarted: !wasActive && isActive,
@@ -438,9 +530,102 @@ export function resolveVoiceFloatControlVisibility(input: {
 export function computeVoiceFloatMaxTickerHeight(input: {
   readonly width: number;
   readonly windowHeight: number;
+  readonly availableHeight?: number;
 }): number {
   "worklet";
   const extraLines = Math.max(0, Math.min(2, (input.width - 200) / 80));
   const lines = 5.5 + extraLines;
-  return Math.min(Math.round(18 * lines) + 8, Math.floor(Math.max(0, input.windowHeight) * 0.28));
+  const standardCap = Math.min(
+    Math.round(18 * lines) + 8,
+    Math.floor(Math.max(0, input.windowHeight) * 0.28),
+  );
+  if (input.availableHeight !== undefined && Number.isFinite(input.availableHeight)) {
+    const safeBandCap = Math.max(26, Math.floor(input.availableHeight - VOICE_FLOAT_PILL_HEIGHT));
+    return Math.min(standardCap, safeBandCap);
+  }
+  return standardCap;
+}
+
+export interface VoiceFloatChromeBounds {
+  readonly minBottomClearance: number;
+  readonly wideMinBottomClearance: number;
+  readonly topClearance: number;
+  readonly insetLeft: number;
+  readonly insetRight: number;
+}
+
+/**
+ * Combines live `FloatingOverlayChromeRegistry` extents, native Duo/rail layout metrics, and
+ * zero-flash platform fallbacks into concrete clearance distances (including 16dp breathing room).
+ */
+export function resolveVoiceFloatChromeBounds(input: {
+  readonly platformOs: string;
+  readonly side: VoiceFloatSide;
+  readonly insets: {
+    readonly top: number;
+    readonly bottom: number;
+    readonly left: number;
+    readonly right: number;
+  };
+  readonly chrome: FloatingChromeSnapshot;
+  readonly nativeMetrics: NativeLayoutMetrics | null;
+  readonly floatingTabs: boolean;
+  readonly floatingBarHeight: number;
+  readonly fabSize: number;
+  readonly floatingTabsBottom: number;
+}): VoiceFloatChromeBounds {
+  const { chrome, insets, nativeMetrics, platformOs, side } = input;
+  const nativeSideInsets = deriveContentSideInsets(nativeMetrics);
+  const nativeBottomControlInset = deriveBottomControlInsets(nativeMetrics).bottom;
+  const insetLeft = Math.max(0, insets.left, nativeSideInsets.left, chrome.leftRailWidth);
+  const insetRight = Math.max(0, insets.right, nativeSideInsets.right, chrome.rightRailWidth);
+
+  const hasRegisteredBottomChrome =
+    chrome.bottomHeight > 0 || chrome.bottomLeftHeight > 0 || chrome.bottomRightHeight > 0;
+  let rawSideBottom: number;
+  let rawWideBottom: number;
+
+  if (hasRegisteredBottomChrome) {
+    rawSideBottom = Math.max(
+      resolveSideBottomChromeClearance(chrome, side),
+      nativeBottomControlInset,
+    );
+    rawWideBottom = Math.max(
+      resolveSideBottomChromeClearance(chrome, side, { spansBothSides: true }),
+      nativeBottomControlInset,
+    );
+  } else if (platformOs === "android") {
+    const baseBarTop = input.floatingTabs
+      ? insets.bottom + input.floatingTabsBottom + input.floatingBarHeight
+      : Math.max(insets.bottom, 16) + ANDROID_DOCKED_TAB_BAR_FALLBACK_HEIGHT;
+    const rightBarTop = baseBarTop + input.fabSize + ANDROID_FAB_GAP_ABOVE_TABS;
+    rawSideBottom = side === "right" ? rightBarTop : baseBarTop;
+    rawWideBottom = rightBarTop;
+  } else {
+    const iosBottomBase = Math.max(
+      insets.bottom,
+      12,
+      nativeMetrics?.bottomBarInset ?? 0,
+      nativeBottomControlInset,
+    );
+    const tabBarTop = iosBottomBase + IOS_TAB_BAR_FALLBACK_HEIGHT;
+    const rightBarTop = tabBarTop + IOS_COMPOSE_BUTTON_FALLBACK_CLEARANCE;
+    rawSideBottom = side === "right" ? rightBarTop : tabBarTop;
+    rawWideBottom = rightBarTop;
+  }
+
+  const rawTopHeight =
+    chrome.topHeight > 0
+      ? Math.max(insets.top, chrome.topHeight)
+      : platformOs === "android"
+        ? Math.max(insets.top, 12) + ANDROID_HEADER_FALLBACK_HEIGHT
+        : Math.max(0, insets.top) + VOICE_FLOAT_TOP_HEADER_CLEARANCE;
+
+  return {
+    minBottomClearance: Math.round(rawSideBottom + VOICE_FLOAT_CHROME_BREATHING_GAP),
+    wideMinBottomClearance: Math.round(rawWideBottom + VOICE_FLOAT_CHROME_BREATHING_GAP),
+    topClearance: Math.round(rawTopHeight + VOICE_FLOAT_CHROME_BREATHING_GAP),
+    insetLeft: Math.round(insetLeft),
+    insetRight: Math.round(insetRight),
+  };
 }

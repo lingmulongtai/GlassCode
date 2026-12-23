@@ -8,6 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  resetFloatingOverlayChromeForTests,
+  setFloatingOverlayChrome,
+} from "../../lib/floatingOverlayChrome";
+import {
   createVoiceInputTarget,
   VoiceInputSession,
   type VoiceInputSnapshot,
@@ -396,6 +400,7 @@ describe("GlobalVoiceInputControl", () => {
   let root: Root;
 
   beforeEach(() => {
+    resetFloatingOverlayChromeForTests();
     harness.preferences = {};
     harness.savePreferences.mockReset();
     harness.impactAsync.mockReset();
@@ -409,6 +414,7 @@ describe("GlobalVoiceInputControl", () => {
     act(() => root.unmount());
     harness.session?.dispose();
     harness.session = null;
+    resetFloatingOverlayChromeForTests();
     container.remove();
   });
 
@@ -570,7 +576,7 @@ describe("GlobalVoiceInputControl", () => {
   });
 
   it("supports grip accessibility actions for width, height, and switching sides", async () => {
-    harness.preferences = { voiceFloat: { side: "right", width: 220, bottom: 120 } };
+    harness.preferences = { voiceFloat: { side: "right", width: 220, bottom: 220 } };
     const session = createTestSession();
     harness.session = session;
     await session.start({
@@ -601,7 +607,7 @@ describe("GlobalVoiceInputControl", () => {
     ) as HTMLButtonElement;
     act(() => incBtn.click());
     expect(harness.savePreferences).toHaveBeenLastCalledWith({
-      voiceFloat: { side: "right", width: 244, bottom: 120 },
+      voiceFloat: { side: "right", width: 244, bottom: 220 },
     });
 
     const moveUpBtn = container.querySelector(
@@ -609,7 +615,7 @@ describe("GlobalVoiceInputControl", () => {
     ) as HTMLButtonElement;
     act(() => moveUpBtn.click());
     expect(harness.savePreferences).toHaveBeenLastCalledWith({
-      voiceFloat: { side: "right", width: 244, bottom: 160 },
+      voiceFloat: { side: "right", width: 244, bottom: 260 },
     });
 
     const switchBtn = container.querySelector(
@@ -617,7 +623,49 @@ describe("GlobalVoiceInputControl", () => {
     ) as HTMLButtonElement;
     act(() => switchBtn.click());
     expect(harness.savePreferences).toHaveBeenLastCalledWith({
-      voiceFloat: { side: "left", width: 244, bottom: 160 },
+      voiceFloat: { side: "left", width: 244, bottom: 260 },
+    });
+  });
+
+  it("clamps low persisted bottom above live registered chrome and respects screen transitions", async () => {
+    setFloatingOverlayChrome("composer", { topHeight: 128, bottomHeight: 160 });
+    harness.preferences = { voiceFloat: { side: "right", width: 220, bottom: 8 } };
+    const session = createTestSession();
+    harness.session = session;
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-chrome",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Composer chat",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    // Live composer floor is 160 + 16 breathing gap - 24 bottom inset = 152 -> moveDown stays clamped at 152.
+    const moveDownBtn = container.querySelector(
+      'button[aria-label="a11y:moveDown"]',
+    ) as HTMLButtonElement;
+    act(() => moveDownBtn.click());
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "right", width: 220, bottom: 152 },
+    });
+
+    // Switching to Usage tab (bottomHeight = 90, no FAB) lowers floor to 90 + 16 - 24 = 82.
+    act(() => {
+      setFloatingOverlayChrome("composer", { topHeight: 128, bottomHeight: 90 });
+    });
+    act(() => moveDownBtn.click());
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "right", width: 220, bottom: 112 },
     });
   });
 
