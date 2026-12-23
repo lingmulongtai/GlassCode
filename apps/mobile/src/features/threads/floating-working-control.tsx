@@ -1,6 +1,11 @@
+import {
+  formatWorkingDurationLabel,
+  workingDurationShownMs,
+} from "@t3tools/client-runtime/state/models";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import { GlassContainer, GlassView } from "expo-glass-effect";
-import { part, plural, useGT } from "gt-react-native";
+import * as Haptics from "expo-haptics";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type LayoutChangeEvent,
@@ -118,9 +123,13 @@ const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_I
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
 function statusTransitionKey(status: FloatingWorkingStatus): string {
-  return status.kind === "working"
-    ? `${status.kind}:${status.phase}:${status.label}`
-    : `${status.kind}:${status.label}`;
+  if (status.kind === "working") {
+    return `${status.kind}:${status.phase}:${status.label}`;
+  }
+  if (status.kind === "waiting") {
+    return `${status.kind}:${status.urgent ? "urgent" : "normal"}:${status.label}:${status.detail ?? ""}`;
+  }
+  return `${status.kind}:${status.label}`;
 }
 
 export function FloatingWorkingControl(props: {
@@ -145,6 +154,7 @@ export function FloatingWorkingControl(props: {
   const [overlayWidth, setOverlayWidth] = useState(windowWidth);
   const [queueWidth, setQueueWidth] = useState(0);
   const [actionWidth, setActionWidth] = useState(0);
+  const [waitingStopWidth, setWaitingStopWidth] = useState(0);
   const [extensionWidth, setExtensionWidth] = useState(0);
   const [statusWidth, setStatusWidth] = useState(0);
   const [iosGlassCapsuleFrame, setIosGlassCapsuleFrame] = useState<{
@@ -156,6 +166,13 @@ export function FloatingWorkingControl(props: {
   const workingPhase = props.status?.kind === "working" ? props.status.phase : null;
   const isWorkingStatus = workingPhase !== null;
   const useGlass = NATIVE_LIQUID_GLASS_SUPPORTED && !extensionOnly;
+  const waitingStop =
+    props.status?.kind === "waiting" && props.status.canStop && props.status.onStop !== undefined
+      ? {
+          stopping: props.status.stopping === true,
+          onStop: props.status.onStop,
+        }
+      : null;
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
       ? props.status.actions
@@ -169,7 +186,12 @@ export function FloatingWorkingControl(props: {
   const agents = props.agents;
   const hasAgents = agents !== null;
   const hasTrailingSegments =
-    extensionStatus !== null || actions.length > 0 || hasPreview || hasAgents || hasQueue;
+    waitingStop !== null ||
+    extensionStatus !== null ||
+    actions.length > 0 ||
+    hasPreview ||
+    hasAgents ||
+    hasQueue;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd
     ? isAndroid
@@ -183,6 +205,7 @@ export function FloatingWorkingControl(props: {
     0,
     Math.min(overlayWidth, windowWidth) -
       reservedWidth -
+      (waitingStop !== null ? waitingStopWidth : 0) -
       (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
       (hasAgents ? agentsWidth : 0) -
@@ -467,9 +490,11 @@ export function FloatingWorkingControl(props: {
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input" ||
-    props.status?.kind === "goal";
+    props.status?.kind === "goal" ||
+    (props.status?.kind === "waiting" && props.status.onPress !== undefined);
   const capsuleInteractive =
     statusInteractive ||
+    waitingStop !== null ||
     extensionStatus !== null ||
     actions.length > 0 ||
     hasQueue ||
@@ -528,6 +553,41 @@ export function FloatingWorkingControl(props: {
   const capsuleContent = (
     <View className="flex-row items-center">
       {statusContent}
+      {waitingStop !== null ? (
+        <View
+          onLayout={(event) => setWaitingStopWidth(settleWidth(event.nativeEvent.layout.width))}
+          className="h-11 flex-row items-center"
+        >
+          <View className="h-4 w-px bg-border" />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              waitingStop.stopping ? gt`Stopping…` : gt({ context: "verb, button" })`Stop`
+            }
+            accessibilityState={{ disabled: waitingStop.stopping }}
+            disabled={waitingStop.stopping}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              waitingStop.onStop();
+            }}
+            className={`h-11 min-w-11 flex-row items-center justify-center gap-1.5 px-3 active:opacity-70 ${waitingStop.stopping ? "opacity-50" : ""}`}
+          >
+            {waitingStop.stopping ? (
+              <AppActivityIndicator size="small" colorClassName="accent-danger-foreground" />
+            ) : (
+              <SymbolView
+                name="stop.fill"
+                size={11}
+                tintColorClassName="accent-danger-foreground"
+                type="monochrome"
+              />
+            )}
+            <Text className="font-t3-medium text-xs text-danger-foreground" numberOfLines={1}>
+              {waitingStop.stopping ? gt`Stopping…` : gt({ context: "verb, button" })`Stop`}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {extensionStatus !== null ? (
         <Pressable
           accessibilityRole="button"
@@ -1049,6 +1109,59 @@ function VerticalSlideTransition(props: {
   );
 }
 
+function WaitingElapsedStaticText(props: { readonly startedAt: number }) {
+  const messages = useMessages();
+  const [shownMs] = useState(() =>
+    workingDurationShownMs(Math.max(0, Date.now() - props.startedAt)),
+  );
+  return (
+    <Text className="shrink-0 font-t3-regular text-xs tabular-nums text-foreground-muted">
+      {formatWorkingDurationLabel(shownMs, messages)}
+    </Text>
+  );
+}
+
+function WaitingElapsedLiveText(props: { readonly startedAt: number }) {
+  const messages = useMessages();
+  const [shownMs, setShownMs] = useState(() =>
+    workingDurationShownMs(Math.max(0, Date.now() - props.startedAt)),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the waiting pill elapsed label on whole-second or whole-minute boundaries
+  useEffect(() => {
+    const update = () =>
+      setShownMs(workingDurationShownMs(Math.max(0, Date.now() - props.startedAt)));
+    update();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      const elapsed = Math.max(0, Date.now() - props.startedAt);
+      const stepMs = elapsed < 60_000 ? 1_000 : 60_000;
+      const delay = stepMs - (elapsed % stepMs) + 25;
+      timer = setTimeout(() => {
+        update();
+        schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [props.startedAt]);
+
+  return (
+    <Text className="shrink-0 font-t3-regular text-xs tabular-nums text-foreground-muted">
+      {formatWorkingDurationLabel(shownMs, messages)}
+    </Text>
+  );
+}
+
+function WaitingElapsedText(props: { readonly startedAt: number; readonly forMeasure?: boolean }) {
+  if (props.forMeasure) {
+    return <WaitingElapsedStaticText startedAt={props.startedAt} />;
+  }
+  return <WaitingElapsedLiveText startedAt={props.startedAt} />;
+}
+
 function FloatingStatusLabelBody(props: {
   readonly status: FloatingWorkingStatus;
   readonly forMeasure?: boolean;
@@ -1070,6 +1183,66 @@ function FloatingStatusLabelBody(props: {
           {status.label}
         </Text>
       </View>
+    );
+  }
+  if (status.kind === "waiting") {
+    const detail = status.detail?.trim() ?? "";
+    const showDetail = detail.length > 0 && detail !== status.label;
+    const content = (
+      <>
+        {status.urgent ? (
+          <SymbolView
+            name="exclamationmark.circle.fill"
+            size={13}
+            tintColorClassName="accent-warning-foreground"
+            type="monochrome"
+          />
+        ) : (
+          <SymbolView
+            name="clock"
+            size={13}
+            tintColorClassName="accent-foreground"
+            type="monochrome"
+          />
+        )}
+        <Text
+          className={`shrink font-t3-medium text-xs ${status.urgent ? "text-warning-foreground" : "text-foreground"}`}
+          numberOfLines={1}
+        >
+          {status.label}
+          {showDetail ? (
+            <Text className="font-t3-regular text-xs text-foreground-muted">{` · ${detail}`}</Text>
+          ) : null}
+        </Text>
+        {status.startedAt !== null ? (
+          <WaitingElapsedText startedAt={status.startedAt} forMeasure={forMeasure} />
+        ) : null}
+      </>
+    );
+    if (forMeasure || status.onPress === undefined) {
+      return (
+        <View
+          accessible={!forMeasure}
+          accessibilityLabel={forMeasure ? undefined : (status.accessibilityLabel ?? status.label)}
+          className="h-11 flex-row items-center gap-2 px-4"
+        >
+          {content}
+        </View>
+      );
+    }
+    return (
+      <Pressable
+        accessibilityLabel={status.accessibilityLabel ?? status.label}
+        accessibilityHint={gt`Opens waiting details`}
+        accessibilityRole="button"
+        className="h-11 flex-row items-center gap-2 px-4 active:opacity-70"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          status.onPress?.();
+        }}
+      >
+        {content}
+      </Pressable>
     );
   }
   if (status.kind === "extension") {

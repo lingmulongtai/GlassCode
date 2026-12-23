@@ -1,13 +1,16 @@
 import {
   NodeId,
   PlanId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -21,9 +24,14 @@ import {
   ACTIVITY_PILL_CAT_WIDTH,
   classifyCommandWorkingPhase,
   computeActivityPillCatLayout,
+  deriveBackgroundWorkStartedAt,
   deriveFloatingWorkingPhase,
   estimateWorkingLabelWidth,
+  findEarliestPendingOneShotTimer,
   floatingWorkingPhaseLabel,
+  floatingWorkingStatusLabel,
+  formatPendingTimerWaitingLabel,
+  resolveFloatingWorkingStatus,
   type FloatingWorkingPhase,
 } from "./floating-working-status";
 
@@ -583,5 +591,237 @@ describe("estimateWorkingLabelWidth", () => {
     const wide = estimateWorkingLabelWidth("ファイル読み込み中…", 360);
     expect(wide).toBeGreaterThan(narrow + 50);
     expect(estimateWorkingLabelWidth("ファイル読み込み中…", 110)).toBe(110);
+  });
+});
+
+describe("waiting status helpers and priority", () => {
+  it("maps blockedOnThreadWait during an active run to subagents phase and Waiting on subagent… label", () => {
+    const phase = deriveFloatingWorkingPhase({
+      feed: [],
+      activeRunId: RUN_2,
+      isWorking: true,
+      blockedOnThreadWait: true,
+    });
+    expect(phase).toBe("subagents");
+    expect(floatingWorkingStatusLabel(phase!, { blockedOnThreadWait: true })).toBe(
+      "Waiting on subagent…",
+    );
+    expect(floatingWorkingStatusLabel(phase!, { blockedOnThreadWait: false })).toBe(
+      "Running agents…",
+    );
+  });
+
+  it("finds the earliest pending one-shot continue timer and ignores recurring or disabled schedules", () => {
+    const makeTask = (overrides: Partial<ScheduledTask>): ScheduledTask => ({
+      id: ScheduledTaskId.make("t-1"),
+      title: "Check CI",
+      prompt: "Check CI",
+      enabled: true,
+      schedule: { type: "once", runAt: "2026-12-17T00:15:00.000Z" },
+      projectId: ProjectId.make("p-1"),
+      threadId: THREAD_ID,
+      threadMode: "continue",
+      sendMode: "queue",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+      nextRunAt: "2026-12-17T00:15:00.000Z",
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+      ...overrides,
+    });
+
+    const earliest = makeTask({
+      id: ScheduledTaskId.make("t-early"),
+      nextRunAt: "2026-12-17T00:08:00.000Z",
+    });
+    const result = findEarliestPendingOneShotTimer(
+      [
+        makeTask({
+          id: ScheduledTaskId.make("t-recurring"),
+          schedule: { type: "interval", everyMs: 60_000 },
+          nextRunAt: "2026-12-17T00:01:00.000Z",
+        }),
+        makeTask({
+          id: ScheduledTaskId.make("t-disabled"),
+          enabled: false,
+          nextRunAt: "2026-12-17T00:02:00.000Z",
+        }),
+        makeTask({
+          id: ScheduledTaskId.make("t-late"),
+          nextRunAt: "2026-12-17T00:20:00.000Z",
+        }),
+        earliest,
+      ],
+      THREAD_ID,
+    );
+    expect(result?.id).toBe(earliest.id);
+
+    const nowMs = Date.parse("2026-12-17T00:00:00.000Z");
+    expect(formatPendingTimerWaitingLabel(earliest, nowMs)).toBe("Waiting for timer · in 8m");
+    expect(formatPendingTimerWaitingLabel({ nextRunAt: "2026-12-17T00:00:30.000Z" }, nowMs)).toBe(
+      "Waiting for timer · <1m",
+    );
+    expect(formatPendingTimerWaitingLabel({ nextRunAt: "2026-12-16T23:59:00.000Z" }, nowMs)).toBe(
+      "Waiting for timer",
+    );
+  });
+
+  it("derives the earliest startedAt among matching background turn items", () => {
+    const earlier = DateTime.makeUnsafe("2026-12-17T00:01:00.000Z");
+    const later = DateTime.makeUnsafe("2026-12-17T00:05:00.000Z");
+    const subItem: OrchestrationV2TurnItem = {
+      ...baseFields(RUN_2, "running"),
+      startedAt: earlier,
+      type: "subagent",
+      subagentId: NodeId.make("sub-early"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claude"),
+      childThreadId: null,
+      prompt: "Audit",
+      result: null,
+    };
+    const cmdItem: OrchestrationV2TurnItem = {
+      ...baseFields(RUN_2, "running"),
+      startedAt: later,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: "cmd-late",
+        strength: "strong",
+      },
+      type: "command_execution",
+      input: "vp test",
+    };
+
+    const startedAt = deriveBackgroundWorkStartedAt(
+      [
+        { taskId: "cmd-late", kind: "command", awaited: true },
+        { taskId: "sub-early", kind: "subagent" },
+      ],
+      { feed: [group(RUN_2, [makeActivity(cmdItem), makeActivity(subItem)])] },
+    );
+    expect(startedAt).toBe(earlier.epochMilliseconds);
+
+    // Collapsed work-toggle entries supply startedAt when matching activity-groups are hidden.
+    const collapsedAt = "2026-12-17T00:02:30.000Z";
+    const collapsedOtherRunAt = "2026-12-17T00:00:30.000Z";
+    const workToggleFeed: ReadonlyArray<ThreadFeedEntry> = [
+      {
+        type: "work-toggle",
+        id: "toggle-old",
+        createdAt: collapsedOtherRunAt,
+        runId: RUN_1,
+        groupId: "g-old",
+        hiddenCount: 2,
+        expanded: false,
+        summary: "Ran commands",
+        summaryKind: "command",
+        hasFailure: false,
+        live: false,
+        shimmer: false,
+      },
+      {
+        type: "work-toggle",
+        id: "toggle-active",
+        createdAt: collapsedAt,
+        runId: RUN_2,
+        groupId: "g-active",
+        hiddenCount: 3,
+        expanded: false,
+        summary: "Running command",
+        summaryKind: "command",
+        hasFailure: false,
+        live: true,
+        shimmer: true,
+      },
+    ];
+
+    expect(
+      deriveBackgroundWorkStartedAt(
+        [{ taskId: "cmd-collapsed", kind: "command", awaited: true, runId: RUN_2 }],
+        { feed: workToggleFeed },
+      ),
+    ).toBe(Date.parse(collapsedAt));
+
+    // When task.runId is absent, fall back to collapsed live work-toggle entries.
+    expect(
+      deriveBackgroundWorkStartedAt([{ taskId: "cmd-collapsed", kind: "command", awaited: true }], {
+        feed: workToggleFeed,
+      }),
+    ).toBe(Date.parse(collapsedAt));
+  });
+
+  it("resolves FloatingWorkingStatus in strict priority order", () => {
+    const base = {
+      connection: null,
+      stop: null,
+      hasPendingApprovalOrInput: false,
+      preparing: null,
+      creationFailed: false,
+      childInput: null,
+      urgentWaiting: null,
+      working: null,
+      waiting: null,
+      goal: null,
+      extension: null,
+    };
+    const urgent = {
+      kind: "waiting" as const,
+      label: "Waiting on you · Unlock phone",
+      startedAt: null,
+      urgent: true,
+      canStop: true,
+    };
+    const working = {
+      kind: "working" as const,
+      phase: "thinking" as const,
+      label: "Thinking…",
+    };
+    const waiting = {
+      kind: "waiting" as const,
+      label: "Waiting on 2 subagents",
+      startedAt: null,
+      canStop: true,
+    };
+    const goal = {
+      kind: "goal" as const,
+      label: "Goal",
+      usage: null,
+      objective: "Ship",
+      accessibilityLabel: "Goal",
+      onPress: () => {},
+      actions: [],
+    };
+    const childInput = {
+      kind: "child-input" as const,
+      label: "Subagent waiting",
+      accessibilityLabel: "Subagent waiting",
+      onPress: () => {},
+    };
+
+    // Urgent waiting beats working; working beats non-urgent waiting; waiting beats goal.
+    expect(resolveFloatingWorkingStatus({ ...base, urgentWaiting: urgent, working, goal })).toBe(
+      urgent,
+    );
+    expect(resolveFloatingWorkingStatus({ ...base, working, waiting, goal })).toBe(working);
+    expect(resolveFloatingWorkingStatus({ ...base, waiting, goal })).toBe(waiting);
+    expect(resolveFloatingWorkingStatus({ ...base, childInput, urgentWaiting: urgent })).toBe(
+      childInput,
+    );
+    expect(
+      resolveFloatingWorkingStatus({
+        ...base,
+        hasPendingApprovalOrInput: true,
+        urgentWaiting: urgent,
+      }),
+    ).toBeNull();
   });
 });

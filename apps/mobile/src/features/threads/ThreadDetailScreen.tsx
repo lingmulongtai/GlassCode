@@ -65,6 +65,7 @@ import type {
   MessageId,
   ProviderOptionSelection,
   RuntimeRequestId,
+  ScheduledTaskId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
   ThreadId,
@@ -241,6 +242,7 @@ import {
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentQuery } from "../../state/query";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
@@ -283,8 +285,12 @@ import {
 } from "./floating-working-control";
 import {
   connectionFloatingStatus,
+  deriveBackgroundWorkStartedAt,
   deriveFloatingWorkingPhase,
-  floatingWorkingPhaseLabel,
+  findEarliestPendingOneShotTimer,
+  floatingWorkingStatusLabel,
+  formatPendingTimerWaitingLabel,
+  resolveFloatingWorkingStatus,
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
@@ -775,12 +781,39 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
+  const cancellingTimerIdsRef = useRef<Set<string>>(new Set());
+  const [cancellingTimerIds, setCancellingTimerIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const beginCancelTimer = (key: string): boolean => {
+    if (cancellingTimerIdsRef.current.has(key)) return false;
+    cancellingTimerIdsRef.current.add(key);
+    setCancellingTimerIds((current) => {
+      if (current.has(key)) return current;
+      const next = new Set(current);
+      next.add(key);
+      return next;
+    });
+    return true;
+  };
+  const endCancelTimer = (key: string) => {
+    cancellingTimerIdsRef.current.delete(key);
+    setCancellingTimerIds((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
+  };
   return (
     <ThreadDetailBody
       key={scopedThreadKey(props.environmentId, props.selectedThread.id)}
       {...props}
       statusRequests={statusRequests}
       setStatusRequests={setStatusRequests}
+      cancellingTimerIds={cancellingTimerIds}
+      beginCancelTimer={beginCancelTimer}
+      endCancelTimer={endCancelTimer}
     />
   );
 }
@@ -791,6 +824,9 @@ function ThreadDetailBody(
     setStatusRequests: React.Dispatch<
       React.SetStateAction<Record<string, BackgroundWorkStopRequest | undefined>>
     >;
+    cancellingTimerIds: ReadonlySet<string>;
+    beginCancelTimer: (key: string) => boolean;
+    endCancelTimer: (key: string) => void;
   },
 ) {
   const gt = useGT();
@@ -1254,104 +1290,161 @@ function ThreadDetailBody(
   const quietVisibleTurnItems = useQuietVisibleTurnItems(
     selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
   );
-  const floatingStatus = ((): FloatingWorkingStatus | null => {
-    const connectionStatus = connectionFloatingStatus(
-      {
-        connectionError: props.connectionError,
-        connectionState: props.connectionStateLabel,
-        environmentLabel: props.environmentLabel,
-        onReconnect: props.onReconnectEnvironment,
-      },
-      messages,
+  const scheduledTasksQuery = useEnvironmentQuery(
+    contentPresentationKind === "ready" && !props.draftMode
+      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
+  const pendingOneShotTimer = findEarliestPendingOneShotTimer(
+    scheduledTasksQuery.data?.tasks ?? [],
+    props.selectedThread.id,
+  );
+  const pendingTimerNextRunAt = pendingOneShotTimer?.nextRunAt ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a boundary timer so the waiting-for-timer countdown refreshes promptly at expiry
+  useEffect(() => {
+    if (pendingTimerNextRunAt === null) return;
+    const nextRunMs = Date.parse(pendingTimerNextRunAt);
+    const currentMs = Date.parse(lifecycleNow);
+    if (!Number.isFinite(nextRunMs) || !Number.isFinite(currentMs) || nextRunMs <= currentMs) {
+      return;
+    }
+    const timer = setTimeout(
+      () => setLifecycleNow(new Date().toISOString()),
+      Math.min(Math.max(0, nextRunMs - currentMs) + 50, 2_147_483_647),
     );
-    if (connectionStatus !== null && !props.draftMode) {
-      return connectionStatus;
+    return () => clearTimeout(timer);
+  }, [pendingTimerNextRunAt, lifecycleNow]);
+  const setScheduledTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    reportFailure: false,
+  });
+  const cancelPendingOneShotTimer = async (
+    environmentId: EnvironmentId,
+    taskId: ScheduledTaskId,
+  ) => {
+    if (!props.canOperateThread) return;
+    const key = `${environmentId}|${taskId}`;
+    if (!props.beginCancelTimer(key)) return;
+    const result = await setScheduledTaskEnabled({
+      environmentId,
+      input: { id: taskId, enabled: false },
+    });
+    props.endCancelTimer(key);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        gt`Could not cancel timer`,
+        errorDisplayMessage(error, messages) ?? gt`Try again.`,
+      );
     }
-    // Before the request check: an agent stuck on an approval may also ignore Stop.
-    if (runStop !== null && contentPresentationKind === "ready") {
-      const unresponsive = runStop.state === "unresponsive";
-      return {
-        kind: "stop",
-        unresponsive,
-        label: unresponsive ? gt`Not responding to Stop` : gt`Stopping…`,
-        action:
-          unresponsive && canForceStop
-            ? {
-                label:
-                  forceStoppingKey === selectedThreadKey ? gt`Force stopping...` : gt`Force stop`,
-                accessibilityLabel: gt`Force stop the agent`,
-                disabled: forceStoppingKey === selectedThreadKey,
-                onPress: () =>
-                  Dialog.confirm({
-                    title: gt`Force stop the agent?`,
-                    message: gt`It has not answered Stop. Force stop ends the turn and kills the agent's processes, unless other working threads share them.`,
-                    confirmText: gt`Force stop`,
-                    destructive: true,
-                    onConfirm: () => void forceStop(runStop.runId),
-                  }),
-              }
-            : null,
-      };
+  };
+  const openBackgroundWorkSheet = () => {
+    Keyboard.dismiss();
+    props.onCloseBackground?.();
+    navigation.navigate("ThreadBackgroundWork", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
+  const openAgentsForWaiting = () => {
+    Keyboard.dismiss();
+    if (props.onOpenAgentsInspector) {
+      props.onOpenAgentsInspector();
+      return;
     }
-    if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
-      return null;
-    }
-    if (props.creationState?.kind === "preparing") {
-      // The feed shows worktree setup in place, so only a plain start needs the pill.
-      if (props.worktreeSetup || props.creationState.preparingWorktree) return null;
-      return { kind: "preparing", label: gt`Starting…` };
-    }
-    if (props.creationState?.kind === "failed") {
-      return null;
-    }
+    navigation.navigate("ThreadAgents", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
+  const floatingStatus = ((): FloatingWorkingStatus | null => {
+    const connectionStatus = !props.draftMode
+      ? (connectionFloatingStatus(
+          {
+            connectionError: props.connectionError,
+            connectionState: props.connectionStateLabel,
+            environmentLabel: props.environmentLabel,
+            onReconnect: props.onReconnectEnvironment,
+          },
+          messages,
+        ) as Extract<FloatingWorkingStatus, { readonly kind: "connection" }> | null)
+      : null;
+    const stopStatus: Extract<FloatingWorkingStatus, { readonly kind: "stop" }> | null =
+      runStop !== null && contentPresentationKind === "ready"
+        ? (() => {
+            const unresponsive = runStop.state === "unresponsive";
+            return {
+              kind: "stop",
+              unresponsive,
+              label: unresponsive ? gt`Not responding to Stop` : gt`Stopping…`,
+              action:
+                unresponsive && canForceStop
+                  ? {
+                      label:
+                        forceStoppingKey === selectedThreadKey
+                          ? gt`Force stopping...`
+                          : gt`Force stop`,
+                      accessibilityLabel: gt`Force stop the agent`,
+                      disabled: forceStoppingKey === selectedThreadKey,
+                      onPress: () =>
+                        Dialog.confirm({
+                          title: gt`Force stop the agent?`,
+                          message: gt`It has not answered Stop. Force stop ends the turn and kills the agent's processes, unless other working threads share them.`,
+                          confirmText: gt`Force stop`,
+                          destructive: true,
+                          onConfirm: () => void forceStop(runStop.runId),
+                        }),
+                    }
+                  : null,
+            };
+          })()
+        : null;
+    const preparingStatus: Extract<FloatingWorkingStatus, { readonly kind: "preparing" }> | null =
+      props.creationState?.kind === "preparing" &&
+      !props.worktreeSetup &&
+      !props.creationState.preparingWorktree
+        ? { kind: "preparing", label: gt`Starting…` }
+        : null;
     const childInput = childThreadInputs[0];
-    if (childInput && contentPresentationKind === "ready") {
-      return {
-        kind: "child-input",
-        label: childThreadInputsTitle(childThreadInputs, messages),
-        accessibilityLabel: childInput.hasPendingApprovals
-          ? gt`Open approval from ${{ title: childInput.title }}`
-          : gt`Open question from ${{ title: childInput.title }}`,
-        onPress: () => {
-          Keyboard.dismiss();
-          openLinkedThread({ environmentId: childInput.environmentId, threadId: childInput.id });
-        },
-      };
-    }
-    if (goalPresentation !== null) {
-      const goalAction = (
-        label: string,
-        accessibilityLabel: string,
-        command: string,
-      ): FloatingStatusAction => ({
-        label,
-        accessibilityLabel,
-        disabled: goalActionsDisabled,
-        onPress: () => void runGoalCommand(command),
-      });
-      const goalActions = [
-        ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
-        ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
-      ];
-      return {
-        kind: "goal",
-        label: goalPresentation.title,
-        usage: goalPresentation.usage,
-        objective: goalPresentation.objective,
-        accessibilityLabel:
-          goalPresentation.usage === null
-            ? `${goalPresentation.title}: ${goalPresentation.objective}`
-            : `${goalPresentation.title}, ${goalPresentation.usage}: ${goalPresentation.objective}`,
-        onPress: () => {
-          Keyboard.dismiss();
-          setGoalSheetThreadKey(selectedThreadKey);
-        },
-        actions: goalActions,
-      };
-    }
-    if (extensionStatus !== null && contentPresentationKind === "ready") {
-      return { kind: "extension", ...extensionStatus };
-    }
+    const childInputStatus: Extract<
+      FloatingWorkingStatus,
+      { readonly kind: "child-input" }
+    > | null =
+      childInput && contentPresentationKind === "ready"
+        ? {
+            kind: "child-input",
+            label: childThreadInputsTitle(childThreadInputs, messages),
+            accessibilityLabel: childInput.hasPendingApprovals
+              ? gt`Open approval from ${{ title: childInput.title }}`
+              : gt`Open question from ${{ title: childInput.title }}`,
+            onPress: () => {
+              Keyboard.dismiss();
+              openLinkedThread({
+                environmentId: childInput.environmentId,
+                threadId: childInput.id,
+              });
+            },
+          }
+        : null;
+    const urgentWaitingStatus: Extract<FloatingWorkingStatus, { readonly kind: "waiting" }> | null =
+      userAction !== null && contentPresentationKind === "ready"
+        ? {
+            kind: "waiting",
+            label: userAction.title,
+            startedAt: deriveBackgroundWorkStartedAt(
+              tasks.filter((task) => task.needsUserAction === true),
+              {
+                feed: selectedThreadFeed,
+                turnItems: selectedThreadFeed === undefined ? quietVisibleTurnItems : undefined,
+              },
+            ),
+            urgent: true,
+            canStop: props.canOperateThread,
+            stopping: statusPending,
+            accessibilityLabel: userAction.title,
+            onPress: openBackgroundWorkSheet,
+            onStop: () => void runStatusAction("stop"),
+          }
+        : null;
     const waitingForWorktree = props.worktreeSetup != null && !props.worktreeSetup.turnStarted;
     const isAgentWorking =
       !props.draftMode &&
@@ -1360,21 +1453,177 @@ function ThreadDetailBody(
       (props.activeWorkStartedAt !== null ||
         props.runlessWorkActive === true ||
         (props.activeThreadBusy && props.activityRun?.status !== "preparing"));
+    const blockedOnThreadWait = props.selectedThread.blockedOnThreadWait === true;
     const workingPhase = deriveFloatingWorkingPhase({
       feed: selectedThreadFeed,
       turnItems: selectedThreadFeed === undefined ? quietVisibleTurnItems : undefined,
       activeRunId: props.activityRun?.runId ?? props.selectedThread.runtime?.activeRunId ?? null,
       isWorking: isAgentWorking,
+      blockedOnThreadWait,
       interactionMode: props.selectedThread.interactionMode,
     });
-    if (workingPhase !== null) {
-      return {
-        kind: "working",
-        phase: workingPhase,
-        label: floatingWorkingPhaseLabel(workingPhase, messages),
-      };
-    }
-    return null;
+    const workingStatus: Extract<FloatingWorkingStatus, { readonly kind: "working" }> | null =
+      workingPhase !== null
+        ? {
+            kind: "working",
+            phase: workingPhase,
+            label: floatingWorkingStatusLabel(workingPhase, { blockedOnThreadWait }, messages),
+          }
+        : null;
+    const waitingStatus: Extract<FloatingWorkingStatus, { readonly kind: "waiting" }> | null =
+      !props.draftMode && contentPresentationKind === "ready"
+        ? background !== null
+          ? {
+              kind: "waiting",
+              label: background.title,
+              detail:
+                background.items.length > 1
+                  ? compactBackgroundWorkLabels(background.items, messages)
+                      .slice(0, 2)
+                      .map((item) => item.label)
+                      .join(", ")
+                  : null,
+              startedAt: deriveBackgroundWorkStartedAt(
+                tasks.filter((task) => task.needsUserAction !== true),
+                {
+                  feed: selectedThreadFeed,
+                  turnItems: selectedThreadFeed === undefined ? quietVisibleTurnItems : undefined,
+                },
+              ),
+              urgent: false,
+              canStop: props.canOperateThread,
+              stopping: statusPending,
+              accessibilityLabel: `${background.title}: ${compactBackgroundWorkLabels(
+                background.items,
+                messages,
+              )
+                .map((item) => item.label)
+                .join(", ")}`,
+              onPress: openBackgroundWorkSheet,
+              onStop: () => void runStatusAction("stop"),
+            }
+          : props.selectedThread.remoteWorking === true
+            ? {
+                kind: "waiting",
+                label: gt({ context: "agent activity status pill" })`Waiting on remote agent`,
+                detail: null,
+                startedAt: null,
+                urgent: false,
+                canStop: false,
+                onPress: hasSubagents ? openAgentsForWaiting : undefined,
+              }
+            : pendingOneShotTimer !== null
+              ? (() => {
+                  const timerEnvironmentId = props.environmentId;
+                  const timerTaskId = pendingOneShotTimer.id;
+                  const timerTitle = pendingOneShotTimer.title;
+                  const timerNextRunAt = pendingOneShotTimer.nextRunAt;
+                  const timerKey = `${timerEnvironmentId}|${timerTaskId}`;
+                  return {
+                    kind: "waiting" as const,
+                    label: formatPendingTimerWaitingLabel(
+                      pendingOneShotTimer,
+                      Date.parse(lifecycleNow),
+                      messages,
+                    ),
+                    detail: timerTitle,
+                    startedAt: null,
+                    urgent: false,
+                    canStop: props.canOperateThread,
+                    stopping: props.cancellingTimerIds.has(timerKey),
+                    onPress: () => {
+                      const scheduledTime =
+                        timerNextRunAt !== null ? new Date(timerNextRunAt).toLocaleString() : null;
+                      if (props.canOperateThread) {
+                        Dialog.confirm({
+                          title: timerTitle,
+                          message:
+                            scheduledTime !== null
+                              ? gt`Scheduled for ${{ time: scheduledTime }}`
+                              : gt({ context: "agent activity status pill" })`Waiting for timer`,
+                          confirmText: gt`Cancel timer`,
+                          destructive: true,
+                          onConfirm: () =>
+                            void cancelPendingOneShotTimer(timerEnvironmentId, timerTaskId),
+                        });
+                      } else {
+                        Dialog.alert(
+                          timerTitle,
+                          scheduledTime !== null
+                            ? gt`Scheduled for ${{ time: scheduledTime }}`
+                            : gt({ context: "agent activity status pill" })`Waiting for timer`,
+                        );
+                      }
+                    },
+                    onStop: () =>
+                      Dialog.confirm({
+                        title: gt`Cancel timer?`,
+                        message: gt`Cancel ${{ title: timerTitle }}?`,
+                        confirmText: gt`Cancel timer`,
+                        destructive: true,
+                        onConfirm: () =>
+                          void cancelPendingOneShotTimer(timerEnvironmentId, timerTaskId),
+                      }),
+                  };
+                })()
+              : null
+        : null;
+    const goalStatus: Extract<FloatingWorkingStatus, { readonly kind: "goal" }> | null =
+      goalPresentation !== null
+        ? (() => {
+            const goalAction = (
+              label: string,
+              accessibilityLabel: string,
+              command: string,
+            ): FloatingStatusAction => ({
+              label,
+              accessibilityLabel,
+              disabled: goalActionsDisabled,
+              onPress: () => void runGoalCommand(command),
+            });
+            const goalActions = [
+              ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
+              ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
+            ];
+            return {
+              kind: "goal",
+              label: goalPresentation.title,
+              usage: goalPresentation.usage,
+              objective: goalPresentation.objective,
+              accessibilityLabel:
+                goalPresentation.usage === null
+                  ? `${goalPresentation.title}: ${goalPresentation.objective}`
+                  : `${goalPresentation.title}, ${goalPresentation.usage}: ${goalPresentation.objective}`,
+              onPress: () => {
+                Keyboard.dismiss();
+                setGoalSheetThreadKey(selectedThreadKey);
+              },
+              actions: goalActions,
+            };
+          })()
+        : null;
+    const extensionFloatingStatus: Extract<
+      FloatingWorkingStatus,
+      { readonly kind: "extension" }
+    > | null =
+      extensionStatus !== null && contentPresentationKind === "ready"
+        ? { kind: "extension", ...extensionStatus }
+        : null;
+
+    return resolveFloatingWorkingStatus({
+      connection: connectionStatus,
+      stop: stopStatus,
+      hasPendingApprovalOrInput:
+        props.activePendingApproval !== null || props.activePendingUserInput !== null,
+      preparing: preparingStatus,
+      creationFailed: props.creationState?.kind === "failed",
+      childInput: childInputStatus,
+      urgentWaiting: urgentWaitingStatus,
+      working: workingStatus,
+      waiting: waitingStatus,
+      goal: goalStatus,
+      extension: extensionFloatingStatus,
+    });
   })();
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =

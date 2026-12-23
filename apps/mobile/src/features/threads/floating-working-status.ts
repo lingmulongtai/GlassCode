@@ -1,21 +1,29 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
+  formatWorkingDurationLabel,
+  type ThreadStructureTurnItem,
+  type ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
+import {
   toolGroupAction,
   type ToolGroupSummaryKind,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
-import type { OrchestrationV2TurnItem, ProviderInteractionMode, RunId } from "@t3tools/contracts";
-import { classifyToolActivity } from "@t3tools/shared/toolActivity";
-import { mSource, msg } from "gt-react-native";
-
-import type {
-  ThreadStructureTurnItem,
-  ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/models";
 import type {
   ThreadFeedActivity,
   ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import type {
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2TurnItem,
+  ProviderInteractionMode,
+  RunId,
+  ScheduledTask,
+  ThreadId,
+} from "@t3tools/contracts";
+import { isPendingThreadOneShotTimer } from "@t3tools/shared/agentAwareness";
+import { classifyToolActivity } from "@t3tools/shared/toolActivity";
+import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -49,6 +57,18 @@ export type FloatingWorkingStatus =
       readonly kind: "working";
       readonly phase: FloatingWorkingPhase;
       readonly label: string;
+    }
+  | {
+      readonly kind: "waiting";
+      readonly label: string;
+      readonly detail?: string | null;
+      readonly startedAt: number | null;
+      readonly urgent?: boolean;
+      readonly canStop: boolean;
+      readonly stopping?: boolean;
+      readonly accessibilityLabel?: string;
+      readonly onPress?: () => void;
+      readonly onStop?: () => void;
     }
   | {
       readonly kind: "child-input";
@@ -484,6 +504,7 @@ export interface DeriveFloatingWorkingPhaseInput {
   readonly turnItems?: ReadonlyArray<ThreadStructureVisibleTurnItem> | undefined;
   readonly activeRunId: RunId | null;
   readonly isWorking: boolean;
+  readonly blockedOnThreadWait?: boolean | undefined;
   readonly interactionMode?: ProviderInteractionMode | null;
 }
 
@@ -526,7 +547,7 @@ function classifyTurnItemWorkingPhase(item: ThreadStructureTurnItem): FloatingWo
     itemType: item.type === "dynamic_tool" ? "dynamic_tool_call" : item.type,
     title: item.title ?? rawToolName ?? undefined,
     data: {
-      ...(itemInput ?? {}),
+      ...itemInput,
       ...(rawToolName ? { toolName: rawToolName } : {}),
     },
   });
@@ -566,6 +587,9 @@ export function deriveFloatingWorkingPhase(
 ): FloatingWorkingPhase | null {
   if (!input.isWorking) {
     return null;
+  }
+  if (input.blockedOnThreadWait === true) {
+    return "subagents";
   }
 
   const activeRunId = input.activeRunId;
@@ -707,6 +731,150 @@ export function floatingWorkingPhaseLabel(
     case "working":
       return resolve(msg({ context: "agent activity status pill" })`Working…`);
   }
+}
+
+export function floatingWorkingStatusLabel(
+  phase: FloatingWorkingPhase,
+  options?: { readonly blockedOnThreadWait?: boolean | undefined },
+  resolve: MessageResolver = mSource,
+): string {
+  if (options?.blockedOnThreadWait === true) {
+    return resolve(msg({ context: "agent activity status pill" })`Waiting on subagent…`);
+  }
+  return floatingWorkingPhaseLabel(phase, resolve);
+}
+
+export function findEarliestPendingOneShotTimer(
+  tasks: ReadonlyArray<ScheduledTask>,
+  threadId: ThreadId,
+): ScheduledTask | null {
+  let earliest: ScheduledTask | null = null;
+  let earliestMs = Infinity;
+  for (const task of tasks) {
+    if (!isPendingThreadOneShotTimer(task, threadId) || task.nextRunAt === null) {
+      continue;
+    }
+    const ms = Date.parse(task.nextRunAt);
+    if (!Number.isFinite(ms)) continue;
+    if (earliest === null || ms < earliestMs) {
+      earliest = task;
+      earliestMs = ms;
+    }
+  }
+  return earliest;
+}
+
+export function formatPendingTimerWaitingLabel(
+  task: Pick<ScheduledTask, "nextRunAt">,
+  nowMs: number,
+  resolve: MessageResolver = mSource,
+): string {
+  const nextRunMs = task.nextRunAt === null ? NaN : Date.parse(task.nextRunAt);
+  const remainingMs = nextRunMs - nowMs;
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    return resolve(msg({ context: "agent activity status pill" })`Waiting for timer`);
+  }
+  if (remainingMs < 60_000) {
+    return resolve(msg({ context: "agent activity status pill" })`Waiting for timer · <1m`);
+  }
+  const duration = formatWorkingDurationLabel(remainingMs, resolve);
+  return resolve(
+    msg({ context: "agent activity status pill" })`Waiting for timer · in ${{ duration }}`,
+  );
+}
+
+export function deriveBackgroundWorkStartedAt(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  input: {
+    readonly feed?: ReadonlyArray<ThreadFeedEntry> | undefined;
+    readonly turnItems?: ReadonlyArray<ThreadStructureVisibleTurnItem> | undefined;
+  },
+): number | null {
+  if (tasks.length === 0) return null;
+  const itemIds = new Set<string>();
+  const nativeIds = new Set<string>();
+  const subagentIds = new Set<string>();
+  const taskRunIds = new Set<string>();
+  for (const task of tasks) {
+    if (task.itemId !== undefined) itemIds.add(String(task.itemId));
+    if (task.nativeItemId !== undefined) nativeIds.add(task.nativeItemId);
+    nativeIds.add(task.taskId);
+    if (task.kind === "subagent") subagentIds.add(task.taskId);
+    if (task.runId !== undefined) taskRunIds.add(String(task.runId));
+  }
+
+  let earliest: number | null = null;
+  const consider = (item: ThreadStructureTurnItem) => {
+    const matched =
+      itemIds.has(String(item.id)) ||
+      nativeIds.has(String(item.id)) ||
+      (item.nativeItemRef?.nativeId != null && nativeIds.has(item.nativeItemRef.nativeId)) ||
+      (item.type === "subagent" && subagentIds.has(item.subagentId));
+    if (!matched || item.startedAt === null) return;
+    const ms = item.startedAt.epochMilliseconds;
+    if (Number.isFinite(ms) && (earliest === null || ms < earliest)) {
+      earliest = ms;
+    }
+  };
+
+  if (input.turnItems !== undefined) {
+    for (const visible of input.turnItems) {
+      consider(visible.item);
+    }
+  } else if (input.feed !== undefined) {
+    for (const entry of input.feed) {
+      if (entry.type !== "activity-group") continue;
+      for (const activity of entry.activities) {
+        consider(activity.projectedItem.item);
+      }
+    }
+    if (earliest === null) {
+      for (const entry of input.feed) {
+        if (entry.type !== "work-toggle" || entry.expanded) continue;
+        const matchesRun =
+          taskRunIds.size > 0
+            ? entry.runId !== null && taskRunIds.has(String(entry.runId))
+            : entry.live;
+        if (!matchesRun) continue;
+        const ms = Date.parse(entry.createdAt);
+        if (Number.isFinite(ms) && (earliest === null || ms < earliest)) {
+          earliest = ms;
+        }
+      }
+    }
+  }
+  return earliest;
+}
+
+export interface ResolveFloatingWorkingStatusInput {
+  readonly connection: Extract<FloatingWorkingStatus, { readonly kind: "connection" }> | null;
+  readonly stop: Extract<FloatingWorkingStatus, { readonly kind: "stop" }> | null;
+  readonly hasPendingApprovalOrInput: boolean;
+  readonly preparing: Extract<FloatingWorkingStatus, { readonly kind: "preparing" }> | null;
+  readonly creationFailed: boolean;
+  readonly childInput: Extract<FloatingWorkingStatus, { readonly kind: "child-input" }> | null;
+  readonly urgentWaiting: Extract<FloatingWorkingStatus, { readonly kind: "waiting" }> | null;
+  readonly working: Extract<FloatingWorkingStatus, { readonly kind: "working" }> | null;
+  readonly waiting: Extract<FloatingWorkingStatus, { readonly kind: "waiting" }> | null;
+  readonly goal: Extract<FloatingWorkingStatus, { readonly kind: "goal" }> | null;
+  readonly extension: Extract<FloatingWorkingStatus, { readonly kind: "extension" }> | null;
+}
+
+export function resolveFloatingWorkingStatus(
+  input: ResolveFloatingWorkingStatusInput,
+): FloatingWorkingStatus | null {
+  if (input.connection !== null) return input.connection;
+  if (input.stop !== null) return input.stop;
+  if (input.hasPendingApprovalOrInput) return null;
+  if (input.preparing !== null) return input.preparing;
+  if (input.creationFailed) return null;
+  if (input.childInput !== null) return input.childInput;
+  if (input.urgentWaiting !== null) return input.urgentWaiting;
+  if (input.working !== null) return input.working;
+  if (input.waiting !== null) return input.waiting;
+  if (input.goal !== null) return input.goal;
+  if (input.extension !== null) return input.extension;
+  return null;
 }
 
 export function computeActivityPillCatLayout(input: {
