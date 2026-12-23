@@ -21,13 +21,24 @@ import {
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { type ReactNode, use, useContext, useRef, useState } from "react";
+import { msg, T, useGT, useMessages } from "gt-react-native";
+import { type ReactNode, use, useContext, useEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
@@ -58,6 +69,59 @@ function useBarColor(driver: Driver): string | null {
   return kind ? colors[kind] : null;
 }
 
+function AnimatedQuotaBarFill(props: {
+  readonly barWidth: number;
+  readonly fillFraction: SharedValue<number>;
+  readonly fillColorClassName: string;
+  readonly fillColorOverride: { readonly backgroundColor: string } | null;
+}) {
+  const { barWidth, fillFraction } = props;
+  const animatedFillStyle = useAnimatedStyle(() => {
+    const scale = fillFraction.value < 0 ? 0 : fillFraction.value > 1 ? 1 : fillFraction.value;
+    const translateX = ((scale - 1) * barWidth) / 2;
+    return {
+      transform: [{ translateX }, { scaleX: scale }],
+    };
+  }, [barWidth, fillFraction]);
+
+  return (
+    <Animated.View
+      className={`h-full rounded-full ${props.fillColorClassName}`}
+      style={[{ width: barWidth }, props.fillColorOverride, animatedFillStyle]}
+    />
+  );
+}
+
+function QuotaBarTrack(props: {
+  readonly barWidth: number;
+  readonly displayed: number;
+  readonly reduceMotion: boolean;
+  readonly fillFraction: SharedValue<number>;
+  readonly fillColorClassName: string;
+  readonly fillColorOverride: { readonly backgroundColor: string } | null;
+}) {
+  return (
+    <View
+      className="h-1.5 overflow-hidden rounded-full bg-subtle"
+      style={props.barWidth > 0 ? { width: props.barWidth } : undefined}
+    >
+      {props.barWidth > 0 ? (
+        <AnimatedQuotaBarFill
+          barWidth={props.barWidth}
+          fillFraction={props.fillFraction}
+          fillColorClassName={props.fillColorClassName}
+          fillColorOverride={props.fillColorOverride}
+        />
+      ) : props.reduceMotion ? (
+        <View
+          className={`h-full rounded-full ${props.fillColorClassName}`}
+          style={[{ width: `${props.displayed}%` }, props.fillColorOverride]}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
   readonly color: string | null;
@@ -70,56 +134,75 @@ function WindowRow(props: {
   const timeLeft = paceRemainingPercent(window, now);
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
+  const gt = useGT();
   const m = useMessages();
+  const reduceMotion = useReducedMotion();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
+  const targetFraction = Math.max(0, Math.min(1, displayed / 100));
+  const fillFraction = useSharedValue(reduceMotion ? targetFraction : 0);
+  const revealedRef = useRef(Boolean(reduceMotion));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- grows quota bar left-to-right on mount once laid out and animates smoothly on live updates
+  useEffect(() => {
+    if (reduceMotion) {
+      revealedRef.current = true;
+      fillFraction.set(targetFraction);
+      return;
+    }
+    if (barWidth <= 0) return;
+    const duration = revealedRef.current ? 320 : 460;
+    revealedRef.current = true;
+    fillFraction.set(
+      withTiming(targetFraction, {
+        duration,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.System,
+      }),
+    );
+    return () => {
+      cancelAnimation(fillFraction);
+    };
+  }, [barWidth, fillFraction, reduceMotion, targetFraction]);
+
   const tickX =
     tick === null || barWidth < 6
       ? null
       : Math.min(Math.max((barWidth * tick) / 100, 3), barWidth - 3);
-  const bar = (
-    <View
-      className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
-      style={barWidth > 0 ? { width: barWidth } : undefined}
-    >
-      <View
-        className={
-          remaining <= 10
-            ? "h-full rounded-full bg-red-500"
-            : remaining <= 30
-              ? "h-full rounded-full bg-amber-500"
-              : "h-full rounded-full bg-foreground"
-        }
-        style={[
-          { flex: displayed },
-          remaining > 30 && props.color ? { backgroundColor: props.color } : null,
-        ]}
-      />
-      <View style={{ flex: 100 - displayed }} />
-    </View>
-  );
+  const fillColorClassName =
+    remaining <= 10 ? "bg-red-500" : remaining <= 30 ? "bg-amber-500" : "bg-foreground";
+  const fillColorOverride = remaining > 30 && props.color ? { backgroundColor: props.color } : null;
+  const quotaLabel = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`;
+  const reducedMotionEnabled = Boolean(reduceMotion);
+
   return (
     <View className="gap-1">
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground">{window.label}</Text>
-        <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-          {showUsed ? (
-            <T>
-              <Var>{displayed}</Var>% used
-            </T>
-          ) : (
-            <T>
-              <Var>{remaining}</Var>% left
-            </T>
-          )}
-        </Text>
+        <RollingNumber
+          value={displayed}
+          formatted={quotaLabel}
+          align="right"
+          slideDistance={10}
+          className="text-sm font-t3-medium text-foreground"
+        />
       </View>
       <View
         className="h-3 justify-center"
-        onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
+        onLayout={(event) => {
+          const nextWidth = event.nativeEvent.layout.width;
+          setBarWidth((previous) => (Math.abs(previous - nextWidth) < 0.5 ? previous : nextWidth));
+        }}
       >
         {tickX === null ? (
-          bar
+          <QuotaBarTrack
+            barWidth={barWidth}
+            displayed={displayed}
+            reduceMotion={reducedMotionEnabled}
+            fillFraction={fillFraction}
+            fillColorClassName={fillColorClassName}
+            fillColorOverride={fillColorOverride}
+          />
         ) : (
           <View className="h-1.5">
             {/* Clip the same full-width bar so neither fill proportions nor corner radii change. */}
@@ -132,9 +215,18 @@ function WindowRow(props: {
               <View
                 key={start}
                 className="absolute top-0 bottom-0 overflow-hidden"
-                style={{ left: start, width: end - start }}
+                style={{ left: start, width: Math.max(0, end - start) }}
               >
-                <View style={{ marginLeft: -start }}>{bar}</View>
+                <View style={{ marginLeft: -start }}>
+                  <QuotaBarTrack
+                    barWidth={barWidth}
+                    displayed={displayed}
+                    reduceMotion={reducedMotionEnabled}
+                    fillFraction={fillFraction}
+                    fillColorClassName={fillColorClassName}
+                    fillColorOverride={fillColorOverride}
+                  />
+                </View>
               </View>
             ))}
           </View>

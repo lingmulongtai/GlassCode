@@ -31,6 +31,7 @@ import {
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -914,13 +915,14 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <Text textRole="footnote" className="font-t3-medium text-foreground">
               {gt`Select repositories to pin on your dashboard.`}
             </Text>
-            <Text
+            <RollingNumber
+              value={pinnedIds.length}
+              formatted={`${pinnedIds.length} / 40`}
+              align="right"
+              slideDistance={10}
               textRole="footnote"
               className="font-t3-semibold text-foreground"
-              style={{ fontVariant: ["tabular-nums"] }}
-            >
-              {pinnedIds.length} / 40
-            </Text>
+            />
           </View>
 
           <GlassSurface cornerRadius={20} className="flex-row items-center gap-2.5 px-3.5 py-2">

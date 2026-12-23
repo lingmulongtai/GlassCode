@@ -7,6 +7,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
@@ -151,18 +152,30 @@ export function GitHubProfileCard({
       ) : null}
 
       <View className="flex-row flex-wrap items-center gap-x-4 gap-y-1">
-        <Text textRole="body" className="text-foreground">
-          <Text textRole="body" className="font-t3-semibold text-foreground">
-            {profile.followers.toLocaleString()}
-          </Text>{" "}
-          {gt`followers`}
-        </Text>
-        <Text textRole="body" className="text-foreground">
-          <Text textRole="body" className="font-t3-semibold text-foreground">
-            {profile.following.toLocaleString()}
-          </Text>{" "}
-          {gt`following`}
-        </Text>
+        <View className="flex-row items-baseline gap-1">
+          <RollingNumber
+            value={profile.followers}
+            formatted={profile.followers.toLocaleString()}
+            slideDistance={12}
+            textRole="body"
+            className="font-t3-semibold text-foreground"
+          />
+          <Text textRole="body" className="text-foreground">
+            {gt`followers`}
+          </Text>
+        </View>
+        <View className="flex-row items-baseline gap-1">
+          <RollingNumber
+            value={profile.following}
+            formatted={profile.following.toLocaleString()}
+            slideDistance={12}
+            textRole="body"
+            className="font-t3-semibold text-foreground"
+          />
+          <Text textRole="body" className="text-foreground">
+            {gt`following`}
+          </Text>
+        </View>
       </View>
 
       {profile.location?.trim() || profile.email?.trim() ? (
@@ -186,15 +199,29 @@ export function GitHubProfileCard({
           onPress={onOpenRepositories}
           className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5 active:opacity-70"
         >
-          <Text textRole="footnote" className="font-t3-medium text-foreground">
-            {gt`${{
+          <RollingNumber
+            value={profile.publicRepos}
+            formatted={gt`${{
               count: `${profile.publicRepos.toLocaleString()}${repositoriesComplete || repoCount === 0 ? "" : "+"}`,
             }} public repositories`}
-          </Text>
+            slideDistance={10}
+            textRole="footnote"
+            className="font-t3-medium text-foreground"
+          />
           {sharedPrivateCount > 0 ? (
-            <Text textRole="footnote" className="text-foreground" style={{ opacity: 0.9 }}>
-              · {gt`Shared private: ${{ count: sharedPrivateCount.toLocaleString() }}`}
-            </Text>
+            <View className="flex-row items-center gap-1">
+              <Text textRole="footnote" className="text-foreground" style={{ opacity: 0.9 }}>
+                ·
+              </Text>
+              <RollingNumber
+                value={sharedPrivateCount}
+                formatted={gt`Shared private: ${{ count: sharedPrivateCount.toLocaleString() }}`}
+                slideDistance={10}
+                textRole="footnote"
+                className="text-foreground"
+                style={{ opacity: 0.9 }}
+              />
+            </View>
           ) : null}
         </Pressable>
 
@@ -204,11 +231,15 @@ export function GitHubProfileCard({
             onPress={onOpenStarred}
             className="active:opacity-70"
           >
-            <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt`Publicly starred: ${{
+            <RollingNumber
+              value={starredCount}
+              formatted={gt`Publicly starred: ${{
                 count: `${starredCount.toLocaleString()}${starredComplete ? "" : "+"}`,
               }}`}
-            </Text>
+              slideDistance={10}
+              textRole="footnote"
+              className="font-t3-medium text-foreground"
+            />
           </Pressable>
         ) : null}
       </View>

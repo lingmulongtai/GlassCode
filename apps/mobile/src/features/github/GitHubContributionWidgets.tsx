@@ -20,6 +20,7 @@ import Svg, { Defs, G, Line, LinearGradient, Path, Rect, Stop } from "react-nati
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   calendarRowFromEpochDay,
@@ -710,39 +711,43 @@ export function GitHubCommitsCard({
                 {gt`This year`}
               </Text>
             </View>
-            <Text
+            <RollingNumber
+              value={yearValue}
+              formatted={
+                yearValue !== null && yearValue !== undefined ? yearValue.toLocaleString() : "-"
+              }
+              slideDistance={18}
               className="font-t3-semibold text-foreground"
               style={{
                 fontSize: 30,
                 lineHeight: 34,
-                fontVariant: ["tabular-nums"],
               }}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.75}
-            >
-              {yearValue !== null && yearValue !== undefined ? yearValue.toLocaleString() : "-"}
-            </Text>
+            />
           </View>
 
           {pace ? (
             <View className="shrink-0 items-end gap-0.5">
-              <Text
+              <RollingNumber
+                value={pace.recent30d}
+                formatted={gt`${{ count: pace.recent30d.toLocaleString() }} in 30d`}
+                align="right"
+                slideDistance={10}
                 textRole="footnote"
                 className="font-t3-semibold text-foreground"
-                style={{ fontVariant: ["tabular-nums"] }}
                 numberOfLines={1}
-              >
-                {gt`${{ count: pace.recent30d.toLocaleString() }} in 30d`}
-              </Text>
-              <Text
+              />
+              <RollingNumber
+                value={pace.dailyAverage30d}
+                formatted={gt`${{ avg: pace.dailyAverage30d.toFixed(1) }}/day avg`}
+                align="right"
+                slideDistance={10}
                 textRole="micro"
                 className="font-t3-medium text-foreground-muted"
-                style={{ fontVariant: ["tabular-nums"] }}
                 numberOfLines={1}
-              >
-                {gt`${{ avg: pace.dailyAverage30d.toFixed(1) }}/day avg`}
-              </Text>
+              />
             </View>
           ) : null}
         </View>
@@ -759,18 +764,20 @@ export function GitHubCommitsCard({
               borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
             }}
           >
-            <Text
+            <RollingNumber
+              value={metric.value}
+              formatted={
+                metric.value !== null && metric.value !== undefined
+                  ? metric.value.toLocaleString()
+                  : "-"
+              }
+              slideDistance={14}
               textRole="title"
               className="font-t3-semibold text-foreground"
-              style={{ fontVariant: ["tabular-nums"] }}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.8}
-            >
-              {metric.value !== null && metric.value !== undefined
-                ? metric.value.toLocaleString()
-                : "-"}
-            </Text>
+            />
             <Text
               textRole="caption"
               numberOfLines={1}
@@ -1279,26 +1286,34 @@ export function GitHubActivityCard({
                   {item.label}
                 </Text>
               </View>
-              <Text
-                textRole="body"
-                className="font-t3-semibold text-foreground"
-                style={{ fontVariant: ["tabular-nums"] }}
-              >
-                {item.count !== null ? (
-                  <>
-                    {item.count.toLocaleString()}{" "}
-                    <Text
-                      textRole="footnote"
-                      className="font-sans font-normal text-foreground-muted"
-                      style={{ fontVariant: ["tabular-nums"] }}
-                    >
-                      ({share}%)
-                    </Text>
-                  </>
-                ) : (
-                  "-"
-                )}
-              </Text>
+              {item.count !== null ? (
+                <View className="flex-row items-baseline gap-1">
+                  <RollingNumber
+                    value={item.count}
+                    formatted={item.count.toLocaleString()}
+                    align="right"
+                    slideDistance={12}
+                    textRole="body"
+                    className="font-t3-semibold text-foreground"
+                  />
+                  <RollingNumber
+                    value={share}
+                    formatted={`(${share}%)`}
+                    align="right"
+                    slideDistance={10}
+                    textRole="footnote"
+                    className="font-sans font-normal text-foreground-muted"
+                  />
+                </View>
+              ) : (
+                <Text
+                  textRole="body"
+                  className="font-t3-semibold text-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  -
+                </Text>
+              )}
             </View>
           );
         })}

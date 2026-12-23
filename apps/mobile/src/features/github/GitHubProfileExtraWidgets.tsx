@@ -14,6 +14,7 @@ import { View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { hexWithAlpha, readableTechAccent, resolveGitHubTechStyle } from "./githubTechCatalog";
 import { computeCalendarStats } from "./githubDashboardModel";
@@ -74,13 +75,14 @@ export function GitHubStatsCard({
           {gt`Year in review`}
         </Text>
         {contributions?.yearCommits !== null && contributions?.yearCommits !== undefined ? (
-          <Text
+          <RollingNumber
+            value={contributions.yearCommits}
+            formatted={gt`${{ count: contributions.yearCommits.toLocaleString() }} commits YTD`}
+            align="right"
+            slideDistance={10}
             textRole="footnote"
             className="font-t3-medium text-foreground-muted"
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {gt`${{ count: contributions.yearCommits.toLocaleString() }} commits YTD`}
-          </Text>
+          />
         ) : null}
       </View>
 
@@ -106,16 +108,16 @@ export function GitHubStatsCard({
                     >
                       {gt`365-day total`}
                     </Text>
-                    <Text
+                    <RollingNumber
+                      value={stats.total}
+                      formatted={stats.total.toLocaleString()}
+                      slideDistance={18}
                       className="font-t3-semibold text-foreground"
                       style={{
                         fontSize: 28,
                         lineHeight: 32,
-                        fontVariant: ["tabular-nums"],
                       }}
-                    >
-                      {stats.total.toLocaleString()}
-                    </Text>
+                    />
                   </View>
                   {primaryDelta ? (
                     <GitHubPaceDeltaPill delta={primaryDelta} isDark={isDark} />
@@ -132,13 +134,13 @@ export function GitHubStatsCard({
                   borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
                 }}
               >
-                <Text
+                <RollingNumber
+                  value={stats.activeDays}
+                  formatted={`${stats.activeDays.toLocaleString()} / ${stats.days.toLocaleString()}`}
+                  slideDistance={14}
                   textRole="title"
                   className="font-t3-semibold text-foreground"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {stats.activeDays.toLocaleString()} / {stats.days.toLocaleString()}
-                </Text>
+                />
                 <Text textRole="caption" className="font-t3-medium text-foreground-muted">
                   {gt`Active days`}
                 </Text>
@@ -153,13 +155,13 @@ export function GitHubStatsCard({
                   borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
                 }}
               >
-                <Text
+                <RollingNumber
+                  value={stats.currentStreak}
+                  formatted={gt`${{ days: stats.currentStreak.toLocaleString() }}d`}
+                  slideDistance={14}
                   textRole="title"
                   className="font-t3-semibold text-foreground"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {gt`${{ days: stats.currentStreak.toLocaleString() }}d`}
-                </Text>
+                />
                 <Text
                   textRole="caption"
                   numberOfLines={1}
@@ -186,13 +188,14 @@ export function GitHubStatsCard({
                 >
                   {stats.bestDay ? gt`Best day (${{ date: stats.bestDay.date }})` : gt`Best day`}
                 </Text>
-                <Text
+                <RollingNumber
+                  value={stats.bestDay?.contributionCount ?? 0}
+                  formatted={stats.bestDay ? stats.bestDay.contributionCount.toLocaleString() : "0"}
+                  align="right"
+                  slideDistance={14}
                   textRole="title"
                   className="font-t3-semibold text-foreground"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {stats.bestDay ? stats.bestDay.contributionCount.toLocaleString() : "0"}
-                </Text>
+                />
               </GlassSurface>
             </View>
           </View>
@@ -287,11 +290,22 @@ export function GitHubAchievementsCard({
         <Text textRole="headline" className="font-t3-semibold text-foreground">
           {gt`Achievements`}
         </Text>
-        <Text textRole="footnote" className="font-t3-medium text-foreground">
-          {extras?.mergedPullRequests !== null && extras?.mergedPullRequests !== undefined
-            ? gt`${{ count: extras.mergedPullRequests.toLocaleString() }} merged PRs`
-            : gt`★ ${{ count: totalStars.toLocaleString() }} stars`}
-        </Text>
+        <RollingNumber
+          value={
+            extras?.mergedPullRequests !== null && extras?.mergedPullRequests !== undefined
+              ? extras.mergedPullRequests
+              : totalStars
+          }
+          formatted={
+            extras?.mergedPullRequests !== null && extras?.mergedPullRequests !== undefined
+              ? gt`${{ count: extras.mergedPullRequests.toLocaleString() }} merged PRs`
+              : gt`★ ${{ count: totalStars.toLocaleString() }} stars`
+          }
+          align="right"
+          slideDistance={10}
+          textRole="footnote"
+          className="font-t3-medium text-foreground"
+        />
       </View>
 
       {validBadges.length > 0 ? (

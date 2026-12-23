@@ -24,11 +24,12 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
-import { type ReactNode, use, useEffect, useId, useState } from "react";
+import { type ReactNode, use, useEffect, useId, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
+  ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -45,6 +46,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -199,27 +201,39 @@ function AccountSegment({
     remainingPercent: remaining,
     appearance: themeAppearance,
   });
-  const fillFraction = useSharedValue(targetFraction);
+  const fillFraction = useSharedValue(reduceMotion ? targetFraction : 0);
+  const revealedRef = useRef(Boolean(reduceMotion));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates quota bar fill width cleanly on the UI thread when quota values update
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- grows quota bar left-to-right on mount once laid out and animates smoothly on live updates
   useEffect(() => {
+    if (reduceMotion) {
+      revealedRef.current = true;
+      fillFraction.set(targetFraction);
+      return;
+    }
+    if (size.width <= 0) return;
+    const duration = revealedRef.current ? 320 : 460;
+    revealedRef.current = true;
     fillFraction.set(
-      reduceMotion
-        ? targetFraction
-        : withTiming(targetFraction, { duration: 320, easing: Easing.out(Easing.cubic) }),
+      withTiming(targetFraction, {
+        duration,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.System,
+      }),
     );
     return () => {
       cancelAnimation(fillFraction);
     };
-  }, [fillFraction, reduceMotion, targetFraction]);
+  }, [fillFraction, reduceMotion, size.width, targetFraction]);
 
+  const barWidth = size.width;
   const animatedFillStyle = useAnimatedStyle(() => {
-    const scale = Math.max(0, Math.min(1, fillFraction.value));
-    const translateX = ((scale - 1) * size.width) / 2;
+    const scale = fillFraction.value < 0 ? 0 : fillFraction.value > 1 ? 1 : fillFraction.value;
+    const translateX = ((scale - 1) * barWidth) / 2;
     return {
       transform: [{ translateX }, { scaleX: scale }],
     };
-  }, [fillFraction, size.width]);
+  }, [barWidth]);
 
   const fillColor = solid ? barColors.fill : barColors.subtleFill;
 
@@ -292,7 +306,7 @@ function AccountSegment({
             </Svg>
           ) : null}
         </>
-      ) : (
+      ) : reduceMotion ? (
         <View
           style={{
             position: "absolute",
@@ -303,7 +317,7 @@ function AccountSegment({
             backgroundColor: fillColor,
           }}
         />
-      )}
+      ) : null}
     </View>
   );
 }
@@ -358,8 +372,11 @@ function PoolWindowRow({
   const singleTickFraction = single
     ? computePaceTickFraction(elapsedShare(single.window, now), showUsed)
     : null;
+  const displayQuotaValue = showUsed
+    ? usageLimitDisplayPercent(pool.remainingPercent, true)
+    : pool.remainingPercent;
   const quotaLabel = showUsed
-    ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
+    ? gt`${{ used: displayQuotaValue }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
   const summary = (
     <View className="gap-1.5">
@@ -370,7 +387,13 @@ function PoolWindowRow({
               {label ?? pool.label}
             </Text>
           ) : null)}
-        <Text className="text-base font-t3-medium tabular-nums text-foreground">{quotaLabel}</Text>
+        <RollingNumber
+          value={displayQuotaValue}
+          formatted={quotaLabel}
+          align="right"
+          slideDistance={12}
+          className="text-base font-t3-medium text-foreground"
+        />
         {single ? (
           <SymbolView
             name="chevron.right"
@@ -489,9 +512,12 @@ function PoolWindowRow({
                       {accountName(account, m)}
                     </Text>
                   )}
-                  <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-                    {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
-                  </Text>
+                  <RollingNumber
+                    value={usageLimitDisplayPercent(remainingPercent(window), showUsed)}
+                    formatted={`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
+                    slideDistance={10}
+                    className="text-sm font-t3-bold text-foreground"
+                  />
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
                   <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5 android:border android:border-border-subtle android:bg-subtle-strong ios:border ios:border-border-subtle ios:bg-subtle-strong">
@@ -613,9 +639,13 @@ function PoolWindowRow({
             >
               {accountName(account, m)}
             </Text>
-            <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-              {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
-            </Text>
+            <RollingNumber
+              value={usageLimitDisplayPercent(remainingPercent(window), showUsed)}
+              formatted={`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
+              align="right"
+              slideDistance={10}
+              className="text-sm font-t3-medium text-foreground"
+            />
             <View className="flex-row items-center gap-1">
               {resetsIn ? (
                 <>
@@ -747,17 +777,29 @@ export function UsageLimitsSection({
                 <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
                 {account.windows.map((window) => {
                   const remaining = remainingPercent(window);
+                  const displayedQuota = usageLimitDisplayPercent(remaining, showUsed);
+                  const quotaText = showUsed
+                    ? gt`${{ used: displayedQuota }}% used`
+                    : gt`${{ remaining }}% left`;
                   const reset = resetLabels(window, now, m);
                   return (
                     <View key={window.id} className="gap-1.5">
                       <View className="flex-row justify-between gap-3">
                         <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                        <Text className="text-sm tabular-nums text-foreground-muted">
-                          {showUsed
-                            ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                            : gt`${{ remaining }}% left`}
-                          {reset ? ` · ${reset.compact}` : ""}
-                        </Text>
+                        <View className="flex-row items-center">
+                          <RollingNumber
+                            value={displayedQuota}
+                            formatted={quotaText}
+                            align="right"
+                            slideDistance={10}
+                            className="text-sm text-foreground-muted"
+                          />
+                          {reset ? (
+                            <Text className="text-sm tabular-nums text-foreground-muted">
+                              {` · ${reset.compact}`}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
                       <View className="h-2 overflow-hidden rounded-full bg-subtle">
                         <AccountSegment

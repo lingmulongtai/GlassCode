@@ -64,6 +64,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -221,9 +222,11 @@ function UsageScreen(props: {
   }
   const { view } = selection;
   const [scrubPoint, setScrubPoint] = useState<UsageChartScrubPoint | null>(null);
+  const [systemScrubActive, setSystemScrubActive] = useState(false);
   const setView = (nextView: UsageView) => {
     setRememberedWorkspaceSection("usage", nextView);
     setScrubPoint(null);
+    setSystemScrubActive(false);
     setSelection({ params: props.tabParam, view: nextView });
   };
   const selectSectionView = (nextView: UsageView) => {
@@ -542,6 +545,7 @@ function UsageScreen(props: {
       {headerOnly ? null : (
         <ScrollView
           ref={scrollViewRef}
+          scrollEnabled={!(showingSystem && systemScrubActive)}
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -645,6 +649,7 @@ function UsageScreen(props: {
                   active={isFocused && tabActive && appActive && !headerOnly}
                   wide={wide}
                   initialEnvironmentId={props.initialEnvironmentId}
+                  onScrubActiveChange={setSystemScrubActive}
                   onRevealDetail={revealInScroll}
                 />
               ) : accessPrompts.length > 0 ? (
@@ -1128,6 +1133,15 @@ const UsageSummary = memo(function UsageSummary({
       : `${scrubPeriod} · ${formatUsd(scrubPoint.costUsd, locale)}`
     : `${sessions}${metric === "cost" ? ` · ${gt`API estimate`}` : ""}`;
 
+  const heroValue = metric === "cost" ? displayedCost : displayedTokens;
+  const heroFormatted =
+    metric === "cost" ? formatUsd(displayedCost, locale) : formatTokens(displayedTokens, locale);
+  const subtitleValue = scrubPoint
+    ? metric === "cost"
+      ? scrubPoint.totalTokens
+      : scrubPoint.costUsd
+    : merged.sessions;
+
   return (
     <View
       accessible
@@ -1138,18 +1152,21 @@ const UsageSummary = memo(function UsageSummary({
       }
       className="gap-0.5"
     >
-      <Text
-        className="text-4xl font-t3-bold tabular-nums text-foreground"
+      <RollingNumber
+        value={heroValue}
+        formatted={heroFormatted}
+        slideDistance={22}
+        className="text-4xl font-t3-bold text-foreground"
         adjustsFontSizeToFit
         numberOfLines={1}
-      >
-        {metric === "cost"
-          ? formatUsd(displayedCost, locale)
-          : formatTokens(displayedTokens, locale)}
-      </Text>
-      <Text className="text-sm tabular-nums text-foreground-muted" numberOfLines={1}>
-        {subtitle}
-      </Text>
+      />
+      <RollingNumber
+        value={subtitleValue}
+        formatted={subtitle}
+        slideDistance={10}
+        className="text-sm text-foreground-muted"
+        numberOfLines={1}
+      />
     </View>
   );
 });
@@ -1242,30 +1259,47 @@ const UsageRows = memo(function UsageRows({
                     style={{ backgroundColor: colors[provider] }}
                   />
                 )}
-                <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[share, detail, pricingTag].filter(Boolean).join(" · ")}
+                {share ? (
+                  <RollingNumber
+                    value={cost ? entry.costShare : entry.tokenShare}
+                    formatted={share}
+                    slideDistance={10}
+                    className="text-sm text-foreground-muted"
+                  />
+                ) : null}
+                <Text
+                  className="shrink text-sm tabular-nums text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {share
+                    ? `· ${[detail, pricingTag].filter(Boolean).join(" · ")}`
+                    : [detail, pricingTag].filter(Boolean).join(" · ")}
                 </Text>
               </View>
             </View>
             <View className="max-w-[46%] items-end gap-0.5">
-              <Text
+              <RollingNumber
+                value={cost ? (unpriced ? null : entry.costUsd) : entry.totalTokens}
+                formatted={cost ? amount : tokens}
+                align="right"
+                slideDistance={12}
                 className={cn(
-                  "text-base font-t3-medium tabular-nums",
+                  "text-base font-t3-medium",
                   cost && unpriced && tappable ? "text-primary-text" : "text-foreground",
                 )}
-              >
-                {cost ? amount : tokens}
-              </Text>
-              <Text
+              />
+              <RollingNumber
+                value={cost ? entry.totalTokens : unpriced ? null : entry.costUsd}
+                formatted={cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
+                align="right"
+                slideDistance={10}
                 className={cn(
-                  "text-sm tabular-nums",
+                  "text-sm",
                   !cost && unpriced && tappable
                     ? "font-t3-medium text-primary-text"
                     : "text-foreground-muted",
                 )}
-              >
-                {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
-              </Text>
+              />
             </View>
             {tappable ? (
               <SymbolView
@@ -1338,6 +1372,7 @@ const TotalsSection = memo(function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Processed tokens`}
+          numericValue={merged.totalTokens}
           value={formatTokens(merged.totalTokens, locale)}
           detail={
             props.isPast24Hours
@@ -1348,6 +1383,11 @@ const TotalsSection = memo(function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Cache savings`}
+          numericValue={
+            merged.costQuality.cacheSavingsStatus === "complete"
+              ? merged.costQuality.cacheSavingsUsd
+              : null
+          }
           value={formatCacheSavings(merged.costQuality, m, locale)}
           detail={
             merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
@@ -1365,12 +1405,14 @@ const TotalsSection = memo(function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Cached input`}
+          numericValue={merged.cachedInputTokens}
           value={formatTokens(merged.cachedInputTokens, locale)}
           detail={gt`${{ share: formatPercent(cachedShare, undefined, locale) }} of observed input`}
         />
         <MetricCell
           columns={props.columns}
           label={gt`Uncached input`}
+          numericValue={merged.uncachedInputTokens}
           value={formatTokens(merged.uncachedInputTokens, locale)}
           detail={gt`${plural(
             { n: merged.cacheCreationTokens },
@@ -1383,6 +1425,7 @@ const TotalsSection = memo(function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt({ context: "output tokens" })`Output`}
+          numericValue={merged.outputTokens}
           value={formatTokens(merged.outputTokens, locale)}
           detail={
             thinking > 0 ? gt`incl. ${{ tokens: formatTokens(thinking, locale) }} reasoning` : null
@@ -1391,6 +1434,7 @@ const TotalsSection = memo(function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt({ context: "share of usage records with no known price" })`Unpriced`}
+          numericValue={merged.costQuality.unpricedShare}
           value={formatPercent(merged.costQuality.unpricedShare, undefined, locale)}
           detail={gt({
             context: "detail under a percentage of usage records that have no known price",
@@ -1490,6 +1534,7 @@ const BreakdownSection = memo(function BreakdownSection(props: {
               segments={bySpeed}
               metric="cost"
               aside={gt`${{ cost: formatUsd(speedCost.premium, locale) }} premium`}
+              asideValue={speedCost.premium}
             />
           </View>
         ) : null}
@@ -1503,6 +1548,7 @@ function ShareBar(props: {
   readonly label: string;
   readonly segments: readonly { label: string; value: number; color: string }[];
   readonly aside?: string;
+  readonly asideValue?: number;
 }) {
   const locale = useFormattingLocale();
   const reduceMotion = useReduceMotionEnabled();
@@ -1523,7 +1569,13 @@ function ShareBar(props: {
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground-muted">{props.label}</Text>
         {props.aside ? (
-          <Text className="text-sm tabular-nums text-foreground-muted">{props.aside}</Text>
+          <RollingNumber
+            value={props.asideValue}
+            formatted={props.aside}
+            align="right"
+            slideDistance={10}
+            className="text-sm text-foreground-muted"
+          />
         ) : null}
       </View>
       <View
@@ -1571,11 +1623,16 @@ function ShareBar(props: {
           <View key={segment.label} className="flex-row items-center gap-1.5">
             <View className="size-2 rounded-sm" style={{ backgroundColor: segment.color }} />
             <Text className="text-sm text-foreground-muted">{segment.label}</Text>
-            <Text className="text-sm tabular-nums text-foreground">
-              {props.metric === "tokens"
-                ? formatTokens(segment.value, locale)
-                : formatUsd(segment.value, locale)}
-            </Text>
+            <RollingNumber
+              value={segment.value}
+              formatted={
+                props.metric === "tokens"
+                  ? formatTokens(segment.value, locale)
+                  : formatUsd(segment.value, locale)
+              }
+              slideDistance={10}
+              className="text-sm text-foreground"
+            />
           </View>
         ))}
       </View>
@@ -1585,6 +1642,7 @@ function ShareBar(props: {
 
 function MetricCell(props: {
   readonly label: string;
+  readonly numericValue?: number | null;
   readonly value: string;
   readonly detail: string | null;
   readonly columns: number;
@@ -1592,7 +1650,12 @@ function MetricCell(props: {
   return (
     <View accessible className="gap-0.5 px-2" style={{ width: `${100 / props.columns}%` }}>
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
-      <Text className="text-xl font-t3-medium tabular-nums text-foreground">{props.value}</Text>
+      <RollingNumber
+        value={props.numericValue}
+        formatted={props.value}
+        slideDistance={14}
+        className="text-xl font-t3-medium text-foreground"
+      />
       {props.detail ? (
         <Text className="text-xs text-foreground-tertiary">{props.detail}</Text>
       ) : null}
