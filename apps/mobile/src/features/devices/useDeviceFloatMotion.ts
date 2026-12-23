@@ -448,7 +448,8 @@ export function useDeviceFloatMotion(input: UseDeviceFloatMotionInput): UseDevic
   const finishInteraction = useEffectEvent((didCommit: boolean) => {
     interactingRef.current = false;
     input.onMarkInteracting(false);
-    const shouldReconcile = pendingReconcileRef.current || !didCommit;
+    const shouldReconcile =
+      !didCommit || (pendingReconcileRef.current && lastCommittedTargetRef.current === null);
     pendingReconcileRef.current = false;
     if (!shouldReconcile) return;
     const latest = latestTargetRef.current;

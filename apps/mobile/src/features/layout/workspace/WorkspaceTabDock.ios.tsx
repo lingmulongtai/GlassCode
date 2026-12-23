@@ -1,9 +1,13 @@
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
+import { use } from "react";
 import { View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
+import { useRegisterFloatingOverlayChrome } from "../../../lib/floatingOverlayChrome";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
 import { useDeviceType } from "../../../native/native-layout-metrics";
+import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
@@ -34,6 +38,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
@@ -46,6 +52,23 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const sidebarPicker = useSidebarWorkspaceTabs() === "picker";
   const sidebarCompose = sidebarPicker || (deviceType === "pad" && layout.usesSplitView);
   const onCompose = compact || sidebarCompose ? compose?.onPress : undefined;
+  const showsCompose = onCompose !== undefined;
+  // UITabBar (~56pt above bottom safe area) plus optional 56pt floating compose button 16pt above it.
+  const tabBarBottom = Math.max(insets.bottom, 0) + 56;
+  const composeTop = tabBarBottom + 16 + 56;
+  const isLeftSidebarDock = props.placement === "column" || layout.usesSplitView;
+  useRegisterFloatingOverlayChrome(
+    tabActive,
+    isLeftSidebarDock
+      ? {
+          bottomHeight: 0,
+          bottomLeftHeight: showsCompose ? composeTop : tabBarBottom,
+        }
+      : {
+          bottomHeight: tabBarBottom,
+          bottomRightHeight: showsCompose ? composeTop : tabBarBottom,
+        },
+  );
   const width =
     props.placement === "column"
       ? undefined
@@ -78,7 +101,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         )}
         selectedColor={colors["--color-primary"]}
         appearance={colorScheme}
-        showsCompose={onCompose !== undefined}
+        showsCompose={showsCompose}
         composeLabel={compose?.label ?? ""}
         compact={compact}
         onCompose={() => onCompose?.()}

@@ -7,7 +7,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DesktopPointerMode, DesktopStreamBudget } from "./desktop-stream-document";
 
@@ -190,8 +190,13 @@ vi.mock("react-native-reanimated", () => ({
       readonly children?: ReactNode;
       readonly accessibilityLabel?: string;
       readonly testID?: string;
+      readonly style?: unknown;
     }) => (
-      <div data-a11y={props.accessibilityLabel} data-testid={props.testID}>
+      <div
+        data-a11y={props.accessibilityLabel}
+        data-testid={props.testID}
+        data-style={props.style ? JSON.stringify(props.style) : undefined}
+      >
         {props.children}
       </div>
     ),
@@ -359,6 +364,11 @@ vi.mock("./DesktopStreamWebView", () => ({
   },
 }));
 
+import {
+  resetFloatingOverlayChromeForTests,
+  setFloatingOverlayChrome,
+} from "../../lib/floatingOverlayChrome";
+import { FLOAT_EDGE_MARGIN } from "../devices/deviceFloatLayout";
 import { DESKTOP_FULL_BUDGET, DESKTOP_PIP_BUDGET } from "./desktop-stream-document";
 import { desktopFloatStore } from "./desktopFloatState";
 import { DesktopStreamSourceSheet } from "./DesktopStreamSourceSheet";
@@ -388,6 +398,7 @@ const blenderSource: DesktopCaptureSource = {
 
 beforeEach(() => {
   desktopFloatStore.reset();
+  resetFloatingOverlayChromeForTests();
   harness.focused = true;
   harness.foreground = true;
   harness.windowDims = { width: 400, height: 840 };
@@ -399,6 +410,10 @@ beforeEach(() => {
   harness.savePreferences.mockClear();
   harness.focusWindowCommand.mockClear();
   harness.openParsecHybrid.mockClear();
+});
+
+afterEach(() => {
+  resetFloatingOverlayChromeForTests();
 });
 
 describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", () => {
@@ -684,5 +699,46 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     expect(markup).not.toContain('data-testid="desktop-keyboard-accessory"');
     expect(markup).toContain('data-testid="desktop-bottom-chrome"');
     expect(markup).toContain("Show keyboard");
+  });
+
+  it("floors PiP top and bottom insets against floatingOverlayChrome and respects split-view column insets with 16dp margin", () => {
+    harness.windowDims = { width: 1200, height: 840 };
+    harness.preferencesResult = AsyncResult.success({
+      deviceFloat: { corner: "bottom-left", landscapeScale: 0.95 },
+    });
+    setFloatingOverlayChrome("header", { topHeight: 120 });
+    setFloatingOverlayChrome("composer", { bottomHeight: 190 });
+    desktopFloatStore.selectSource(environmentId, blenderSource, "pip");
+
+    const markup = renderToStaticMarkup(
+      <ThreadDesktopFloat
+        environmentId={environmentId}
+        topInset={0}
+        bottomInset={96}
+        leftInset={340}
+        rightInset={360}
+      />,
+    );
+    const match = markup.match(
+      /data-a11y="Blender — mech\.blend, small window"[^>]*data-style="([^"]+)"/,
+    );
+    expect(match).not.toBeNull();
+    const styles = JSON.parse(match![1]!.replaceAll("&quot;", '"')) as Array<{
+      width?: number;
+      height?: number;
+      transform?: Array<{ translateX?: number; translateY?: number }>;
+    }>;
+    const animated = styles[1]!;
+    const x = animated.transform?.find((entry) => entry.translateX !== undefined)?.translateX ?? 0;
+    const y = animated.transform?.find((entry) => entry.translateY !== undefined)?.translateY ?? 0;
+    const width = animated.width ?? 0;
+    const height = animated.height ?? 0;
+
+    // Clamped inside [340 + 16, 1200 - 360 - 16] = [356, 824]
+    expect(x).toBeGreaterThanOrEqual(340 + FLOAT_EDGE_MARGIN - 0.5);
+    expect(x + width).toBeLessThanOrEqual(1200 - 360 - FLOAT_EDGE_MARGIN + 0.5);
+    // Clamped above registered bottomHeight (190 + 16) and below registered topHeight (120 + 16)
+    expect(y).toBeGreaterThanOrEqual(120 + FLOAT_EDGE_MARGIN - 0.5);
+    expect(y + height).toBeCloseTo(840 - 190 - FLOAT_EDGE_MARGIN, 1);
   });
 });

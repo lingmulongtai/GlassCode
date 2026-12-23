@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { FLOATING_OVERLAY_BREATHING_GAP } from "../../lib/floatingOverlayChrome";
 import {
   clampFloatSize,
   computeAspectChangeWidth,
@@ -19,6 +20,7 @@ import {
   computeWebViewTransformForWindow,
   cornerSide,
   DEFAULT_DEVICE_ASPECT,
+  FLOAT_EDGE_MARGIN,
   FLOAT_MIN_HEIGHT_FLOOR,
   FLOAT_MIN_WIDTH_FLOOR,
   FLOAT_PAN_Y_MAX_OVERSHOOT,
@@ -77,7 +79,10 @@ describe("deviceFloatLayout", () => {
     expect(rect.height).toBe(860 - 104 - (34 + 60 + 4));
   });
 
-  it("computes float bounds inside header, composer, keyboard, and side insets", () => {
+  it("computes float bounds inside header, composer, keyboard, and side insets with 16dp breathing room", () => {
+    expect(FLOAT_EDGE_MARGIN).toBe(FLOATING_OVERLAY_BREATHING_GAP);
+    expect(FLOAT_EDGE_MARGIN).toBe(16);
+
     const normal = computeFloatBounds({
       screenWidth: 390,
       screenHeight: 844,
@@ -87,10 +92,10 @@ describe("deviceFloatLayout", () => {
       rightInset: 0,
     });
     expect(normal).toEqual({
-      left: 12,
-      right: 378,
-      top: 108,
-      bottom: 722,
+      left: 16,
+      right: 374,
+      top: 112,
+      bottom: 718,
     });
 
     const keyboardOpen = computeFloatBounds({
@@ -102,10 +107,10 @@ describe("deviceFloatLayout", () => {
       rightInset: 16,
     });
     expect(keyboardOpen).toEqual({
-      left: 28,
-      right: 362,
-      top: 108,
-      bottom: 412,
+      left: 32,
+      right: 358,
+      top: 112,
+      bottom: 408,
     });
 
     const tiny = computeFloatBounds({
@@ -118,6 +123,70 @@ describe("deviceFloatLayout", () => {
     });
     expect(tiny.right).toBeGreaterThan(tiny.left);
     expect(tiny.bottom).toBeGreaterThan(tiny.top);
+  });
+
+  it("never bleeds past bounds at min, default, or max scale across portrait, landscape, split view, and dynamic bottom growth", () => {
+    const scenarios = [
+      {
+        name: "phone portrait + Scroll-to-End",
+        screenWidth: 390,
+        screenHeight: 844,
+        topInset: 108,
+        bottomInset: 176,
+        leftInset: 0,
+        rightInset: 0,
+      },
+      {
+        name: "phone portrait + keyboard + tall composer",
+        screenWidth: 390,
+        screenHeight: 844,
+        topInset: 108,
+        bottomInset: 440,
+        leftInset: 0,
+        rightInset: 0,
+      },
+      {
+        name: "iPad split view (left sidebar + right inspector)",
+        screenWidth: 1194,
+        screenHeight: 834,
+        topInset: 92,
+        bottomInset: 160,
+        leftInset: 320,
+        rightInset: 380,
+      },
+      {
+        name: "Android tablet right sidebar + navigation rail",
+        screenWidth: 1280,
+        screenHeight: 800,
+        topInset: 108,
+        bottomInset: 164,
+        leftInset: 0,
+        rightInset: 412,
+      },
+    ];
+    const aspects = [9 / 20, 1, 16 / 9, 21 / 9];
+    const corners = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
+
+    for (const scenario of scenarios) {
+      const bounds = computeFloatBounds(scenario);
+      for (const aspect of aspects) {
+        const limits = computeFloatSizeLimits(bounds, aspect);
+        for (const width of [limits.minWidth, limits.defaultWidth, limits.maxWidth]) {
+          const size = clampFloatSize(width, aspect, limits);
+          for (const corner of corners) {
+            const pos = computeCornerPosition(corner, size, bounds);
+            expect(pos.x).toBeGreaterThanOrEqual(scenario.leftInset + FLOAT_EDGE_MARGIN - 0.01);
+            expect(pos.x + size.width).toBeLessThanOrEqual(
+              scenario.screenWidth - scenario.rightInset - FLOAT_EDGE_MARGIN + 0.01,
+            );
+            expect(pos.y).toBeGreaterThanOrEqual(scenario.topInset + FLOAT_EDGE_MARGIN - 0.01);
+            expect(pos.y + size.height).toBeLessThanOrEqual(
+              scenario.screenHeight - scenario.bottomInset - FLOAT_EDGE_MARGIN + 0.01,
+            );
+          }
+        }
+      }
+    }
   });
 
   it("computes aspect-aware size limits across 9:20, 1:1, 16:9, 21:9, iPad, keyboard, and tight bounds", () => {

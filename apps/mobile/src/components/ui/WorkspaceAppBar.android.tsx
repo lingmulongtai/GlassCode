@@ -32,6 +32,7 @@ import {
 } from "../../features/settings/android-settings-stack-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
@@ -410,6 +411,7 @@ export function WorkspaceAppBarScope(props: {
   // Reserve the bar's height from frame 0 whenever hosted so content below never jumps by 1 frame
   // while the active screen registers its bar in useLayoutEffect.
   const headerInset = enabled ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
+  useRegisterFloatingOverlayChrome(overlayVisible, { topHeight: headerInset });
 
   return (
     <WorkspaceAppBarScopeMountedContext value>
@@ -514,7 +516,12 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
       : route !== undefined && route.name !== "Home"
         ? 1
         : 0;
+  const insets = useSafeAreaInsets();
   const active = Boolean(store) && tabActive && routeActive && stackActive;
+  const standaloneActive = !store && tabActive && routeActive && stackActive;
+  useRegisterFloatingOverlayChrome(standaloneActive, {
+    topHeight: Math.max(insets.top, 12) + 84,
+  });
 
   useHardwareBack(Boolean(active && props.guardBack && props.onBack), () => {
     props.onBack?.();

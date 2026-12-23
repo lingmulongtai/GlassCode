@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useAppForeground, useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
+import { useFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import type { DeviceFloatPreference } from "../../persistence/mobile-preferences";
 import { deviceEnvironment } from "../../state/device";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -86,6 +87,7 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
   const { themeVariables } = useAppearancePreferences();
   const windowDims = useWindowDimensions();
   const safeInsets = useSafeAreaInsets();
+  const floatingChrome = useFloatingOverlayChrome();
   const keyboardHeight = useKeyboardState((state) => (state.isVisible ? state.height : 0));
 
   const threadKey = deviceFloatThreadKey(props.environmentId, props.threadId);
@@ -181,12 +183,15 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
 
   const leftInset = Math.max(safeInsets.left, props.leftInset ?? 0);
   const rightInset = Math.max(safeInsets.right, props.rightInset ?? 0);
-  const topInset = Math.max(safeInsets.top, props.topInset);
+  const topInset = Math.max(safeInsets.top, props.topInset, floatingChrome.topHeight);
   const keyboardOffset = props.keyboardOffset ?? safeInsets.bottom;
   const bottomInset =
     keyboardHeight > 0
-      ? Math.max(0, props.bottomInset - keyboardOffset) + keyboardHeight
-      : Math.max(safeInsets.bottom, props.bottomInset);
+      ? Math.max(
+          Math.max(0, props.bottomInset - keyboardOffset) + keyboardHeight,
+          floatingChrome.bottomHeight,
+        )
+      : Math.max(safeInsets.bottom, props.bottomInset, floatingChrome.bottomHeight);
 
   const bounds = computeFloatBounds({
     screenWidth,

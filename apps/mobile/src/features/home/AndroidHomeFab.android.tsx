@@ -2,6 +2,11 @@ import { use, useCallback, useRef, useState, type ComponentProps } from "react";
 import { View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
+import {
+  NativeWorkspaceTabActivityContext,
+  NativeWorkspaceTabImmediateActivityContext,
+} from "../../native/v5-workspace-context";
 import {
   androidHomeFabPosition,
   type AndroidHomeFabLayout as SharedAndroidHomeFabLayout,
@@ -22,7 +27,11 @@ import {
 } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
-import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import { useAndroidSettingsStack } from "../settings/android-settings-stack-context";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -74,6 +83,22 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
+  const immediateTabActive = use(NativeWorkspaceTabImmediateActivityContext);
+  const deferredTabActive = use(NativeWorkspaceTabActivityContext)?.active;
+  const tabActive = immediateTabActive ?? deferredTabActive ?? true;
+  const settingsStack = useAndroidSettingsStack();
+  const { tabletNavigationSide } = useAppearancePreferences();
+  const routeVisible = Boolean(props.sidebar) || settingsStack.entries.length === 0;
+  const fabVisibleInWindow = showFab && tabActive && routeVisible;
+  const fabBottomInWindow = floatingTabsEnabled
+    ? insets.bottom + FLOATING_TABS.bottom + barHeight + fabClearanceAboveTabs
+    : fabPosition.bottom + (props.sidebar ? 0 : 76);
+  const fabTopExtent = fabBottomInWindow + fabSize;
+  const isLeftSidebarFab = Boolean(props.sidebar && tabletNavigationSide !== "right");
+  useRegisterFloatingOverlayChrome(
+    fabVisibleInWindow,
+    isLeftSidebarFab ? { bottomLeftHeight: fabTopExtent } : { bottomRightHeight: fabTopExtent },
+  );
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom +
       FLOATING_TABS.bottom +

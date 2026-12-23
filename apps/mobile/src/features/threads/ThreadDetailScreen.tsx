@@ -67,6 +67,7 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
+  ThreadId,
   UsageLimitsReport,
   RunId,
 } from "@t3tools/contracts";
@@ -108,6 +109,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -161,6 +163,13 @@ import {
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { usePaneRole } from "../../components/ui/Pane";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
+import {
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/adaptive-workspace-context";
+import { ANDROID_WORKSPACE_RAIL_WIDTH } from "../layout/workspace/AndroidWorkspaceNavigation";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -168,7 +177,13 @@ import {
 } from "../layout/workspace-content-width";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { NativeWorkspaceModeContext } from "../../native/v5-workspace-context";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+  useTabletNavigationSide,
+} from "../settings/appearance/AppearancePreferencesProvider";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
@@ -456,6 +471,164 @@ export interface ThreadDetailScreenProps {
 
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
+
+function createOverlayHeightStore() {
+  let height: number | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => height,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set: (next: number) => {
+      const rounded = Math.round(next);
+      if (rounded <= 0 || (height !== null && Math.abs(height - rounded) <= 1)) return;
+      height = rounded;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/**
+ * Isolates pane-state and measured composer-overlay subscriptions so toggling split-view sidebars
+ * or typing in a growing composer never re-renders the thread feed.
+ */
+function ThreadFloatOverlays(props: {
+  readonly selectedThreadKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly serverBrowserEnabled: boolean;
+  readonly devicePreviewCount: number;
+  readonly navigationHeaderHeight: number;
+  readonly estimatedOverlayHeight: number;
+  readonly overlayHeightStore: ReturnType<typeof createOverlayHeightStore>;
+  readonly hasFloatingControlAboveComposer: boolean;
+  readonly composerKeyboardOffset: number;
+  readonly controlInsets: {
+    readonly left: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+  readonly onOpenBrowserPreview: (tabId?: string) => void;
+}) {
+  const focused = useIsFocused();
+  const safeInsets = useSafeAreaInsets();
+  const windowDims = useWindowDimensions();
+  const paneRole = usePaneRole();
+  const { layout, nativeInspectorWidth } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
+  const tabletSide = useTabletNavigationSide();
+  const floatingTabsEnabled = useAndroidFloatingTabs();
+  const nativeWorkspace = use(NativeWorkspaceModeContext);
+  const measuredOverlayHeight = useSyncExternalStore(
+    props.overlayHeightStore.subscribe,
+    props.overlayHeightStore.get,
+    props.overlayHeightStore.get,
+  );
+
+  // FullscreenThreadRouteScreen and Android inspector columns render an in-flow
+  // AndroidScreenHeader (Math.max(safeInsets.top, 12) + 84) above ThreadDetailScreen so
+  // navigationHeaderHeight is 0; account for it in window-space overlay coordinates.
+  const androidInFlowHeaderHeight =
+    Platform.OS === "android" && props.navigationHeaderHeight === 0
+      ? Math.max(safeInsets.top, 12) + 84
+      : 0;
+  const effectiveTopHeaderHeight = Math.max(
+    props.navigationHeaderHeight,
+    androidInFlowHeaderHeight,
+  );
+
+  const baseOverlayHeight =
+    measuredOverlayHeight !== null && measuredOverlayHeight > 0
+      ? measuredOverlayHeight
+      : props.estimatedOverlayHeight;
+  const effectiveBottomChromeHeight =
+    baseOverlayHeight +
+    props.controlInsets.bottom +
+    (props.hasFloatingControlAboveComposer ? FLOATING_WORKING_CONTROL_COVERAGE : 0);
+
+  const rightSidebar = Platform.OS === "android" && layout.usesSplitView && tabletSide === "right";
+  const railWidth =
+    Platform.OS === "android" && layout.usesSplitView && !floatingTabsEnabled
+      ? ANDROID_WORKSPACE_RAIL_WIDTH
+      : 0;
+  const sidebarWidth = panes.primarySidebarVisible
+    ? (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0)
+    : 0;
+  const inspectorWidth = panes.auxiliaryPaneVisible
+    ? nativeWorkspace
+      ? nativeInspectorWidth
+      : (panes.auxiliaryPaneWidth ?? 0)
+    : 0;
+
+  let columnLeftInset = 0;
+  let columnRightInset = 0;
+  if (layout.usesSplitView && paneRole === "content") {
+    if (rightSidebar) {
+      columnRightInset = inspectorWidth + sidebarWidth + railWidth;
+    } else {
+      columnLeftInset = railWidth + sidebarWidth;
+      columnRightInset = inspectorWidth;
+    }
+  } else if (layout.usesSplitView && paneRole === "inspector" && inspectorWidth > 0) {
+    if (rightSidebar) {
+      columnRightInset = sidebarWidth + railWidth;
+      columnLeftInset = Math.max(0, windowDims.width - columnRightInset - inspectorWidth);
+    } else {
+      columnLeftInset = Math.max(0, windowDims.width - inspectorWidth);
+    }
+  }
+
+  const windowLeftInset = Math.max(safeInsets.left, props.controlInsets.left, columnLeftInset);
+  const windowRightInset = Math.max(safeInsets.right, props.controlInsets.right, columnRightInset);
+
+  useRegisterFloatingOverlayChrome(focused, {
+    topHeight: effectiveTopHeaderHeight,
+    bottomHeight: effectiveBottomChromeHeight,
+  });
+
+  return (
+    <>
+      <ThreadBrowserFloat
+        key={props.selectedThreadKey}
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        enabled={props.serverBrowserEnabled}
+        topInset={effectiveTopHeaderHeight}
+        bottomInset={effectiveBottomChromeHeight}
+        keyboardOffset={props.composerKeyboardOffset}
+        leftInset={windowLeftInset}
+        rightInset={windowRightInset}
+        onOpen={props.onOpenBrowserPreview}
+      />
+
+      {props.devicePreviewCount > 0 ? (
+        <ThreadDeviceFloat
+          key={props.selectedThreadKey}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          topInset={effectiveTopHeaderHeight}
+          bottomInset={effectiveBottomChromeHeight}
+          keyboardOffset={props.composerKeyboardOffset}
+          leftInset={windowLeftInset}
+          rightInset={windowRightInset}
+        />
+      ) : null}
+
+      <ThreadDesktopFloat
+        environmentId={props.environmentId}
+        topInset={effectiveTopHeaderHeight}
+        bottomInset={effectiveBottomChromeHeight}
+        keyboardOffset={props.composerKeyboardOffset}
+        leftInset={windowLeftInset}
+        rightInset={windowRightInset}
+      />
+    </>
+  );
+}
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
@@ -1631,8 +1804,22 @@ function ThreadDetailBody(
       }
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
+  const [composerOverlayHeightStore] = useState(createOverlayHeightStore);
+  const overlayHeightSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    const overlayHeight = event.nativeEvent.layout.height;
+    if (overlayHeight > 0) {
+      if (composerOverlayHeightStore.get() === null) {
+        composerOverlayHeightStore.set(overlayHeight);
+      } else {
+        if (overlayHeightSettleRef.current !== null) clearTimeout(overlayHeightSettleRef.current);
+        overlayHeightSettleRef.current = setTimeout(() => {
+          overlayHeightSettleRef.current = null;
+          composerOverlayHeightStore.set(overlayHeight);
+        }, COMPOSER_HEIGHT_SETTLE_MS);
+      }
+    }
     if (!questionInFlow) {
       if (Platform.OS === "android") {
         onComposerLayout(event);
@@ -1641,9 +1828,8 @@ function ThreadDetailBody(
       }
     }
     if (!usageLimitsOpen) return;
-    const overlay = event.nativeEvent.layout.height;
     setUsageLimitsLayout((current) =>
-      current.overlay === overlay ? current : { ...current, overlay },
+      current.overlay === overlayHeight ? current : { ...current, overlay: overlayHeight },
     );
   };
   const handleUsageLimitsLayout = (event: LayoutChangeEvent) => {
@@ -1777,6 +1963,7 @@ function ThreadDetailBody(
       scope.abort();
       if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
       if (composerInsetSettleRef.current !== null) clearTimeout(composerInsetSettleRef.current);
+      if (overlayHeightSettleRef.current !== null) clearTimeout(overlayHeightSettleRef.current);
       if (Platform.OS === "android") {
         runOnUI(() => {
           "worklet";
@@ -2207,6 +2394,7 @@ function ThreadDetailBody(
         : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const hasFloatingControlAboveComposer = showFloatingStatus || showScrollToEndButton;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -2970,41 +3158,19 @@ function ThreadDetailBody(
       ) : null}
 
       {showContent ? (
-        <ThreadBrowserFloat
-          key={selectedThreadKey}
+        <ThreadFloatOverlays
+          selectedThreadKey={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
-          enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
-          onOpen={openBrowserPreview}
-        />
-      ) : null}
-
-      {showContent && devicePreviewCount > 0 ? (
-        <ThreadDeviceFloat
-          key={selectedThreadKey}
-          environmentId={props.environmentId}
-          threadId={props.selectedThread.id}
-          topInset={navigationHeaderHeight}
-          bottomInset={
-            estimatedOverlayHeight + (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
-          }
-          keyboardOffset={composerKeyboardOffset}
-          leftInset={controlInsets.left}
-          rightInset={controlInsets.right}
-        />
-      ) : null}
-
-      {showContent ? (
-        <ThreadDesktopFloat
-          environmentId={props.environmentId}
-          topInset={navigationHeaderHeight}
-          bottomInset={
-            estimatedOverlayHeight + (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
-          }
-          keyboardOffset={composerKeyboardOffset}
-          leftInset={controlInsets.left}
-          rightInset={controlInsets.right}
+          serverBrowserEnabled={serverBrowserEnabled}
+          devicePreviewCount={devicePreviewCount}
+          navigationHeaderHeight={navigationHeaderHeight}
+          estimatedOverlayHeight={estimatedOverlayHeight}
+          overlayHeightStore={composerOverlayHeightStore}
+          hasFloatingControlAboveComposer={hasFloatingControlAboveComposer}
+          composerKeyboardOffset={composerKeyboardOffset}
+          controlInsets={controlInsets}
+          onOpenBrowserPreview={openBrowserPreview}
         />
       ) : null}
 

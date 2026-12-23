@@ -34,6 +34,9 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useBarInset } from "../../components/ui/useBarInset";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 
 import {
   AuthOrchestrationOperateScope,
@@ -208,6 +211,9 @@ export function NewTaskDraftScreen(props: {
   }
   const navigation = useNavigation();
   const isFocused = useIsFocused();
+  const safeInsets = useSafeAreaInsets();
+  const barInset = useBarInset();
+  const [fallbackComposerHeight, setFallbackComposerHeight] = useState<number | null>(null);
   const isMountedRef = useRef(true);
   const isFocusedRef = useRef(isFocused);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and focus so detached voice sends avoid navigating after leaving the draft screen
@@ -1280,6 +1286,18 @@ export function NewTaskDraftScreen(props: {
     };
   }
 
+  const fallbackTopHeight = Math.max(
+    barInset,
+    Platform.OS === "android" ? Math.max(safeInsets.top, 12) + 84 : 0,
+  );
+  const fallbackBottomHeight = fallbackComposerHeight ?? Math.max(safeInsets.bottom, 16) + 120;
+  // When a model is selected, ThreadDetailScreen registers the live composer & header chrome;
+  // register fallback composer clearance while the no-model draft view is focused.
+  useRegisterFloatingOverlayChrome(isFocused && Boolean(selectedProject) && !flow.selectedModel, {
+    topHeight: fallbackTopHeight,
+    bottomHeight: fallbackBottomHeight,
+  });
+
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
@@ -1668,29 +1686,42 @@ export function NewTaskDraftScreen(props: {
         }
       >
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
-          <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
-            {environmentControl}
-            <Text className="text-foreground-muted">
-              {environmentConnected && selectedEnvironmentServerConfig ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
-                  model available. Install or sign in to a provider there to choose one.
-                </T>
-              ) : (
-                <T>
-                  Your draft is saved on this device. Connect to an environment to choose its first
-                  model.
-                </T>
-              )}
-            </Text>
-            <ComposerEditor
-              draftKey={flow.draftKey}
-              value={flow.prompt}
-              onChangeText={flow.setPrompt}
-              placeholder={gt`Ask anything`}
-              multiline
-              style={{ minHeight: 64 }}
-            />
+          <View pointerEvents="box-none" className="flex-1 justify-end">
+            <View
+              pointerEvents="box-none"
+              className="gap-3 p-4"
+              onLayout={(event) => {
+                const next = Math.round(event.nativeEvent.layout.height);
+                if (next > 0) {
+                  setFallbackComposerHeight((current) =>
+                    current !== null && Math.abs(current - next) <= 1 ? current : next,
+                  );
+                }
+              }}
+            >
+              {environmentControl}
+              <Text className="text-foreground-muted">
+                {environmentConnected && selectedEnvironmentServerConfig ? (
+                  <T>
+                    Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
+                    model available. Install or sign in to a provider there to choose one.
+                  </T>
+                ) : (
+                  <T>
+                    Your draft is saved on this device. Connect to an environment to choose its
+                    first model.
+                  </T>
+                )}
+              </Text>
+              <ComposerEditor
+                draftKey={flow.draftKey}
+                value={flow.prompt}
+                onChangeText={flow.setPrompt}
+                placeholder={gt`Ask anything`}
+                multiline
+                style={{ minHeight: 64 }}
+              />
+            </View>
           </View>
         </KeyboardStickyView>
       </ThreadScreenFallback>

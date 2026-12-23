@@ -6,6 +6,7 @@ import { formatTransferProgress } from "../features/files/FileDownloadProgressCa
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import type { FileDownloadProgress } from "../lib/attachmentDownload";
 import { cn } from "../lib/cn";
+import { useFloatingOverlayChrome } from "../lib/floatingOverlayChrome";
 import { pulseNativeGlassBackdrop } from "../native/T3LiquidGlass";
 import {
   cancelFileTransfer,
@@ -290,10 +291,34 @@ function selectVisibleTransfers(
   return [...running, ...failed, ...saved].slice(0, MAX_VISIBLE_BANNERS);
 }
 
+function VisibleFileTransferBanners(props: { readonly visible: readonly FileTransferEntry[] }) {
+  const barInset = useBarInset();
+  const floatingChrome = useFloatingOverlayChrome();
+  const topInset = Math.max(barInset, floatingChrome.topHeight);
+
+  return (
+    <View
+      collapsable={false}
+      pointerEvents="box-none"
+      className="absolute inset-x-4 z-[95] items-center"
+      style={{ top: topInset + 8 }}
+    >
+      <View
+        className="w-full gap-2"
+        style={{ maxWidth: TRANSFER_BANNER_MAX_WIDTH }}
+        pointerEvents="box-none"
+      >
+        {props.visible.map((entry) => (
+          <GlobalFileTransferBannerCard key={entry.id} entry={entry} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 /** Root-level floating banner host displaying persistent file transfers across screens. */
 export function GlobalFileTransferBannerHost() {
   const transfers = useFileTransfers();
-  const barInset = useBarInset();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the root transfer banner host and Android notification cancel listener for its mount lifetime
   useEffect(() => {
@@ -308,22 +333,5 @@ export function GlobalFileTransferBannerHost() {
   const visible = selectVisibleTransfers(transfers);
   if (visible.length === 0) return null;
 
-  return (
-    <View
-      collapsable={false}
-      pointerEvents="box-none"
-      className="absolute inset-x-4 z-[95] items-center"
-      style={{ top: barInset + 8 }}
-    >
-      <View
-        className="w-full gap-2"
-        style={{ maxWidth: TRANSFER_BANNER_MAX_WIDTH }}
-        pointerEvents="box-none"
-      >
-        {visible.map((entry) => (
-          <GlobalFileTransferBannerCard key={entry.id} entry={entry} />
-        ))}
-      </View>
-    </View>
-  );
+  return <VisibleFileTransferBanners visible={visible} />;
 }

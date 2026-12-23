@@ -15,6 +15,7 @@ import {
   GlassHeaderTopInsetContext,
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
 type ThreadScreenContent =
@@ -126,6 +127,10 @@ function ThreadScreenOutlet() {
   const outerHeaderHosted = use(GlassHeaderOverlayHostedContext);
   const estimatedHeaderHeight = Math.max(insets?.top ?? 0, 12) + ANDROID_GLASS_HEADER_HEIGHT;
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
+  const headerTopInset = measuredHeaderHeight ?? estimatedHeaderHeight;
+  const hostsAndroidGlassHeader =
+    content !== null && Platform.OS === "android" && Boolean(content.header) && !outerHeaderHosted;
+  useRegisterFloatingOverlayChrome(hostsAndroidGlassHeader, { topHeight: headerTopInset });
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
@@ -134,8 +139,7 @@ function ThreadScreenOutlet() {
       {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
     </ScreenContent>
   );
-  if (Platform.OS === "android" && content.header && !outerHeaderHosted) {
-    const headerTopInset = measuredHeaderHeight ?? estimatedHeaderHeight;
+  if (hostsAndroidGlassHeader) {
     return (
       <GlassHeaderOverlayHostedContext value>
         <GlassHeaderTopInsetContext value={headerTopInset}>

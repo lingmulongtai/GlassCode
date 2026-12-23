@@ -5,16 +5,21 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
+import {
+  useRegisterFloatingOverlayChrome,
+  type FloatingChromeContribution,
+} from "../../../lib/floatingOverlayChrome";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
 import { nativeArgbColor, T3GlassNavigationBarView } from "../../../native/T3LiquidGlass";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAndroidSettingsStack } from "../../settings/android-settings-stack-context";
+import { isSettingsRoute } from "../../settings/settings-route-names";
 import {
   useAppearancePreferences,
   useTabletNavigationSide,
 } from "../../settings/appearance/AppearancePreferencesProvider";
-import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import {
   useAndroidWorkspacePendingTab,
   useAndroidWorkspaceRoot,
@@ -61,6 +66,7 @@ export function AndroidWorkspaceNavigation(props: {
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
   const tabletSide = useTabletNavigationSide();
   const rightSide = layout.usesSplitView && tabletSide === "right";
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
@@ -96,6 +102,28 @@ export function AndroidWorkspaceNavigation(props: {
 
   const barVisible = rail || !keyboardVisible;
   const floatingHeight = Math.max(60, metrics.height);
+  const topStackEntry = settingsStack.entries.at(-1);
+  const floatingVisibleInWindow = layout.usesSplitView
+    ? Boolean(root?.settingsOpen || panes.primarySidebarVisible)
+    : !topStackEntry || isSettingsRoute(topStackEntry.name);
+  const floatingBottomExtent = insets.bottom + FLOATING_TABS.bottom + floatingHeight;
+  const chromeActive = rail
+    ? barVisible
+    : floating
+      ? barVisible && floatingVisibleInWindow
+      : barVisible;
+  const chromeContribution: FloatingChromeContribution = rail
+    ? rightSide
+      ? { rightRailWidth: ANDROID_WORKSPACE_RAIL_WIDTH }
+      : { leftRailWidth: ANDROID_WORKSPACE_RAIL_WIDTH }
+    : floating
+      ? layout.usesSplitView
+        ? rightSide
+          ? { bottomHeight: 0, bottomRightHeight: floatingBottomExtent }
+          : { bottomHeight: 0, bottomLeftHeight: floatingBottomExtent }
+        : { bottomHeight: floatingBottomExtent }
+      : { bottomHeight: Math.max(76, insets.bottom + 56) };
+  useRegisterFloatingOverlayChrome(chromeActive, chromeContribution);
 
   return (
     <View

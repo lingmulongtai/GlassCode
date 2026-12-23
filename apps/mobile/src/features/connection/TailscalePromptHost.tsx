@@ -11,6 +11,7 @@ import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../component
 import { useBarInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import { emitNetworkChangedWakeup } from "../../connection/platform";
+import { useFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import type { TailscalePromptMode } from "../../persistence/mobile-preferences";
 import { useFileTransfers } from "../../state/file-transfers";
@@ -43,6 +44,8 @@ function AndroidTailscalePromptHost(props: {
   const { promptMode } = props;
   const gt = useGT();
   const barInset = useBarInset();
+  const floatingChrome = useFloatingOverlayChrome();
+  const topInset = Math.max(barInset, floatingChrome.topHeight);
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
 
@@ -279,7 +282,7 @@ function AndroidTailscalePromptHost(props: {
       collapsable={false}
       pointerEvents="box-none"
       className="absolute inset-x-4 z-[94] items-center"
-      style={{ top: barInset + 8 }}
+      style={{ top: topInset + 8 }}
     >
       <View
         className="w-full"

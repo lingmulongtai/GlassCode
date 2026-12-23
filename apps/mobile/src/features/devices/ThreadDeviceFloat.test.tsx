@@ -331,8 +331,14 @@ vi.mock("./DeviceStreamWebView", () => ({
   },
 }));
 
+import {
+  resetFloatingOverlayChromeForTests,
+  setFloatingOverlayChrome,
+  useRegisterFloatingOverlayChrome,
+} from "../../lib/floatingOverlayChrome";
 import { DeviceFloatPipControls, DeviceFloatStashTab } from "./DeviceFloatPipControls";
 import { DeviceMockupFrame } from "./DeviceMockupFrame";
+import { FLOAT_EDGE_MARGIN } from "./deviceFloatLayout";
 import { deviceFloatStore, deviceFloatThreadKey } from "./deviceFloatState";
 import { ThreadDeviceFloat } from "./ThreadDeviceFloat";
 
@@ -385,6 +391,7 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   deviceFloatStore.reset();
+  resetFloatingOverlayChromeForTests();
   harness.focused = true;
   harness.foreground = true;
   harness.windowDims = { width: 400, height: 840 };
@@ -408,6 +415,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  resetFloatingOverlayChromeForTests();
 });
 
 describe("ThreadDeviceFloat", () => {
@@ -958,5 +966,93 @@ describe("ThreadDeviceFloat", () => {
     };
     expect(actionStyle.left).toBeGreaterThanOrEqual(0);
     expect(actionStyle.top).toBeGreaterThanOrEqual(0);
+  });
+
+  it("floors top/bottom bounds against live floatingOverlayChrome and respects split-view column insets with 16dp breathing room", () => {
+    const readFrameMetrics = () => {
+      const pip = container.querySelector('[data-a11y="Pixel 9, small window"]');
+      expect(pip).not.toBeNull();
+      const styles = JSON.parse(pip!.getAttribute("data-style") ?? "[]") as Array<{
+        width?: number;
+        height?: number;
+        transform?: Array<{ translateX?: number; translateY?: number }>;
+      }>;
+      const animated = styles[1]!;
+      const translateX =
+        animated.transform?.find((t) => t.translateX !== undefined)?.translateX ?? 0;
+      const translateY =
+        animated.transform?.find((t) => t.translateY !== undefined)?.translateY ?? 0;
+      return {
+        x: translateX,
+        y: translateY,
+        width: animated.width ?? 0,
+        height: animated.height ?? 0,
+      };
+    };
+
+    harness.windowDims = { width: 1200, height: 840 };
+    harness.preferencesResult = AsyncResult.success({
+      deviceFloat: { corner: "bottom-right", portraitScale: 0.95 },
+    });
+
+    act(() => {
+      setFloatingOverlayChrome("glass-header", { topHeight: 124 });
+      setFloatingOverlayChrome("composer-scroll", { bottomHeight: 180 });
+    });
+
+    act(() =>
+      root.render(
+        <ThreadDeviceFloat
+          environmentId={environmentId}
+          threadId={threadId}
+          topInset={0}
+          bottomInset={96}
+          leftInset={320}
+          rightInset={380}
+        />,
+      ),
+    );
+
+    const frame = readFrameMetrics();
+    // Stays strictly inside split-view detail column [320 + 16, 1200 - 380 - 16] = [336, 804]
+    expect(frame.x).toBeGreaterThanOrEqual(320 + FLOAT_EDGE_MARGIN - 0.5);
+    expect(frame.x + frame.width).toBeCloseTo(1200 - 380 - FLOAT_EDGE_MARGIN, 1);
+    // Clears both registered topHeight (124 + 16) and bottomHeight (180 + 16)
+    expect(frame.y).toBeGreaterThanOrEqual(124 + FLOAT_EDGE_MARGIN - 0.5);
+    expect(frame.y + frame.height).toBeCloseTo(840 - 180 - FLOAT_EDGE_MARGIN, 1);
+
+    // Live hook registration pushes PiP even higher when active, and releases cleanly when deactivated
+    function LiveChromeRegistrar(props: { readonly active: boolean }) {
+      useRegisterFloatingOverlayChrome(props.active, { bottomHeight: 240 });
+      return null;
+    }
+
+    const renderWithRegistrar = (active: boolean) =>
+      act(() =>
+        root.render(
+          <>
+            <LiveChromeRegistrar active={active} />
+            <ThreadDeviceFloat
+              environmentId={environmentId}
+              threadId={threadId}
+              topInset={0}
+              bottomInset={96}
+              leftInset={320}
+              rightInset={380}
+            />
+          </>,
+        ),
+      );
+
+    // First render commits useEffect -> updates shared values; second flushes mocked useAnimatedStyle.
+    renderWithRegistrar(true);
+    renderWithRegistrar(true);
+    const raised = readFrameMetrics();
+    expect(raised.y + raised.height).toBeCloseTo(840 - 240 - FLOAT_EDGE_MARGIN, 1);
+
+    renderWithRegistrar(false);
+    renderWithRegistrar(false);
+    const restored = readFrameMetrics();
+    expect(restored.y + restored.height).toBeCloseTo(840 - 180 - FLOAT_EDGE_MARGIN, 1);
   });
 });

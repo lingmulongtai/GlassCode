@@ -1,3 +1,5 @@
+import { FLOATING_OVERLAY_BREATHING_GAP } from "../../lib/floatingOverlayChrome";
+
 export type FloatCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type StashSide = "left" | "right";
 export type FloatLimitHit = "min" | "max" | null;
@@ -49,7 +51,7 @@ export interface CornerResizeFrame {
 }
 
 export const DEFAULT_DEVICE_ASPECT = 9 / 19.5;
-export const FLOAT_EDGE_MARGIN = 12;
+export const FLOAT_EDGE_MARGIN = FLOATING_OVERLAY_BREATHING_GAP;
 export const FLOAT_MIN_WIDTH_FLOOR = 96;
 export const FLOAT_MIN_HEIGHT_FLOOR = 84;
 export const FLOAT_MIN_AVAILABLE_HEIGHT = 72;
