@@ -4,8 +4,26 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   glassSurfaceCalls: [] as Array<Record<string, unknown>>,
+  glassBackdropScopeCalls: [] as Array<Record<string, unknown>>,
   menuCalls: [] as Array<Record<string, unknown>>,
   nativeMenuCalls: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("expo-image", () => ({
+  Image: (props: {
+    readonly source?: { readonly uri?: string; readonly cacheKey?: string };
+    readonly contentFit?: string;
+    readonly cachePolicy?: string;
+    readonly transition?: number;
+  }) => (
+    <img
+      src={props.source?.uri}
+      data-cache-key={props.source?.cacheKey}
+      data-content-fit={props.contentFit}
+      data-cache-policy={props.cachePolicy}
+      data-transition={props.transition === undefined ? undefined : String(props.transition)}
+    />
+  ),
 }));
 
 vi.mock("react-native", () => ({
@@ -13,8 +31,12 @@ vi.mock("react-native", () => ({
     <img src={props.source?.uri} data-resize-mode={props.resizeMode} />
   ),
   Platform: { OS: "android", Version: 35 },
-  Pressable: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
-    <button type="button" aria-label={props.accessibilityLabel}>
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly onPress?: () => void;
+  }) => (
+    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
       {props.children}
     </button>
   ),
@@ -126,9 +148,19 @@ vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../native/T3LiquidGlass", () => ({
   pulseNativeGlassBackdrop: vi.fn(),
   triggerGlassSegmentTick: vi.fn(),
-  T3GlassBackdropScopeView: ({ children }: { readonly children?: ReactNode }) => (
-    <div data-testid="glass-backdrop-scope">{children}</div>
-  ),
+  T3GlassBackdropScopeView: (
+    props: { readonly children?: ReactNode; readonly active?: boolean } & Record<string, unknown>,
+  ) => {
+    harness.glassBackdropScopeCalls.push(props);
+    return (
+      <div
+        data-testid="glass-backdrop-scope"
+        data-active={props.active === undefined ? undefined : String(props.active)}
+      >
+        {props.children}
+      </div>
+    );
+  },
 }));
 
 vi.mock("./OverlayPortal", () => ({
@@ -186,10 +218,17 @@ vi.mock("./AppActivityIndicator", () => ({
 }));
 
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
-import { AndroidImageViewer } from "./AndroidImageViewer.android";
+import {
+  AndroidImageViewer,
+  INITIAL_VIEWER_PAGE_IMAGE_STATE,
+  transitionViewerPageImageOnError,
+  transitionViewerPageImageOnManualRetry,
+  viewerPageImageAttemptKey,
+} from "./AndroidImageViewer.android";
 
 beforeEach(() => {
   harness.glassSurfaceCalls.length = 0;
+  harness.glassBackdropScopeCalls.length = 0;
   harness.menuCalls.length = 0;
   harness.nativeMenuCalls.length = 0;
 });
@@ -217,10 +256,22 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
           kind: "image",
           selectedIndex: 1,
           images: [
-            { kind: "image", uri: "https://assets.test/0.png", name: "0.png" },
-            { kind: "image", uri: "https://assets.test/1.png", name: "long-screenshot-name.png" },
-            { kind: "image", name: "2.png" },
-            { kind: "image", uri: "https://assets.test/3.png", name: "3.png" },
+            {
+              kind: "image",
+              key: "img:0",
+              uri: "https://assets.test/0.png",
+              cacheKey: "t3-file:0",
+              name: "0.png",
+            },
+            {
+              kind: "image",
+              key: "img:1",
+              uri: "https://assets.test/1.png",
+              cacheKey: "t3-file:1",
+              name: "long-screenshot-name.png",
+            },
+            { kind: "image", key: "img:2", name: "2.png" },
+            { kind: "image", key: "img:3", uri: "https://assets.test/3.png", name: "3.png" },
           ],
         }}
         onRequestClose={() => {}}
@@ -251,6 +302,11 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
     expect(html).toContain('data-testid="android-image-viewer-page-2"');
     expect(html).not.toContain('data-testid="android-image-viewer-page-3"');
     expect(html).toContain('data-testid="android-image-viewer-loading"');
+    expect(html).toContain('data-cache-key="t3-file:1"');
+    expect(html).toContain('data-cache-policy="memory-disk"');
+    expect(html).toContain('data-content-fit="contain"');
+    expect(html).toContain('data-transition="0"');
+    expect(harness.glassBackdropScopeCalls.at(-1)?.active).toBe(true);
     expect(harness.glassSurfaceCalls).toHaveLength(2);
     expect(
       harness.glassSurfaceCalls.every(
@@ -299,5 +355,67 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
     expect(modalHtml).toContain('data-testid="activity-indicator"');
     expect(modalHtml).toContain('data-busy="true"');
     expect(harness.glassSurfaceCalls).toHaveLength(0);
+  });
+
+  it("renders a failed state with retry affordance for failed gallery slots", () => {
+    const html = renderToStaticMarkup(
+      <AndroidImageViewer
+        source={{
+          kind: "image",
+          selectedIndex: 0,
+          images: [{ kind: "image", key: "img:failed", name: "missing.png", failed: true }],
+        }}
+        onRequestClose={() => {}}
+        onRetryImage={() => {}}
+        renderHeader={() => null}
+      />,
+    );
+    expect(html).toContain('data-testid="android-image-viewer-failed"');
+    expect(html).toContain("Try again");
+  });
+
+  it("remounts a direct-URI image once on error and transitions cleanly to failed state instead of spinning forever", () => {
+    const uri = "https://assets.test/direct-broken.png";
+    const attempt0 = viewerPageImageAttemptKey(
+      uri,
+      undefined,
+      INITIAL_VIEWER_PAGE_IMAGE_STATE.reloadNonce,
+    );
+
+    // First onError bumps reloadNonce so <Image key={attemptKey}> remounts once and requests retry.
+    const first = transitionViewerPageImageOnError(INITIAL_VIEWER_PAGE_IMAGE_STATE, attempt0, true);
+    expect(first.shouldRequestRetry).toBe(true);
+    expect(first.nextState.autoRetried).toBe(true);
+    expect(first.nextState.reloadNonce).toBe(1);
+    const attempt1 = viewerPageImageAttemptKey(uri, undefined, first.nextState.reloadNonce);
+    expect(attempt1).not.toBe(attempt0);
+    expect(first.nextState.failedAttemptKey).toBeNull();
+
+    // Second onError (even with unchanged direct URI) immediately enters failed state without spinning.
+    const second = transitionViewerPageImageOnError(first.nextState, attempt1, true);
+    expect(second.shouldRequestRetry).toBe(false);
+    expect(second.nextState.failedAttemptKey).toBe(attempt1);
+    expect(second.nextState.reloadNonce).toBe(1);
+
+    // Manual Try again clears failure and increments reloadNonce so <Image> remounts again.
+    const manualRetry = transitionViewerPageImageOnManualRetry(second.nextState);
+    expect(manualRetry.failedAttemptKey).toBeNull();
+    expect(manualRetry.reloadNonce).toBe(2);
+    const attempt2 = viewerPageImageAttemptKey(uri, undefined, manualRetry.reloadNonce);
+    expect(attempt2).not.toBe(attempt1);
+
+    // If the manual retry also errors, it transitions immediately back to failed state.
+    const third = transitionViewerPageImageOnError(manualRetry, attempt2, true);
+    expect(third.shouldRequestRetry).toBe(false);
+    expect(third.nextState.failedAttemptKey).toBe(attempt2);
+
+    // Without onRetryImage, even the first onError immediately enters failed state.
+    const noRetry = transitionViewerPageImageOnError(
+      INITIAL_VIEWER_PAGE_IMAGE_STATE,
+      attempt0,
+      false,
+    );
+    expect(noRetry.shouldRequestRetry).toBe(false);
+    expect(noRetry.nextState.failedAttemptKey).toBe(attempt0);
   });
 });

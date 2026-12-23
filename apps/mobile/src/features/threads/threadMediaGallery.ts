@@ -19,12 +19,20 @@ import {
   mediaMimeType,
   viewedImagePreviewPath,
 } from "@t3tools/shared/mediaPreview";
+import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react-native";
 
-import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.types";
+import type {
+  FilePreviewItem,
+  FilePreviewSource,
+} from "../../components/ui/FilePreviewModal.types";
 import type { MessageResolver } from "../../i18n/messages";
+import type {
+  DraftComposerAttachment,
+  FileBackedComposerAttachment,
+} from "../../lib/composerImages";
 import { filePreviewKey, remoteAttachmentImageSource } from "../../lib/filePreviewGallery";
 import {
   decodeHtmlEntities,
@@ -64,6 +72,8 @@ export interface ThreadGalleryItemBase {
   readonly timestampIso: string;
   readonly messageId: MessageId | null;
   readonly turnItemId: string | null;
+  readonly timelineSlot?: number;
+  readonly inSlotIndex?: number;
 }
 
 export interface ThreadGalleryMediaItem extends ThreadGalleryItemBase {
@@ -1252,6 +1262,13 @@ function mergeAttachments(
   return merged;
 }
 
+function toolOutputImageExtension(mimeType: string): string {
+  const subtype = mimeType.split(";", 1)[0]?.split("/")[1]?.trim().toLowerCase() ?? "";
+  if (subtype === "jpeg") return "jpg";
+  if (/^[a-z0-9]{1,8}$/.test(subtype)) return subtype;
+  return "png";
+}
+
 function sortGalleryEntries<T extends ThreadGalleryItemBase>(
   entries: Iterable<IndexedEntry<T>>,
 ): readonly T[] {
@@ -1265,7 +1282,38 @@ function sortGalleryEntries<T extends ThreadGalleryItemBase>(
       }
       return left.inSlotIndex - right.inSlotIndex;
     })
-    .map((entry) => entry.item);
+    .map((entry) => ({
+      ...entry.item,
+      timelineSlot: entry.timelineSlot,
+      inSlotIndex: entry.inSlotIndex,
+    }));
+}
+
+function chronologicalTimestampKey(timestampMs: number | null | undefined): number {
+  return typeof timestampMs === "number" && Number.isFinite(timestampMs)
+    ? timestampMs
+    : Number.NEGATIVE_INFINITY;
+}
+
+export function sortThreadGalleryChronologically<T extends ThreadGalleryItemBase>(
+  entries: readonly T[],
+): T[] {
+  return [...entries].sort((left, right) => {
+    const leftTs = chronologicalTimestampKey(left.timestampMs);
+    const rightTs = chronologicalTimestampKey(right.timestampMs);
+    if (leftTs !== rightTs) return leftTs - rightTs;
+
+    const leftSlot = left.timelineSlot ?? Number.MAX_SAFE_INTEGER;
+    const rightSlot = right.timelineSlot ?? Number.MAX_SAFE_INTEGER;
+    if (leftSlot !== rightSlot) return leftSlot - rightSlot;
+
+    const leftInSlot = left.inSlotIndex ?? Number.MAX_SAFE_INTEGER;
+    const rightInSlot = right.inSlotIndex ?? Number.MAX_SAFE_INTEGER;
+    if (leftInSlot !== rightInSlot) return leftInSlot - rightInSlot;
+
+    if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+    return 0;
+  });
 }
 
 export function extractThreadGallery(input: {
@@ -2246,10 +2294,64 @@ export function extractThreadGallery(input: {
           timelineSlot,
           nextInSlotIndex,
         };
-        const viewedPath =
-          viewedImagePreviewPath(item.viewedImagePath) ?? item.viewedImagePath?.trim();
+        const viewedPreviewPath = viewedImagePreviewPath(item.viewedImagePath);
+        const viewedPath = viewedPreviewPath ?? item.viewedImagePath?.trim();
         if (viewedPath) {
           addLocalFileOrMediaPath(viewedPath, origin, { mediaOnly: true });
+        }
+        if (viewedPreviewPath === undefined && item.outputOmitted !== true) {
+          const outputImages = toolOutputImages(item.output);
+          const baseLabel = (item.toolName?.trim() || "tool-output").replace(
+            /[\\/:*?"<>|\s]+/g,
+            "_",
+          );
+          outputImages.forEach((image, index) => {
+            const resource = {
+              _tag: "tool-output-image" as const,
+              threadId: item.threadId,
+              itemId: item.id,
+              index,
+            };
+            const ext = toolOutputImageExtension(image.mimeType);
+            const name =
+              outputImages.length > 1 ? `${baseLabel}-${index + 1}.${ext}` : `${baseLabel}.${ext}`;
+            const dedupeKey = `media:tool-output:${item.threadId}:${item.id}:${index}`;
+            const previewSource: FilePreviewSource = {
+              kind: "image",
+              name,
+              mimeType: image.mimeType,
+              environmentId,
+              resource,
+              actionsSource: {
+                name,
+                mimeType: image.mimeType,
+                environmentId,
+                resource,
+              },
+            };
+            addMedia(
+              {
+                id: dedupeKey,
+                dedupeKey,
+                category: "media",
+                mediaKind: "image",
+                primarySource: origin.source,
+                sources: [origin.source],
+                timestampMs: origin.timestampMs,
+                timestampIso: origin.timestampIso,
+                messageId: origin.messageId,
+                turnItemId: origin.turnItemId,
+                name,
+                mimeType: image.mimeType,
+                sizeBytes: null,
+                previewSource,
+                videoSource: null,
+                imageResource: { environmentId, resource },
+                directUri: null,
+              },
+              origin,
+            );
+          });
         }
         scanToolValue(item.input, origin);
         scanToolValue(item.output, origin);
@@ -2347,6 +2449,113 @@ export function extractThreadGallery(input: {
     docs: sortGalleryEntries(docsMap.values()),
     links: sortGalleryEntries(linksMap.values()),
   };
+}
+
+export interface ThreadGalleryPendingMessageInput {
+  readonly attachments: readonly DraftComposerAttachment[];
+  readonly createdAt?: string;
+}
+
+export function resolveThreadGalleryImagePreview(
+  item: ThreadGalleryMediaItem,
+): FilePreviewItem | null {
+  if (item.previewSource !== null) {
+    return item.previewSource.kind === "image" ? item.previewSource : null;
+  }
+  if (item.mediaKind === "image" && item.directUri !== null) {
+    return {
+      kind: "image",
+      uri: item.directUri,
+      name: item.name,
+      ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+    };
+  }
+  return null;
+}
+
+function isFileBackedPendingAttachment(
+  attachment: DraftComposerAttachment,
+): attachment is FileBackedComposerAttachment {
+  return attachment.fileUri !== undefined;
+}
+
+function pendingAttachmentImagePreview(
+  attachment: DraftComposerAttachment,
+  environmentId: EnvironmentId,
+): FilePreviewItem | null {
+  if (attachment.type !== "image" && imageMimeType(attachment) === null) return null;
+  if (attachment.uploadedAttachmentId) {
+    return remoteAttachmentImageSource(environmentId, attachment.uploadedAttachmentId, attachment);
+  }
+  if (isFileBackedPendingAttachment(attachment)) {
+    return { kind: "image", name: attachment.name, attachment };
+  }
+  return attachment.type === "image"
+    ? { kind: "image", name: attachment.name, uri: attachment.dataUrl ?? attachment.previewUri }
+    : null;
+}
+
+export function extractThreadChronologicalImagePreviews(input: {
+  readonly projection: OrchestrationV2ThreadProjection | null | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string | null | undefined;
+  readonly pendingMessages?: readonly ThreadGalleryPendingMessageInput[];
+}): FilePreviewSource[] {
+  const seen = new Set<string>();
+  const previews: FilePreviewSource[] = [];
+  const pushUnique = (item: FilePreviewItem) => {
+    if (item.kind !== "image") return;
+    const key = filePreviewKey(item);
+    if (seen.has(key)) return;
+    seen.add(key);
+    previews.push(item);
+  };
+
+  if (input.projection != null) {
+    const { media } = extractThreadGallery({
+      projection: input.projection,
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      workspaceRoot: input.workspaceRoot,
+    });
+    const chronologicalImages = sortThreadGalleryChronologically(
+      media.filter((item) => item.mediaKind === "image"),
+    );
+    for (const item of chronologicalImages) {
+      const preview = resolveThreadGalleryImagePreview(item);
+      if (preview !== null) pushUnique(preview);
+    }
+  }
+
+  if (input.pendingMessages && input.pendingMessages.length > 0) {
+    const orderedPending = [...input.pendingMessages]
+      .map((message, index) => {
+        const parsed = message.createdAt !== undefined ? Date.parse(message.createdAt) : Number.NaN;
+        const hasValidTs = Number.isFinite(parsed);
+        return {
+          message,
+          index,
+          hasValidTs,
+          timestampMs: hasValidTs ? parsed : 0,
+          createdAt: message.createdAt ?? "",
+        };
+      })
+      .sort((left, right) => {
+        if (left.hasValidTs !== right.hasValidTs) return left.hasValidTs ? -1 : 1;
+        if (left.timestampMs !== right.timestampMs) return left.timestampMs - right.timestampMs;
+        if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? -1 : 1;
+        return left.index - right.index;
+      });
+    for (const { message } of orderedPending) {
+      for (const attachment of message.attachments) {
+        const preview = pendingAttachmentImagePreview(attachment, input.environmentId);
+        if (preview !== null) pushUnique(preview);
+      }
+    }
+  }
+
+  return previews;
 }
 
 export function filterThreadGalleryBySources<T extends ThreadGalleryItemBase>(

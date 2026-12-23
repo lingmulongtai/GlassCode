@@ -1,3 +1,5 @@
+import { Image } from "expo-image";
+import { useGT } from "gt-react-native";
 import {
   useEffect,
   useEffectEvent,
@@ -6,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Image, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -19,12 +21,16 @@ import Animated, {
   withDecay,
   withSpring,
   withTiming,
+  type AnimatedStyle,
+  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useHardwareBack } from "../../lib/backHandler";
 import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
+import { SymbolView } from "./AppSymbol";
+import { AppText } from "./AppText";
 import type { FilePreviewImage, FilePreviewImages } from "./FilePreviewModal.types";
 import {
   applyRubberBandScale,
@@ -55,6 +61,8 @@ import { OverlayPortal } from "./OverlayPortal";
 export interface AndroidImageViewerProps {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
+  readonly onPageChange?: (index: number) => void;
+  readonly onRetryImage?: (index: number) => void;
   readonly renderHeader: (props: {
     readonly imageIndex: number;
     readonly total: number;
@@ -83,17 +91,112 @@ const createExclusiveGesture = (...gestures: Parameters<typeof Gesture.Exclusive
 const createSimultaneousGesture = (...gestures: Parameters<typeof Gesture.Simultaneous>) =>
   Gesture.Simultaneous(...gestures);
 
+export interface ViewerPageImageState {
+  readonly reloadNonce: number;
+  readonly loadedAttemptKey: string | null;
+  readonly failedAttemptKey: string | null;
+  readonly autoRetried: boolean;
+}
+
+export const INITIAL_VIEWER_PAGE_IMAGE_STATE: ViewerPageImageState = {
+  reloadNonce: 0,
+  loadedAttemptKey: null,
+  failedAttemptKey: null,
+  autoRetried: false,
+};
+
+export function viewerPageImageAttemptKey(
+  uri: string | undefined,
+  cacheKey: string | undefined,
+  reloadNonce: number,
+): string | null {
+  return uri ? `${uri}\0${cacheKey ?? ""}\0${reloadNonce}` : null;
+}
+
+export function transitionViewerPageImageOnError(
+  state: ViewerPageImageState,
+  attemptKey: string | null,
+  canRequestRetry: boolean,
+): { readonly nextState: ViewerPageImageState; readonly shouldRequestRetry: boolean } {
+  if (!attemptKey) return { nextState: state, shouldRequestRetry: false };
+  if (!state.autoRetried && canRequestRetry) {
+    return {
+      nextState: {
+        ...state,
+        autoRetried: true,
+        reloadNonce: state.reloadNonce + 1,
+      },
+      shouldRequestRetry: true,
+    };
+  }
+  return {
+    nextState: {
+      ...state,
+      failedAttemptKey: attemptKey,
+    },
+    shouldRequestRetry: false,
+  };
+}
+
+export function transitionViewerPageImageOnManualRetry(
+  state: ViewerPageImageState,
+): ViewerPageImageState {
+  return {
+    ...state,
+    failedAttemptKey: null,
+    reloadNonce: state.reloadNonce + 1,
+  };
+}
+
 function ViewerPageImage(props: {
   readonly image: FilePreviewImage;
+  readonly index: number;
   readonly width: number;
   readonly height: number;
   readonly onNaturalSize: (uri: string, size: NaturalSize) => void;
+  readonly onRetryImage?: (index: number) => void;
 }) {
-  const { image, width, height, onNaturalSize } = props;
-  const [loadedUri, setLoadedUri] = useState<string | null>(null);
-  const loaded = Boolean(image.uri && loadedUri === image.uri);
+  const gt = useGT();
+  const { image, index, width, height, onNaturalSize, onRetryImage } = props;
+  const [imageState, setImageState] = useState<ViewerPageImageState>(
+    INITIAL_VIEWER_PAGE_IMAGE_STATE,
+  );
+  const attemptKey = viewerPageImageAttemptKey(image.uri, image.cacheKey, imageState.reloadNonce);
+  const loaded = Boolean(attemptKey && imageState.loadedAttemptKey === attemptKey);
+  const loadFailed = Boolean(attemptKey && imageState.failedAttemptKey === attemptKey);
 
   if (!image.uri) {
+    if (image.failed) {
+      return (
+        <View
+          className="items-center justify-center gap-3 px-6"
+          style={{ width, height }}
+          testID="android-image-viewer-failed"
+        >
+          <SymbolView
+            name="exclamationmark.triangle"
+            size={28}
+            tintColor="rgba(255, 255, 255, 0.8)"
+            type="monochrome"
+          />
+          {onRetryImage ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Try again`}
+              onPress={() => onRetryImage(index)}
+              style={{
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                borderRadius: 999,
+                backgroundColor: "rgba(255, 255, 255, 0.18)",
+              }}
+            >
+              <AppText style={{ color: "#FFFFFF", fontSize: 14 }}>{gt`Try again`}</AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
     return (
       <View
         className="items-center justify-center"
@@ -105,24 +208,75 @@ function ViewerPageImage(props: {
     );
   }
 
+  const imageSource = image.cacheKey
+    ? { uri: image.uri, cacheKey: image.cacheKey }
+    : { uri: image.uri };
+
   return (
     <View className="items-center justify-center" style={{ width, height }}>
       <Image
-        source={{ uri: image.uri }}
-        resizeMode="contain"
-        resizeMethod="auto"
-        fadeDuration={0}
+        key={attemptKey ?? undefined}
+        source={imageSource}
+        cachePolicy={imageState.reloadNonce > 0 ? "none" : "memory-disk"}
+        contentFit="contain"
+        transition={0}
         style={{ width, height }}
-        onLoad={({ nativeEvent }) => {
-          setLoadedUri(image.uri ?? null);
-          const sourceWidth = nativeEvent?.source?.width ?? 0;
-          const sourceHeight = nativeEvent?.source?.height ?? 0;
-          if (image.uri && sourceWidth > 0 && sourceHeight > 0) {
+        onLoad={(event) => {
+          if (!attemptKey || !image.uri) return;
+          setImageState((current) => ({
+            ...current,
+            loadedAttemptKey: attemptKey,
+            failedAttemptKey: null,
+          }));
+          const sourceWidth = event.source?.width ?? 0;
+          const sourceHeight = event.source?.height ?? 0;
+          if (sourceWidth > 0 && sourceHeight > 0) {
             onNaturalSize(image.uri, { width: sourceWidth, height: sourceHeight });
           }
         }}
+        onError={() => {
+          if (!attemptKey || !image.uri) return;
+          const { nextState, shouldRequestRetry } = transitionViewerPageImageOnError(
+            imageState,
+            attemptKey,
+            Boolean(onRetryImage),
+          );
+          setImageState(nextState);
+          if (shouldRequestRetry) onRetryImage?.(index);
+        }}
       />
-      {!loaded ? (
+      {loadFailed ? (
+        <View
+          style={StyleSheet.absoluteFill}
+          className="items-center justify-center gap-3 px-6"
+          testID="android-image-viewer-failed"
+        >
+          <SymbolView
+            name="exclamationmark.triangle"
+            size={28}
+            tintColor="rgba(255, 255, 255, 0.8)"
+            type="monochrome"
+          />
+          {onRetryImage ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Try again`}
+              onPress={() => {
+                setImageState(transitionViewerPageImageOnManualRetry);
+                onRetryImage(index);
+              }}
+              style={{
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                borderRadius: 999,
+                backgroundColor: "rgba(255, 255, 255, 0.18)",
+              }}
+            >
+              <AppText style={{ color: "#FFFFFF", fontSize: 14 }}>{gt`Try again`}</AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : !loaded ? (
         <View
           pointerEvents="none"
           style={StyleSheet.absoluteFill}
@@ -135,11 +289,115 @@ function ViewerPageImage(props: {
   );
 }
 
+function ViewerPageSlot(props: {
+  readonly index: number;
+  readonly image: FilePreviewImage;
+  readonly isActive: boolean;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+  readonly pagerOffset: SharedValue<number>;
+  readonly pagerDragX: SharedValue<number>;
+  readonly viewportWidthSv: SharedValue<number>;
+  readonly activeClipStyle: AnimatedStyle<ViewStyle>;
+  readonly activeContentStyle: AnimatedStyle<ViewStyle>;
+  readonly onNaturalSize: (uri: string, size: NaturalSize) => void;
+  readonly onRetryImage?: (index: number) => void;
+}) {
+  const {
+    index,
+    image,
+    isActive,
+    viewportWidth,
+    viewportHeight,
+    contentWidth,
+    contentHeight,
+    pagerOffset,
+    pagerDragX,
+    viewportWidthSv,
+    activeClipStyle,
+    activeContentStyle,
+    onNaturalSize,
+    onRetryImage,
+  } = props;
+
+  const slotAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: index * viewportWidthSv.get() + pagerOffset.get() + pagerDragX.get(),
+      },
+    ],
+  }));
+
+  const inactiveClipStyle: ViewStyle = {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    width: viewportWidth,
+    height: viewportHeight,
+    borderRadius: 0,
+    overflow: "visible",
+    opacity: 1,
+  };
+
+  const inactiveContentStyle: ViewStyle = {
+    width: contentWidth,
+    height: contentHeight,
+    transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }],
+  };
+
+  return (
+    <Animated.View
+      collapsable={false}
+      testID={`android-image-viewer-page-${index}`}
+      style={[
+        {
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: viewportWidth,
+          height: viewportHeight,
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        slotAnimatedStyle,
+      ]}
+    >
+      <Animated.View
+        collapsable={false}
+        style={[
+          { alignItems: "center", justifyContent: "center" },
+          isActive ? activeClipStyle : inactiveClipStyle,
+        ]}
+      >
+        <Animated.View
+          collapsable={false}
+          style={[
+            { alignItems: "center", justifyContent: "center" },
+            isActive ? activeContentStyle : inactiveContentStyle,
+          ]}
+        >
+          <ViewerPageImage
+            image={image}
+            index={index}
+            width={contentWidth}
+            height={contentHeight}
+            onNaturalSize={onNaturalSize}
+            onRetryImage={onRetryImage}
+          />
+        </Animated.View>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 export function AndroidImageViewer(props: AndroidImageViewerProps) {
-  const { source, onRequestClose, renderHeader } = props;
+  const { source, onRequestClose, onPageChange, onRetryImage, renderHeader } = props;
   const images = source.images;
   const pageCount = images.length;
   const initialIndex = clamp(source.selectedIndex, 0, Math.max(0, pageCount - 1));
+  const initialSourceId = images[initialIndex]?.sourceIdentifier;
 
   const { width: rawWidth, height: rawHeight } = useWindowDimensions();
   const viewportWidth = Math.max(1, rawWidth);
@@ -149,6 +407,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   const reduceMotion = Boolean(useReducedMotion());
 
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const [isSwiping, setIsSwiping] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [closeRequest, setCloseRequest] = useState<CloseReason | null>(null);
   const [closeCompleted, setCloseCompleted] = useState(false);
@@ -201,6 +460,8 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   const dismissX = useSharedValue(0);
   const dismissY = useSharedValue(0);
   const panMode = useSharedValue(PAN_NONE);
+  const swipingSv = useSharedValue(false);
+  const swipingGenSv = useSharedValue(0);
 
   const activeImage = images[currentIndex];
   const activeNaturalSize = activeImage?.uri ? naturalSizes[activeImage.uri] : undefined;
@@ -335,7 +596,6 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures PresentationSource on mount for thumbnail-to-full open motion
   useEffect(() => {
     let active = true;
-    const initialSourceId = images[initialIndex]?.sourceIdentifier;
     void measurePresentationSource(initialSourceId).then((rect) => {
       if (active) setMeasuredThumb(rect);
     });
@@ -346,7 +606,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       active = false;
       clearTimeout(timer);
     };
-  }, [images, initialIndex]);
+  }, [initialSourceId]);
 
   const initialImage = images[initialIndex];
   const initialImageReady =
@@ -618,7 +878,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     ty.set(0);
     dismissX.set(0);
     dismissY.set(0);
-    pulseNativeGlassBackdrop(320);
+    onPageChange?.(clamped);
   };
 
   const handleNaturalSize = (uri: string, size: NaturalSize) => {
@@ -684,6 +944,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     .minDistance(6)
     .onStart(() => {
       "worklet";
+      swipingGenSv.set(swipingGenSv.get() + 1);
       cancelAnimation(tx);
       cancelAnimation(ty);
       cancelAnimation(pagerOffset);
@@ -712,6 +973,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       }
 
       if (mode === PAN_PAGER) {
+        if (!swipingSv.get()) {
+          swipingSv.set(true);
+          runOnJS(setIsSwiping)(true);
+        }
         const atStart = currentIndexSv.get() <= 0 && event.translationX > 0;
         const atEnd = currentIndexSv.get() >= pageCountSv.get() - 1 && event.translationX < 0;
         pagerDragX.set(atStart || atEnd ? event.translationX * 0.3 : event.translationX);
@@ -737,6 +1002,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         tx.set(split.tx);
         ty.set(clamp(rawTy, -bounds.maxY, bounds.maxY));
         pagerDragX.set(split.pagerDragX);
+        if (split.pagerDragX !== 0 && !swipingSv.get()) {
+          swipingSv.set(true);
+          runOnJS(setIsSwiping)(true);
+        }
       }
     })
     .onFinalize((event) => {
@@ -746,6 +1015,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       const spring = { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never };
 
       if (mode === PAN_DISMISS) {
+        if (swipingSv.get()) {
+          swipingSv.set(false);
+          runOnJS(setIsSwiping)(false);
+        }
         if (shouldDismissVerticalDrag(dismissY.get(), event.velocityY)) {
           runOnJS(requestClose)("drag");
           return;
@@ -771,12 +1044,26 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         }
         pagerOffset.set(pagerOffset.get() + dragX);
         pagerDragX.set(0);
-        pagerOffset.set(withSpring(-nextIndex * width, spring));
+        const settleGen = swipingGenSv.get();
+        pagerOffset.set(
+          withSpring(-nextIndex * width, spring, () => {
+            "worklet";
+            if (swipingGenSv.get() === settleGen && swipingSv.get()) {
+              swipingSv.set(false);
+              runOnJS(setIsSwiping)(false);
+            }
+          }),
+        );
         if (nextIndex !== currentIndexSv.get()) {
           currentIndexSv.set(nextIndex);
           runOnJS(handlePageChange)(nextIndex);
         }
         return;
+      }
+
+      if (swipingSv.get()) {
+        swipingSv.set(false);
+        runOnJS(setIsSwiping)(false);
       }
 
       if (mode === PAN_ZOOM) {
@@ -864,10 +1151,6 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       opacity: backdropProgress.get() * dragState.backdropOpacity,
     };
   });
-
-  const pagerAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pagerOffset.get() + pagerDragX.get() }],
-  }));
 
   const activeClipStyle = useAnimatedStyle(() => {
     const progress = openProgress.get();
@@ -986,7 +1269,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         testID="android-image-viewer"
         style={StyleSheet.absoluteFill}
       >
-        <T3GlassBackdropScopeView active={!closing} style={StyleSheet.absoluteFill}>
+        <T3GlassBackdropScopeView active={!closing && !isSwiping} style={StyleSheet.absoluteFill}>
           <Animated.View
             pointerEvents="none"
             style={[
@@ -997,74 +1280,40 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
           />
 
           <GestureDetector gesture={composedGesture}>
-            <View collapsable={false} style={StyleSheet.absoluteFill}>
-              <Animated.View
-                collapsable={false}
-                style={[
-                  {
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: viewportWidth * Math.max(1, pageCount),
-                    height: viewportHeight,
-                  },
-                  pagerAnimatedStyle,
-                ]}
-              >
-                {mountedIndices.map((index) => {
-                  const item = images[index]!;
-                  const pageKey = item.uri ?? `pending:${index}`;
-                  const isActive = index === currentIndex;
-                  return (
-                    <View
-                      key={pageKey}
-                      collapsable={false}
-                      testID={`android-image-viewer-page-${index}`}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: index * viewportWidth,
-                        width: viewportWidth,
-                        height: viewportHeight,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      {isActive ? (
-                        <Animated.View
-                          collapsable={false}
-                          style={[
-                            { alignItems: "center", justifyContent: "center" },
-                            activeClipStyle,
-                          ]}
-                        >
-                          <Animated.View
-                            collapsable={false}
-                            style={[
-                              { alignItems: "center", justifyContent: "center" },
-                              activeContentStyle,
-                            ]}
-                          >
-                            <ViewerPageImage
-                              image={item}
-                              width={activeContainRect.width}
-                              height={activeContainRect.height}
-                              onNaturalSize={handleNaturalSize}
-                            />
-                          </Animated.View>
-                        </Animated.View>
-                      ) : (
-                        <ViewerPageImage
-                          image={item}
-                          width={viewportWidth}
-                          height={viewportHeight}
-                          onNaturalSize={handleNaturalSize}
-                        />
-                      )}
-                    </View>
-                  );
-                })}
-              </Animated.View>
+            <View collapsable={false} style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
+              {mountedIndices.map((index) => {
+                const item = images[index]!;
+                const pageKey = item.key ?? String(index);
+                const isActive = index === currentIndex;
+                const itemNaturalSize = item.uri ? naturalSizes[item.uri] : undefined;
+                const itemContainRect = isActive
+                  ? activeContainRect
+                  : computeContainRect(
+                      viewportWidth,
+                      viewportHeight,
+                      itemNaturalSize?.width ?? 0,
+                      itemNaturalSize?.height ?? 0,
+                    );
+                return (
+                  <ViewerPageSlot
+                    key={pageKey}
+                    index={index}
+                    image={item}
+                    isActive={isActive}
+                    viewportWidth={viewportWidth}
+                    viewportHeight={viewportHeight}
+                    contentWidth={itemContainRect.width}
+                    contentHeight={itemContainRect.height}
+                    pagerOffset={pagerOffset}
+                    pagerDragX={pagerDragX}
+                    viewportWidthSv={viewportWidthSv}
+                    activeClipStyle={activeClipStyle}
+                    activeContentStyle={activeContentStyle}
+                    onNaturalSize={handleNaturalSize}
+                    onRetryImage={onRetryImage}
+                  />
+                );
+              })}
             </View>
           </GestureDetector>
         </T3GlassBackdropScopeView>

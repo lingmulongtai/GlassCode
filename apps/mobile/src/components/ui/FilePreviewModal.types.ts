@@ -9,6 +9,8 @@ interface FilePreviewMetadata {
   readonly name?: string;
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
+  readonly cacheKey?: string;
+  readonly fileRevision?: string;
   readonly actionsSource?: MediaActionsSource;
 }
 
@@ -30,7 +32,9 @@ export interface ResolvedFilePreviewDocument extends FilePreviewMetadata {
 
 /** `uri` is absent while it resolves; `failed` marks one that never will. */
 export interface FilePreviewImage extends FilePreviewMetadata {
+  readonly key?: string;
   readonly uri?: string;
+  readonly localCachePath?: string;
   readonly failed?: boolean;
 }
 
@@ -56,6 +60,8 @@ export interface FilePreviewViewerProps {
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: AttachPreviewFile | undefined;
+  readonly onActiveIndexChange?: (index: number) => void;
+  readonly onRetryImage?: (index: number) => void;
   /** Called once the viewer hands its file to a native presentation, with a check for its close. */
   readonly onPresent?: (isFinished: () => boolean) => void;
 }

@@ -30,7 +30,7 @@ private let spinnerDelayNanoseconds: UInt64 = 250_000_000
 
 /// Quick Look for PDFs and documents; images open in T3NativeImageViewer.
 final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
-  QLPreviewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+  @preconcurrency QLPreviewControllerDelegate, UIAdaptivePresentationControllerDelegate {
   let identifier: String
   private var controller: FilePreviewController?
   private let completion: (Error?) -> Void

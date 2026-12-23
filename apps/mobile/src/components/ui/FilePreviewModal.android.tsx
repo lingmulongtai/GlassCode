@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "./Dialog";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,7 +10,6 @@ import { openAttachmentInViewer, type FileDownloadProgress } from "../../lib/att
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
-import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { AndroidImageViewer } from "./AndroidImageViewer.android";
 import type {
   FilePreviewImage,
@@ -170,38 +169,16 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
+type ImagePreviewProps = Pick<
+  FilePreviewViewerProps,
+  "onAttachFile" | "onActiveIndexChange" | "onRetryImage"
+> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
 
-function ImagePreviewHeaderWithActions(props: {
-  readonly title: string;
-  readonly actionsSource: MediaActionsSource;
-  readonly galleryPosition: string | null;
-  readonly topInset: number;
-  readonly onClose: () => void;
-  readonly onOpenFile: () => void;
-  readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
-}) {
-  const gt = useGT();
-  const mediaActions = useMediaActions(props.actionsSource, props.onOpenFile, {
-    keepSavingAfterClose: true,
-    onAttachFile: props.onAttachFile,
-  });
-  return (
-    <MediaPreviewHeader
-      title={props.title}
-      media={mediaActions}
-      galleryPosition={props.galleryPosition}
-      closeAccessibilityLabel={gt`Close image`}
-      onClose={props.onClose}
-      topInset={props.topInset}
-    />
-  );
-}
-
 // Saves and shares live in the app-level file transfer store so closing or swiping away never aborts them.
+// Keeps MediaPreviewHeader and its native GlassSurface buttons permanently mounted across swipes.
 function ImagePreviewPageHeader(props: {
   readonly image: FilePreviewImage | undefined;
   readonly galleryPosition: string | null;
@@ -212,22 +189,15 @@ function ImagePreviewPageHeader(props: {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const title = props.image?.name ?? gt`Image`;
-  if (props.image?.actionsSource) {
-    return (
-      <ImagePreviewHeaderWithActions
-        title={title}
-        actionsSource={props.image.actionsSource}
-        galleryPosition={props.galleryPosition}
-        topInset={insets.top}
-        onClose={props.onClose}
-        onOpenFile={props.onOpenFile}
-        onAttachFile={props.onAttachFile}
-      />
-    );
-  }
+  const actionsSource = props.image?.actionsSource;
+  const mediaActions = useMediaActions(actionsSource, props.onOpenFile, {
+    keepSavingAfterClose: true,
+    onAttachFile: props.onAttachFile,
+  });
   return (
     <MediaPreviewHeader
       title={title}
+      media={actionsSource ? mediaActions : undefined}
       galleryPosition={props.galleryPosition}
       closeAccessibilityLabel={gt`Close image`}
       onClose={props.onClose}
@@ -237,14 +207,16 @@ function ImagePreviewPageHeader(props: {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
+  const normalizedSource = useMemo(() => normalizeAndroidImages(props.source), [props.source]);
   return (
     <AndroidImageViewer
-      source={props.source}
+      source={normalizedSource}
       onRequestClose={props.onRequestClose}
+      onPageChange={props.onActiveIndexChange}
+      onRetryImage={props.onRetryImage}
       renderHeader={({ imageIndex, total, onClose }) => (
         <ImagePreviewPageHeader
-          key={imageIndex}
-          image={props.source.images[imageIndex]}
+          image={normalizedSource.images[imageIndex]}
           galleryPosition={formatGalleryPosition(imageIndex, total)}
           onClose={onClose}
           onOpenFile={props.onRequestClose}
@@ -255,14 +227,16 @@ function ImagePreview(props: ImagePreviewProps) {
   );
 }
 
-function filterVisibleImages(source: FilePreviewImages): FilePreviewImages {
-  const selected = source.images[source.selectedIndex];
-  const visible = source.images.filter((image) => !image.failed);
-  const index = selected ? visible.indexOf(selected) : -1;
-  const images = visible.map((image) =>
-    image.uri ? { ...image, uri: nativeSvgPreviewUri(image.uri) } : image,
-  );
-  return { ...source, images, selectedIndex: Math.max(0, index) };
+function normalizeAndroidImages(source: FilePreviewImages): FilePreviewImages {
+  let changed = false;
+  const images = source.images.map((image) => {
+    if (!image.uri) return image;
+    const normalizedUri = nativeSvgPreviewUri(image.uri);
+    if (normalizedUri === image.uri) return image;
+    changed = true;
+    return { ...image, uri: normalizedUri };
+  });
+  return changed ? { ...source, images } : source;
 }
 
 function AndroidFilePreview(props: FilePreviewViewerProps) {
@@ -271,14 +245,16 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   if (source.kind !== "image") return <DocumentPreview {...props} source={source} />;
   return (
     <ImagePreview
-      source={filterVisibleImages(source)}
+      source={source}
       onRequestClose={props.onRequestClose}
       onAttachFile={props.onAttachFile}
+      onActiveIndexChange={props.onActiveIndexChange}
+      onRetryImage={props.onRetryImage}
     />
   );
 }
 
 /** Shows images, PDFs and documents full screen. */
 export function FilePreviewModal(props: FilePreviewModalProps) {
-  return <FilePreviewSession {...props} progressiveGallery={false} Viewer={AndroidFilePreview} />;
+  return <FilePreviewSession {...props} progressiveGallery Viewer={AndroidFilePreview} />;
 }

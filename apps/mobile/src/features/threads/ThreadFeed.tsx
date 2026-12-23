@@ -110,6 +110,7 @@ import {
   isThreadMoveMessage,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
@@ -173,7 +174,6 @@ import {
   memo,
   use,
   useCallback,
-  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -207,9 +207,9 @@ import {
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
-import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { assetImageSource } from "../../lib/assetImageSource";
 import {
+  filePreviewGallery,
   filePreviewSourceIdentifier,
   remoteAttachmentImageSource,
 } from "../../lib/filePreviewGallery";
@@ -225,8 +225,13 @@ import {
   type SentImageHandoff,
 } from "../../lib/sentImageHandoff";
 import { messageImageGallery } from "./messageImageGallery";
+import { extractThreadChronologicalImagePreviews } from "./threadMediaGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
-import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import {
+  FilePreviewModal,
+  type FilePreviewItem,
+  type FilePreviewSource,
+} from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
@@ -863,7 +868,6 @@ function MessageAttachmentImage(props: {
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
-  const withGallery = useFilePreviewGallery();
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
@@ -905,7 +909,7 @@ function MessageAttachmentImage(props: {
         height={props.height}
         accessibilityLabel={gt`Open ${{ name: props.name }}`}
         {...handoffProps(handoff)}
-        onPress={() => props.onPressPreview(withGallery({ ...previewSource, sourceIdentifier }))}
+        onPress={() => props.onPressPreview({ ...previewSource, sourceIdentifier })}
         onLoad={(size) => {
           retriedImage.current = false;
           if (handoff)
@@ -1297,7 +1301,6 @@ function PendingMessageImage(props: {
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
-  const withGallery = useFilePreviewGallery();
   const { attachment, handoff } = props;
   const fileBacked = isFileBackedComposerAttachment(attachment);
   const preview = useLocalAttachmentPreview(fileBacked ? attachment : null);
@@ -1318,7 +1321,7 @@ function PendingMessageImage(props: {
       }}
       onPress={() => {
         const source = composerImageGallery([attachment])[0];
-        if (source) props.onPressPreview(withGallery(source));
+        if (source) props.onPressPreview(source);
       }}
     />
   );
@@ -1507,11 +1510,7 @@ interface MarkdownLinkHandlers {
     actionId: string,
     reply?: MarkdownLinkReply,
   ) => void;
-  /** `withGallery` pages the image through its message's images; the feed's viewer sits outside that scope. */
-  readonly onImagePress?: (
-    href: string,
-    withGallery?: (source: FilePreviewSource) => FilePreviewSource,
-  ) => void;
+  readonly onImagePress?: (href: string) => void;
   readonly resolveImageSource?: MarkdownImageSourceResolver;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
@@ -1628,11 +1627,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   };
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
-  const withGallery = useFilePreviewGallery();
-  const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
-    ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
     onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
@@ -2300,7 +2296,6 @@ type AssistantMessageRowProps = {
  */
 const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMessageRowProps) {
   const m = useMessages();
-  const parentGallery = useContext(FilePreviewGallery);
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
@@ -2389,19 +2384,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     </Animated.View>
   );
 
-  const gallery =
-    message.streaming && liveText !== null && liveText !== message.text
-      ? messageImageGallery(
-          { ...message, text: renderedText },
-          {
-            environmentId: props.environmentId,
-            threadId: props.threadId,
-            workspaceRoot: props.workspaceRoot,
-          },
-        )
-      : parentGallery;
-
-  return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
+  return content;
 });
 
 function renderFeedEntry(
@@ -3040,14 +3023,7 @@ function renderFeedEntry(
                         accessibilityLabel={m(msg`Open ${{ name: attachment.name }}`)}
                         onPress={() => {
                           const source = composerImageGallery([attachment])[0];
-                          if (source)
-                            props.onPressPreview({
-                              ...source,
-                              gallery: composerImageGallery(
-                                entry.pendingMessage?.attachments ?? [],
-                                props.environmentId,
-                              ),
-                            });
+                          if (source) props.onPressPreview(source);
                         }}
                       >
                         <Image
@@ -4166,12 +4142,81 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     };
     return lookup().catch(() => relativePath);
   };
-  const onMarkdownLinkPress = (
-    href: string,
-    imageEmbed = false,
-    reply?: MarkdownLinkReply,
-    withGallery?: (source: FilePreviewSource) => FilePreviewSource,
-  ) => {
+  const threadImageGalleryCacheRef = useRef<{
+    readonly projection: OrchestrationV2ThreadProjection | null;
+    readonly feed: typeof props.feed | null;
+    readonly queuedMessages: typeof props.queuedMessages;
+    readonly environmentId: typeof props.environmentId;
+    readonly threadId: typeof props.threadId;
+    readonly workspaceRoot: typeof props.workspaceRoot;
+    readonly images: readonly FilePreviewItem[];
+  } | null>(null);
+  const withThreadImageGallery = (source: FilePreviewSource): FilePreviewSource => {
+    if (source.kind !== "image") return source;
+    const projection =
+      props.detailRef !== null
+        ? (appAtomRegistry.get(environmentThreadDetails.threadAtom(props.detailRef))?.projection ??
+          null)
+        : null;
+    const feedKey = projection === null ? props.feed : null;
+    const cached = threadImageGalleryCacheRef.current;
+    let threadImages: readonly FilePreviewItem[];
+    if (
+      cached !== null &&
+      cached.projection === projection &&
+      cached.feed === feedKey &&
+      cached.queuedMessages === props.queuedMessages &&
+      cached.environmentId === props.environmentId &&
+      cached.threadId === props.threadId &&
+      cached.workspaceRoot === props.workspaceRoot
+    ) {
+      threadImages = cached.images;
+    } else {
+      threadImages =
+        projection !== null
+          ? extractThreadChronologicalImagePreviews({
+              projection,
+              environmentId: props.environmentId,
+              threadId: props.threadId,
+              workspaceRoot: props.workspaceRoot,
+              pendingMessages: props.queuedMessages,
+            })
+          : [
+              ...props.feed.flatMap((entry) =>
+                entry.type === "message"
+                  ? messageImageGallery(entry.message, {
+                      environmentId: props.environmentId,
+                      threadId: props.threadId,
+                      workspaceRoot: props.workspaceRoot,
+                    })
+                  : [],
+              ),
+              ...extractThreadChronologicalImagePreviews({
+                projection: null,
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+                workspaceRoot: props.workspaceRoot,
+                pendingMessages: props.queuedMessages,
+              }),
+            ];
+      threadImageGalleryCacheRef.current = {
+        projection,
+        feed: feedKey,
+        queuedMessages: props.queuedMessages,
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        workspaceRoot: props.workspaceRoot,
+        images: threadImages,
+      };
+    }
+    const baseSource: FilePreviewSource =
+      source.gallery === undefined ? source : { ...source, gallery: undefined };
+    return {
+      ...baseSource,
+      gallery: filePreviewGallery(baseSource, threadImages, { insertUnmatchedAt: "end" }),
+    };
+  };
+  const onMarkdownLinkPress = (href: string, imageEmbed = false, reply?: MarkdownLinkReply) => {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
@@ -4215,7 +4260,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           scope,
           preview.kind === "video"
             ? { video: preview.source }
-            : { file: withGallery ? withGallery(preview.source) : preview.source },
+            : { file: withThreadImageGallery(preview.source) },
         );
       };
       const resource = "resource" in media.source ? media.source.resource : null;
@@ -4320,7 +4365,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ),
     onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
     linkCustomization: enrichedThreadLinkCustomization,
-    onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
+    onImagePress: (href) => onMarkdownLinkPress(href, true),
     resolveImageSource,
     windowsDrivePaths,
     fileContextMenu: (href) => {
@@ -5480,7 +5525,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onPressPreview = (source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
-    openPreview(markdownLinkScope, { file: source });
+    openPreview(markdownLinkScope, { file: withThreadImageGallery(source) });
   };
 
   // Without this, every row above the viewport is assumed to be
@@ -5615,103 +5660,96 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         info.item.pendingMessage === undefined
       }
     >
-      <MessageImageGalleryScope
-        entry={info.item}
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        workspaceRoot={props.workspaceRoot}
-      >
-        <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-          {gapControls(info.item.id)}
-          {info.item.type === "message" &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.freshContext ? (
-            <ThreadContextDivider
-              label={gt`New session`}
-              icon="arrow.clockwise"
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {renderFeedEntry(info, {
-            m,
-            detailRef: props.detailRef,
-            userMessageGrouping: info.item.userMessageGrouping,
-            formatMessageTime,
-            environmentId: props.environmentId,
-            dispatchingMessageId: props.dispatchingMessageId,
-            uploadingMessageId: props.uploadingMessageId ?? null,
-            pendingFoldMessageId,
-            setupFoldRowId,
-            worktreeSetup: props.worktreeSetup,
-            setupDetailsOpen,
-            onOpenSetupDetails: openSetupDetails,
-            onEditPendingMessage: props.onEditPendingMessage,
-            onOpenAgents: props.onOpenAgents,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
-            threadId: props.threadId,
-            copiedRowId,
-            expandedWorkRows,
-            workRowSizing,
-            workGroupScrollPositions,
-            terminalAssistantMessageIds,
-            unsettledTurnId,
-            compactionLabelsByEntryId,
-            locale,
-            failedRunIds,
-            onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
-            onCopyWorkRow,
-            onToggleWorkGroup,
-            onToggleWorkRow,
-            onToggleToolRow,
-            onToggleUserMessage,
-            onToggleTurnFold,
-            onPressPreview,
-            onPlaybackStart: onInlinePlaybackStart,
-            markdownLinkHandlers,
-            renderMarkdownImage,
-            renderViewedImage,
-            renderReasoning,
-            iconSubtleColor,
-            replyActionSize,
-            screenColor,
-            userBubbleColor,
-            markdownStyles,
-            reviewCommentColors,
-            reviewCommentBubbleWidth,
-            themeAppearance,
-            duoColumns,
-            userBubbleMaxWidth,
-            markdownContentWidth,
-            contentWidth,
-            threadTitle: props.threadTitle,
-            skills: props.skills,
-            workspaceRoot: props.workspaceRoot,
-            workflowOpening,
-          })}
-          {props.worktreeSetup && info.index === setupAnchorIndex ? (
-            <WorktreeSetupCard
-              key={props.threadId}
-              {...props.worktreeSetup}
-              chipCarried={setupFoldRowId !== null}
-              detailsOpen={setupDetailsOpen}
-              onOpenDetails={openSetupDetails}
-            />
-          ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
-            <WorktreePreparingHeader />
-          ) : null}
-        </ThreadMediaVisibility>
-      </MessageImageGalleryScope>
+      <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
+        {gapControls(info.item.id)}
+        {info.item.type === "message" &&
+        info.item.message.projectedItem?.item.type === "user_message" &&
+        info.item.message.projectedItem.item.freshContext ? (
+          <ThreadContextDivider
+            label={gt`New session`}
+            icon="arrow.clockwise"
+            iconColor={iconSubtleColor}
+          />
+        ) : null}
+        {info.item.type === "message" &&
+        !isCompactionCommandFeedEntry(info.item) &&
+        info.item.message.projectedItem?.item.type === "user_message" &&
+        info.item.message.projectedItem.item.modelSwitch ? (
+          <ThreadModelSwitchDivider
+            environmentId={props.environmentId}
+            modelSwitch={info.item.message.projectedItem.item.modelSwitch}
+            iconColor={iconSubtleColor}
+          />
+        ) : null}
+        {renderFeedEntry(info, {
+          m,
+          detailRef: props.detailRef,
+          userMessageGrouping: info.item.userMessageGrouping,
+          formatMessageTime,
+          environmentId: props.environmentId,
+          dispatchingMessageId: props.dispatchingMessageId,
+          uploadingMessageId: props.uploadingMessageId ?? null,
+          pendingFoldMessageId,
+          setupFoldRowId,
+          worktreeSetup: props.worktreeSetup,
+          setupDetailsOpen,
+          onOpenSetupDetails: openSetupDetails,
+          onEditPendingMessage: props.onEditPendingMessage,
+          onOpenAgents: props.onOpenAgents,
+          onUseArtifactTemplate: props.onUseArtifactTemplate,
+          onCiteAssistantText: props.onCiteAssistantText,
+          threadId: props.threadId,
+          copiedRowId,
+          expandedWorkRows,
+          workRowSizing,
+          workGroupScrollPositions,
+          terminalAssistantMessageIds,
+          unsettledTurnId,
+          compactionLabelsByEntryId,
+          locale,
+          failedRunIds,
+          onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
+          onCopyWorkRow,
+          onToggleWorkGroup,
+          onToggleWorkRow,
+          onToggleToolRow,
+          onToggleUserMessage,
+          onToggleTurnFold,
+          onPressPreview,
+          onPlaybackStart: onInlinePlaybackStart,
+          markdownLinkHandlers,
+          renderMarkdownImage,
+          renderViewedImage,
+          renderReasoning,
+          iconSubtleColor,
+          replyActionSize,
+          screenColor,
+          userBubbleColor,
+          markdownStyles,
+          reviewCommentColors,
+          reviewCommentBubbleWidth,
+          themeAppearance,
+          duoColumns,
+          userBubbleMaxWidth,
+          markdownContentWidth,
+          contentWidth,
+          threadTitle: props.threadTitle,
+          skills: props.skills,
+          workspaceRoot: props.workspaceRoot,
+          workflowOpening,
+        })}
+        {props.worktreeSetup && info.index === setupAnchorIndex ? (
+          <WorktreeSetupCard
+            key={props.threadId}
+            {...props.worktreeSetup}
+            chipCarried={setupFoldRowId !== null}
+            detailsOpen={setupDetailsOpen}
+            onOpenDetails={openSetupDetails}
+          />
+        ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
+          <WorktreePreparingHeader />
+        ) : null}
+      </ThreadMediaVisibility>
     </DisclosureRow>
   );
 
@@ -6053,22 +6091,4 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
       ) : null}
     </View>
   );
-}
-
-function MessageImageGalleryScope(props: {
-  entry: ThreadFeedRow;
-  environmentId: EnvironmentId;
-  threadId: ThreadId;
-  workspaceRoot: string | null | undefined;
-  children: ReactNode;
-}) {
-  const { entry, environmentId, threadId, workspaceRoot } = props;
-  const images =
-    entry.type === "message"
-      ? [
-          ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
-          ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
-        ]
-      : [];
-  return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
 }

@@ -158,6 +158,74 @@ export function useRefreshAssetUrlSuccess(
   };
 }
 
+const MIN_CACHED_ASSET_URL_LIFE_MS = 5 * 60_000;
+
+export interface ResolvedAssetUrlResult {
+  readonly url: string;
+  readonly expiresAt: number;
+  readonly fileRevision?: string;
+}
+
+export interface ResolveAssetUrlOptions {
+  readonly signal?: AbortSignal;
+  readonly forceRefresh?: boolean;
+}
+
+/**
+ * Reuses a still-fresh URL from the atom cache with zero WS RPCs; otherwise joins an
+ * in-flight mint or mints a fresh URL when forced, failed, or near expiry.
+ */
+export async function resolveCachedOrFreshAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  options?: ResolveAssetUrlOptions,
+): Promise<ResolvedAssetUrlResult | null> {
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  const initialConnection = appAtomRegistry.get(connectionAtom);
+  if (initialConnection._tag === "None") return null;
+  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
+  const forceRefresh = options?.forceRefresh === true;
+  let shouldRefresh = forceRefresh;
+  if (!forceRefresh) {
+    const cached = appAtomRegistry.get(atom);
+    if (
+      AsyncResult.isSuccess(cached) &&
+      cached.value.expiresAt - Date.now() > MIN_CACHED_ASSET_URL_LIFE_MS
+    ) {
+      const state = assetUrlStateFromResult(cached, initialConnection.value.httpBaseUrl);
+      if (state._tag === "Success") {
+        return {
+          url: state.url,
+          expiresAt: state.expiresAt,
+          ...(state.fileRevision !== undefined ? { fileRevision: state.fileRevision } : {}),
+        };
+      }
+    }
+    shouldRefresh =
+      AsyncResult.isFailure(cached) ||
+      (AsyncResult.isSuccess(cached) &&
+        cached.value.expiresAt - Date.now() <= MIN_CACHED_ASSET_URL_LIFE_MS);
+  }
+  const result = await executeAtomQuery(appAtomRegistry, atom, {
+    label: atom.label?.[0] ?? "asset url",
+    refresh: shouldRefresh,
+    reportFailure: false,
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  // A route can change while the query runs; resolve against the connection now current.
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return state._tag === "Success"
+    ? {
+        url: state.url,
+        expiresAt: state.expiresAt,
+        ...(state.fileRevision !== undefined ? { fileRevision: state.fileRevision } : {}),
+      }
+    : null;
+}
+
 /**
  * {@link useRefreshAssetUrl} for async tasks that resolve several resources at once. Resolves
  * null without a connection and rejects with the server's error when it refuses the URL.
@@ -167,21 +235,11 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
-  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
-  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  const result = await executeAtomQuery(appAtomRegistry, atom, {
-    label: atom.label?.[0] ?? "asset url",
-    refresh: true,
-    reportFailure: false,
+  const resolved = await resolveCachedOrFreshAssetUrl(environmentId, resource, {
+    forceRefresh: true,
     ...(signal ? { signal } : {}),
   });
-  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  // A route can change while the query runs; resolve against the connection now current.
-  const connection = appAtomRegistry.get(connectionAtom);
-  if (connection._tag === "None") return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return resolved?.url ?? null;
 }
 
 export interface AuthorizedAssetUrl {

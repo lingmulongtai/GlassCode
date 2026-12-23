@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -14,7 +15,7 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import { memo, use, useEffect, useId, useMemo, useState } from "react";
 import {
   Linking,
   Modal,
@@ -40,23 +41,29 @@ import {
   type FilePreviewSource,
 } from "../../components/ui/FilePreviewModal";
 import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../components/ui/GlassSurface";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { Menu } from "../../components/ui/Menu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { androidWallpaperTextShadow, PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import {
+  ScreenScrollViewBottomInset,
+  ScreenScrollViewMaxWidth,
+  ScreenScrollViewSurface,
+} from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { filePreviewKey } from "../../lib/filePreviewGallery";
+import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useStableCallback } from "../../lib/useStableCallback";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useImageAssetUrlState } from "../../state/assets";
 import { useProject, useThreadShell } from "../../state/entities";
@@ -92,6 +99,8 @@ import {
   extractThreadGallery,
   filterThreadGalleryBySources,
   groupThreadGalleryItemsByTime,
+  resolveThreadGalleryImagePreview,
+  sortThreadGalleryChronologically,
   THREAD_GALLERY_SOURCES,
   type ThreadGalleryCollection,
   type ThreadGalleryDocItem,
@@ -131,8 +140,33 @@ const GRID_GAP = 6;
 const GRID_HORIZONTAL_PADDING = 16;
 const SELECTION_BAR_MAX_WIDTH = 520;
 const SELECTION_BAR_SCROLL_CLEARANCE = 132;
-const ANDROID_PREVIEW_GALLERY_LIMIT = 12;
-const ANDROID_PREVIEW_GALLERY_BEFORE = 5;
+const GALLERY_LIST_DRAW_DISTANCE = 360;
+
+type GalleryListItem =
+  | {
+      readonly kind: "media-section-header";
+      readonly key: string;
+      readonly section: ThreadGalleryTimeSection<ThreadGalleryMediaItem>;
+      readonly firstSection: boolean;
+    }
+  | {
+      readonly kind: "media-row";
+      readonly key: string;
+      readonly items: readonly ThreadGalleryMediaItem[];
+      readonly isLastRowInSection: boolean;
+    }
+  | {
+      readonly kind: "doc-section";
+      readonly key: string;
+      readonly section: ThreadGalleryTimeSection<ThreadGalleryDocItem>;
+      readonly firstSection: boolean;
+    }
+  | {
+      readonly kind: "link-section";
+      readonly key: string;
+      readonly section: ThreadGalleryTimeSection<ThreadGalleryLinkItem>;
+      readonly firstSection: boolean;
+    };
 
 // Subscribe to quietThreadAtom so streamed tokens do not re-parse markdown AST, while still
 // reading full item text from threadAtom whenever structure or turn completion updates.
@@ -151,23 +185,6 @@ const galleryThreadProjectionAtomFamily = Atom.family((key: string) => {
 
 function galleryThreadProjectionAtom(environmentId: EnvironmentId, threadId: ThreadId) {
   return galleryThreadProjectionAtomFamily(`${environmentId}\u0000${threadId}`);
-}
-
-function boundPreviewGallery(
-  gallery: readonly FilePreviewItem[],
-  selected: FilePreviewItem,
-): readonly FilePreviewItem[] {
-  if (Platform.OS !== "android" || gallery.length <= ANDROID_PREVIEW_GALLERY_LIMIT) {
-    return gallery;
-  }
-  const selectedKey = filePreviewKey(selected);
-  const selectedIndex = gallery.findIndex((entry) => filePreviewKey(entry) === selectedKey);
-  if (selectedIndex < 0) {
-    return gallery.slice(0, ANDROID_PREVIEW_GALLERY_LIMIT);
-  }
-  const maxStart = Math.max(0, gallery.length - ANDROID_PREVIEW_GALLERY_LIMIT);
-  const start = Math.min(Math.max(0, selectedIndex - ANDROID_PREVIEW_GALLERY_BEFORE), maxStart);
-  return gallery.slice(start, start + ANDROID_PREVIEW_GALLERY_LIMIT);
 }
 
 function isMatchingThreadRoute(
@@ -320,19 +337,6 @@ function isSafeHttpUrl(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-function resolvePreviewItemForMedia(item: ThreadGalleryMediaItem): FilePreviewItem | null {
-  if (item.previewSource !== null) return item.previewSource;
-  if (item.mediaKind === "image" && item.directUri !== null) {
-    return {
-      kind: "image",
-      uri: item.directUri,
-      name: item.name,
-      ...(item.mimeType ? { mimeType: item.mimeType } : {}),
-    };
-  }
-  return null;
 }
 
 function SourceFilterPill(props: {
@@ -604,6 +608,8 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
   const unavailable =
     (item.imageResource !== null && assetUrl._tag === "Failure" && item.directUri === null) ||
     (uri !== null && failedUri === uri);
+  const preview = resolveThreadGalleryImagePreview(item);
+  const sourceIdentifier = preview !== null ? filePreviewSourceIdentifier(preview) : null;
   const isSelected = props.selectionMode && props.selected;
   const borderColor = isSelected
     ? props.accentPrimary
@@ -611,6 +617,26 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
       ? "rgba(255, 255, 255, 0.12)"
       : "rgba(17, 17, 20, 0.08)";
   const fillColor = props.isDark ? "rgba(16, 20, 32, 0.68)" : "rgba(235, 239, 246, 0.85)";
+  const tileImage =
+    uri !== null && !unavailable ? (
+      <Image
+        source={cacheKey !== undefined ? { uri, cacheKey } : { uri }}
+        contentFit="cover"
+        cachePolicy="memory-disk"
+        transition={150}
+        accessible={false}
+        onError={() => setFailedUri(uri)}
+        style={StyleSheet.absoluteFill}
+      />
+    ) : (
+      <View className="flex-1 items-center justify-center px-2">
+        <SymbolView
+          name="photo"
+          size={22}
+          tintColorClassName={unavailable ? "accent-icon-subtle" : "accent-icon-muted"}
+        />
+      </View>
+    );
 
   // Keep Menu permanently mounted so toggling selectionMode never unmounts/remounts <Image>.
   return (
@@ -635,24 +661,16 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
           borderColor,
         }}
       >
-        {uri !== null && !unavailable ? (
-          <Image
-            source={cacheKey !== undefined ? { uri, cacheKey } : { uri }}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={150}
-            accessible={false}
-            onError={() => setFailedUri(uri)}
+        {sourceIdentifier !== null ? (
+          <PresentationSource
+            identifier={sourceIdentifier}
+            pointerEvents="none"
             style={StyleSheet.absoluteFill}
-          />
+          >
+            {tileImage}
+          </PresentationSource>
         ) : (
-          <View className="flex-1 items-center justify-center px-2">
-            <SymbolView
-              name="photo"
-              size={22}
-              tintColorClassName={unavailable ? "accent-icon-subtle" : "accent-icon-muted"}
-            />
-          </View>
+          tileImage
         )}
         {isSelected ? (
           <View
@@ -1435,6 +1453,10 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
   const locale = useFormattingLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const scrollBottomInset = use(ScreenScrollViewBottomInset);
+  const scrollMaxWidth = use(ScreenScrollViewMaxWidth);
+  const scrollSurface = use(ScreenScrollViewSurface);
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const { width: windowWidth } = useWindowDimensions();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
@@ -1580,10 +1602,12 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
   );
 
   const filteredImageGallery = useMemo<readonly FilePreviewItem[]>(() => {
+    const chronologicalImages = sortThreadGalleryChronologically(
+      filteredMedia.filter((item) => item.mediaKind === "image"),
+    );
     const items: FilePreviewItem[] = [];
-    for (const item of filteredMedia) {
-      if (item.mediaKind !== "image") continue;
-      const preview = resolvePreviewItemForMedia(item);
+    for (const item of chronologicalImages) {
+      const preview = resolveThreadGalleryImagePreview(item);
       if (preview !== null) items.push(preview);
     }
     return items;
@@ -1748,11 +1772,12 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
       }
       return;
     }
-    const preview = resolvePreviewItemForMedia(item);
+    const preview = resolveThreadGalleryImagePreview(item);
     if (preview === null) return;
     setPreviewImage({
       ...preview,
-      gallery: boundPreviewGallery(filteredImageGallery, preview),
+      sourceIdentifier: filePreviewSourceIdentifier(preview),
+      gallery: filteredImageGallery,
     });
   };
 
@@ -2268,6 +2293,358 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
     );
   };
 
+  const listItems = useMemo<readonly GalleryListItem[]>(() => {
+    if (activeFilteredCount === 0) return [];
+    if (activeTab === "media") {
+      const rows: GalleryListItem[] = [];
+      mediaSections.forEach((section, sectionIndex) => {
+        rows.push({
+          kind: "media-section-header",
+          key: `media-header:${section.key}`,
+          section,
+          firstSection: sectionIndex === 0,
+        });
+        for (let offset = 0; offset < section.items.length; offset += columns) {
+          const rowIndex = offset / columns;
+          rows.push({
+            kind: "media-row",
+            key: `media-row:${section.key}:${columns}:${rowIndex}`,
+            items: section.items.slice(offset, offset + columns),
+            isLastRowInSection: offset + columns >= section.items.length,
+          });
+        }
+      });
+      return rows;
+    }
+    if (activeTab === "docs") {
+      return docSections.map((section, sectionIndex) => ({
+        kind: "doc-section",
+        key: `doc-section:${section.key}`,
+        section,
+        firstSection: sectionIndex === 0,
+      }));
+    }
+    return linkSections.map((section, sectionIndex) => ({
+      kind: "link-section",
+      key: `link-section:${section.key}`,
+      section,
+      firstSection: sectionIndex === 0,
+    }));
+  }, [activeFilteredCount, activeTab, mediaSections, docSections, linkSections, columns]);
+
+  const listExtraData = useMemo(
+    () => ({
+      selectionMode,
+      effectiveSelectedIds,
+      tileSize,
+      isDark,
+      accentPrimary,
+      hasMixedMediaSources,
+      selectedSourcesSize: selectedSources.size,
+      mediaMenuActions,
+      docMenuActions,
+      linkMenuActions,
+      locale,
+      nowMs,
+      dividerColor,
+    }),
+    [
+      selectionMode,
+      effectiveSelectedIds,
+      tileSize,
+      isDark,
+      accentPrimary,
+      hasMixedMediaSources,
+      selectedSources.size,
+      mediaMenuActions,
+      docMenuActions,
+      linkMenuActions,
+      locale,
+      nowMs,
+      dividerColor,
+    ],
+  );
+
+  const renderGalleryListItem = ({ item }: { readonly item: GalleryListItem }) => {
+    switch (item.kind) {
+      case "media-section-header": {
+        const allSectionSelected =
+          selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
+        return (
+          <View
+            className="px-4"
+            style={{
+              paddingTop: item.firstSection ? 0 : 20,
+              paddingBottom: 10,
+            }}
+          >
+            <SectionHeaderRow
+              title={item.section.title}
+              count={item.section.items.length}
+              isDark={isDark}
+              selectionMode={selectionMode}
+              allSelected={allSectionSelected}
+              items={item.section.items}
+              onToggleSelectSection={handleToggleSectionItems}
+            />
+          </View>
+        );
+      }
+
+      case "media-row":
+        return (
+          <View
+            className="flex-row px-4"
+            style={{
+              gap: GRID_GAP,
+              paddingBottom: item.isLastRowInSection ? 0 : GRID_GAP,
+            }}
+          >
+            {item.items.map((mediaItem) => {
+              const selected = selectionMode && effectiveSelectedIds.has(mediaItem.id);
+              const showBadge =
+                mediaItem.primarySource !== "final" ||
+                (selectedSources.size === 0 && hasMixedMediaSources);
+              const badgeLabel = showBadge ? sourceCornerBadgeLabel(mediaItem.primarySource) : null;
+              const menuActions =
+                mediaItem.messageId !== null
+                  ? mediaMenuActions.withJump
+                  : mediaMenuActions.withoutJump;
+              return mediaItem.mediaKind === "video" ? (
+                <GalleryVideoTile
+                  key={mediaItem.id}
+                  item={mediaItem}
+                  tileSize={tileSize}
+                  isDark={isDark}
+                  accentPrimary={accentPrimary}
+                  selectionMode={selectionMode}
+                  selected={selected}
+                  badgeLabel={badgeLabel}
+                  menuActions={menuActions}
+                  onPressItem={handleMediaTilePress}
+                  onMenuAction={handleMediaMenuAction}
+                />
+              ) : (
+                <GalleryImageTile
+                  key={mediaItem.id}
+                  item={mediaItem}
+                  tileSize={tileSize}
+                  isDark={isDark}
+                  accentPrimary={accentPrimary}
+                  selectionMode={selectionMode}
+                  selected={selected}
+                  badgeLabel={badgeLabel}
+                  menuActions={menuActions}
+                  onPressItem={handleMediaTilePress}
+                  onMenuAction={handleMediaMenuAction}
+                />
+              );
+            })}
+          </View>
+        );
+
+      case "doc-section": {
+        const allSectionSelected =
+          selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
+        return (
+          <View className="gap-2.5 px-4" style={{ paddingTop: item.firstSection ? 0 : 20 }}>
+            <SectionHeaderRow
+              title={item.section.title}
+              count={item.section.items.length}
+              isDark={isDark}
+              selectionMode={selectionMode}
+              allSelected={allSectionSelected}
+              items={item.section.items}
+              onToggleSelectSection={handleToggleSectionItems}
+            />
+            <PickerGlassCard cornerRadius={22}>
+              {item.section.items.map((docItem, index) => {
+                const docActionsForKind = docMenuActions[docItem.target.kind];
+                return (
+                  <GalleryDocRow
+                    key={docItem.id}
+                    item={docItem}
+                    showTopBorder={index > 0}
+                    dividerColor={dividerColor}
+                    isDark={isDark}
+                    accentPrimary={accentPrimary}
+                    selectionMode={selectionMode}
+                    selected={selectionMode && effectiveSelectedIds.has(docItem.id)}
+                    sourceLabel={sourceFilterLabel(docItem.primarySource)}
+                    nowMs={nowMs}
+                    locale={locale}
+                    menuActions={
+                      docItem.messageId !== null
+                        ? docActionsForKind.withJump
+                        : docActionsForKind.withoutJump
+                    }
+                    onPressItem={handleDocRowPress}
+                    onMenuAction={handleDocMenuAction}
+                  />
+                );
+              })}
+            </PickerGlassCard>
+          </View>
+        );
+      }
+
+      case "link-section": {
+        const allSectionSelected =
+          selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, item.section.items);
+        return (
+          <View className="gap-2.5 px-4" style={{ paddingTop: item.firstSection ? 0 : 20 }}>
+            <SectionHeaderRow
+              title={item.section.title}
+              count={item.section.items.length}
+              isDark={isDark}
+              selectionMode={selectionMode}
+              allSelected={allSectionSelected}
+              items={item.section.items}
+              onToggleSelectSection={handleToggleSectionItems}
+            />
+            <PickerGlassCard cornerRadius={22}>
+              {item.section.items.map((linkItem, index) => (
+                <GalleryLinkRow
+                  key={linkItem.id}
+                  item={linkItem}
+                  showTopBorder={index > 0}
+                  dividerColor={dividerColor}
+                  isDark={isDark}
+                  accentPrimary={accentPrimary}
+                  selectionMode={selectionMode}
+                  selected={selectionMode && effectiveSelectedIds.has(linkItem.id)}
+                  sourceLabel={sourceFilterLabel(linkItem.primarySource)}
+                  nowMs={nowMs}
+                  locale={locale}
+                  menuActions={
+                    linkItem.messageId !== null
+                      ? linkMenuActions.withJump
+                      : linkMenuActions.withoutJump
+                  }
+                  onPressItem={handleLinkRowPress}
+                  onMenuAction={handleLinkMenuAction}
+                />
+              ))}
+            </PickerGlassCard>
+          </View>
+        );
+      }
+    }
+  };
+
+  const baseTopPadding = Platform.OS === "android" ? 12 : 8;
+  const listTopPadding =
+    Platform.OS === "android" && glassHeaderTopInset > 0
+      ? glassHeaderTopInset + baseTopPadding
+      : baseTopPadding;
+
+  const listHeaderElement = (
+    <View className="gap-3.5 pb-3.5">
+      <View
+        className="px-4"
+        onLayout={(event) => {
+          const nextWidth =
+            Math.floor(event.nativeEvent.layout.width) - GRID_HORIZONTAL_PADDING * 2;
+          if (nextWidth > 0 && Math.abs(nextWidth - measuredGridWidth) > 1) {
+            setMeasuredGridWidth(nextWidth);
+          }
+        }}
+      >
+        <SegmentedControl
+          variant="standalone"
+          role="tab"
+          options={tabOptions}
+          selected={activeTab}
+          onSelect={(tab) => {
+            if (tab === activeTab) return;
+            void Haptics.selectionAsync().catch(() => undefined);
+            setActiveTab(tab);
+            if (selection.active) {
+              const nextRaw: readonly ThreadGalleryItemBase[] =
+                tab === "media" ? gallery.media : tab === "docs" ? gallery.docs : gallery.links;
+              const nextTabHasItems = applySourceFilter(nextRaw, selectedSources).length > 0;
+              setSelection(nextTabHasItems ? enterGallerySelection() : exitGallerySelection());
+            }
+          }}
+        />
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
+      >
+        <SourceFilterPill
+          label={gt({ context: "media gallery source filter" })`All`}
+          count={currentTabRawItems.length}
+          selected={selectedSources.size === 0}
+          muted={false}
+          isDark={isDark}
+          accentPrimary={accentPrimary}
+          onPress={handleSelectAllSources}
+        />
+        {THREAD_GALLERY_SOURCES.map((source) => {
+          const count = sourceCounts[source];
+          return (
+            <SourceFilterPill
+              key={source}
+              label={sourceFilterLabel(source)}
+              count={count}
+              selected={selectedSources.has(source)}
+              muted={count === 0}
+              isDark={isDark}
+              accentPrimary={accentPrimary}
+              onPress={() => handleToggleSource(source)}
+            />
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+
+  const listFooterElement = threadHistory.hasMoreHistory ? (
+    <View className="items-center gap-2 px-4 pt-5">
+      <PickerGlassCard cornerRadius={999}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Load earlier messages`}
+          accessibilityState={{
+            busy: threadHistory.loading,
+            disabled: threadHistory.loading,
+          }}
+          disabled={threadHistory.loading}
+          onPress={() => void handleLoadEarlier()}
+          className="min-h-11 flex-row items-center justify-center gap-2 px-5 py-2.5 active:opacity-75 disabled:opacity-60"
+        >
+          {threadHistory.loading ? (
+            <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+          ) : (
+            <SymbolView
+              name="arrow.clockwise"
+              size={15}
+              tintColorClassName="accent-foreground-secondary"
+            />
+          )}
+          <Text className="font-t3-medium text-sm text-foreground">
+            {threadHistory.loading ? gt`Loading earlier messages…` : gt`Load earlier messages`}
+          </Text>
+        </Pressable>
+      </PickerGlassCard>
+      {historyErrorMessage !== null ? (
+        <Text accessibilityRole="alert" className="px-4 text-center text-xs text-danger-foreground">
+          {historyErrorMessage}
+        </Text>
+      ) : null}
+    </View>
+  ) : historyErrorMessage !== null ? (
+    <Text
+      accessibilityRole="alert"
+      className="px-6 pt-3.5 text-center text-xs text-danger-foreground"
+    >
+      {historyErrorMessage}
+    </Text>
+  ) : null;
+
   return (
     <View collapsable={false} className="flex-1 bg-sheet android:bg-transparent">
       <AppBar
@@ -2280,295 +2657,41 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
       />
 
       <ScreenContent>
-        <ScreenScrollView
+        <LegendList
+          renderScrollComponent={NativeScrollView}
           contentInsetAdjustmentBehavior="automatic"
+          contentInset={
+            Platform.OS === "ios" && scrollBottomInset > 0
+              ? { bottom: scrollBottomInset }
+              : undefined
+          }
           showsVerticalScrollIndicator={false}
-          className="flex-1"
-          contentContainerStyle={{
-            gap: 14,
-            paddingTop: Platform.OS === "android" ? 12 : 8,
-            paddingBottom:
-              Math.max(insets.bottom, 20) +
-              24 +
-              (selectionMode ? SELECTION_BAR_SCROLL_CLEARANCE : 0),
-          }}
-        >
-          <View
-            className="px-4"
-            onLayout={(event) => {
-              const nextWidth =
-                Math.floor(event.nativeEvent.layout.width) - GRID_HORIZONTAL_PADDING * 2;
-              if (nextWidth > 0 && Math.abs(nextWidth - measuredGridWidth) > 1) {
-                setMeasuredGridWidth(nextWidth);
-              }
-            }}
-          >
-            <SegmentedControl
-              variant="standalone"
-              role="tab"
-              options={tabOptions}
-              selected={activeTab}
-              onSelect={(tab) => {
-                if (tab === activeTab) return;
-                void Haptics.selectionAsync().catch(() => undefined);
-                setActiveTab(tab);
-                if (selection.active) {
-                  const nextRaw: readonly ThreadGalleryItemBase[] =
-                    tab === "media" ? gallery.media : tab === "docs" ? gallery.docs : gallery.links;
-                  const nextTabHasItems = applySourceFilter(nextRaw, selectedSources).length > 0;
-                  setSelection(nextTabHasItems ? enterGallerySelection() : exitGallerySelection());
-                }
-              }}
-            />
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
-          >
-            <SourceFilterPill
-              label={gt({ context: "media gallery source filter" })`All`}
-              count={currentTabRawItems.length}
-              selected={selectedSources.size === 0}
-              muted={false}
-              isDark={isDark}
-              accentPrimary={accentPrimary}
-              onPress={handleSelectAllSources}
-            />
-            {THREAD_GALLERY_SOURCES.map((source) => {
-              const count = sourceCounts[source];
-              return (
-                <SourceFilterPill
-                  key={source}
-                  label={sourceFilterLabel(source)}
-                  count={count}
-                  selected={selectedSources.has(source)}
-                  muted={count === 0}
-                  isDark={isDark}
-                  accentPrimary={accentPrimary}
-                  onPress={() => handleToggleSource(source)}
-                />
-              );
-            })}
-          </ScrollView>
-
-          {activeFilteredCount === 0 ? (
-            renderEmptyState()
-          ) : activeTab === "media" ? (
-            <View
-              className="gap-5 px-4"
-              onLayout={(event) => {
-                const nextWidth =
-                  Math.floor(event.nativeEvent.layout.width) - GRID_HORIZONTAL_PADDING * 2;
-                if (nextWidth > 0 && Math.abs(nextWidth - measuredGridWidth) > 1) {
-                  setMeasuredGridWidth(nextWidth);
-                }
-              }}
-            >
-              {mediaSections.map((section) => {
-                const allSectionSelected =
-                  selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, section.items);
-                return (
-                  <View key={section.key} className="gap-2.5">
-                    <SectionHeaderRow
-                      title={section.title}
-                      count={section.items.length}
-                      isDark={isDark}
-                      selectionMode={selectionMode}
-                      allSelected={allSectionSelected}
-                      items={section.items}
-                      onToggleSelectSection={handleToggleSectionItems}
-                    />
-                    <View className="flex-row flex-wrap" style={{ gap: GRID_GAP }}>
-                      {section.items.map((item) => {
-                        const selected = selectionMode && effectiveSelectedIds.has(item.id);
-                        const showBadge =
-                          item.primarySource !== "final" ||
-                          (selectedSources.size === 0 && hasMixedMediaSources);
-                        const badgeLabel = showBadge
-                          ? sourceCornerBadgeLabel(item.primarySource)
-                          : null;
-                        const menuActions =
-                          item.messageId !== null
-                            ? mediaMenuActions.withJump
-                            : mediaMenuActions.withoutJump;
-                        return item.mediaKind === "video" ? (
-                          <GalleryVideoTile
-                            key={item.id}
-                            item={item}
-                            tileSize={tileSize}
-                            isDark={isDark}
-                            accentPrimary={accentPrimary}
-                            selectionMode={selectionMode}
-                            selected={selected}
-                            badgeLabel={badgeLabel}
-                            menuActions={menuActions}
-                            onPressItem={handleMediaTilePress}
-                            onMenuAction={handleMediaMenuAction}
-                          />
-                        ) : (
-                          <GalleryImageTile
-                            key={item.id}
-                            item={item}
-                            tileSize={tileSize}
-                            isDark={isDark}
-                            accentPrimary={accentPrimary}
-                            selectionMode={selectionMode}
-                            selected={selected}
-                            badgeLabel={badgeLabel}
-                            menuActions={menuActions}
-                            onPressItem={handleMediaTilePress}
-                            onMenuAction={handleMediaMenuAction}
-                          />
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          ) : activeTab === "docs" ? (
-            <View className="gap-5 px-4">
-              {docSections.map((section) => {
-                const allSectionSelected =
-                  selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, section.items);
-                return (
-                  <View key={section.key} className="gap-2.5">
-                    <SectionHeaderRow
-                      title={section.title}
-                      count={section.items.length}
-                      isDark={isDark}
-                      selectionMode={selectionMode}
-                      allSelected={allSectionSelected}
-                      items={section.items}
-                      onToggleSelectSection={handleToggleSectionItems}
-                    />
-                    <PickerGlassCard cornerRadius={22}>
-                      {section.items.map((item, index) => {
-                        const docActionsForKind = docMenuActions[item.target.kind];
-                        return (
-                          <GalleryDocRow
-                            key={item.id}
-                            item={item}
-                            showTopBorder={index > 0}
-                            dividerColor={dividerColor}
-                            isDark={isDark}
-                            accentPrimary={accentPrimary}
-                            selectionMode={selectionMode}
-                            selected={selectionMode && effectiveSelectedIds.has(item.id)}
-                            sourceLabel={sourceFilterLabel(item.primarySource)}
-                            nowMs={nowMs}
-                            locale={locale}
-                            menuActions={
-                              item.messageId !== null
-                                ? docActionsForKind.withJump
-                                : docActionsForKind.withoutJump
-                            }
-                            onPressItem={handleDocRowPress}
-                            onMenuAction={handleDocMenuAction}
-                          />
-                        );
-                      })}
-                    </PickerGlassCard>
-                  </View>
-                );
-              })}
-            </View>
-          ) : (
-            <View className="gap-5 px-4">
-              {linkSections.map((section) => {
-                const allSectionSelected =
-                  selectionMode && areAllSectionItemsSelected(effectiveSelectedIds, section.items);
-                return (
-                  <View key={section.key} className="gap-2.5">
-                    <SectionHeaderRow
-                      title={section.title}
-                      count={section.items.length}
-                      isDark={isDark}
-                      selectionMode={selectionMode}
-                      allSelected={allSectionSelected}
-                      items={section.items}
-                      onToggleSelectSection={handleToggleSectionItems}
-                    />
-                    <PickerGlassCard cornerRadius={22}>
-                      {section.items.map((item, index) => (
-                        <GalleryLinkRow
-                          key={item.id}
-                          item={item}
-                          showTopBorder={index > 0}
-                          dividerColor={dividerColor}
-                          isDark={isDark}
-                          accentPrimary={accentPrimary}
-                          selectionMode={selectionMode}
-                          selected={selectionMode && effectiveSelectedIds.has(item.id)}
-                          sourceLabel={sourceFilterLabel(item.primarySource)}
-                          nowMs={nowMs}
-                          locale={locale}
-                          menuActions={
-                            item.messageId !== null
-                              ? linkMenuActions.withJump
-                              : linkMenuActions.withoutJump
-                          }
-                          onPressItem={handleLinkRowPress}
-                          onMenuAction={handleLinkMenuAction}
-                        />
-                      ))}
-                    </PickerGlassCard>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-
-          {threadHistory.hasMoreHistory ? (
-            <View className="items-center gap-2 px-4 pt-2">
-              <PickerGlassCard cornerRadius={999}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Load earlier messages`}
-                  accessibilityState={{
-                    busy: threadHistory.loading,
-                    disabled: threadHistory.loading,
-                  }}
-                  disabled={threadHistory.loading}
-                  onPress={() => void handleLoadEarlier()}
-                  className="min-h-11 flex-row items-center justify-center gap-2 px-5 py-2.5 active:opacity-75 disabled:opacity-60"
-                >
-                  {threadHistory.loading ? (
-                    <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
-                  ) : (
-                    <SymbolView
-                      name="arrow.clockwise"
-                      size={15}
-                      tintColorClassName="accent-foreground-secondary"
-                    />
-                  )}
-                  <Text className="font-t3-medium text-sm text-foreground">
-                    {threadHistory.loading
-                      ? gt`Loading earlier messages…`
-                      : gt`Load earlier messages`}
-                  </Text>
-                </Pressable>
-              </PickerGlassCard>
-              {historyErrorMessage !== null ? (
-                <Text
-                  accessibilityRole="alert"
-                  className="px-4 text-center text-xs text-danger-foreground"
-                >
-                  {historyErrorMessage}
-                </Text>
-              ) : null}
-            </View>
-          ) : historyErrorMessage !== null ? (
-            <Text
-              accessibilityRole="alert"
-              className="px-6 text-center text-xs text-danger-foreground"
-            >
-              {historyErrorMessage}
-            </Text>
-          ) : null}
-        </ScreenScrollView>
+          className={
+            Platform.OS === "ios" && scrollSurface ? cn(scrollSurface, "flex-1") : "flex-1"
+          }
+          contentContainerStyle={[
+            scrollMaxWidth !== null
+              ? { width: "100%", maxWidth: scrollMaxWidth, alignSelf: "center" as const }
+              : undefined,
+            {
+              paddingTop: listTopPadding,
+              paddingBottom:
+                Math.max(insets.bottom, 20) +
+                24 +
+                (selectionMode ? SELECTION_BAR_SCROLL_CLEARANCE : 0),
+            },
+          ]}
+          data={listItems}
+          extraData={listExtraData}
+          keyExtractor={(item) => item.key}
+          getItemType={(item) => item.kind}
+          estimatedItemSize={tileSize + GRID_GAP}
+          drawDistance={GALLERY_LIST_DRAW_DISTANCE}
+          ListHeaderComponent={listHeaderElement}
+          ListEmptyComponent={activeFilteredCount === 0 ? renderEmptyState() : null}
+          ListFooterComponent={listFooterElement}
+          renderItem={renderGalleryListItem}
+        />
       </ScreenContent>
 
       {!supportsDownloads ? (

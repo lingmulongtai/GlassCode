@@ -6,8 +6,9 @@ import {
 import * as Schema from "effect/Schema";
 import { type M, getMessages, useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
-import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ComponentType } from "react";
 
+import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import {
   downloadAndShareAttachment,
@@ -16,7 +17,7 @@ import {
 } from "../../lib/attachmentDownload";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { translatableError } from "@t3tools/client-runtime/errors";
-import { refreshAssetUrl } from "../../state/assets";
+import { resolveCachedOrFreshAssetUrl } from "../../state/assets";
 import {
   filePreviewGallery,
   filePreviewKey,
@@ -26,11 +27,14 @@ import {
 import { FilePreviewGallery } from "./FilePreviewGallery";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import type {
+  FilePreviewImage,
   FilePreviewItem,
   FilePreviewModalProps,
   FilePreviewSource,
   FilePreviewViewerProps,
 } from "./FilePreviewModal.types";
+
+const GALLERY_RESOLVE_WINDOW_RADIUS = 2;
 
 interface FilePreviewSessionOptions {
   /** Opens before every image resolves; the viewer takes later URLs as they arrive. */
@@ -63,15 +67,19 @@ function remotePreviewFailureMessage(error: unknown, m: M): string {
 
 interface ResolvedPreviewUri {
   readonly uri: string;
+  readonly cacheKey?: string;
   readonly dispose?: () => void;
 }
 
 async function resolvePreviewUri(
   item: FilePreviewItem,
   signal: AbortSignal,
+  options?: { readonly forceRefresh?: boolean },
 ): Promise<ResolvedPreviewUri | null> {
   const m = await getMessages();
-  if ("uri" in item) return { uri: item.uri };
+  if ("uri" in item) {
+    return { uri: item.uri, ...(item.cacheKey ? { cacheKey: item.cacheKey } : {}) };
+  }
   if ("attachment" in item) {
     return loadLocalAttachmentPreview(item.attachment, signal).catch((error: unknown) => {
       throw new PreviewResolutionError({
@@ -80,8 +88,10 @@ async function resolvePreviewUri(
       });
     });
   }
-  // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
-  const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
+  const resolved = await resolveCachedOrFreshAssetUrl(item.environmentId, item.resource, {
+    signal,
+    ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+  })
     .then((value) => {
       if (!value) throw translatableError(msg("Reconnect to this environment and try again."));
       return value;
@@ -90,14 +100,65 @@ async function resolvePreviewUri(
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
-        return item.resource.url;
+        return { url: item.resource.url, fileRevision: item.fileRevision };
       }
       throw new PreviewResolutionError({
         cause: error,
         fallbackMessage: remotePreviewFailureMessage(error, m),
       });
     });
-  return { uri: url + (item.srcFragment ?? "") };
+  const cacheKey =
+    item.cacheKey ??
+    assetImageCacheKey(
+      item.environmentId,
+      item.resource,
+      resolved.fileRevision ?? item.fileRevision,
+    );
+  return {
+    uri: resolved.url + (item.srcFragment ?? ""),
+    ...(cacheKey ? { cacheKey } : {}),
+  };
+}
+
+type PreviewSlot =
+  | { readonly status: "pending" }
+  | {
+      readonly status: "ready";
+      readonly uri: string;
+      readonly cacheKey?: string;
+      readonly retryCount?: number;
+    }
+  | { readonly status: "failed" };
+
+interface InFlightSlot {
+  readonly controller: AbortController;
+  readonly promise: Promise<void>;
+}
+
+function resolutionWaves(
+  activeIndex: number,
+  count: number,
+  progressiveGallery: boolean,
+): readonly (readonly number[])[] {
+  if (count <= 0) return [];
+  const waves: number[][] = [];
+  const addWave = (indices: readonly number[]) => {
+    const valid = indices.filter((index) => index >= 0 && index < count);
+    if (valid.length > 0) waves.push(valid);
+  };
+  addWave([activeIndex]);
+  for (let offset = 1; offset <= GALLERY_RESOLVE_WINDOW_RADIUS; offset++) {
+    addWave([activeIndex + offset, activeIndex - offset]);
+  }
+  if (!progressiveGallery) {
+    const seen = new Set(waves.flat());
+    const rest: number[] = [];
+    for (let index = 0; index < count; index++) {
+      if (!seen.has(index)) rest.push(index);
+    }
+    addWave(rest);
+  }
+  return waves;
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.
@@ -128,62 +189,202 @@ function ResolvedFilePreview(
   // Freeze the group at opening; streaming messages and URL refreshes must not reopen the viewer.
   const [items] = useState(() => filePreviewGallery(props.source, []));
   const selectedKey = filePreviewKey(props.source);
-  const selectedIndex = items.findIndex((item) => filePreviewKey(item) === selectedKey);
-  // Undefined while resolving, null once it cannot be.
-  const [uris, setUris] = useState<readonly (string | null | undefined)[]>(() =>
-    items.map((item) => ("uri" in item ? item.uri : undefined)),
+  const selectedIndex = Math.max(
+    0,
+    items.findIndex((item) => filePreviewKey(item) === selectedKey),
   );
+  const [activeIndex, setActiveIndex] = useState(selectedIndex);
+  const [slots, setSlots] = useState<readonly PreviewSlot[]>(() =>
+    items.map((item) =>
+      "uri" in item
+        ? {
+            status: "ready",
+            uri: item.uri,
+            ...(item.cacheKey ? { cacheKey: item.cacheKey } : {}),
+          }
+        : { status: "pending" },
+    ),
+  );
+  const mountedRef = useRef(true);
+  const leasesRef = useRef<(() => void)[]>([]);
+  const inFlightRef = useRef<Map<number, InFlightSlot>>(new Map());
+  const settledRef = useRef<Set<number>>(new Set());
   const onResolutionError = useEffectEvent((error: PreviewResolutionError) => {
     if (props.onOpenError) props.onOpenError(error.cause);
     else Dialog.alert(gt`Could not open preview`, error.fallbackMessage);
     props.onRequestClose();
   });
-  // Resolves once per presentation and holds local file leases until it closes.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
+
+  const abortAllInFlight = useEffectEvent(() => {
+    for (const entry of inFlightRef.current.values()) entry.controller.abort();
+    inFlightRef.current.clear();
+  });
+
+  const resolveSlot = useEffectEvent(
+    (index: number, options?: { readonly forceRefresh?: boolean }): Promise<void> => {
+      const item = items[index];
+      if (!item || "uri" in item) return Promise.resolve();
+      const forceRefresh = options?.forceRefresh === true;
+      if (!forceRefresh) {
+        if (settledRef.current.has(index)) return Promise.resolve();
+        const existing = inFlightRef.current.get(index);
+        if (existing) return existing.promise;
+      } else {
+        const existing = inFlightRef.current.get(index);
+        if (existing) {
+          existing.controller.abort();
+          inFlightRef.current.delete(index);
+        }
+        settledRef.current.delete(index);
+      }
+      const controller = new AbortController();
+      const promise = resolvePreviewUri(item, controller.signal, { forceRefresh })
+        .then(
+          (resolved) => {
+            if (controller.signal.aborted || !mountedRef.current) {
+              resolved?.dispose?.();
+              return;
+            }
+            if (resolved?.dispose) leasesRef.current.push(resolved.dispose);
+            settledRef.current.add(index);
+            setSlots((current) =>
+              current.map((slot, at) =>
+                at === index
+                  ? resolved
+                    ? {
+                        status: "ready",
+                        uri: resolved.uri,
+                        ...(resolved.cacheKey ? { cacheKey: resolved.cacheKey } : {}),
+                      }
+                    : { status: "failed" }
+                  : slot,
+              ),
+            );
+          },
+          (error: unknown) => {
+            if (controller.signal.aborted || !mountedRef.current) return;
+            if (!forceRefresh && index === selectedIndex) {
+              abortAllInFlight();
+              onResolutionError(
+                isPreviewResolutionError(error)
+                  ? error
+                  : new PreviewResolutionError({
+                      cause: error,
+                      fallbackMessage: readMessages()(msg("Try again.")),
+                    }),
+              );
+              return;
+            }
+            settledRef.current.add(index);
+            setSlots((current) =>
+              current.map((slot, at) => (at === index ? { status: "failed" } : slot)),
+            );
+          },
+        )
+        .finally(() => {
+          if (inFlightRef.current.get(index)?.controller === controller) {
+            inFlightRef.current.delete(index);
+          }
+        });
+      inFlightRef.current.set(index, { controller, promise });
+      return promise;
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases preview leases and aborts in-flight resolutions on unmount
   useEffect(() => {
-    const controller = new AbortController();
-    const leases: (() => void)[] = [];
-    const settle = (index: number, uri: string | null) =>
-      setUris((current) => current.map((value, at) => (at === index ? uri : value)));
-    items.forEach((item, index) => {
-      if ("uri" in item) return;
-      void resolvePreviewUri(item, controller.signal).then(
-        (resolved) => {
-          if (controller.signal.aborted) return resolved?.dispose?.();
-          if (resolved?.dispose) leases.push(resolved.dispose);
-          settle(index, resolved?.uri ?? null);
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted) return;
-          if (index !== selectedIndex) return settle(index, null);
-          controller.abort();
-          onResolutionError(
-            isPreviewResolutionError(error)
-              ? error
-              : new PreviewResolutionError({
-                  cause: error,
-                  fallbackMessage: readMessages()(msg("Try again.")),
-                }),
-          );
-        },
-      );
-    });
+    mountedRef.current = true;
     return () => {
-      controller.abort();
-      for (const dispose of leases) dispose();
+      mountedRef.current = false;
+      abortAllInFlight();
+      for (const dispose of leasesRef.current) dispose();
+      leasesRef.current = [];
     };
-  }, [items, selectedIndex]);
+  }, []);
+
+  // Resolves only a prioritized sliding window around activeIndex instead of firing all N RPCs at once.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves preview files in a sliding window around activeIndex
+  useEffect(() => {
+    let canceled = false;
+    if (progressiveGallery) {
+      for (const [index, entry] of inFlightRef.current) {
+        if (Math.abs(index - activeIndex) > GALLERY_RESOLVE_WINDOW_RADIUS) {
+          entry.controller.abort();
+          inFlightRef.current.delete(index);
+        }
+      }
+    }
+    const waves = resolutionWaves(activeIndex, items.length, progressiveGallery);
+    void (async () => {
+      for (const wave of waves) {
+        if (canceled || !mountedRef.current) return;
+        await Promise.all(wave.map((index) => resolveSlot(index)));
+      }
+    })();
+    return () => {
+      canceled = true;
+    };
+  }, [items, activeIndex, progressiveGallery]);
+
+  const handleActiveIndexChange = (nextIndex: number) => {
+    if (nextIndex >= 0 && nextIndex < items.length) {
+      setActiveIndex(nextIndex);
+    }
+  };
+
+  const handleRetryImage = (index: number) => {
+    if (index < 0 || index >= items.length) return;
+    const item = items[index];
+    if (!item) return;
+    if ("uri" in item) {
+      setSlots((current) =>
+        current.map((slot, at) =>
+          at === index && slot.status === "ready"
+            ? { ...slot, retryCount: (slot.retryCount ?? 0) + 1 }
+            : slot,
+        ),
+      );
+      return;
+    }
+    setSlots((current) =>
+      current.map((slot, at) =>
+        at === index && (slot.status === "failed" || progressiveGallery)
+          ? { status: "pending" }
+          : slot,
+      ),
+    );
+    void resolveSlot(index, { forceRefresh: true });
+  };
+
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
   if (selected.kind === "image") {
     // A viewer that resets image gestures when its sources change waits for every image.
-    if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
-    const images = items.map((item, index) => {
-      const uri = uris[index];
+    if (!progressiveGallery && slots.some((slot) => slot.status === "pending")) return null;
+    const images: readonly FilePreviewImage[] = items.map((item, index) => {
+      const slot = slots[index]!;
+      const baseCacheKey =
+        (slot.status === "ready" ? slot.cacheKey : undefined) ??
+        item.cacheKey ??
+        ("resource" in item
+          ? assetImageCacheKey(item.environmentId, item.resource, item.fileRevision)
+          : undefined);
+      const retryCount = slot.status === "ready" ? (slot.retryCount ?? 0) : 0;
+      const isLocalUri = slot.status === "ready" && /^(file|data|content):/i.test(slot.uri);
+      const cacheKey =
+        slot.status === "ready" && retryCount > 0 && (baseCacheKey || !isLocalUri)
+          ? `${baseCacheKey ?? slot.uri}#retry=${retryCount}`
+          : baseCacheKey;
       return {
         ...item,
+        key: filePreviewKey(item),
         name: filePreviewName(item),
         sourceIdentifier: filePreviewSourceIdentifier(item),
-        ...(uri ? { uri } : uri === null ? { failed: true } : {}),
+        ...(cacheKey ? { cacheKey } : {}),
+        ...(slot.status === "ready"
+          ? { uri: slot.uri }
+          : slot.status === "failed"
+            ? { failed: true }
+            : {}),
       };
     });
     return (
@@ -192,11 +393,14 @@ function ResolvedFilePreview(
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
         onPresent={props.onPresent}
+        onActiveIndexChange={handleActiveIndexChange}
+        onRetryImage={handleRetryImage}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
       />
     );
   }
-  const uri = uris[selectedIndex];
+  const selectedSlot = slots[selectedIndex];
+  const uri = selectedSlot?.status === "ready" ? selectedSlot.uri : undefined;
   if (!uri) return null;
   const onOpenError = (error: unknown) => {
     if (props.onOpenError) return props.onOpenError(error);

@@ -24,12 +24,15 @@ import type { MessageResolver } from "../../i18n/messages";
 import {
   THREAD_GALLERY_SOURCES,
   countThreadGallerySources,
+  extractThreadChronologicalImagePreviews,
   extractThreadGallery,
   filterThreadGalleryBySources,
   groupThreadGalleryItemsByTime,
+  sortThreadGalleryChronologically,
   type ThreadGalleryItemBase,
   type ThreadGallerySource,
 } from "./threadMediaGallery";
+import { filePreviewKey } from "../../lib/filePreviewGallery";
 
 const ENV_ID = EnvironmentId.make("env-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -1807,5 +1810,422 @@ describe("groupThreadGalleryItemsByTime", () => {
 
   it("returns an empty array for empty input", () => {
     expect(groupThreadGalleryItemsByTime([], { nowMs, locale: "en-US" })).toEqual([]);
+  });
+});
+
+describe("tool-output-image extraction, sortThreadGalleryChronologically, and extractThreadChronologicalImagePreviews", () => {
+  it("extracts tool-output-image entries in chronological order and skips viewedImagePath / outputOmitted items", () => {
+    const toolId = TurnItemId.make("tool-screenshot");
+    const omittedToolId = TurnItemId.make("tool-omitted");
+    const viewedToolId = TurnItemId.make("tool-viewed");
+
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("item-u1", 1, "2026-12-20T10:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-u1"),
+          inputIntent: "turn_start",
+          text: "Inspect this page",
+          attachments: [
+            {
+              type: "image",
+              id: "att-before",
+              name: "before.png",
+              mimeType: "image/png",
+              sizeBytes: 1_024,
+            },
+          ],
+        },
+        {
+          ...makeBaseItem(toolId, 2, "2026-12-20T10:01:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "browser.screenshot",
+          input: {},
+          output: {
+            content: [
+              { type: "text", text: "Captured two frames" },
+              { type: "image", mimeType: "image/png", data: "AAAA" },
+              { type: "image", mimeType: "image/jpeg" },
+            ],
+          },
+        },
+        {
+          ...makeBaseItem(omittedToolId, 3, "2026-12-20T10:01:30.000Z"),
+          type: "dynamic_tool",
+          toolName: "browser.omitted",
+          input: {},
+          outputOmitted: true,
+          output: { content: [{ type: "image", mimeType: "image/png" }] },
+        },
+        {
+          ...makeBaseItem(viewedToolId, 4, "2026-12-20T10:01:45.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/viewed.png",
+          input: {},
+          output: { content: [{ type: "image", mimeType: "image/png", data: "BBBB" }] },
+        },
+        {
+          ...makeBaseItem("item-a1", 5, "2026-12-20T10:02:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-a1"),
+          text: "Final result: ![After](./after.png)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "after.png",
+      "viewed.png",
+      "browser.screenshot-1.png",
+      "browser.screenshot-2.jpg",
+      "before.png",
+    ]);
+
+    const chronological = sortThreadGalleryChronologically(gallery.media);
+    expect(chronological.map((item) => item.name)).toEqual([
+      "before.png",
+      "browser.screenshot-1.png",
+      "browser.screenshot-2.jpg",
+      "viewed.png",
+      "after.png",
+    ]);
+
+    const toolImg0 = chronological[1];
+    const toolImg1 = chronological[2];
+    expect(toolImg0?.primarySource).toBe("intermediate");
+    expect(toolImg0?.imageResource).toEqual({
+      environmentId: ENV_ID,
+      resource: {
+        _tag: "tool-output-image",
+        threadId: THREAD_ID,
+        itemId: toolId,
+        index: 0,
+      },
+    });
+    expect(toolImg1?.previewSource).toMatchObject({
+      kind: "image",
+      environmentId: ENV_ID,
+      resource: {
+        _tag: "tool-output-image",
+        threadId: THREAD_ID,
+        itemId: toolId,
+        index: 1,
+      },
+    });
+  });
+
+  it("sorts chronologically oldest -> newest while keeping multi-image messages left-to-right (img0 -> img1 -> img2)", () => {
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("turn-1", 1, "2026-12-20T10:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-t1"),
+          inputIntent: "turn_start",
+          text: "First batch",
+          attachments: [
+            { type: "image", id: "t1-0", name: "t1-0.png", mimeType: "image/png", sizeBytes: 100 },
+            { type: "image", id: "t1-1", name: "t1-1.png", mimeType: "image/png", sizeBytes: 100 },
+            { type: "image", id: "t1-2", name: "t1-2.png", mimeType: "image/png", sizeBytes: 100 },
+          ],
+        },
+        {
+          ...makeBaseItem("turn-2", 2, "2026-12-20T10:05:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-t2"),
+          text: "![T2-0](./t2-0.png)\n![T2-1](./t2-1.png)",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("turn-3", 3, "2026-12-20T10:05:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-t3"),
+          inputIntent: "turn_start",
+          text: "Same-timestamp follow-up",
+          attachments: [
+            { type: "image", id: "t3-0", name: "t3-0.png", mimeType: "image/png", sizeBytes: 100 },
+            { type: "image", id: "t3-1", name: "t3-1.png", mimeType: "image/png", sizeBytes: 100 },
+          ],
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    // Gallery grid stays newest-first across turns while preserving in-message order.
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "t3-0.png",
+      "t3-1.png",
+      "t2-0.png",
+      "t2-1.png",
+      "t1-0.png",
+      "t1-1.png",
+      "t1-2.png",
+    ]);
+
+    const snapshot = [...gallery.media];
+    const chronological = sortThreadGalleryChronologically(gallery.media);
+    // Input array is not mutated.
+    expect(gallery.media).toEqual(snapshot);
+    expect(chronological.map((item) => item.name)).toEqual([
+      "t1-0.png",
+      "t1-1.png",
+      "t1-2.png",
+      "t2-0.png",
+      "t2-1.png",
+      "t3-0.png",
+      "t3-1.png",
+    ]);
+  });
+
+  it("handles missing or non-finite timestamps cleanly using timelineSlot, inSlotIndex, and id tie-breakers", () => {
+    const items: ThreadGalleryItemBase[] = [
+      {
+        id: "b",
+        dedupeKey: "b",
+        primarySource: "final",
+        sources: ["final"],
+        timestampMs: Number.NaN,
+        timestampIso: "",
+        messageId: null,
+        turnItemId: null,
+        timelineSlot: 1,
+        inSlotIndex: 1,
+      },
+      {
+        id: "a",
+        dedupeKey: "a",
+        primarySource: "final",
+        sources: ["final"],
+        timestampMs: null as unknown as number,
+        timestampIso: "",
+        messageId: null,
+        turnItemId: null,
+        timelineSlot: 1,
+        inSlotIndex: 0,
+      },
+      {
+        id: "dated",
+        dedupeKey: "dated",
+        primarySource: "final",
+        sources: ["final"],
+        timestampMs: 1_000,
+        timestampIso: new Date(1_000).toISOString(),
+        messageId: null,
+        turnItemId: null,
+        timelineSlot: 2,
+        inSlotIndex: 0,
+      },
+      {
+        id: "slot0",
+        dedupeKey: "slot0",
+        primarySource: "final",
+        sources: ["final"],
+        timestampMs: Number.NaN,
+        timestampIso: "",
+        messageId: null,
+        turnItemId: null,
+        timelineSlot: 0,
+        inSlotIndex: 0,
+      },
+    ];
+
+    expect(sortThreadGalleryChronologically(items).map((item) => item.id)).toEqual([
+      "slot0",
+      "a",
+      "b",
+      "dated",
+    ]);
+  });
+
+  it("extracts chronological image previews and appends deduplicated pending messages as newest", () => {
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("u1", 1, "2026-12-20T10:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-u1"),
+          inputIntent: "turn_start",
+          text: "Initial media",
+          attachments: [
+            {
+              type: "image",
+              id: "att-1",
+              name: "first.png",
+              mimeType: "image/png",
+              sizeBytes: 2_000,
+            },
+            {
+              type: "file",
+              id: "att-vid",
+              name: "clip.mp4",
+              mimeType: "video/mp4",
+              sizeBytes: 50_000,
+            },
+          ],
+        },
+        {
+          ...makeBaseItem("tool-img", 2, "2026-12-20T10:01:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "capture",
+          input: {},
+          output: { content: [{ type: "image", mimeType: "image/png", data: "AAAA" }] },
+        },
+        {
+          ...makeBaseItem("a1", 3, "2026-12-20T10:02:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-a1"),
+          text: "See ![Chart](./chart.png) and [Diagram](https://cdn.example.com/diagram.png)",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("q1", 4, "2026-12-20T10:03:00.000Z"),
+          type: "user_input_request",
+          requestId: RuntimeRequestId.make("req-q1"),
+          questions: [],
+          questionAnswer: {
+            requestId: "req-q1",
+            answers: {},
+            attachmentsByQuestionId: {
+              q: [
+                {
+                  type: "image",
+                  id: "att-answer",
+                  name: "answer.png",
+                  mimeType: "image/png",
+                  sizeBytes: 1_500,
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+
+    const previews = extractThreadChronologicalImagePreviews({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+      pendingMessages: [
+        // Passed newer-first to verify chronological send ordering.
+        {
+          createdAt: "2026-12-20T10:06:00.000Z",
+          attachments: [
+            {
+              type: "image",
+              id: "pending-2-local",
+              name: "pending-newest.png",
+              mimeType: "image/png",
+              sizeBytes: 3_000,
+              previewUri: "file:///tmp/pending-newest.png",
+              uploadedAttachmentId: "att-uploaded-new",
+            },
+            {
+              type: "file",
+              id: "pending-pdf",
+              name: "notes.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 4_000,
+              fileUri: "file:///tmp/notes.pdf",
+            },
+          ],
+        },
+        {
+          createdAt: "2026-12-20T10:05:00.000Z",
+          attachments: [
+            // Already projected as att-1 -> must be deduplicated cleanly.
+            {
+              type: "image",
+              id: "pending-dup-att-1",
+              name: "first.png",
+              mimeType: "image/png",
+              sizeBytes: 2_000,
+              previewUri: "file:///tmp/first.png",
+              uploadedAttachmentId: "att-1",
+            },
+            {
+              type: "image",
+              id: "pending-1-local",
+              name: "pending-earlier.png",
+              mimeType: "image/png",
+              sizeBytes: 2_500,
+              previewUri: "file:///tmp/pending-earlier.png",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(previews.map((item) => item.name)).toEqual([
+      "first.png",
+      "capture.png",
+      "chart.png",
+      "diagram.png",
+      "answer.png",
+      "pending-earlier.png",
+      "pending-newest.png",
+    ]);
+    expect(new Set(previews.map(filePreviewKey)).size).toBe(previews.length);
+  });
+
+  it("extracts pending image previews even when projection is null", () => {
+    const previews = extractThreadChronologicalImagePreviews({
+      projection: null,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+      pendingMessages: [
+        {
+          createdAt: "2026-12-20T10:05:00.000Z",
+          attachments: [
+            {
+              type: "image",
+              id: "p1",
+              name: "queued-1.png",
+              mimeType: "image/png",
+              sizeBytes: 1_000,
+              previewUri: "file:///tmp/queued-1.png",
+            },
+            {
+              type: "image",
+              id: "p2",
+              name: "queued-2.png",
+              mimeType: "image/png",
+              sizeBytes: 1_000,
+              previewUri: "file:///tmp/queued-2.png",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(previews.map((item) => item.name)).toEqual(["queued-1.png", "queued-2.png"]);
   });
 });

@@ -14,20 +14,72 @@ import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
     vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
+  resolveCachedOrFreshAssetUrl: vi.fn<
+    (
+      environmentId: string,
+      resource: { readonly _tag: string; readonly url?: string; readonly path?: string },
+      options?: { readonly signal?: AbortSignal; readonly forceRefresh?: boolean },
+    ) => Promise<{
+      readonly url: string;
+      readonly expiresAt: number;
+      readonly fileRevision?: string;
+    } | null>
+  >(),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
   copyText: vi.fn(),
   previews: [] as unknown[],
+  viewerCallbacks: {
+    onActiveIndexChange: null as ((index: number) => void) | null,
+    onRetryImage: null as ((index: number) => void) | null,
+  },
   mounts: 0,
+  headerMounts: 0,
   presentationFinished: false,
   useRealViewer: false,
   backHandlers: [] as Array<() => boolean>,
   singleTapOnEnd: null as ((event: unknown, success: boolean) => void) | null,
+  expoImageMounts: 0,
+  latestExpoImageOnError: null as (() => void) | null,
+}));
+
+vi.mock("expo-image", () => ({
+  Image: function MockExpoImage(props: {
+    readonly source?: { readonly uri?: string; readonly cacheKey?: string };
+    readonly contentFit?: string;
+    readonly cachePolicy?: string;
+    readonly onError?: () => void;
+  }) {
+    useEffect(() => {
+      harness.expoImageMounts += 1;
+    }, []);
+    harness.latestExpoImageOnError = props.onError ?? null;
+    return (
+      <img
+        src={props.source?.uri}
+        data-cache-key={props.source?.cacheKey}
+        data-content-fit={props.contentFit}
+        data-cache-policy={props.cachePolicy}
+      />
+    );
+  },
 }));
 
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
+  resolveCachedOrFreshAssetUrl: (
+    environmentId: string,
+    resource: { readonly _tag: string; readonly url?: string; readonly path?: string },
+    options?: { readonly signal?: AbortSignal; readonly forceRefresh?: boolean },
+  ) => {
+    if (harness.resolveCachedOrFreshAssetUrl.getMockImplementation()) {
+      return harness.resolveCachedOrFreshAssetUrl(environmentId, resource, options);
+    }
+    return harness
+      .refreshAssetUrl(environmentId, resource as { url: string })
+      .then((url) => (url ? { url, expiresAt: Date.now() + 30 * 60_000 } : null));
+  },
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));
@@ -37,6 +89,35 @@ vi.mock("../../lib/attachmentDownload", () => ({
   downloadAttachmentForPreview: harness.download,
   nativeViewerErrorMessage: () => "",
   shareLocalAttachment: vi.fn(),
+}));
+vi.mock("../../lib/filePreviewCache", () => ({
+  buildFilePreviewCacheKey: (input: { readonly uri?: string; readonly fileName?: string }) =>
+    `${input.uri ?? ""}:${input.fileName ?? ""}`,
+  getOrDownloadCachedPreviewFile: async (input: {
+    readonly cacheKey: string;
+    readonly uri: string;
+    readonly fileName: string;
+    readonly mimeType?: string | null;
+    readonly signal?: AbortSignal;
+  }) => {
+    const result = await harness.download({
+      url: input.uri,
+      attachment: { name: input.fileName, mimeType: input.mimeType ?? "application/pdf" },
+      signal: input.signal ?? new AbortController().signal,
+    });
+    if (!result) throw new Error("Download aborted");
+    return {
+      cacheKey: input.cacheKey,
+      uri: result.uri,
+      fileName: input.fileName,
+      mimeType: input.mimeType ?? "application/pdf",
+      sizeBytes: 128,
+      sidecarDirUri: "file:///cache/sidecar",
+      fromCache: false,
+      release: result.dispose,
+    };
+  },
+  invalidateCachedPreviewFile: vi.fn(async () => undefined),
 }));
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
@@ -240,8 +321,11 @@ vi.mock("../PdfPreview", () => import("../PdfPreview.android"));
 vi.mock("../MediaPreviewHeader", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../MediaPreviewHeader")>();
   return {
-    MediaPreviewHeader: (props: Parameters<typeof actual.MediaPreviewHeader>[0]) =>
-      harness.useRealViewer
+    MediaPreviewHeader: function TrackedMediaPreviewHeader(
+      props: Parameters<typeof actual.MediaPreviewHeader>[0],
+    ) {
+      useState(() => harness.headerMounts++);
+      return harness.useRealViewer
         ? actual.MediaPreviewHeader(props)
         : (props.media?.actions ?? [])
             .filter(({ id }) => id === "save" || id === "save-to-library")
@@ -254,7 +338,8 @@ vi.mock("../MediaPreviewHeader", async (importOriginal) => {
               >
                 {title}
               </button>
-            )),
+            ));
+    },
   };
 });
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
@@ -345,11 +430,14 @@ vi.mock("./AndroidImageViewer.android", async (importOriginal) => {
             total: props.source.images.length,
             onClose: props.onRequestClose,
           })}
-          {props.source.images.map(({ uri }, imageIndex) => (
+          {props.source.images.map(({ key, uri }, imageIndex) => (
             <button
-              key={uri ?? `pending:${imageIndex}`}
+              key={key ?? uri ?? `pending:${imageIndex}`}
               data-page={imageIndex}
-              onClick={() => setIndex(imageIndex)}
+              onClick={() => {
+                setIndex(imageIndex);
+                props.onPageChange?.(imageIndex);
+              }}
             />
           ))}
         </>
@@ -366,7 +454,11 @@ import { measurePresentationSource, PresentationSource } from "./NativePresentat
 function Viewer(props: FilePreviewViewerProps) {
   useState(() => harness.mounts++);
   harness.previews.push(props.source);
-  const { onPresent } = props;
+  const { onPresent, onActiveIndexChange, onRetryImage } = props;
+  useEffect(() => {
+    harness.viewerCallbacks.onActiveIndexChange = onActiveIndexChange ?? null;
+    harness.viewerCallbacks.onRetryImage = onRetryImage ?? null;
+  }, [onActiveIndexChange, onRetryImage]);
   // Stands in for the native presentation starting.
   useEffect(() => onPresent?.(() => harness.presentationFinished), [onPresent]);
   return null;
@@ -383,10 +475,14 @@ async function openGallery(
   selected: FilePreviewItem,
   gallery: readonly FilePreviewItem[],
   progressiveGallery: boolean,
+  options?: { readonly useAndroidModal?: boolean },
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.previews.length = 0;
   harness.mounts = 0;
+  harness.headerMounts = 0;
+  harness.viewerCallbacks.onActiveIndexChange = null;
+  harness.viewerCallbacks.onRetryImage = null;
   harness.alert.mockClear();
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -394,15 +490,15 @@ async function openGallery(
   const source = { ...selected, gallery };
   await act(async () =>
     root.render(
-      progressiveGallery ? (
+      options?.useAndroidModal ? (
+        <AndroidFilePreviewModal source={source} onRequestClose={onRequestClose} />
+      ) : (
         <FilePreviewSession
           source={source}
           onRequestClose={onRequestClose}
-          progressiveGallery
+          progressiveGallery={progressiveGallery}
           Viewer={Viewer}
         />
-      ) : (
-        <AndroidFilePreviewModal source={source} onRequestClose={onRequestClose} />
       ),
     ),
   );
@@ -449,16 +545,20 @@ it.each([true, false])(
 );
 
 it.each([
-  // The progressive viewer already gave the missing image a page; a viewer that waits opens without it.
   [
     true,
     1,
     [{ failed: true }, { uri: "https://signed.test/a.png" }, { uri: "https://signed.test/c.png" }],
   ],
-  [false, 0, [{ uri: "https://signed.test/a.png" }, { uri: "https://signed.test/c.png" }]],
+  [
+    false,
+    1,
+    [{ failed: true }, { uri: "https://signed.test/a.png" }, { uri: "https://signed.test/c.png" }],
+  ],
 ])(
   "opens the gallery when a sibling cannot be resolved (progressive: %s)",
   async (progressiveGallery, selectedIndex, images) => {
+    harness.resolveCachedOrFreshAssetUrl.mockReset();
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
       if (resource.url.endsWith("missing.png")) throw new Error("not found");
       return `https://signed.test/${resource.url.split("/").pop()}`;
@@ -479,6 +579,162 @@ it.each([
     });
   },
 );
+
+it("resolves only a prioritized sliding window around activeIndex and expands on page changes", async () => {
+  const callOrder: string[] = [];
+  harness.resolveCachedOrFreshAssetUrl.mockReset().mockImplementation(async (_envId, resource) => {
+    const name = resource.url?.split("/").pop() ?? "";
+    callOrder.push(name);
+    return {
+      url: `https://signed.test/${name}`,
+      expiresAt: Date.now() + 30 * 60_000,
+    };
+  });
+
+  const gallery = Array.from({ length: 12 }, (_, index) =>
+    image(`https://github.com/img-${index}.png`),
+  );
+  await using _preview = await openGallery(gallery[5]!, gallery, true);
+
+  // Active page first, then ±1, then ±2; pages outside [3..7] are never requested on open.
+  expect(callOrder[0]).toBe("img-5.png");
+  expect(callOrder.slice(1, 3)).toEqual(["img-6.png", "img-4.png"]);
+  expect(callOrder.slice(3, 5)).toEqual(["img-7.png", "img-3.png"]);
+  expect(callOrder).toHaveLength(5);
+
+  // Swiping to index 7 advances the window to resolve 8 and 9 without re-resolving 5..7.
+  await act(async () => {
+    harness.viewerCallbacks.onActiveIndexChange?.(7);
+  });
+  expect(callOrder).toEqual([
+    "img-5.png",
+    "img-6.png",
+    "img-4.png",
+    "img-7.png",
+    "img-3.png",
+    "img-8.png",
+    "img-9.png",
+  ]);
+  harness.resolveCachedOrFreshAssetUrl.mockReset();
+});
+
+it("populates cacheKey from fileRevision and uses forceRefresh only on explicit retry", async () => {
+  const threadId = ThreadId.make("thread-cache");
+  const mediaItem: FilePreviewItem = {
+    kind: "image",
+    environmentId,
+    resource: { _tag: "media-file", threadId, path: "/repo/shot.png" },
+  };
+  let calls = 0;
+  harness.resolveCachedOrFreshAssetUrl
+    .mockReset()
+    .mockImplementation(async (_envId, _resource, options) => {
+      calls += 1;
+      return {
+        url: options?.forceRefresh
+          ? "https://signed.test/shot-refreshed.png"
+          : "https://signed.test/shot-cached.png",
+        expiresAt: Date.now() + 30 * 60_000,
+        fileRevision: "rev-42",
+      };
+    });
+
+  await using _preview = await openGallery(mediaItem, [mediaItem], true);
+
+  expect(calls).toBe(1);
+  expect(harness.resolveCachedOrFreshAssetUrl).toHaveBeenLastCalledWith(
+    environmentId,
+    mediaItem.resource,
+    expect.not.objectContaining({ forceRefresh: true }),
+  );
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    images: [
+      {
+        uri: "https://signed.test/shot-cached.png",
+        cacheKey: `t3-file:${JSON.stringify([environmentId, threadId, "/repo/shot.png", "rev-42"])}`,
+      },
+    ],
+  });
+
+  await act(async () => {
+    harness.viewerCallbacks.onRetryImage?.(0);
+  });
+  expect(calls).toBe(2);
+  expect(harness.resolveCachedOrFreshAssetUrl).toHaveBeenLastCalledWith(
+    environmentId,
+    mediaItem.resource,
+    expect.objectContaining({ forceRefresh: true }),
+  );
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    images: [{ uri: "https://signed.test/shot-refreshed.png" }],
+  });
+  harness.resolveCachedOrFreshAssetUrl.mockReset();
+});
+
+it("handles onRetryImage cleanly for direct-URI images by bumping a retry cacheKey without calling asset resolution", async () => {
+  harness.resolveCachedOrFreshAssetUrl.mockReset();
+  const directItem: FilePreviewItem = {
+    kind: "image",
+    uri: "https://assets.test/direct.png",
+    name: "direct.png",
+  };
+  await using _preview = await openGallery(directItem, [directItem], true);
+
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    images: [{ uri: "https://assets.test/direct.png" }],
+  });
+
+  await act(async () => {
+    harness.viewerCallbacks.onRetryImage?.(0);
+  });
+
+  expect(harness.resolveCachedOrFreshAssetUrl).not.toHaveBeenCalled();
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    images: [
+      {
+        uri: "https://assets.test/direct.png",
+        cacheKey: "https://assets.test/direct.png#retry=1",
+      },
+    ],
+  });
+});
+
+it("opens AndroidFilePreviewModal progressively and keeps MediaPreviewHeader mounted across swipes", async () => {
+  harness.resolveCachedOrFreshAssetUrl.mockReset();
+  const slow = Promise.withResolvers<string>();
+  harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) =>
+    resource.url.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
+  );
+  const selected = image("https://github.com/a.png");
+  await using preview = await openGallery(
+    selected,
+    [image("https://github.com/slow.png"), selected],
+    true,
+    { useAndroidModal: true },
+  );
+
+  // Android opens immediately without waiting for the slow sibling URL.
+  expect(harness.mounts).toBe(1);
+  expect(harness.headerMounts).toBe(1);
+  expect(harness.previews.at(-1)).toMatchObject({
+    selectedIndex: 1,
+    images: [
+      expect.not.objectContaining({ uri: expect.anything() }),
+      { uri: "https://signed.test/a.png" },
+    ],
+  });
+
+  await act(async () => slow.resolve("https://signed.test/slow.png"));
+
+  // Swiping to page 0 updates props without unmounting/remounting MediaPreviewHeader.
+  const page0Button = preview.container.querySelector<HTMLButtonElement>("[data-page='0']");
+  await act(async () => page0Button!.click());
+  expect(harness.headerMounts).toBe(1);
+});
 
 it("closes the preview when the selected image cannot be resolved", async () => {
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
@@ -517,7 +773,7 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
     if (url !== reachableUrl) throw new Error("Address unreachable");
     return { uri: localPdf, share: async () => {}, dispose: () => {} };
   });
-  await using preview = await openGallery(pdf, [], false);
+  await using preview = await openGallery(pdf, [], false, { useAndroidModal: true });
   expect(preview.container.textContent).toContain("Could not load PDF");
 
   reachableUrl = currentUrl;
@@ -623,4 +879,70 @@ it("handles Android viewer menu actions, hardware back, chrome toggle, no-action
     container.querySelector<HTMLButtonElement>("[aria-label='Close image']")!.click();
   });
   expect(onDraftClose).toHaveBeenCalledOnce();
+});
+
+it("transitions a failing direct-URI image in AndroidFilePreviewModal cleanly to failed/Retry UI instead of spinning forever", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.useRealViewer = true;
+  harness.expoImageMounts = 0;
+  harness.latestExpoImageOnError = null;
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await using _cleanup = {
+    [Symbol.asyncDispose]: async () => {
+      harness.useRealViewer = false;
+      await act(async () => root.unmount());
+    },
+  };
+
+  await act(async () => {
+    root.render(
+      <AndroidFilePreviewModal
+        source={{
+          kind: "image",
+          uri: "https://assets.test/direct-broken.png",
+          name: "direct-broken.png",
+        }}
+        onRequestClose={vi.fn()}
+      />,
+    );
+  });
+
+  expect(harness.expoImageMounts).toBe(1);
+  expect(container.querySelector('[data-testid="activity-indicator"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="android-image-viewer-failed"]')).toBeNull();
+
+  // First onError remounts <Image> once with a bumped retry cacheKey.
+  await act(async () => {
+    harness.latestExpoImageOnError?.();
+  });
+  expect(harness.expoImageMounts).toBe(2);
+  expect(container.querySelector("img")?.getAttribute("data-cache-key")).toBe(
+    "https://assets.test/direct-broken.png#retry=1",
+  );
+  expect(container.querySelector("img")?.getAttribute("data-cache-policy")).toBe("none");
+
+  // Second onError stops spinning immediately and shows the failed/Retry UI.
+  await act(async () => {
+    harness.latestExpoImageOnError?.();
+  });
+  expect(container.querySelector('[data-testid="activity-indicator"]')).toBeNull();
+  expect(container.querySelector('[data-testid="android-image-viewer-failed"]')).not.toBeNull();
+  const retryButton = container.querySelector<HTMLButtonElement>('[aria-label="Try again"]');
+  expect(retryButton).not.toBeNull();
+
+  // Tapping Try again remounts again and returns cleanly to the failed UI on error.
+  await act(async () => {
+    retryButton!.click();
+  });
+  expect(harness.expoImageMounts).toBe(3);
+  expect(container.querySelector("img")?.getAttribute("data-cache-key")).toBe(
+    "https://assets.test/direct-broken.png#retry=2",
+  );
+  await act(async () => {
+    harness.latestExpoImageOnError?.();
+  });
+  expect(container.querySelector('[data-testid="activity-indicator"]')).toBeNull();
+  expect(container.querySelector('[data-testid="android-image-viewer-failed"]')).not.toBeNull();
 });

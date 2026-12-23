@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  SOURCE_CONTROL_MEDIA_ASSET,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";
 import { contextImageGallery } from "./contextImageGallery";
@@ -125,5 +131,89 @@ describe("image preview groups", () => {
         },
       });
     }
+  });
+
+  it("matches by normalized URI or (environmentId + path) before inserting, and respects insertUnmatchedAt", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const threadId = ThreadId.make("thread-1");
+
+    const earlier: FilePreviewItem = {
+      kind: "image",
+      name: "earlier.png",
+      uri: "https://cdn.example.com/earlier.png",
+    };
+    const hostedInGallery: FilePreviewItem = {
+      kind: "image",
+      name: "diagram.png",
+      environmentId: envA,
+      resource: {
+        _tag: SOURCE_CONTROL_MEDIA_ASSET,
+        cwd: "/repo",
+        url: "https://cdn.example.com/diagram.png",
+      },
+    };
+    const workspaceInGallery: FilePreviewItem = {
+      kind: "image",
+      name: "shot.png",
+      environmentId: envA,
+      resource: {
+        _tag: "media-file",
+        threadId,
+        path: "/repo/shots/shot.png",
+      },
+    };
+
+    // Secondary match by normalized URI (host casing + trailing slash + empty hash).
+    const tappedDirectUri: FilePreviewItem = {
+      kind: "image",
+      name: "diagram.png",
+      uri: "https://CDN.EXAMPLE.COM/diagram.png/#",
+    };
+    const uriMatched = filePreviewGallery(
+      tappedDirectUri,
+      [earlier, hostedInGallery, workspaceInGallery],
+      { insertUnmatchedAt: "end" },
+    );
+    expect(uriMatched).toHaveLength(3);
+    expect(uriMatched[1]).toBe(tappedDirectUri);
+
+    // Secondary match by (environmentId + normalized path) across workspace-file vs media-file.
+    const tappedWorkspaceFile: FilePreviewItem = {
+      kind: "image",
+      name: "shot.png",
+      environmentId: envA,
+      resource: {
+        _tag: "workspace-file",
+        threadId,
+        path: "/repo/./shots\\shot.png",
+      },
+    };
+    const pathMatched = filePreviewGallery(
+      tappedWorkspaceFile,
+      [earlier, hostedInGallery, workspaceInGallery],
+      { insertUnmatchedAt: "end" },
+    );
+    expect(pathMatched).toHaveLength(3);
+    expect(pathMatched[2]).toBe(tappedWorkspaceFile);
+
+    // Different environmentId with the same path must NOT collide; insertUnmatchedAt controls placement.
+    const otherEnvFile: FilePreviewItem = {
+      kind: "image",
+      name: "shot.png",
+      environmentId: envB,
+      resource: {
+        _tag: "workspace-file",
+        threadId,
+        path: "/repo/shots/shot.png",
+      },
+    };
+    const insertedAtEnd = filePreviewGallery(otherEnvFile, [earlier, workspaceInGallery], {
+      insertUnmatchedAt: "end",
+    });
+    expect(insertedAtEnd).toEqual([earlier, workspaceInGallery, otherEnvFile]);
+
+    const insertedAtStartDefault = filePreviewGallery(otherEnvFile, [earlier, workspaceInGallery]);
+    expect(insertedAtStartDefault).toEqual([otherEnvFile, earlier, workspaceInGallery]);
   });
 });

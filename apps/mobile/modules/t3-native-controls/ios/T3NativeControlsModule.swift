@@ -17,7 +17,7 @@ public final class T3NativeControlsModule: Module {
   private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
-    Events("videoPlaybackChange")
+    Events("videoPlaybackChange", "filePreviewPageChange", "filePreviewRetry")
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -105,9 +105,9 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     // A nil URL is still resolving in JS and arrives later through updateFile.
-    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, promise: Promise) in
+    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, cachedPaths: [String?], promise: Promise) in
       guard !urls.isEmpty, urls.count == titles.count, urls.count == sourceIdentifiers.count,
-        urls.indices.contains(selectedIndex)
+        urls.count == cachedPaths.count, urls.indices.contains(selectedIndex)
       else {
         throw URLError(.badURL)
       }
@@ -118,6 +118,12 @@ public final class T3NativeControlsModule: Module {
       else { throw URLError(.cannotLoadFromNetwork) }
       let viewer = T3NativeImageViewer(
         identifier: identifier, sources: self.presentationSources, sourceIdentifiers: sourceIdentifiers,
+        onPageChange: { [weak self] index in
+          self?.sendEvent("filePreviewPageChange", ["identifier": identifier, "index": index])
+        },
+        onRetryRequest: { [weak self] index in
+          self?.sendEvent("filePreviewRetry", ["identifier": identifier, "index": index])
+        },
         onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
         completion: { [weak self] error in
           if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
@@ -125,7 +131,13 @@ public final class T3NativeControlsModule: Module {
         }
       )
       self.imageViewer = viewer
-      viewer.present(urls: urls, titles: titles, selectedIndex: selectedIndex, from: presenter)
+      viewer.present(
+        urls: urls,
+        cachedPaths: cachedPaths,
+        titles: titles,
+        selectedIndex: selectedIndex,
+        from: presenter
+      )
     }.runOnQueue(.main)
 
     // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
@@ -135,8 +147,10 @@ public final class T3NativeControlsModule: Module {
     }
 
     // A nil URL marks the item as one that could not be resolved.
-    AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?) in
-      if self.imageViewer?.identifier == identifier { self.imageViewer?.update(index: index, url: url) }
+    AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?, cachedPath: String?) in
+      if self.imageViewer?.identifier == identifier {
+        self.imageViewer?.update(index: index, url: url, cachedPath: cachedPath)
+      }
     }.runOnQueue(.main)
 
     OnDestroy {
@@ -194,6 +208,37 @@ public final class T3NativeControlsModule: Module {
           promise.resolve(infos.contains { $0.kind == kind || $0.kind.hasSuffix(".\(kind)") })
         case .failure:
           promise.resolve(true)
+        }
+      }
+    }
+
+    AsyncFunction("extractPptxPackage") { (localUri: String, outputDirUri: String, maxSlides: Int, maxImageDim: Int, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          let result = try T3PptxExtractor.extractPackage(
+            localUri: localUri,
+            outputDirUri: outputDirUri,
+            maxSlides: maxSlides,
+            maxImageDim: maxImageDim
+          )
+          promise.resolve(result)
+        } catch {
+          promise.reject("E_PPTX_EXTRACT", error.localizedDescription)
+        }
+      }
+    }
+
+    AsyncFunction("extractPptxMediaEntry") { (localUri: String, entryPath: String, destFileUri: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          let uri = try T3PptxExtractor.extractMediaEntry(
+            localUri: localUri,
+            entryPath: entryPath,
+            destFileUri: destFileUri
+          )
+          promise.resolve(uri)
+        } catch {
+          promise.reject("E_PPTX_MEDIA_EXTRACT", error.localizedDescription)
         }
       }
     }
