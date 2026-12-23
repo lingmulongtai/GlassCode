@@ -17,10 +17,17 @@ export interface ExtractedPptxMedia {
   readonly height: number | null;
 }
 
+export interface ExtractedPptxEmbeddedMedia {
+  readonly entryPath: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
 export interface ExtractedPptxPackage {
   readonly encrypted: boolean;
   readonly xmlEntries: Readonly<Record<string, string>>;
   readonly mediaEntries: Readonly<Record<string, ExtractedPptxMedia>>;
+  readonly embeddedMedia?: Readonly<Record<string, ExtractedPptxEmbeddedMedia>>;
 }
 
 interface T3NativeControlsFileModule {
@@ -31,6 +38,11 @@ interface T3NativeControlsFileModule {
     maxSlides: number,
     maxImageDim: number,
   ) => Promise<ExtractedPptxPackage>;
+  extractPptxMediaEntry?: (
+    zipUri: string,
+    entryPath: string,
+    destFileUri: string,
+  ) => Promise<string>;
   downloadFileWithProgress?: (
     url: string,
     destinationUri: string,
@@ -93,9 +105,13 @@ export async function saveFileToDownloads(
 }
 
 export function canExtractPptxNatively(): boolean {
-  if (Platform.OS !== "android") return false;
   const mod = getNativeControlsModule();
   return typeof mod?.extractPptxPackage === "function";
+}
+
+export function canExtractPptxMediaEntryNatively(): boolean {
+  const mod = getNativeControlsModule();
+  return typeof mod?.extractPptxMediaEntry === "function";
 }
 
 export async function extractPptxPackage(
@@ -110,6 +126,18 @@ export async function extractPptxPackage(
   const maxSlides = options?.maxSlides ?? DEFAULT_MAX_PPTX_SLIDES;
   const maxImageDim = options?.maxImageDim ?? DEFAULT_MAX_PPTX_IMAGE_DIM;
   return mod.extractPptxPackage(localUri, outputDirUri, maxSlides, maxImageDim);
+}
+
+export async function extractPptxMediaEntry(
+  zipUri: string,
+  entryPath: string,
+  destFileUri: string,
+): Promise<string> {
+  const mod = getNativeControlsModule();
+  if (typeof mod?.extractPptxMediaEntry !== "function") {
+    throw new Error("Native PPTX media extraction is unavailable on this device.");
+  }
+  return mod.extractPptxMediaEntry(zipUri, entryPath, destFileUri);
 }
 
 export async function downloadNativeFileWithProgress(input: {

@@ -307,6 +307,22 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    AsyncFunction("extractPptxMediaEntry").Coroutine {
+      localUri: String,
+      entryPath: String,
+      destFileUri: String,
+      ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        T3PptxExtractor.extractPptxMediaEntryAndroid(
+          context = context,
+          localUri = localUri,
+          entryPath = entryPath,
+          destFileUri = destFileUri,
+        )
+      }
+    }
+
     OnActivityResult { _, (requestCode) ->
       if (requestCode == 7343) {
         filePreviewPromise?.resolve(null)

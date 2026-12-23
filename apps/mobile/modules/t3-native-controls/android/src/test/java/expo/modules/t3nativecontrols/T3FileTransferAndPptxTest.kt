@@ -121,6 +121,161 @@ class T3FileTransferAndPptxTest {
 
       assertNull(result.mediaEntries["ppt/media/demo.mp4"])
       assertNull(result.mediaEntries["ppt/media/unused.jpg"])
+      val videoCatalog = result.embeddedMedia["ppt/media/demo.mp4"]
+      assertNotNull(videoCatalog)
+      assertEquals("ppt/media/demo.mp4", videoCatalog!!.entryPath)
+      assertEquals("video/mp4", videoCatalog.mimeType)
+      assertEquals(fakeVideo.size.toLong(), videoCatalog.sizeBytes)
+      assertEquals(1, outDir.listFiles()?.size ?: 0)
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun extractsLayoutsMastersThemesSvgImagesAndStreamsEmbeddedVideoOnDemand() {
+    val tempRoot = Files.createTempDirectory("t3-pptx-full-extract-test").toFile()
+    try {
+      val pptxFile = File(tempRoot, "rich.pptx")
+      val outDir = File(tempRoot, "out")
+      val svgBytes = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"/>"
+        .toByteArray(StandardCharsets.UTF_8)
+      val masterPng = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+      )
+      val videoBytes = ByteArray(4096) { index -> ((index * 17 + 3) and 0xFF).toByte() }
+      val audioBytes = ByteArray(1024) { index -> ((index * 13) and 0xFF).toByte() }
+
+      writeZip(
+        pptxFile,
+        listOf(
+          "ppt/presentation.xml" to """
+            <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+            </p:presentation>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/_rels/presentation.xml.rels" to """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/slide1.xml" to """
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                   xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+                   xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:cSld><p:spTree>
+                <p:pic><p:blipFill><a:blip><a:extLst><a:ext><asvg:svgBlip r:embed="rIdSvg"/></a:ext></a:extLst></a:blip></p:blipFill></p:pic>
+              </p:spTree></p:cSld>
+            </p:sld>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/_rels/slide1.xml.rels" to """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+              <Relationship Id="rIdSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/vector.svg"/>
+              <Relationship Id="rIdVid" Type="http://schemas.microsoft.com/office/2007/relationships/media" Target="../media/clip.mp4"/>
+              <Relationship Id="rIdAud" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio" Target="../media/voice.m4a"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slideLayouts/slideLayout1.xml" to "<p:sldLayout/>".toByteArray(StandardCharsets.UTF_8),
+          "ppt/slideLayouts/_rels/slideLayout1.xml.rels" to """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slideMasters/slideMaster1.xml" to """
+            <p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                         xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                         xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed="rIdBg"/></a:blipFill></p:bgPr></p:bg></p:cSld>
+            </p:sldMaster>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slideMasters/_rels/slideMaster1.xml.rels" to """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+              <Relationship Id="rIdBg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/master_bg.png"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/theme/theme1.xml" to "<a:theme name=\"Office\"/>".toByteArray(StandardCharsets.UTF_8),
+          "ppt/media/vector.svg" to svgBytes,
+          "ppt/media/master_bg.png" to masterPng,
+          "ppt/media/clip.mp4" to videoBytes,
+          "ppt/media/voice.m4a" to audioBytes,
+        ),
+      )
+
+      val result = T3PptxExtractor.extractPptxPackageFromFile(
+        zipFile = pptxFile,
+        outputDir = outDir,
+        maxSlides = 200,
+        maxImageDim = 1600,
+        imageWriter = T3PptxExtractor.plainStreamImageWriter,
+      )
+
+      assertTrue(result.xmlEntries.containsKey("ppt/slidelayouts/slidelayout1.xml"))
+      assertTrue(result.xmlEntries.containsKey("ppt/slidelayouts/_rels/slidelayout1.xml.rels"))
+      assertTrue(result.xmlEntries.containsKey("ppt/slidemasters/slidemaster1.xml"))
+      assertTrue(result.xmlEntries.containsKey("ppt/slidemasters/_rels/slidemaster1.xml.rels"))
+      assertTrue(result.xmlEntries.containsKey("ppt/theme/theme1.xml"))
+
+      val svgInfo = result.mediaEntries["ppt/media/vector.svg"]
+      assertNotNull(svgInfo)
+      assertEquals("image/svg+xml", svgInfo!!.mimeType)
+      assertArrayEquals(svgBytes, resolveLocalFile(svgInfo.uri).readBytes())
+
+      val bgInfo = result.mediaEntries["ppt/media/master_bg.png"]
+      assertNotNull(bgInfo)
+      assertEquals("image/png", bgInfo!!.mimeType)
+
+      assertEquals(2, result.embeddedMedia.size)
+      assertEquals("video/mp4", result.embeddedMedia["ppt/media/clip.mp4"]?.mimeType)
+      assertEquals(videoBytes.size.toLong(), result.embeddedMedia["ppt/media/clip.mp4"]?.sizeBytes)
+      assertEquals("audio/mp4", result.embeddedMedia["ppt/media/voice.m4a"]?.mimeType)
+
+      val destVideo = File(tempRoot, "cached-media/clip.mp4")
+      val extractedUri = T3PptxExtractor.extractPptxMediaEntryFromFile(
+        zipFile = pptxFile,
+        entryPath = "PPT/Media/clip.mp4",
+        destFile = destVideo,
+      )
+      assertEquals(destVideo.toURI().toString(), extractedUri)
+      assertArrayEquals(videoBytes, destVideo.readBytes())
+      assertFalse(File(destVideo.parentFile, "clip.mp4.part").exists())
+
+      // Second call skips copy when destination exists with matching size.
+      val sentinel = ByteArray(videoBytes.size) { 0x5A }
+      destVideo.writeBytes(sentinel)
+      val cachedUri = T3PptxExtractor.extractPptxMediaEntryFromFile(
+        zipFile = pptxFile,
+        entryPath = "ppt/media/clip.mp4",
+        destFile = destVideo,
+      )
+      assertEquals(destVideo.toURI().toString(), cachedUri)
+      assertArrayEquals(sentinel, destVideo.readBytes())
+
+      // Reject traversal and non-media entries.
+      try {
+        T3PptxExtractor.extractPptxMediaEntryFromFile(
+          zipFile = pptxFile,
+          entryPath = "../ppt/media/clip.mp4",
+          destFile = File(tempRoot, "bad1.mp4"),
+        )
+        fail("Expected path traversal to be rejected.")
+      } catch (_: IllegalArgumentException) {
+        // Expected.
+      }
+      try {
+        T3PptxExtractor.extractPptxMediaEntryFromFile(
+          zipFile = pptxFile,
+          entryPath = "ppt/presentation.xml",
+          destFile = File(tempRoot, "bad2.xml"),
+        )
+        fail("Expected non-media entry to be rejected.")
+      } catch (_: IllegalArgumentException) {
+        // Expected.
+      }
     } finally {
       tempRoot.deleteRecursively()
     }

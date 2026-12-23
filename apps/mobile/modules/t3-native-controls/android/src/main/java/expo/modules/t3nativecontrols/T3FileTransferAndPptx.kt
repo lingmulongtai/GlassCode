@@ -542,10 +542,17 @@ internal data class ExtractedPptxMediaInfo(
   val height: Int?,
 )
 
+internal data class ExtractedPptxEmbeddedMediaInfo(
+  val entryPath: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+)
+
 internal data class ExtractedPptxPackageResult(
   val encrypted: Boolean,
   val xmlEntries: Map<String, String>,
   val mediaEntries: Map<String, ExtractedPptxMediaInfo>,
+  val embeddedMedia: Map<String, ExtractedPptxEmbeddedMediaInfo> = emptyMap(),
 ) {
   fun toBridgeMap(): Map<String, Any> = mapOf(
     "encrypted" to encrypted,
@@ -556,6 +563,13 @@ internal data class ExtractedPptxPackageResult(
         "mimeType" to info.mimeType,
         "width" to info.width,
         "height" to info.height,
+      )
+    },
+    "embeddedMedia" to embeddedMedia.mapValues { (_, info) ->
+      mapOf(
+        "entryPath" to info.entryPath,
+        "mimeType" to info.mimeType,
+        "sizeBytes" to info.sizeBytes.toDouble(),
       )
     },
   )
@@ -579,12 +593,13 @@ internal fun interface PptxImageWriter {
  */
 internal object T3PptxExtractor {
   private const val MAX_SINGLE_XML_BYTES = 2 * 1024 * 1024
-  private const val MAX_TOTAL_XML_BYTES = 24 * 1024 * 1024
+  private const val MAX_TOTAL_XML_BYTES = 32 * 1024 * 1024
   private const val MAX_SINGLE_MEDIA_BYTES = 64L * 1024L * 1024L
+  private const val MAX_SINGLE_EMBEDDED_MEDIA_BYTES = 512L * 1024L * 1024L
   private const val REENCODE_IMAGE_BYTES = 3L * 1024L * 1024L
   private const val FALLBACK_UNDECODED_IMAGE_MAX_BYTES = 8L * 1024L * 1024L
-  private const val MAX_TOTAL_IMAGES = 120
-  private const val MAX_IMAGES_PER_SLIDE = 8
+  private const val MAX_TOTAL_IMAGES = 512
+  private const val MAX_IMAGES_PER_SLIDE = 32
   private const val TRANSFER_BUFFER_BYTES = 64 * 1024
   private const val XML_READ_BUFFER_BYTES = 16 * 1024
 
@@ -606,6 +621,21 @@ internal object T3PptxExtractor {
     ".gif" to "image/gif",
     ".webp" to "image/webp",
     ".bmp" to "image/bmp",
+    ".svg" to "image/svg+xml",
+  )
+
+  private val EMBEDDED_MEDIA_MIME_BY_EXTENSION = mapOf(
+    ".mp4" to "video/mp4",
+    ".m4v" to "video/x-m4v",
+    ".mov" to "video/quicktime",
+    ".webm" to "video/webm",
+    ".mkv" to "video/x-matroska",
+    ".3gp" to "video/3gpp",
+    ".mp3" to "audio/mpeg",
+    ".m4a" to "audio/mp4",
+    ".wav" to "audio/wav",
+    ".aac" to "audio/aac",
+    ".ogg" to "audio/ogg",
   )
 
   private val XML_COMMENT_REGEX = Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL))
@@ -614,7 +644,7 @@ internal object T3PptxExtractor {
   private val SLIDE_ID_TAG_REGEX =
     Regex("<(?:[A-Za-z_][\\w.-]*:)?sldId\\b([^>]*)/?>")
   private val BLIP_TAG_REGEX =
-    Regex("<(?:[A-Za-z_][\\w.-]*:)?blip\\b([^>]*)/?>")
+    Regex("<(?:[A-Za-z_][\\w.-]*:)?(?:blip|svgBlip)\\b([^>]*)/?>")
   private val XML_ATTR_REGEX =
     Regex("([A-Za-z_][\\w:.-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
   private val XML_ENTITY_REGEX =
@@ -624,6 +654,12 @@ internal object T3PptxExtractor {
   private val SLIDE_FALLBACK_REGEX = Regex("^ppt/slides/slide(\\d+)\\.xml$")
   private val NOTES_TARGET_REGEX =
     Regex("notesslides/notesslide\\d+\\.xml$", RegexOption.IGNORE_CASE)
+  private val SLIDE_LAYOUT_TARGET_REGEX =
+    Regex("slidelayouts/slidelayout\\d+\\.xml$", RegexOption.IGNORE_CASE)
+  private val SLIDE_MASTER_TARGET_REGEX =
+    Regex("slidemasters/slidemaster\\d+\\.xml$", RegexOption.IGNORE_CASE)
+  private val THEME_TARGET_REGEX =
+    Regex("theme/theme(?:override)?\\d*\\.xml$", RegexOption.IGNORE_CASE)
 
   private data class OoxmlRel(
     val id: String,
@@ -668,6 +704,15 @@ internal object T3PptxExtractor {
     val rawBytes = copyBoundedToFile(inputStream, rawFile, maxEntryBytes)
     if (rawBytes <= 0L) {
       return@PptxImageWriter null
+    }
+
+    if (mimeType == "image/svg+xml") {
+      return@PptxImageWriter ExtractedPptxMediaInfo(
+        uri = rawFile.toURI().toString(),
+        mimeType = mimeType,
+        width = null,
+        height = null,
+      )
     }
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -790,6 +835,134 @@ internal object T3PptxExtractor {
     ).toBridgeMap()
   }
 
+  fun extractPptxMediaEntryAndroid(
+    context: Context,
+    localUri: String,
+    entryPath: String,
+    destFileUri: String,
+  ): String {
+    val destFile = resolveLocalFile(destFileUri)
+    val trimmed = localUri.trim()
+    if (trimmed.startsWith("content:", ignoreCase = true)) {
+      val normalizedTarget = validateRequestedMediaEntryPath(entryPath)
+      val input = context.contentResolver.openInputStream(Uri.parse(trimmed))
+        ?: error("The presentation file is no longer available.")
+      input.use { stream ->
+        java.util.zip.ZipInputStream(BufferedInputStream(stream)).use { zis ->
+          while (true) {
+            val entry = zis.nextEntry ?: break
+            if (!entry.isDirectory && normalizeZipPath(entry.name) == normalizedTarget) {
+              if (entry.size > MAX_SINGLE_EMBEDDED_MEDIA_BYTES) {
+                throw IllegalStateException("Embedded media entry exceeds the 512 MB safety limit.")
+              }
+              if (destFile.isFile && entry.size > 0L && destFile.length() == entry.size) {
+                return destFile.toURI().toString()
+              }
+              return writeEntryAtomically(zis, destFile, MAX_SINGLE_EMBEDDED_MEDIA_BYTES)
+            }
+          }
+        }
+      }
+      throw IllegalArgumentException("Embedded media entry not found: $entryPath")
+    }
+
+    return extractPptxMediaEntryFromFile(
+      zipFile = resolveLocalFile(trimmed),
+      entryPath = entryPath,
+      destFile = destFile,
+    )
+  }
+
+  internal fun extractPptxMediaEntryFromFile(
+    zipFile: File,
+    entryPath: String,
+    destFile: File,
+  ): String {
+    require(zipFile.isFile) { "Presentation file does not exist." }
+    val normalizedTarget = validateRequestedMediaEntryPath(entryPath)
+
+    ZipFile(zipFile).use { archive ->
+      var matched: ZipEntry? = null
+      val entries = archive.entries()
+      while (entries.hasMoreElements()) {
+        val candidate = entries.nextElement()
+        if (!candidate.isDirectory && normalizeZipPath(candidate.name) == normalizedTarget) {
+          matched = candidate
+          break
+        }
+      }
+      val entry = matched
+        ?: throw IllegalArgumentException("Embedded media entry not found: $entryPath")
+
+      if (entry.size > MAX_SINGLE_EMBEDDED_MEDIA_BYTES) {
+        throw IllegalStateException("Embedded media entry exceeds the 512 MB safety limit.")
+      }
+      if (destFile.isFile && entry.size > 0L && destFile.length() == entry.size) {
+        return destFile.toURI().toString()
+      }
+
+      return archive.getInputStream(entry).use { input ->
+        writeEntryAtomically(input, destFile, MAX_SINGLE_EMBEDDED_MEDIA_BYTES)
+      }
+    }
+  }
+
+  private fun validateRequestedMediaEntryPath(entryPath: String): String {
+    val trimmed = entryPath.trim()
+    require(trimmed.isNotEmpty()) { "Media entry path is required." }
+    require(!SCHEME_PREFIX_REGEX.containsMatchIn(trimmed)) { "Unsupported media entry path." }
+    val slashNormalized = trimmed.replace('\\', '/')
+    val rawSegments = slashNormalized.split('/')
+    require(rawSegments.none { it == ".." }) { "Invalid media entry path traversal." }
+    val normalized = normalizeZipPath(slashNormalized)
+    require(normalized.isNotEmpty()) { "Media entry path is empty." }
+    require(
+      embeddedMediaMimeForPath(normalized) != null || imageMimeForPath(normalized) != null,
+    ) { "Unsupported embedded media entry type: $entryPath" }
+    return normalized
+  }
+
+  private fun writeEntryAtomically(
+    input: InputStream,
+    destFile: File,
+    maxBytes: Long,
+  ): String {
+    destFile.parentFile?.mkdirs()
+    val partFile = File(destFile.parentFile, "${destFile.name}.part")
+    if (partFile.exists()) {
+      partFile.delete()
+    }
+    try {
+      var written = 0L
+      FileOutputStream(partFile).use { output ->
+        val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+        while (true) {
+          val read = input.read(buffer)
+          if (read < 0) break
+          if (read == 0) continue
+          written += read
+          if (written > maxBytes) {
+            throw IllegalStateException("Embedded media entry exceeds the 512 MB safety limit.")
+          }
+          output.write(buffer, 0, read)
+        }
+        output.flush()
+        runCatching { output.fd.sync() }
+      }
+      if (destFile.exists()) {
+        destFile.delete()
+      }
+      if (!partFile.renameTo(destFile)) {
+        partFile.copyTo(destFile, overwrite = true)
+        partFile.delete()
+      }
+      return destFile.toURI().toString()
+    } catch (error: Throwable) {
+      runCatching { partFile.delete() }
+      throw error
+    }
+  }
+
   internal fun extractPptxPackageFromFile(
     zipFile: File,
     outputDir: File,
@@ -871,7 +1044,7 @@ internal object T3PptxExtractor {
         throw IllegalStateException("Presentation XML entry exceeds the 2 MB safety limit.")
       }
       if (entry.size > remainingXmlBytes) {
-        throw IllegalStateException("Presentation XML content exceeds the 24 MB safety limit.")
+        throw IllegalStateException("Presentation XML content exceeds the 32 MB safety limit.")
       }
       val bytes = zip.getInputStream(entry).use { input ->
         readBoundedEntryBytes(input, MAX_SINGLE_XML_BYTES, remainingXmlBytes)
@@ -891,6 +1064,79 @@ internal object T3PptxExtractor {
       .take(maxSlides)
 
     val selectedMediaPaths = LinkedHashSet<String>()
+    val embeddedMedia = LinkedHashMap<String, ExtractedPptxEmbeddedMediaInfo>()
+    val slideLayoutPaths = LinkedHashSet<String>()
+    val slideMasterPaths = LinkedHashSet<String>()
+    val themePaths = LinkedHashSet<String>()
+
+    fun collectPartImages(
+      partPath: String,
+      partXml: String,
+      partRels: Map<String, OoxmlRel>,
+      maxPerPart: Int,
+    ) {
+      var partImageCount = 0
+      val seenPartMedia = HashSet<String>()
+
+      fun considerImageTarget(rel: OoxmlRel) {
+        if (partImageCount >= maxPerPart) return
+        if (rel.external) return
+        val mediaPath = resolveOoxmlTarget(partPath, rel.target) ?: return
+        if (!entriesByPath.containsKey(mediaPath)) return
+        if (imageMimeForPath(mediaPath) == null) return
+        if (!seenPartMedia.add(mediaPath)) return
+        if (selectedMediaPaths.contains(mediaPath)) {
+          partImageCount += 1
+          return
+        }
+        if (selectedMediaPaths.size >= MAX_TOTAL_IMAGES) return
+        selectedMediaPaths.add(mediaPath)
+        partImageCount += 1
+      }
+
+      val cleaned = stripXmlComments(partXml)
+      for (match in BLIP_TAG_REGEX.findAll(cleaned)) {
+        if (partImageCount >= maxPerPart) break
+        val attrs = parseXmlAttributes(match.groupValues[1])
+        val embedId = attrs["r:embed"] ?: attrs["embed"] ?: continue
+        val rel = partRels[embedId] ?: continue
+        considerImageTarget(rel)
+      }
+
+      for (rel in partRels.values) {
+        if (partImageCount >= maxPerPart) break
+        considerImageTarget(rel)
+      }
+    }
+
+    fun collectEmbeddedMedia(partPath: String, partRels: Map<String, OoxmlRel>) {
+      for (rel in partRels.values) {
+        if (rel.external) continue
+        val mediaPath = resolveOoxmlTarget(partPath, rel.target) ?: continue
+        val entry = entriesByPath[mediaPath] ?: continue
+        val mimeType = embeddedMediaMimeForPath(mediaPath) ?: continue
+        if (!embeddedMedia.containsKey(mediaPath)) {
+          embeddedMedia[mediaPath] = ExtractedPptxEmbeddedMediaInfo(
+            entryPath = mediaPath,
+            mimeType = mimeType,
+            sizeBytes = entry.size.coerceAtLeast(0L),
+          )
+        }
+      }
+    }
+
+    for (rel in presentationRels.values) {
+      if (rel.external) continue
+      val relTypeLower = rel.type.lowercase(Locale.ROOT)
+      val targetPath = resolveOoxmlTarget("ppt/presentation.xml", rel.target) ?: continue
+      if (!entriesByPath.containsKey(targetPath)) continue
+      when {
+        relTypeLower.endsWith("/slidemaster") || SLIDE_MASTER_TARGET_REGEX.containsMatchIn(rel.target) ->
+          slideMasterPaths.add(targetPath)
+        relTypeLower.endsWith("/theme") || THEME_TARGET_REGEX.containsMatchIn(rel.target) ->
+          themePaths.add(targetPath)
+      }
+    }
 
     for (slidePath in orderedSlidePaths) {
       val slideXml = readXmlIfPresent(slidePath) ?: continue
@@ -900,52 +1146,69 @@ internal object T3PptxExtractor {
 
       for (rel in slideRels.values) {
         if (rel.external) continue
+        val relTypeLower = rel.type.lowercase(Locale.ROOT)
+        val resolvedTarget = resolveOoxmlTarget(slidePath, rel.target) ?: continue
+        if (!entriesByPath.containsKey(resolvedTarget)) continue
+        when {
+          relTypeLower.endsWith("/notesslide") || NOTES_TARGET_REGEX.containsMatchIn(rel.target) ->
+            readXmlIfPresent(resolvedTarget)
+          relTypeLower.endsWith("/slidelayout") || SLIDE_LAYOUT_TARGET_REGEX.containsMatchIn(rel.target) ->
+            slideLayoutPaths.add(resolvedTarget)
+          relTypeLower.endsWith("/themeoverride") || relTypeLower.endsWith("/theme") ||
+            THEME_TARGET_REGEX.containsMatchIn(rel.target) ->
+            themePaths.add(resolvedTarget)
+        }
+      }
+
+      collectPartImages(slidePath, slideXml, slideRels, MAX_IMAGES_PER_SLIDE)
+      collectEmbeddedMedia(slidePath, slideRels)
+    }
+
+    for (layoutPath in slideLayoutPaths) {
+      val layoutXml = readXmlIfPresent(layoutPath) ?: continue
+      val layoutRelsXml = readXmlIfPresent(relsPathForPart(layoutPath))
+      val layoutRels = layoutRelsXml?.let(::parseRelationships).orEmpty()
+      for (rel in layoutRels.values) {
+        if (rel.external) continue
+        val relTypeLower = rel.type.lowercase(Locale.ROOT)
+        val resolvedTarget = resolveOoxmlTarget(layoutPath, rel.target) ?: continue
+        if (!entriesByPath.containsKey(resolvedTarget)) continue
+        when {
+          relTypeLower.endsWith("/slidemaster") || SLIDE_MASTER_TARGET_REGEX.containsMatchIn(rel.target) ->
+            slideMasterPaths.add(resolvedTarget)
+          relTypeLower.endsWith("/themeoverride") || relTypeLower.endsWith("/theme") ||
+            THEME_TARGET_REGEX.containsMatchIn(rel.target) ->
+            themePaths.add(resolvedTarget)
+        }
+      }
+      collectPartImages(layoutPath, layoutXml, layoutRels, MAX_IMAGES_PER_SLIDE)
+    }
+
+    for (masterPath in slideMasterPaths) {
+      val masterXml = readXmlIfPresent(masterPath) ?: continue
+      val masterRelsXml = readXmlIfPresent(relsPathForPart(masterPath))
+      val masterRels = masterRelsXml?.let(::parseRelationships).orEmpty()
+      for (rel in masterRels.values) {
+        if (rel.external) continue
+        val relTypeLower = rel.type.lowercase(Locale.ROOT)
+        val resolvedTarget = resolveOoxmlTarget(masterPath, rel.target) ?: continue
+        if (!entriesByPath.containsKey(resolvedTarget)) continue
         if (
-          rel.type.lowercase(Locale.ROOT).endsWith("/notesslide") ||
-          NOTES_TARGET_REGEX.containsMatchIn(rel.target)
+          relTypeLower.endsWith("/theme") ||
+          relTypeLower.endsWith("/themeoverride") ||
+          THEME_TARGET_REGEX.containsMatchIn(rel.target)
         ) {
-          val notesPath = resolveOoxmlTarget(slidePath, rel.target)
-          if (notesPath != null && entriesByPath.containsKey(notesPath)) {
-            readXmlIfPresent(notesPath)
-            break
-          }
+          themePaths.add(resolvedTarget)
         }
       }
+      collectPartImages(masterPath, masterXml, masterRels, MAX_IMAGES_PER_SLIDE)
+    }
 
-      var slideImageCount = 0
-      val seenSlideMedia = HashSet<String>()
-
-      fun considerImageTarget(rel: OoxmlRel) {
-        if (slideImageCount >= MAX_IMAGES_PER_SLIDE) return
-        if (rel.external) return
-        val mediaPath = resolveOoxmlTarget(slidePath, rel.target) ?: return
-        if (!entriesByPath.containsKey(mediaPath)) return
-        if (imageMimeForPath(mediaPath) == null) return
-        if (!seenSlideMedia.add(mediaPath)) return
-        if (selectedMediaPaths.contains(mediaPath)) {
-          slideImageCount += 1
-          return
-        }
-        if (selectedMediaPaths.size >= MAX_TOTAL_IMAGES) return
-        selectedMediaPaths.add(mediaPath)
-        slideImageCount += 1
-      }
-
-      // Prioritize image relationships actively embedded by <blip> tags on this slide.
-      val cleanedSlide = stripXmlComments(slideXml)
-      for (match in BLIP_TAG_REGEX.findAll(cleanedSlide)) {
-        if (slideImageCount >= MAX_IMAGES_PER_SLIDE) break
-        val attrs = parseXmlAttributes(match.groupValues[1])
-        val embedId = attrs["r:embed"] ?: attrs["embed"] ?: continue
-        val rel = slideRels[embedId] ?: continue
-        considerImageTarget(rel)
-      }
-
-      // Also collect any remaining image rels referenced by this slide's _rels file.
-      for (rel in slideRels.values) {
-        if (slideImageCount >= MAX_IMAGES_PER_SLIDE) break
-        considerImageTarget(rel)
-      }
+    if (themePaths.isEmpty() && entriesByPath.containsKey("ppt/theme/theme1.xml")) {
+      themePaths.add("ppt/theme/theme1.xml")
+    }
+    for (themePath in themePaths) {
+      readXmlIfPresent(themePath)
     }
 
     val mediaEntries = LinkedHashMap<String, ExtractedPptxMediaInfo>()
@@ -979,6 +1242,7 @@ internal object T3PptxExtractor {
       encrypted = false,
       xmlEntries = xmlEntries,
       mediaEntries = mediaEntries,
+      embeddedMedia = embeddedMedia,
     )
   }
 
@@ -1129,6 +1393,12 @@ internal object T3PptxExtractor {
     return IMAGE_MIME_BY_EXTENSION[normalizedPath.substring(dot)]
   }
 
+  private fun embeddedMediaMimeForPath(normalizedPath: String): String? {
+    val dot = normalizedPath.lastIndexOf('.')
+    if (dot <= 0) return null
+    return EMBEDDED_MEDIA_MIME_BY_EXTENSION[normalizedPath.substring(dot)]
+  }
+
   private fun hasOle2MagicHeader(file: File): Boolean {
     if (file.length() < OLE2_MAGIC.size) return false
     val header = ByteArray(OLE2_MAGIC.size)
@@ -1164,7 +1434,7 @@ internal object T3PptxExtractor {
         throw IllegalStateException("Presentation XML entry exceeds the 2 MB safety limit.")
       }
       if (readTotal > remainingTotalBytes) {
-        throw IllegalStateException("Presentation XML content exceeds the 24 MB safety limit.")
+        throw IllegalStateException("Presentation XML content exceeds the 32 MB safety limit.")
       }
       out.write(buffer, 0, read)
     }
