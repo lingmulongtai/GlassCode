@@ -1,9 +1,22 @@
-import { EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
-
 import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+  ThreadId,
+  type ScheduledTask,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { makeRawThreadShell } from "../../test-fixtures";
+import {
+  COMPLETION_CONFIRM_GRACE_MS,
   collectThreadNotificationEvents,
+  createCompletionConfirmationGate,
+  enrichThreadAlertSources,
   evaluateThreadNotificationSweepTrigger,
   formatUsageProviderLabel,
   POST_ALERT_SWEEP_WINDOW_MS,
@@ -11,6 +24,7 @@ import {
   presentedUsageNotificationsToDismiss,
   threadNotificationIdentifier,
   threadNotificationKind,
+  type CollectedThreadNotification,
   type ThreadAlertRow,
   usageResetNotifications,
   usageThresholdNotification,
@@ -32,14 +46,25 @@ const running: ThreadAlertRow = {
 };
 
 describe("thread notification transitions", () => {
-  it("alerts for a newly finished run once and skips stale or background-progress runs", () => {
+  it("alerts for a newly finished run once and skips stale or monitor-held background-wake runs", () => {
     const finished = { ...running, status: "completed" } as const;
     expect(threadNotificationKind(running, finished, now)).toBe("completion");
     expect(threadNotificationKind(finished, finished, now)).toBeNull();
     expect(threadNotificationKind(running, finished, now + 120_001)).toBeNull();
     expect(
-      threadNotificationKind(running, { ...finished, latestRunBackgroundWake: true }, now),
+      threadNotificationKind(
+        running,
+        {
+          ...finished,
+          latestRunBackgroundWake: true,
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
+        },
+        now,
+      ),
     ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, latestRunBackgroundWake: true }, now),
+    ).toBe("completion");
     expect(threadNotificationKind(running, { ...finished, status: "failed" }, now)).toBe("failure");
   });
 
@@ -68,6 +93,275 @@ describe("thread notification transitions", () => {
         now,
       ),
     ).toBe("approval");
+  });
+
+  it("suppresses completion while waiting on background work, subagents, remote work, timers, stop, quiet, or snooze", () => {
+    const finished: ThreadAlertRow = { ...running, status: "completed" };
+
+    // Suppressed cases
+    expect(
+      threadNotificationKind(
+        running,
+        { ...finished, pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" }] },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(
+        running,
+        {
+          ...finished,
+          pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: true }],
+        },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(
+        running,
+        {
+          ...finished,
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, runningSubagentCount: 1 }, now),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, blockedOnThreadWait: true }, now),
+    ).toBeNull();
+    expect(threadNotificationKind(running, { ...finished, remoteWorking: true }, now)).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, pendingSubagentRequest: "approval" }, now),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, activityRunStatus: "running" }, now),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, latestRunStopRequested: true }, now),
+    ).toBeNull();
+    expect(threadNotificationKind(running, { ...finished, latestRunQuiet: true }, now)).toBeNull();
+    expect(
+      threadNotificationKind(
+        running,
+        { ...finished, snoozedUntil: DateTime.makeUnsafe(now + 60_000) },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      threadNotificationKind(running, { ...finished, hasPendingOneShotTimer: true }, now),
+    ).toBeNull();
+
+    // Un-awaited daemon dev server command does NOT suppress completion.
+    expect(
+      threadNotificationKind(
+        running,
+        { ...finished, pendingBackgroundTasks: [{ taskId: "dev", kind: "command" }] },
+        now,
+      ),
+    ).toBe("completion");
+  });
+
+  it("emits completion once after transitioning from waiting to settled without a new run", () => {
+    const waiting: ThreadAlertRow = {
+      ...running,
+      status: "completed",
+      latestRunCompletedAt: DateTime.makeUnsafe(now),
+      pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" }],
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    const cleared: ThreadAlertRow = {
+      ...waiting,
+      pendingBackgroundTasks: [],
+      updatedAt: DateTime.makeUnsafe(now + 180_000),
+    };
+
+    expect(threadNotificationKind(running, waiting, now)).toBeNull();
+    expect(threadNotificationKind(waiting, cleared, now + 180_000)).toBe("completion");
+    expect(threadNotificationKind(cleared, cleared, now + 181_000)).toBeNull();
+  });
+
+  it("emits completion once a monitor-held background wake or activityRunStatus clears without a new run", () => {
+    const monitorHeld: ThreadAlertRow = {
+      ...running,
+      status: "completed",
+      latestRunBackgroundWake: true,
+      latestRunCompletedAt: DateTime.makeUnsafe(now),
+      pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    const monitorEnded: ThreadAlertRow = {
+      ...monitorHeld,
+      pendingBackgroundTasks: [],
+      updatedAt: DateTime.makeUnsafe(now + 180_000),
+    };
+    expect(threadNotificationKind(running, monitorHeld, now)).toBeNull();
+    expect(threadNotificationKind(monitorHeld, monitorEnded, now + 180_000)).toBe("completion");
+    expect(threadNotificationKind(monitorEnded, monitorEnded, now + 181_000)).toBeNull();
+
+    const activeOverlap: ThreadAlertRow = {
+      ...running,
+      status: "completed",
+      activityRunStatus: "running",
+      latestRunCompletedAt: DateTime.makeUnsafe(now),
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    const overlapCleared: ThreadAlertRow = {
+      ...activeOverlap,
+      activityRunStatus: null,
+      updatedAt: DateTime.makeUnsafe(now + 180_000),
+    };
+    expect(threadNotificationKind(running, activeOverlap, now)).toBeNull();
+    expect(threadNotificationKind(activeOverlap, overlapCleared, now + 180_000)).toBe("completion");
+    expect(threadNotificationKind(overlapCleared, overlapCleared, now + 181_000)).toBeNull();
+  });
+
+  it("enriches live sources with remoteWorking, pendingSubagentRequest, and one-shot timer flags", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const parentId = ThreadId.make("parent");
+    const remoteChildId = ThreadId.make("remote-child");
+    const timerThreadId = ThreadId.make("timer-thread");
+    const parent = makeRawThreadShell({ id: parentId, status: "completed" });
+    const remoteChild = makeRawThreadShell({
+      id: remoteChildId,
+      status: "completed",
+      delegatedFrom: { environmentId: env1, threadId: parentId, title: "Parent" },
+      pendingBackgroundTasks: [{ taskId: "sub", kind: "subagent" }],
+    });
+    const timerThread = makeRawThreadShell({ id: timerThreadId, status: "completed" });
+
+    const makeScheduledTask = (overrides: Partial<ScheduledTask>): ScheduledTask => ({
+      id: ScheduledTaskId.make("sched-1"),
+      title: "Timer",
+      prompt: "Check",
+      enabled: true,
+      schedule: { type: "once", runAt: "2026-01-02T00:10:00.000Z" },
+      projectId: ProjectId.make("proj-1"),
+      threadId: timerThreadId,
+      threadMode: "continue",
+      sendMode: "queue",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      nextRunAt: "2026-01-02T00:10:00.000Z",
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+      ...overrides,
+    });
+
+    const enriched = enrichThreadAlertSources([
+      {
+        environmentId: env1,
+        isLive: true,
+        threads: [parent, timerThread],
+        scheduledTasks: [
+          makeScheduledTask({}),
+          makeScheduledTask({
+            id: ScheduledTaskId.make("sched-recurring"),
+            threadId: parentId,
+            schedule: { type: "interval", everyMs: 60_000 },
+          }),
+        ],
+        remotePushHandlesAlerts: false,
+      },
+      {
+        environmentId: env2,
+        isLive: true,
+        threads: [remoteChild],
+        remotePushHandlesAlerts: false,
+      },
+    ]);
+
+    const enrichedParent = enriched[0]?.threads?.find((t) => t.id === parentId);
+    const enrichedTimer = enriched[0]?.threads?.find((t) => t.id === timerThreadId);
+    expect(enrichedParent?.remoteWorking).toBe(true);
+    expect(enrichedParent?.hasPendingOneShotTimer).toBeUndefined();
+    expect(enrichedTimer?.hasPendingOneShotTimer).toBe(true);
+  });
+});
+
+describe("createCompletionConfirmationGate", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const sampleAlert = (eventId = "run-1:completed"): CollectedThreadNotification => ({
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: ThreadId.make("thread-1"),
+    title: "Build task",
+    kind: "completion",
+    eventId,
+    dedupKey: `env-1|thread-1|completion|${eventId}`,
+  });
+
+  it("holds completion for 5s, delivers once confirmed, and cancels if state changes or disposes", () => {
+    vi.useFakeTimers();
+    let eligible = true;
+    const delivered: CollectedThreadNotification[] = [];
+    const cancelled: CollectedThreadNotification[] = [];
+    const gate = createCompletionConfirmationGate({
+      canDeliver: () => eligible,
+      onDeliver: (alert) => delivered.push(alert),
+      onCancel: (alert) => cancelled.push(alert),
+    });
+
+    const first = sampleAlert("run-1:completed");
+    gate.schedule(first);
+    vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS - 1_000);
+    expect(delivered).toEqual([]);
+
+    // Thread starts waiting or resumes before 5s -> reconcile cancels and releases dedup key.
+    eligible = false;
+    gate.reconcile();
+    vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS);
+    expect(delivered).toEqual([]);
+    expect(cancelled).toEqual([first]);
+
+    // Waiting finishes -> re-scheduled and delivers after 5s.
+    eligible = true;
+    const second = sampleAlert("run-1:completed");
+    gate.schedule(second);
+    vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS);
+    expect(delivered).toEqual([second]);
+
+    // Disposing cancels any pending timer cleanly.
+    const third = sampleAlert("run-2:completed");
+    gate.schedule(third);
+    gate.dispose();
+    vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS + 1_000);
+    expect(delivered).toEqual([second]);
+  });
+
+  it("cancels a pending completion if the thread becomes ineligible right at confirmation time", () => {
+    vi.useFakeTimers();
+    let eligible = true;
+    const delivered: CollectedThreadNotification[] = [];
+    const cancelled: CollectedThreadNotification[] = [];
+    const gate = createCompletionConfirmationGate({
+      canDeliver: () => eligible,
+      onDeliver: (alert) => delivered.push(alert),
+      onCancel: (alert) => cancelled.push(alert),
+    });
+
+    const alert = sampleAlert("run-3:completed");
+    gate.schedule(alert);
+    eligible = false;
+    vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS);
+    expect(delivered).toEqual([]);
+    expect(cancelled).toEqual([alert]);
+    gate.dispose();
   });
 });
 

@@ -6,10 +6,19 @@ import type {
   Project,
   ThreadId,
 } from "@t3tools/contracts";
-import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+  type ScheduledTask,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
+import {
+  isPendingThreadOneShotTimer,
+  projectThreadAwarenessV2,
+  subagentUserWait,
+} from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -281,5 +290,57 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
+  });
+
+  it("holds completion in running while a pending one-shot continue timer exists", () => {
+    const threadId = "thread-2" as ThreadId;
+    const baseTimer = {
+      id: ScheduledTaskId.make("timer-1"),
+      enabled: true,
+      schedule: { type: "once" as const, runAt: "2026-05-22T12:10:00.000Z" },
+      threadId,
+      threadMode: "continue" as const,
+      nextRunAt: "2026-05-22T12:10:00.000Z",
+    } satisfies Pick<
+      ScheduledTask,
+      "id" | "enabled" | "schedule" | "threadId" | "threadMode" | "nextRunAt"
+    >;
+
+    expect(isPendingThreadOneShotTimer(baseTimer, threadId)).toBe(true);
+    expect(isPendingThreadOneShotTimer({ ...baseTimer, enabled: false }, threadId)).toBe(false);
+    expect(isPendingThreadOneShotTimer({ ...baseTimer, nextRunAt: null }, threadId)).toBe(false);
+    expect(isPendingThreadOneShotTimer({ ...baseTimer, threadMode: "new_thread" }, threadId)).toBe(
+      false,
+    );
+    expect(
+      isPendingThreadOneShotTimer(
+        { ...baseTimer, schedule: { type: "interval", everyMs: 60_000 } },
+        threadId,
+      ),
+    ).toBe(false);
+    expect(
+      isPendingThreadOneShotTimer(
+        { ...baseTimer, schedule: { type: "fixed_time", timeOfDay: "09:00" } },
+        threadId,
+      ),
+    ).toBe(false);
+
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "completed" }),
+        hasPendingOneShotTimer: true,
+      }),
+    ).toMatchObject({ phase: "running" });
+
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "completed", settledOverride: "settled" }),
+        hasPendingOneShotTimer: true,
+      }),
+    ).toMatchObject({ phase: "running" });
   });
 });

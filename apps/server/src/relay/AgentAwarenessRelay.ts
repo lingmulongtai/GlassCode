@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
+  isPendingThreadOneShotTimer,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
@@ -29,6 +30,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
@@ -36,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -57,6 +60,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
@@ -340,6 +344,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentWait | null;
+  readonly hasPendingOneShotTimer?: boolean | undefined;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
@@ -371,6 +376,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     environmentId: input.environmentId,
     project: input.project.value,
     thread: input.thread.value,
+    hasPendingOneShotTimer: input.hasPendingOneShotTimer,
   };
   const state = projectThreadAwarenessV2({
     ...awarenessInput,
@@ -419,6 +425,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly startedAt: number;
   readonly projects: ReadonlyArray<Pick<Project, "id" | "title">>;
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
+  readonly pendingOneShotTimerThreadIds?: ReadonlySet<ThreadId> | undefined;
 }): ReadonlyArray<ThreadId> {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
@@ -433,6 +440,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         environmentId: input.environmentId,
         project,
         thread,
+        hasPendingOneShotTimer: input.pendingOneShotTimerThreadIds?.has(thread.id) === true,
       });
       return (
         state !== null &&
@@ -450,12 +458,16 @@ export interface AgentAwarenessSource {
     "getAgentAwarenessSnapshot" | "streamDomainEvents"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
+  readonly scheduledTasks?:
+    | Pick<ScheduledTaskService.ScheduledTaskService["Service"], "list" | "subscribeList">
+    | undefined;
 }
 
 /** @public */
 export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
   threads,
   projects,
+  scheduledTasks,
 }: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -706,11 +718,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
+    const hasPendingOneShotTimer =
+      Option.isSome(thread) &&
+      (thread.value.activityRunStatus ?? thread.value.status) === "completed"
+        ? yield* readPendingOneShotTimer(threadId)
+        : false;
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      hasPendingOneShotTimer,
     });
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
@@ -884,6 +902,32 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       .getAgentAwarenessSnapshot(threadId)
       .pipe(Effect.map((snapshot) => snapshot.threads[0] ?? null));
 
+  const readPendingOneShotTimer = (threadId: ThreadId) =>
+    scheduledTasks === undefined
+      ? Effect.succeed(false)
+      : scheduledTasks.list().pipe(
+          Effect.map((result) =>
+            result.tasks.some((task) => isPendingThreadOneShotTimer(task, threadId)),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+
+  const readPendingOneShotTimerThreadIds =
+    scheduledTasks === undefined
+      ? Effect.succeed(new Set<ThreadId>())
+      : scheduledTasks.list().pipe(
+          Effect.map((result) => {
+            const ids = new Set<ThreadId>();
+            for (const task of result.tasks) {
+              if (task.threadId !== null && isPendingThreadOneShotTimer(task, task.threadId)) {
+                ids.add(task.threadId);
+              }
+            }
+            return ids;
+          }),
+          Effect.orElseSucceed(() => new Set<ThreadId>()),
+        );
+
   // The subagent helpers below are untraced: they run per event inside
   // publishThreadUnsafe, whose span already covers them.
   const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
@@ -1049,15 +1093,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
     const projectSnapshot = yield* projects.snapshot;
-    const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
-      completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
-    });
+    const [activitySnapshot, pendingOneShotTimerThreadIds] = yield* Effect.all([
+      threads.getAgentAwarenessSnapshot(undefined, {
+        completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+      }),
+      readPendingOneShotTimerThreadIds,
+    ]);
     const activeThreadIds = new Set([
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
+        pendingOneShotTimerThreadIds,
       }),
       ...pendingRemovals,
     ]);
@@ -1194,6 +1242,50 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           }).pipe(Effect.andThen(enqueueThreadPublish(threadId)));
         }),
       );
+      if (scheduledTasks !== undefined) {
+        let previousTimerThreadIds = new Set<ThreadId>();
+        const scheduledTasksRetrySchedule = Schedule.exponential("1 second").pipe(
+          Schedule.modifyDelay(({ duration }) =>
+            Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+          ),
+        );
+        yield* forkParked(
+          Effect.suspend(() =>
+            Stream.runForEach(scheduledTasks.subscribeList(), (list) => {
+              const nextTimerThreadIds = new Set<ThreadId>();
+              for (const task of list.tasks) {
+                if (task.threadId !== null && isPendingThreadOneShotTimer(task, task.threadId)) {
+                  nextTimerThreadIds.add(task.threadId);
+                }
+              }
+              const changed: ThreadId[] = [];
+              for (const id of previousTimerThreadIds) {
+                if (!nextTimerThreadIds.has(id)) changed.push(id);
+              }
+              for (const id of nextTimerThreadIds) {
+                if (!previousTimerThreadIds.has(id)) changed.push(id);
+              }
+              previousTimerThreadIds = nextTimerThreadIds;
+              return Effect.forEach(changed, enqueueThreadPublish, { discard: true });
+            }),
+          ).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("agent activity scheduled task subscription failed; retrying", {
+                error,
+              }),
+            ),
+            // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: resubscribe with capped exponential backoff until the service scope closes
+            Effect.retry(scheduledTasksRetrySchedule),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("agent activity scheduled task subscription failed", {
+                    cause: Cause.pretty(cause),
+                  }),
+            ),
+          ),
+        );
+      }
     },
   );
 
@@ -1211,7 +1303,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  return yield* makeWithSource({ threads, projects });
+  const scheduledTasks = Option.getOrUndefined(
+    yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService),
+  );
+  return yield* makeWithSource({ threads, projects, scheduledTasks });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

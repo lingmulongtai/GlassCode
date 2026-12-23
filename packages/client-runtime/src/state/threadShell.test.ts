@@ -1367,3 +1367,80 @@ describe("runningSubagentCount", () => {
     registry.dispose();
   });
 });
+
+describe("delegated remote child waiting for background work", () => {
+  it("keeps parent remoteWorking true while a delegated child awaits subagents or commands, but not user action or blocked thread waits", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const parent = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      activityRunStatus: null,
+      pendingBackgroundTasks: [],
+    };
+    const remoteChildBase: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-waiting-child"),
+      creationSource: "mcp",
+      status: "completed",
+      activityRunStatus: null,
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    const parentRef = { environmentId, threadId: parent.id };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...remoteChildBase,
+          pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" }],
+        },
+      ],
+    });
+    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(true);
+
+    // Waiting on user action does not keep remoteWorking true (it surfaces via pendingSubagentRequest).
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...remoteChildBase,
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(false);
+
+    // A blocked thread wait does not count as active remote work.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...remoteChildBase,
+          status: "running",
+          activityRunStatus: "running",
+          blockedOnThreadWait: true,
+          pendingBackgroundTasks: [],
+        },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(false);
+
+    // Un-awaited daemon command does not keep parent remoteWorking true.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...remoteChildBase,
+          pendingBackgroundTasks: [{ taskId: "dev", kind: "command" }],
+        },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(false);
+
+    disposeParent();
+    registry.dispose();
+  });
+});

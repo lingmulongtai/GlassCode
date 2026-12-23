@@ -1,5 +1,17 @@
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScheduledTask,
+  ThreadId,
+} from "@t3tools/contracts";
+import { isPendingThreadOneShotTimer, subagentUserWait } from "@t3tools/shared/agentAwareness";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+  monitorHoldsWakeCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import {
   extractPresentedThreadNotification,
@@ -22,9 +34,92 @@ export type ThreadAlertRow = Pick<
   | "settledOverride"
   | "lastVisitedAt"
 > &
-  Partial<Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom">>;
+  Partial<
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "lineage"
+      | "delegatedFrom"
+      | "pendingBackgroundTasks"
+      | "activityRunStatus"
+      | "runningSubagentCount"
+      | "blockedOnThreadWait"
+      | "latestRunStopRequested"
+      | "latestRunQuiet"
+      | "snoozedUntil"
+      | "snoozedAt"
+    >
+  > & {
+    readonly remoteWorking?: boolean | undefined;
+    readonly pendingSubagentRequest?: string | null | undefined;
+    readonly hasPendingOneShotTimer?: boolean | undefined;
+  };
 
 export const POST_ALERT_SWEEP_WINDOW_MS = 10_000;
+export const COMPLETION_CONFIRM_GRACE_MS = 5_000;
+
+export function createCompletionConfirmationGate(input: {
+  readonly graceMs?: number;
+  readonly canDeliver: (alert: CollectedThreadNotification) => boolean;
+  readonly onDeliver: (alert: CollectedThreadNotification) => void;
+  readonly onCancel?: (alert: CollectedThreadNotification) => void;
+}) {
+  const graceMs = input.graceMs ?? COMPLETION_CONFIRM_GRACE_MS;
+  const pending = new Map<
+    string,
+    {
+      readonly timer: ReturnType<typeof setTimeout>;
+      readonly alert: CollectedThreadNotification;
+    }
+  >();
+  let disposed = false;
+
+  const keyFor = (environmentId: EnvironmentId, threadId: ThreadId) =>
+    `${environmentId}|${threadId}`;
+
+  const cancel = (environmentId: EnvironmentId, threadId: ThreadId, notifyCancel = true) => {
+    const key = keyFor(environmentId, threadId);
+    const entry = pending.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pending.delete(key);
+    if (notifyCancel) input.onCancel?.(entry.alert);
+  };
+
+  return {
+    schedule(alert: CollectedThreadNotification) {
+      if (disposed) return;
+      const key = keyFor(alert.environmentId, alert.threadId);
+      cancel(alert.environmentId, alert.threadId, false);
+      const timer = setTimeout(() => {
+        pending.delete(key);
+        if (disposed) return;
+        if (!input.canDeliver(alert)) {
+          input.onCancel?.(alert);
+          return;
+        }
+        input.onDeliver(alert);
+      }, graceMs);
+      pending.set(key, { timer, alert });
+    },
+    reconcile() {
+      for (const [key, entry] of pending) {
+        if (!input.canDeliver(entry.alert)) {
+          clearTimeout(entry.timer);
+          pending.delete(key);
+          input.onCancel?.(entry.alert);
+        }
+      }
+    },
+    cancel,
+    dispose() {
+      disposed = true;
+      for (const entry of pending.values()) {
+        clearTimeout(entry.timer);
+      }
+      pending.clear();
+    },
+  };
+}
 
 export function threadNotificationIdentifier(
   environmentId: EnvironmentId,
@@ -43,6 +138,153 @@ export interface ThreadNotificationEvent {
 }
 
 const fresh = (time: number, now: number, maxAgeMs: number) => Math.abs(now - time) <= maxAgeMs;
+
+export function isThreadCompletionHeldByWait(thread: ThreadAlertRow): boolean {
+  const tasks = thread.pendingBackgroundTasks ?? [];
+  return (
+    backgroundWorkHoldsCompletion(tasks) ||
+    backgroundWorkNeedsUserAction(tasks) ||
+    monitorHoldsWakeCompletion({
+      latestRunBackgroundWake: thread.latestRunBackgroundWake,
+      pendingBackgroundTasks: tasks,
+    }) ||
+    (thread.runningSubagentCount ?? 0) > 0 ||
+    thread.blockedOnThreadWait === true ||
+    thread.remoteWorking === true ||
+    thread.pendingSubagentRequest != null ||
+    thread.hasPendingOneShotTimer === true
+  );
+}
+
+function isThreadSnoozedForCompletion(thread: ThreadAlertRow, now: number): boolean {
+  if (thread.snoozedUntil == null) return false;
+  const snoozedUntilMs = thread.snoozedUntil.epochMilliseconds;
+  if (snoozedUntilMs > now) return true;
+  if (thread.latestRunCompletedAt == null) return false;
+  const completedAtMs = thread.latestRunCompletedAt.epochMilliseconds;
+  if (thread.snoozedAt != null && completedAtMs < thread.snoozedAt.epochMilliseconds) {
+    return false;
+  }
+  return snoozedUntilMs > completedAtMs;
+}
+
+export function isThreadCompletionSuppressed(thread: ThreadAlertRow, now: number): boolean {
+  return (
+    thread.activityRunStatus != null ||
+    thread.pendingRuntimeRequest != null ||
+    thread.latestRunStopRequested === true ||
+    thread.latestRunQuiet === true ||
+    isThreadSnoozedForCompletion(thread, now) ||
+    isThreadCompletionHeldByWait(thread)
+  );
+}
+
+export function enrichThreadAlertSources(
+  sources: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isLive: boolean;
+    readonly keepMonitorWhileSyncing?: boolean;
+    readonly threads: ReadonlyArray<OrchestrationV2ThreadShell> | null;
+    readonly scheduledTasks?: ReadonlyArray<ScheduledTask> | null | undefined;
+    readonly remotePushHandlesAlerts: boolean;
+  }>,
+): ReadonlyArray<LiveThreadSource> {
+  const remoteWorkingParents = new Set<string>();
+  const subagentWaitParents = new Set<string>();
+
+  for (const source of sources) {
+    if (!source.isLive || source.threads === null) continue;
+    const byId = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    for (const thread of source.threads) byId.set(thread.id, thread);
+
+    for (const thread of source.threads) {
+      if (thread.archivedAt !== null) continue;
+      if (
+        thread.delegatedFrom != null &&
+        thread.delegatedFrom.environmentId !== source.environmentId &&
+        delegatedChildIsWorking(thread)
+      ) {
+        remoteWorkingParents.add(
+          `${thread.delegatedFrom.environmentId}|${thread.delegatedFrom.threadId}`,
+        );
+      }
+
+      const wait = subagentUserWait(thread);
+      if (wait === null) continue;
+      const seen = new Set<ThreadId>([thread.id]);
+      let current: OrchestrationV2ThreadShell | undefined = thread;
+      while (current !== undefined) {
+        if (current.delegatedFrom != null) {
+          subagentWaitParents.add(
+            `${current.delegatedFrom.environmentId}|${current.delegatedFrom.threadId}`,
+          );
+          break;
+        }
+        const parentId = current.lineage.parentThreadId;
+        if (parentId === null || seen.has(parentId)) break;
+        seen.add(parentId);
+        const parent = byId.get(parentId);
+        if (parent === undefined) {
+          subagentWaitParents.add(`${source.environmentId}|${parentId}`);
+          break;
+        }
+        if (
+          parent.lineage.relationshipToParent !== "subagent" &&
+          parent.lineage.sideChat !== true
+        ) {
+          subagentWaitParents.add(`${source.environmentId}|${parent.id}`);
+          break;
+        }
+        current = parent;
+      }
+    }
+  }
+
+  return sources.map((source) => {
+    if (!source.isLive || source.threads === null) {
+      return {
+        environmentId: source.environmentId,
+        isLive: source.isLive,
+        keepMonitorWhileSyncing: source.keepMonitorWhileSyncing,
+        threads: source.threads,
+        remotePushHandlesAlerts: source.remotePushHandlesAlerts,
+      };
+    }
+
+    const timerThreadIds = new Set<ThreadId>();
+    for (const task of source.scheduledTasks ?? []) {
+      if (task.threadId !== null && isPendingThreadOneShotTimer(task, task.threadId)) {
+        timerThreadIds.add(task.threadId);
+      }
+    }
+
+    let changed = false;
+    const enriched = source.threads.map((thread): ThreadAlertRow => {
+      const key = `${source.environmentId}|${thread.id}`;
+      const remoteWorking = remoteWorkingParents.has(key);
+      const pendingSubagentRequest = subagentWaitParents.has(key) ? "pending" : null;
+      const hasPendingOneShotTimer = timerThreadIds.has(thread.id);
+      if (!remoteWorking && pendingSubagentRequest === null && !hasPendingOneShotTimer) {
+        return thread;
+      }
+      changed = true;
+      return {
+        ...thread,
+        ...(remoteWorking ? { remoteWorking: true } : {}),
+        ...(pendingSubagentRequest !== null ? { pendingSubagentRequest } : {}),
+        ...(hasPendingOneShotTimer ? { hasPendingOneShotTimer: true } : {}),
+      };
+    });
+
+    return {
+      environmentId: source.environmentId,
+      isLive: source.isLive,
+      keepMonitorWhileSyncing: source.keepMonitorWhileSyncing,
+      threads: changed ? enriched : source.threads,
+      remotePushHandlesAlerts: source.remotePushHandlesAlerts,
+    };
+  });
+}
 
 export function threadNotificationEvent(
   previous: ThreadAlertRow | undefined,
@@ -70,11 +312,32 @@ export function threadNotificationEvent(
   if (
     (current.status !== "completed" && current.status !== "failed") ||
     !current.latestRunId ||
-    current.latestRunBackgroundWake ||
-    (current.latestRunId === previous?.latestRunId && current.status === previous.status) ||
-    !fresh((current.latestRunCompletedAt ?? current.updatedAt).epochMilliseconds, now, maxAgeMs)
-  )
+    current.activityRunStatus != null
+  ) {
     return null;
+  }
+  if (current.status === "completed" && isThreadCompletionSuppressed(current, now)) {
+    return null;
+  }
+  const previousWasHeldWait =
+    previous !== undefined &&
+    previous.status === "completed" &&
+    (previous.activityRunStatus != null || isThreadCompletionHeldByWait(previous));
+  if (
+    current.latestRunId === previous?.latestRunId &&
+    current.status === previous.status &&
+    !(current.status === "completed" && previousWasHeldWait)
+  ) {
+    return null;
+  }
+  const completedTime = (current.latestRunCompletedAt ?? current.updatedAt).epochMilliseconds;
+  const eventTime =
+    current.status === "completed" && previousWasHeldWait
+      ? Math.max(completedTime, current.updatedAt.epochMilliseconds)
+      : completedTime;
+  if (!fresh(eventTime, now, maxAgeMs)) {
+    return null;
+  }
   return {
     kind: current.status === "completed" ? "completion" : "failure",
     eventId: `${current.latestRunId}:${current.status}`,
@@ -245,7 +508,11 @@ export function collectThreadNotificationEvents(input: {
       const old = previousMap.get(thread.id);
       if (old === thread) continue;
       const maxAgeMs =
-        old !== undefined && (old.status === "running" || Boolean(old.pendingRuntimeRequest))
+        old !== undefined &&
+        (old.status === "running" ||
+          old.activityRunStatus != null ||
+          Boolean(old.pendingRuntimeRequest) ||
+          isThreadCompletionHeldByWait(old))
           ? 10 * 60_000
           : 2 * 60_000;
       const event = threadNotificationEvent(old, thread, input.now, maxAgeMs);

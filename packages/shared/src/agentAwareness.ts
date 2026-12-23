@@ -4,6 +4,8 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type Project,
+  type ScheduledTask,
+  scheduledTaskThreadMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -107,6 +109,24 @@ function buildAgentAwarenessDeepLink(input: {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
 }
 
+/** Enabled one-shot timer scheduled to continue this thread; recurring schedules never hold completion. */
+export function isPendingThreadOneShotTimer(
+  task: Pick<
+    ScheduledTask,
+    "enabled" | "schedule" | "threadId" | "threadMode" | "nextRunAt" | "blockedByPolicy"
+  >,
+  threadId: ThreadId,
+): boolean {
+  return (
+    task.enabled === true &&
+    task.schedule.type === "once" &&
+    task.threadId === threadId &&
+    scheduledTaskThreadMode(task) === "continue" &&
+    task.blockedByPolicy === undefined &&
+    task.nextRunAt !== null
+  );
+}
+
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
   readonly project: Pick<Project, "title">;
@@ -129,6 +149,8 @@ export interface ProjectThreadAwarenessV2Input {
   >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
+  /** Whether an enabled one-shot timer is pending to continue this thread. */
+  readonly hasPendingOneShotTimer?: boolean | undefined;
 }
 
 export function projectThreadAwarenessV2(
@@ -137,7 +159,8 @@ export function projectThreadAwarenessV2(
   const { environmentId, project, thread } = input;
   if (!isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  const hasPendingOneShotTimer = input.hasPendingOneShotTimer === true;
+  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest, hasPendingOneShotTimer);
   if (phase === null) {
     return null;
   }
@@ -159,7 +182,8 @@ export function projectThreadAwarenessV2(
     (phase === "completed" ||
       phase === "failed" ||
       (phase === "running" && runStatus === "completed")) &&
-    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
+    !hasPendingOneShotTimer
   ) {
     return null;
   }
@@ -192,6 +216,7 @@ export function projectThreadAwarenessV2(
 function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
+  hasPendingOneShotTimer: boolean,
 ): AgentAwarenessPhase | null {
   if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";
   if (
@@ -217,7 +242,8 @@ function resolveThreadAwarenessPhaseV2(
       return "running";
     case "completed":
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread)
+        monitorHoldsWakeCompletion(thread) ||
+        hasPendingOneShotTimer
         ? "running"
         : "completed";
     case "failed":

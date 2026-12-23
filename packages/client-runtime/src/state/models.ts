@@ -288,7 +288,14 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
 
 /** Whether a delegated child's thread is at work now, read the way its own row reads. */
 export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
-  return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
+  if (thread.blockedOnThreadWait === true) return false;
+  const runtime = shellRuntime(thread);
+  if (threadRuntimeIsActive(runtime)) return true;
+  return (
+    runtime?.status === "idle" &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
+    !backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
+  );
 }
 
 // Only work the agent waits on holds it: commands and monitors it left running

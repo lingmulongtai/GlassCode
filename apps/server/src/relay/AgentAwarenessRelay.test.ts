@@ -13,6 +13,9 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskError,
+  ScheduledTaskId,
+  type ScheduledTask,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -168,6 +171,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    readonly scheduledTasks?: AgentAwarenessRelay.AgentAwarenessSource["scheduledTasks"];
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -272,7 +276,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects,
+    scheduledTasks: options.scheduledTasks,
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -1167,4 +1175,173 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications.length, 2);
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
+);
+
+it.effect(
+  "holds completion while an enabled one-shot continue timer is pending, but not for recurring schedules",
+  () =>
+    Effect.gen(function* () {
+      const makeTask = (overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
+        id: ScheduledTaskId.make("task-once-1"),
+        title: "Check build later",
+        prompt: "Check build",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-09-04T12:15:00.000Z" },
+        projectId: PROJECT_ID,
+        threadId: THREAD_ID,
+        threadMode: "continue",
+        sendMode: "queue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: shell().modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+        createdAt: NOW,
+        updatedAt: NOW,
+        nextRunAt: "2026-09-04T12:15:00.000Z",
+        lastRunAt: null,
+        lastRunStatus: "never",
+        lastRunError: null,
+        runCount: 0,
+        ...overrides,
+      });
+
+      const tasksRef = yield* Ref.make<ReadonlyArray<ScheduledTask>>([makeTask()]);
+      const taskUpdates = yield* Queue.unbounded<ReadonlyArray<ScheduledTask>>();
+      const pulls = yield* Queue.unbounded<void>();
+      const scheduledTasks: NonNullable<
+        AgentAwarenessRelay.AgentAwarenessSource["scheduledTasks"]
+      > = {
+        list: () => Ref.get(tasksRef).pipe(Effect.map((tasks) => ({ tasks }))),
+        subscribeList: () =>
+          Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(
+              Effect.andThen(Queue.take(taskUpdates)),
+              Effect.map((tasks) => ({ tasks })),
+            ),
+          ),
+      };
+
+      const { relay, currentShell, publications } = yield* makeTestRelay({ scheduledTasks });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      yield* Queue.offer(taskUpdates, yield* Ref.get(tasksRef));
+      yield* Queue.take(pulls);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.at(-1)?.state?.phase, "running");
+
+      // Run completes while one-shot timer is still pending: stays in running, never alerts completed.
+      yield* Ref.set(
+        currentShell,
+        shell({ status: "completed", latestRunId: RunId.make("run-1") }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase),
+        ["running"],
+      );
+
+      // Replacing with a recurring interval schedule releases the hold -> publishes completed after 5s.
+      const recurringOnly = [
+        makeTask({
+          id: ScheduledTaskId.make("task-interval-1"),
+          schedule: { type: "interval", everyMs: 300_000 },
+        }),
+      ];
+      yield* Ref.set(tasksRef, recurringOnly);
+      yield* Queue.offer(taskUpdates, recurringOnly);
+      yield* Queue.take(pulls);
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+    }),
+);
+
+it.effect(
+  "retries scheduledTasks.subscribeList() after transient errors and resumes timer updates",
+  () =>
+    Effect.gen(function* () {
+      const makeTask = (overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
+        id: ScheduledTaskId.make("task-retry-1"),
+        title: "Retry check",
+        prompt: "Check again",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-09-04T12:15:00.000Z" },
+        projectId: PROJECT_ID,
+        threadId: THREAD_ID,
+        threadMode: "continue",
+        sendMode: "queue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+        createdAt: NOW,
+        updatedAt: NOW,
+        nextRunAt: "2026-09-04T12:15:00.000Z",
+        lastRunAt: null,
+        lastRunStatus: "never",
+        lastRunError: null,
+        runCount: 0,
+        ...overrides,
+      });
+
+      const tasksRef = yield* Ref.make<ReadonlyArray<ScheduledTask>>([makeTask()]);
+      const attemptsRef = yield* Ref.make(0);
+      const taskUpdates = yield* Queue.unbounded<ReadonlyArray<ScheduledTask>>();
+      const pulls = yield* Queue.unbounded<void>();
+      const scheduledTasks: NonNullable<
+        AgentAwarenessRelay.AgentAwarenessSource["scheduledTasks"]
+      > = {
+        list: () => Ref.get(tasksRef).pipe(Effect.map((tasks) => ({ tasks }))),
+        subscribeList: () =>
+          Stream.unwrap(
+            Ref.updateAndGet(attemptsRef, (n) => n + 1).pipe(
+              Effect.map((attempt) =>
+                attempt === 1
+                  ? Stream.fail(new ScheduledTaskError({ message: "transient sqlite busy" }))
+                  : Stream.fromEffectRepeat(
+                      Queue.offer(pulls, undefined).pipe(
+                        Effect.andThen(Queue.take(taskUpdates)),
+                        Effect.map((tasks) => ({ tasks })),
+                      ),
+                    ),
+              ),
+            ),
+          ),
+      };
+
+      const { relay, currentShell, publications } = yield* makeTestRelay({ scheduledTasks });
+      yield* relay.start();
+
+      // First subscribeList fails; after exponential backoff (1s), it resubscribes cleanly.
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(pulls);
+      yield* Queue.offer(taskUpdates, yield* Ref.get(tasksRef));
+      yield* Queue.take(pulls);
+      assert.equal(yield* Ref.get(attemptsRef), 2);
+
+      yield* Ref.set(
+        currentShell,
+        shell({ status: "completed", latestRunId: RunId.make("run-retry-1") }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "running");
+
+      // Clearing the timer triggers republish through the recovered subscription.
+      yield* Ref.set(tasksRef, []);
+      yield* Queue.offer(taskUpdates, []);
+      yield* Queue.take(pulls);
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+    }),
 );
