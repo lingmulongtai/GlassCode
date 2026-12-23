@@ -2,6 +2,7 @@ import { useGT } from "gt-react-native";
 import { NavigationRouteContext, usePreventRemoveContext } from "@react-navigation/native";
 import {
   memo,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,19 +27,27 @@ import Animated, {
 } from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { resolveAndroidSplitHostVeil } from "../../components/ui/chatPaneVeilMath";
 import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
-import { PaneContext } from "../../components/ui/Pane";
-import { SplitHeaderAdjacentSidebarContext } from "../../components/ui/splitHeaderCorners";
+import { PaneContext, usePaneRole } from "../../components/ui/Pane";
+import {
+  SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarFloatsContext,
+} from "../../components/ui/splitHeaderCorners";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../lib/afterInteractions";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
-import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
+import {
+  nativeArgbColor,
+  pulseNativeGlassBackdrop,
+  T3GlassBackdropScopeView,
+} from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../home/home-launch-splash";
 import {
@@ -55,6 +64,7 @@ import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useOptionalLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
 import {
   useAndroidFloatingTabs,
+  useAppearancePreferences,
   useTabletNavigationSide,
 } from "./appearance/AppearancePreferencesProvider";
 import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
@@ -179,6 +189,20 @@ function AndroidSettingsStackStage({
   const isRtl = I18nManager.isRTL;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const paneRole = usePaneRole();
+  const sidebarFloats = use(SplitHeaderSidebarFloatsContext);
+  const { asciiAnimalsEnabled, themeAppearance } = useAppearancePreferences();
+  const stageVeil = hasBase
+    ? "transparent"
+    : resolveAndroidSplitHostVeil({
+        usesSplitView: layout.usesSplitView,
+        paneRole,
+        sidebarFloats,
+        isDark: themeAppearance === "dark",
+        asciiEnabled: Boolean(asciiAnimalsEnabled),
+      });
+  const hasStageVeil = stageVeil !== "transparent";
   const { preventedRoutes } = usePreventRemoveContext();
 
   const [snapshot, setSnapshot] = useState<{
@@ -488,8 +512,18 @@ function AndroidSettingsStackStage({
     stage
   ) : (
     <GlassBackdropScopeHostedContext value={true}>
-      <T3GlassBackdropScopeView active={isScreenFocused} style={{ flex: 1 }}>
-        {stage}
+      <T3GlassBackdropScopeView
+        active={isScreenFocused}
+        veilColor={hasStageVeil ? nativeArgbColor(stageVeil) : 0}
+        style={{ flex: 1 }}
+      >
+        {hasStageVeil ? (
+          <View collapsable={false} style={{ flex: 1, backgroundColor: stageVeil }}>
+            {stage}
+          </View>
+        ) : (
+          stage
+        )}
       </T3GlassBackdropScopeView>
     </GlassBackdropScopeHostedContext>
   );
@@ -649,75 +683,79 @@ export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidt
     setPrimarySidebarWidth !== undefined;
 
   return (
-    <View
-      collapsable={false}
-      pointerEvents={split ? "auto" : "none"}
-      accessibilityElementsHidden={!split}
-      importantForAccessibility={split ? "auto" : "no-hide-descendants"}
-      style={[
-        {
-          position: "absolute",
-          top: 0,
-          bottom: 0,
-          left: rightSidebar ? 0 : railInset,
-          right: rightSidebar ? railInset : 0,
-          opacity: split ? 1 : 0,
-          zIndex: split ? 5 : -1,
-          flexDirection: rightSidebar ? "row-reverse" : "row",
-        },
-      ]}
-    >
-      {/* Keep the warmed Settings sidebar mounted without display:none/Activity teardown so
-          switching to Settings never stalls Fabric, while gating its backdrop scope on split. */}
-      <NativeWorkspaceTabActivityContext value={settingsSidebarActivity}>
-        <Animated.View
-          style={[
-            settingsSidebarAnimatedStyle,
-            rightSidebar
-              ? { marginLeft: layout.listPaneGap ?? 0 }
-              : { marginRight: layout.listPaneGap ?? 0 },
-          ]}
-        >
-          <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
-        </Animated.View>
-      </NativeWorkspaceTabActivityContext>
-      {showSettingsDivider ? (
-        <WorkspacePaneDivider
-          testID="settings-sidebar-divider"
-          accessibilityLabel={gt`Resize settings sidebar`}
-          currentWidth={targetSidebarWidth}
-          renderedWidth={renderedSettingsSidebarWidth}
-          bounds={sidebarResizeBounds}
-          resizeDirection={rightSidebar ? -1 : 1}
-          onDragActiveChange={setSettingsSidebarResizing}
-          onCommitWidth={setPrimarySidebarWidth}
-          onResetWidth={resetPrimarySidebarWidth}
-        />
-      ) : null}
-      <View className="flex-1 overflow-hidden">
-        {split && (detailEntries.length > 0 || emptyDetail) ? (
-          <SplitHeaderAdjacentSidebarContext value>
-            <View className="flex-1">
-              <WorkspaceAppBarScope
-                enabled={
-                  emptyDetail ||
-                  usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)
-                }
-              >
-                {emptyDetail ? (
-                  <NavigationRouteContext value={route}>
-                    <SettingsScreen title="" workspaceRoot>
-                      <WorkspaceEmptyDetail tab="settings" />
-                    </SettingsScreen>
-                  </NavigationRouteContext>
-                ) : (
-                  <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
-                )}
-              </WorkspaceAppBarScope>
-            </View>
-          </SplitHeaderAdjacentSidebarContext>
+    <SplitHeaderSidebarFloatsContext value={false}>
+      <View
+        collapsable={false}
+        pointerEvents={split ? "auto" : "none"}
+        accessibilityElementsHidden={!split}
+        importantForAccessibility={split ? "auto" : "no-hide-descendants"}
+        style={[
+          {
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: rightSidebar ? 0 : railInset,
+            right: rightSidebar ? railInset : 0,
+            opacity: split ? 1 : 0,
+            zIndex: split ? 5 : -1,
+            flexDirection: rightSidebar ? "row-reverse" : "row",
+          },
+        ]}
+      >
+        {/* Keep the warmed Settings sidebar mounted without display:none/Activity teardown so
+            switching to Settings never stalls Fabric, while gating its backdrop scope on split. */}
+        <NativeWorkspaceTabActivityContext value={settingsSidebarActivity}>
+          <Animated.View
+            style={[
+              settingsSidebarAnimatedStyle,
+              rightSidebar
+                ? { marginLeft: layout.listPaneGap ?? 0 }
+                : { marginRight: layout.listPaneGap ?? 0 },
+            ]}
+          >
+            <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
+          </Animated.View>
+        </NativeWorkspaceTabActivityContext>
+        {showSettingsDivider ? (
+          <WorkspacePaneDivider
+            testID="settings-sidebar-divider"
+            accessibilityLabel={gt`Resize settings sidebar`}
+            currentWidth={targetSidebarWidth}
+            renderedWidth={renderedSettingsSidebarWidth}
+            bounds={sidebarResizeBounds}
+            resizeDirection={rightSidebar ? -1 : 1}
+            onDragActiveChange={setSettingsSidebarResizing}
+            onCommitWidth={setPrimarySidebarWidth}
+            onResetWidth={resetPrimarySidebarWidth}
+          />
         ) : null}
+        <View className="flex-1 overflow-hidden">
+          {split && (detailEntries.length > 0 || emptyDetail) ? (
+            <PaneContext value="content">
+              <SplitHeaderAdjacentSidebarContext value>
+                <View className="flex-1">
+                  <WorkspaceAppBarScope
+                    enabled={
+                      emptyDetail ||
+                      usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)
+                    }
+                  >
+                    {emptyDetail ? (
+                      <NavigationRouteContext value={route}>
+                        <SettingsScreen title="" workspaceRoot>
+                          <WorkspaceEmptyDetail tab="settings" />
+                        </SettingsScreen>
+                      </NavigationRouteContext>
+                    ) : (
+                      <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
+                    )}
+                  </WorkspaceAppBarScope>
+                </View>
+              </SplitHeaderAdjacentSidebarContext>
+            </PaneContext>
+          ) : null}
+        </View>
       </View>
-    </View>
+    </SplitHeaderSidebarFloatsContext>
   );
 }

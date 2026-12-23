@@ -10,10 +10,12 @@ const IOS_WALLPAPER_DARK_BASE_COLOR = "#0B1122";
 const IOS_WALLPAPER_LIGHT_BASE_COLOR = "#E8EEF7";
 const IOS_WALLPAPER_DARK_SCRIM = "rgba(8, 12, 22, 0.22)";
 const IOS_WALLPAPER_LIGHT_SCRIM = "rgba(244, 247, 252, 0.24)";
+const IOS_NAVIGATION_DARK_VEIL = "rgba(6, 10, 20, 0.42)";
+const IOS_NAVIGATION_LIGHT_VEIL = "rgba(244, 247, 252, 0.46)";
 const IOS_CONTENT_DARK_VEIL = "rgba(6, 10, 20, 0.44)";
 const IOS_CONTENT_LIGHT_VEIL = "rgba(244, 247, 252, 0.44)";
-const IOS_INSPECTOR_DARK_VEIL = "rgba(6, 10, 20, 0.34)";
-const IOS_INSPECTOR_LIGHT_VEIL = "rgba(244, 247, 252, 0.34)";
+const IOS_INSPECTOR_DARK_VEIL = "rgba(6, 10, 20, 0.42)";
+const IOS_INSPECTOR_LIGHT_VEIL = "rgba(244, 247, 252, 0.44)";
 const IOS_ASCII_AUXILIARY_DARK = "#0A0C11";
 const IOS_ASCII_AUXILIARY_LIGHT = "#E8EEF7";
 
@@ -56,15 +58,19 @@ export function IosGlassWallpaperBackdrop(props?: {
   const isDark = themeAppearance === "dark";
   const tone = props?.tone ?? "screen";
   const paneVeil =
-    tone === "content"
+    tone === "navigation"
       ? isDark
-        ? IOS_CONTENT_DARK_VEIL
-        : IOS_CONTENT_LIGHT_VEIL
-      : tone === "inspector"
+        ? IOS_NAVIGATION_DARK_VEIL
+        : IOS_NAVIGATION_LIGHT_VEIL
+      : tone === "content"
         ? isDark
-          ? IOS_INSPECTOR_DARK_VEIL
-          : IOS_INSPECTOR_LIGHT_VEIL
-        : null;
+          ? IOS_CONTENT_DARK_VEIL
+          : IOS_CONTENT_LIGHT_VEIL
+        : tone === "inspector"
+          ? isDark
+            ? IOS_INSPECTOR_DARK_VEIL
+            : IOS_INSPECTOR_LIGHT_VEIL
+          : null;
 
   if (ascii.isReady && ascii.settings.enabled) {
     if (props?.disableAsciiWebView) {

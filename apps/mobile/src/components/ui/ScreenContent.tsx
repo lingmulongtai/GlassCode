@@ -16,13 +16,18 @@ import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3Liquid
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { ChatPaneVeil } from "./ChatPaneVeil";
-import { resolveScreenContentHorizontalInset } from "./chatPaneVeilMath";
+import {
+  resolveAndroidScreenSurfaceVeil,
+  resolveIosCanvasVeil,
+  resolveScreenContentHorizontalInset,
+} from "./chatPaneVeilMath";
 import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "./GlassHeaderOverlayContext";
 import { usePaneRole } from "./Pane";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
+import { SplitHeaderSidebarFloatsContext } from "./splitHeaderContexts";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const FALLBACK_NAVIGATION_CONTEXT =
@@ -99,7 +104,6 @@ type DeferredBackdropScope = {
   readonly active: boolean;
   readonly veil: string;
   readonly surface: keyof typeof SURFACE_CLASS_NAMES;
-  readonly inSheet: boolean;
 };
 
 const DeferredBackdropScopeContext = createContext<DeferredBackdropScope | null>(null);
@@ -111,7 +115,7 @@ const DeferredBackdropScopeContext = createContext<DeferredBackdropScope | null>
 export function DeferredChatPaneVeil() {
   const deferred = use(DeferredBackdropScopeContext);
   if (Platform.OS !== "android" || !deferred || deferred.surface !== "canvas") return null;
-  return <ChatPaneVeil veil={deferred.veil} isolatedSurface={deferred.inSheet} />;
+  return <ChatPaneVeil veil={deferred.veil} />;
 }
 
 /**
@@ -121,7 +125,6 @@ export function DeferredChatPaneVeil() {
 export function GlassBackdropScope({ children }: { readonly children: ReactNode }) {
   const deferred = use(DeferredBackdropScopeContext);
   if (!deferred) return children;
-  const usesSoftVeil = deferred.surface === "canvas";
   return (
     <T3GlassBackdropScopeView
       active={deferred.active}
@@ -129,13 +132,7 @@ export function GlassBackdropScope({ children }: { readonly children: ReactNode 
       style={{ flex: 1 }}
     >
       <GlassBackdropScopeHostedContext value={true}>
-        <View
-          collapsable={false}
-          style={{ flex: 1, backgroundColor: usesSoftVeil ? "transparent" : deferred.veil }}
-        >
-          {usesSoftVeil ? (
-            <ChatPaneVeil veil={deferred.veil} isolatedSurface={deferred.inSheet} />
-          ) : null}
+        <View collapsable={false} style={{ flex: 1, backgroundColor: deferred.veil }}>
           {children}
         </View>
       </GlassBackdropScopeHostedContext>
@@ -166,28 +163,22 @@ export function ScreenContent({
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const paneRole = usePaneRole();
+  const sidebarFloats = use(SplitHeaderSidebarFloatsContext);
   const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
 
   const isDark = themeAppearance === "dark";
-  // iOS detail columns already apply a calm reading veil; add only the delta needed for prose legibility.
-  const iosHasColumnContentVeil = Platform.OS === "ios" && paneRole === "content";
-  const canvasVeilColor = isDark
-    ? asciiEnabled
-      ? "rgba(8, 13, 24, 0.44)"
-      : iosHasColumnContentVeil
-        ? "rgba(6, 10, 20, 0.38)"
-        : "rgba(8, 13, 24, 0.68)"
-    : asciiEnabled
-      ? "rgba(244, 247, 252, 0.72)"
-      : iosHasColumnContentVeil
-        ? "rgba(244, 247, 252, 0.36)"
-        : "rgba(244, 247, 252, 0.80)";
+  const canvasVeilColor = resolveIosCanvasVeil({
+    usesSplitView: layout.usesSplitView,
+    paneRole,
+    isDark,
+    asciiEnabled,
+  });
 
   if (Platform.OS !== "android") {
     if (Platform.OS === "ios" && surface === "canvas" && !inSheet) {
       return (
         <View className="flex-1" onLayout={onLayout}>
-          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface={inSheet} />
+          <ChatPaneVeil veil={canvasVeilColor} />
           {children}
         </View>
       );
@@ -201,34 +192,23 @@ export function ScreenContent({
     );
   }
 
-  const androidSplitDetailPane =
-    layout.usesSplitView && paneRole === "content" && !inSheet && !hostedBackdropScope;
-  const androidSurfaceBackground =
-    surface === "canvas"
-      ? isDark
-        ? asciiEnabled
-          ? "rgba(8, 13, 24, 0.48)"
-          : "rgba(8, 13, 24, 0.72)"
-        : asciiEnabled
-          ? "rgba(244, 247, 252, 0.82)"
-          : "rgba(244, 247, 252, 0.84)"
-      : surface === "drawer"
-        ? "transparent"
-        : androidSplitDetailPane
-          ? isDark
-            ? "rgba(8, 13, 24, 0.46)"
-            : "rgba(244, 247, 252, 0.46)"
-          : "transparent";
+  const androidSurfaceBackground = resolveAndroidScreenSurfaceVeil({
+    usesSplitView: layout.usesSplitView,
+    surface,
+    paneRole,
+    sidebarFloats,
+    inSheet,
+    hostedBackdropScope,
+    isDark,
+    asciiEnabled,
+  });
 
   const ownsScope = !fitToContents && !hostedBackdropScope && !inSheet;
   // Deferred scopes mount even inside a pane-wide scope: the composer can only refract a scope
   // that does not contain it.
   const defers = deferBackdropScope && !fitToContents && !inSheet;
-  const usesSoftPaneVeil =
-    (surface === "canvas" ||
-      (androidSplitDetailPane && androidSurfaceBackground !== "transparent")) &&
-    !defers;
-  const marginHorizontal = usesSoftPaneVeil
+  const hasPaneVeil = androidSurfaceBackground !== "transparent" && !defers;
+  const marginHorizontal = hasPaneVeil
     ? 0
     : resolveScreenContentHorizontalInset({
         insetHorizontal,
@@ -244,12 +224,9 @@ export function ScreenContent({
         flexGrow: fitToContents ? 0 : 1,
         flexBasis: fitToContents ? "auto" : 0,
         marginHorizontal,
-        backgroundColor: defers || usesSoftPaneVeil ? "transparent" : androidSurfaceBackground,
+        backgroundColor: defers ? "transparent" : androidSurfaceBackground,
       }}
     >
-      {usesSoftPaneVeil ? (
-        <ChatPaneVeil veil={androidSurfaceBackground} isolatedSurface={inSheet} />
-      ) : null}
       {children}
     </View>
   );
@@ -261,7 +238,6 @@ export function ScreenContent({
           active: isScreenFocused && isTabActive,
           veil: androidSurfaceBackground,
           surface,
-          inSheet,
         }}
       >
         {content}

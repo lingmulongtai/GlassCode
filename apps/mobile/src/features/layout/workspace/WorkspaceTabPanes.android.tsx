@@ -1,5 +1,6 @@
 import {
   memo,
+  use,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -26,14 +27,18 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { resolveAndroidSplitHostVeil } from "../../../components/ui/chatPaneVeilMath";
 import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "../../../components/ui/GlassHeaderOverlayContext";
+import { usePaneRole } from "../../../components/ui/Pane";
 import { useOptionalScreenFocused } from "../../../components/ui/ScreenContent";
+import { SplitHeaderSidebarFloatsContext } from "../../../components/ui/splitHeaderContexts";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../../lib/afterInteractions";
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
 import {
+  nativeArgbColor,
   pulseNativeGlassBackdrop,
   setNativeGlassPagerPosition,
   T3GlassBackdropScopeView,
@@ -44,6 +49,8 @@ import {
 } from "../../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
+import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import {
   resolveMountedTrackTabIndices,
@@ -114,6 +121,18 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const paneRole = usePaneRole();
+  const sidebarFloats = use(SplitHeaderSidebarFloatsContext);
+  const { asciiAnimalsEnabled, themeAppearance } = useAppearancePreferences();
+  const paneVeil = resolveAndroidSplitHostVeil({
+    usesSplitView: layout.usesSplitView,
+    paneRole,
+    sidebarFloats,
+    isDark: themeAppearance === "dark",
+    asciiEnabled: Boolean(asciiAnimalsEnabled),
+  });
+  const hasPaneVeil = paneVeil !== "transparent";
   const androidRoot = useAndroidWorkspaceRoot();
   const imperativeTargetIndexRef = useRef<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -412,8 +431,18 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       content
     ) : (
       <GlassBackdropScopeHostedContext value={true}>
-        <T3GlassBackdropScopeView active={isScreenFocused} style={{ flex: 1 }}>
-          {content}
+        <T3GlassBackdropScopeView
+          active={isScreenFocused}
+          veilColor={hasPaneVeil ? nativeArgbColor(paneVeil) : 0}
+          style={{ flex: 1 }}
+        >
+          {hasPaneVeil ? (
+            <View collapsable={false} style={{ flex: 1, backgroundColor: paneVeil }}>
+              {content}
+            </View>
+          ) : (
+            content
+          )}
         </T3GlassBackdropScopeView>
       </GlassBackdropScopeHostedContext>
     );

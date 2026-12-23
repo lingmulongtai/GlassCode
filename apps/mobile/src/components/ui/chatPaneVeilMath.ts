@@ -1,17 +1,9 @@
+import type { PaneRole } from "./Pane";
+
 export interface ParsedVeilColor {
   readonly rgb: string;
   readonly alpha: number;
 }
-
-export const CHAT_VEIL_EDGE_FALLOFF_DP = 24;
-
-/** Smooth cubic-ish falloff stops so the chat reading veil dissolves cleanly into adjacent glass. */
-export const CHAT_VEIL_GRADIENT_STOPS = [
-  { offset: "0%", factor: 0 },
-  { offset: "32%", factor: 0.24 },
-  { offset: "70%", factor: 0.72 },
-  { offset: "100%", factor: 1 },
-] as const;
 
 const RGBA_PATTERN =
   /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([0-9]*\.?[0-9]+)\s*)?\)$/i;
@@ -51,4 +43,128 @@ export function resolveScreenContentHorizontalInset(input: {
     return 0;
   }
   return input.usesSplitView ? 4 : 0;
+}
+
+/**
+ * Harmonized split-view pane veil for Android tablet columns hosted in a pane-wide
+ * T3GlassBackdropScopeView so sidebar, detail, and inspector share a calm continuous backdrop
+ * while single-column phones keep full bright wallpaper.
+ */
+export function resolveAndroidSplitHostVeil(input: {
+  readonly usesSplitView: boolean;
+  readonly paneRole: PaneRole | null;
+  readonly sidebarFloats: boolean;
+  readonly isDark: boolean;
+  readonly asciiEnabled: boolean;
+}): string {
+  if (!input.usesSplitView) return "transparent";
+  if (input.paneRole === "sidebar") {
+    if (input.sidebarFloats) return "transparent";
+    return input.isDark
+      ? input.asciiEnabled
+        ? "rgba(8, 13, 24, 0.34)"
+        : "rgba(8, 13, 24, 0.56)"
+      : input.asciiEnabled
+        ? "rgba(244, 247, 252, 0.64)"
+        : "rgba(244, 247, 252, 0.68)";
+  }
+  if (input.paneRole === "content") {
+    return input.isDark
+      ? input.asciiEnabled
+        ? "rgba(8, 13, 24, 0.38)"
+        : "rgba(8, 13, 24, 0.60)"
+      : input.asciiEnabled
+        ? "rgba(244, 247, 252, 0.68)"
+        : "rgba(244, 247, 252, 0.72)";
+  }
+  if (input.paneRole === "inspector") {
+    return input.isDark
+      ? input.asciiEnabled
+        ? "rgba(8, 13, 24, 0.36)"
+        : "rgba(8, 13, 24, 0.58)"
+      : input.asciiEnabled
+        ? "rgba(244, 247, 252, 0.66)"
+        : "rgba(244, 247, 252, 0.70)";
+  }
+  return "transparent";
+}
+
+function resolveDeltaVeil(targetVeil: string, hostVeil: string): string {
+  const target = parseVeilColor(targetVeil);
+  if (target === null || target.alpha <= 0) return "transparent";
+  const host = parseVeilColor(hostVeil);
+  if (host === null || host.alpha <= 0) return targetVeil;
+  if (target.alpha <= host.alpha) return "transparent";
+  const deltaAlpha = Math.round(((target.alpha - host.alpha) / (1 - host.alpha)) * 100) / 100;
+  if (deltaAlpha <= 0) return "transparent";
+  return `rgba(${target.rgb.slice(4, -1)}, ${deltaAlpha.toFixed(2)})`;
+}
+
+export function resolveAndroidScreenSurfaceVeil(input: {
+  readonly usesSplitView: boolean;
+  readonly surface: "sheet" | "screen" | "canvas" | "drawer";
+  readonly paneRole: PaneRole | null;
+  readonly sidebarFloats: boolean;
+  readonly inSheet: boolean;
+  readonly hostedBackdropScope: boolean;
+  readonly isDark: boolean;
+  readonly asciiEnabled: boolean;
+}): string {
+  if (input.surface === "canvas") {
+    if (input.usesSplitView) {
+      const targetVeil = input.isDark
+        ? input.asciiEnabled
+          ? "rgba(8, 13, 24, 0.44)"
+          : "rgba(8, 13, 24, 0.66)"
+        : input.asciiEnabled
+          ? "rgba(244, 247, 252, 0.74)"
+          : "rgba(244, 247, 252, 0.78)";
+      if (!input.hostedBackdropScope || input.inSheet) {
+        return targetVeil;
+      }
+      const hostVeil = resolveAndroidSplitHostVeil({
+        usesSplitView: true,
+        paneRole: input.paneRole,
+        sidebarFloats: input.sidebarFloats,
+        isDark: input.isDark,
+        asciiEnabled: input.asciiEnabled,
+      });
+      return resolveDeltaVeil(targetVeil, hostVeil);
+    }
+    return input.isDark
+      ? input.asciiEnabled
+        ? "rgba(8, 13, 24, 0.48)"
+        : "rgba(8, 13, 24, 0.72)"
+      : input.asciiEnabled
+        ? "rgba(244, 247, 252, 0.82)"
+        : "rgba(244, 247, 252, 0.84)";
+  }
+  if (input.surface === "drawer" || input.inSheet || input.hostedBackdropScope) {
+    return "transparent";
+  }
+  return resolveAndroidSplitHostVeil({
+    usesSplitView: input.usesSplitView,
+    paneRole: input.paneRole,
+    sidebarFloats: input.sidebarFloats,
+    isDark: input.isDark,
+    asciiEnabled: input.asciiEnabled,
+  });
+}
+
+export function resolveIosCanvasVeil(input: {
+  readonly usesSplitView: boolean;
+  readonly paneRole: PaneRole | null;
+  readonly isDark: boolean;
+  readonly asciiEnabled: boolean;
+}): string {
+  if (input.asciiEnabled) {
+    return input.isDark ? "rgba(8, 13, 24, 0.44)" : "rgba(244, 247, 252, 0.72)";
+  }
+  if (input.paneRole === "content") {
+    if (input.usesSplitView) {
+      return input.isDark ? "rgba(6, 10, 20, 0.22)" : "rgba(244, 247, 252, 0.24)";
+    }
+    return input.isDark ? "rgba(6, 10, 20, 0.38)" : "rgba(244, 247, 252, 0.36)";
+  }
+  return input.isDark ? "rgba(8, 13, 24, 0.68)" : "rgba(244, 247, 252, 0.80)";
 }

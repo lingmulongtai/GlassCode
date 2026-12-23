@@ -346,7 +346,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     }),
   );
 
-  const restingLineColor = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(17, 17, 20, 0.10)";
+  const restingLineColor = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 20, 0.09)";
   const restingPillColor = isDark ? "rgba(255, 255, 255, 0.34)" : "rgba(17, 17, 20, 0.28)";
 
   const lineAnimatedStyle = useAnimatedStyle(() => {
