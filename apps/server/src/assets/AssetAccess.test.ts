@@ -876,6 +876,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(original.fileRevision).toEqual(expect.any(String));
 
       yield* TestClock.adjust("1 minute");
+      const withinBucket = yield* issueAssetUrl(input);
+      expect(withinBucket.relativeUrl).toBe(original.relativeUrl);
+      expect(withinBucket.fileRevision).toBe(original.fileRevision);
+
+      yield* TestClock.adjust("30 minutes");
       const renewed = yield* issueAssetUrl(input);
       expect(renewed.relativeUrl).not.toBe(original.relativeUrl);
       expect(renewed.fileRevision).toBe(original.fileRevision);
@@ -1379,6 +1384,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(original.fileRevision).toEqual(expect.any(String));
 
         yield* TestClock.adjust("1 minute");
+        const withinBucket = yield* issueAssetUrl(input);
+        expect(withinBucket.relativeUrl).toBe(original.relativeUrl);
+        expect(withinBucket.fileRevision).toBe(original.fileRevision);
+
+        yield* TestClock.adjust("30 minutes");
         const renewed = yield* issueAssetUrl(input);
         expect(renewed.relativeUrl).not.toBe(original.relativeUrl);
         expect(renewed.fileRevision).toBe(original.fileRevision);
@@ -1950,7 +1960,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   );
 
   it.effect(
-    "keeps HTML attachments bucketed while minting fresh URLs for image retries and other assets",
+    "buckets exact media, workspace, attachment, and tool-output-image URLs to 30-minute windows",
     () =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
@@ -1958,19 +1968,39 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const path = yield* Path.Path;
         yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
         yield* fs.makeDirectory(config.environmentThemesDir, { recursive: true });
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bucket-workspace-" });
+        const mediaPath = path.join(workspaceRoot, "shot.png");
+        yield* fs.writeFile(mediaPath, screenshotPng);
         const pngId = "thread-1-00000000-0000-4000-8000-000000000091";
         const htmlId = "thread-1-00000000-0000-4000-8000-000000000092-html";
         yield* fs.writeFile(path.join(config.attachmentsDir, `${pngId}.png`), screenshotPng);
         yield* fs.writeFileString(path.join(config.attachmentsDir, `${htmlId}.html`), "<p>ok</p>");
         yield* fs.writeFile(path.join(config.environmentThemesDir, "frieren.png"), screenshotPng);
 
-        const htmlResource = {
-          _tag: "attachment",
-          attachmentId: htmlId,
-          disposition: "inline",
-        } as const;
+        const bucketedInputs = [
+          {
+            resource: { _tag: "attachment", attachmentId: htmlId, disposition: "inline" } as const,
+          },
+          {
+            resource: { _tag: "attachment", attachmentId: pngId } as const,
+          },
+          {
+            resource: {
+              _tag: "media-file",
+              threadId: screenshotItem.threadId,
+              path: mediaPath,
+            } as const,
+          },
+          {
+            resource: {
+              _tag: "workspace-file",
+              threadId: screenshotItem.threadId,
+              path: "shot.png",
+            } as const,
+            workspaceRoot,
+          },
+        ];
         const freshResources = [
-          { _tag: "attachment", attachmentId: pngId },
           {
             _tag: "tool-output-image",
             threadId: screenshotItem.threadId,
@@ -1982,21 +2012,46 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ] as const;
 
         yield* TestClock.adjust("1 second");
-        const htmlFirst = yield* issueAssetUrl({ resource: htmlResource });
+        const bucketedFirst = yield* Effect.forEach(bucketedInputs, issueAssetUrl);
         const freshFirst = yield* Effect.forEach(freshResources, (resource) =>
           issueAssetUrl({ resource }),
         );
 
+        for (const issued of bucketedFirst) {
+          const remainingMs = issued.expiresAt - 1_000;
+          expect(remainingMs).toBeGreaterThan(30 * 60_000);
+          expect(remainingMs).toBeLessThanOrEqual(60 * 60_000);
+        }
+
         yield* TestClock.adjust("5 seconds");
-        const htmlSecond = yield* issueAssetUrl({ resource: htmlResource });
+        const bucketedSecond = yield* Effect.forEach(bucketedInputs, issueAssetUrl);
         const freshSecond = yield* Effect.forEach(freshResources, (resource) =>
           issueAssetUrl({ resource }),
         );
 
-        expect(htmlSecond).toEqual(htmlFirst);
+        for (let index = 0; index < bucketedInputs.length; index += 1) {
+          expect(bucketedSecond[index]).toEqual(bucketedFirst[index]);
+        }
         for (let index = 0; index < freshResources.length; index += 1) {
           expect(freshSecond[index]!.relativeUrl).not.toBe(freshFirst[index]!.relativeUrl);
           expect(freshSecond[index]!.expiresAt).toBe(freshFirst[index]!.expiresAt + 5_000);
+        }
+
+        // Overwriting an exact file inside the same 30-minute window must immediately bust the URL via rev.
+        yield* fs.writeFile(mediaPath, Uint8Array.from([...screenshotPng, 0]));
+        const overwrittenMedia = yield* issueAssetUrl(bucketedInputs[2]!);
+        const overwrittenWorkspace = yield* issueAssetUrl(bucketedInputs[3]!);
+        expect(overwrittenMedia.relativeUrl).not.toBe(bucketedFirst[2]!.relativeUrl);
+        expect(overwrittenWorkspace.relativeUrl).not.toBe(bucketedFirst[3]!.relativeUrl);
+        expect(overwrittenMedia.expiresAt).toBe(bucketedFirst[2]!.expiresAt);
+
+        yield* TestClock.adjust("30 minutes");
+        const bucketedRotated = yield* Effect.forEach(bucketedInputs, issueAssetUrl);
+        for (let index = 0; index < bucketedInputs.length; index += 1) {
+          expect(bucketedRotated[index]!.relativeUrl).not.toBe(bucketedFirst[index]!.relativeUrl);
+          expect(bucketedRotated[index]!.expiresAt).toBe(
+            bucketedFirst[index]!.expiresAt + 30 * 60_000,
+          );
         }
       }).pipe(Effect.provide(layerTest)),
   );

@@ -63,6 +63,12 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  parseImageProxyRequest,
+  resolveImageProxyBytes,
+  resolveImageProxyFile,
+  type ImageProxyArtifact,
+} from "./assets/ImageProxy.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -842,6 +848,43 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
+const imageProxyResponse = Effect.fn("imageProxyResponse")(function* (
+  artifact: ImageProxyArtifact,
+  method: "GET" | "HEAD",
+  ifNoneMatch: string | undefined,
+) {
+  const headers: Record<string, string> = {
+    "Cache-Control": "private, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Type": artifact.contentType,
+    ETag: artifact.etag,
+    Vary: "Accept-Encoding",
+  };
+  if (matchesIfNoneMatch(ifNoneMatch, artifact.etag)) {
+    return HttpServerResponse.empty({
+      status: 304,
+      headers,
+    });
+  }
+  if (method === "HEAD") {
+    return HttpServerResponse.stream(Stream.empty, {
+      status: 200,
+      headers,
+      contentLength: artifact.size,
+    });
+  }
+  const response = yield* HttpServerResponse.file(artifact.path, {
+    status: 200,
+    headers,
+  }).pipe(Effect.orElseSucceed(() => null));
+  if (response === null) return null;
+  return response.pipe(
+    HttpServerResponse.removeHeader("last-modified"),
+    HttpServerResponse.setHeader("etag", artifact.etag),
+    HttpServerResponse.setHeader("vary", "Accept-Encoding"),
+  );
+});
+
 export const layerAssetRoute = HttpRouter.add(
   "GET",
   `${ASSET_ROUTE_PREFIX}/*`,
@@ -865,7 +908,25 @@ export const layerAssetRoute = HttpRouter.add(
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    const method = request.method === "HEAD" ? "HEAD" : "GET";
+    const proxyRequest =
+      request.headers.range === undefined ? parseImageProxyRequest(url.value.searchParams) : null;
     if (asset.kind === "bytes") {
+      if (proxyRequest !== null) {
+        const proxied = yield* resolveImageProxyBytes({
+          bytes: asset.bytes,
+          mimeType: asset.mimeType,
+          width: proxyRequest.width,
+        });
+        if (proxied !== null) {
+          const response = yield* imageProxyResponse(
+            proxied,
+            method,
+            request.headers["if-none-match"],
+          );
+          if (response !== null) return response;
+        }
+      }
       const digest = yield* Digest.Digest;
       const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
       const etag = `W/"b-${hash.slice(0, 32)}"`;
@@ -880,12 +941,7 @@ export const layerAssetRoute = HttpRouter.add(
           headers: { ...headers, vary: "Accept-Encoding" },
         });
       }
-      return bytesOrHeadResponse(
-        asset.bytes,
-        headers,
-        request.method === "HEAD" ? "HEAD" : "GET",
-        asset.mimeType,
-      );
+      return bytesOrHeadResponse(asset.bytes, headers, method, asset.mimeType);
     }
     if (asset.kind === "source-control-media") {
       return yield* sourceControlMediaResponse(asset, request.headers).pipe(
@@ -905,11 +961,33 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
+    const fileAsset: Parameters<typeof assetFileResponse>[0] = asset;
+    if (
+      proxyRequest !== null &&
+      !fileAsset.download &&
+      fileAsset.renderIntent !== "mcp-app" &&
+      fileAsset.renderIntent !== "file-preview"
+    ) {
+      const proxied = yield* resolveImageProxyFile({
+        filePath: fileAsset.path,
+        mimeType: inlineAssetMimeType(fileAsset.path, fileAsset.mimeType),
+        width: proxyRequest.width,
+        ...(fileAsset.file !== undefined ? { file: fileAsset.file } : {}),
+      });
+      if (proxied !== null) {
+        const response = yield* imageProxyResponse(
+          proxied,
+          method,
+          request.headers["if-none-match"],
+        );
+        if (response !== null) return response;
+      }
+    }
     return yield* assetFileResponse(
       { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
-      request.method === "HEAD" ? "HEAD" : "GET",
+      method,
       request.headers.origin === undefined &&
         (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
         (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",

@@ -8,7 +8,7 @@ import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaFile.ts";
 
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
-const MESSAGE_MEDIA_SIZES_MAX = 32;
+const MESSAGE_MEDIA_SIZES_MAX = 128;
 
 /**
  * Reads the pixel sizes of the local images a finished message embeds, resolving relative paths
@@ -46,7 +46,7 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
         Effect.map((size) => (size === null ? [] : [[file.key, size] as const])),
         Effect.orElseSucceed(() => []),
       ),
-    { concurrency: 4 },
+    { concurrency: 8 },
   );
   const entries = read.flat();
   const sizes: OrchestrationV2MessageMediaSizes | undefined =
