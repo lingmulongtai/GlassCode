@@ -1,9 +1,11 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -12,18 +14,17 @@ import * as TestClock from "effect/testing/TestClock";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import {
-  BearerConnectionProfile,
-  type ConnectionCatalogEntry,
-} from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
   type ConnectionAttemptError,
   type ConnectionTarget,
+  ConnectionTransientError,
   type NetworkStatus,
   type PreparedConnection,
+  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
@@ -198,5 +199,609 @@ describe("EnvironmentSupervisor idle request watchdog", () => {
         expect(yield* Ref.get(hostChecks)).toBeGreaterThanOrEqual(1);
         expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
+const TAILNET_TARGET = new BearerConnectionTarget({
+  environmentId: ENVIRONMENT_ID,
+  label: "Test environment",
+  connectionId: "bearer:tailnet",
+});
+
+const RELAY_TARGET = new RelayConnectionTarget({
+  environmentId: ENVIRONMENT_ID,
+  label: "Test environment",
+});
+
+const MULTI_ROUTE_LAN_RELAY_ENTRY: ConnectionCatalogEntry = {
+  ...LAN_ENTRY,
+  alternateRoutes: [{ target: RELAY_TARGET, profile: Option.none() }],
+};
+
+const MULTI_ROUTE_LAN_TAILNET_ENTRY: ConnectionCatalogEntry = {
+  ...LAN_ENTRY,
+  alternateRoutes: [
+    {
+      target: TAILNET_TARGET,
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: TAILNET_TARGET.connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: TAILNET_TARGET.label,
+          httpBaseUrl: "http://100.101.102.10:3773/",
+          wsBaseUrl: "ws://100.101.102.10:3773/",
+          network: "tailscale",
+        }),
+      ),
+    },
+  ],
+};
+
+function makeLiveSession(options?: {
+  readonly probe?: Effect.Effect<void, ConnectionAttemptError>;
+}): Effect.Effect<RpcSession.RpcSession> {
+  return Effect.gen(function* () {
+    const closed = yield* Deferred.make<never, ConnectionAttemptError>();
+    return {
+      client: TEST_RPC_CLIENT,
+      initialConfig: Effect.succeed(PROBE_CAPABLE_CONFIG),
+      subscribeServerConfig: () =>
+        Stream.make({
+          version: 1 as const,
+          type: "snapshot" as const,
+          config: PROBE_CAPABLE_CONFIG,
+        }),
+      ready: Effect.void,
+      probe: options?.probe ?? Effect.void,
+      inboundFrames: Effect.succeed(0),
+      awaitingReply: Effect.succeed(false),
+      closed: Deferred.await(closed),
+    };
+  });
+}
+
+describe("EnvironmentSupervisor connection recovery optimizations", () => {
+  it.effect("interrupts hung setup on network-changed and retries immediately at 0ms", () =>
+    Effect.gen(function* () {
+      const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+      const connectCalls = yield* Ref.make(0);
+      const firstAttemptStarted = yield* Deferred.make<void>();
+      const dependencies = Layer.mergeAll(
+        Layer.succeed(Random.Random, {
+          nextDoubleUnsafe: () => 1 - Number.EPSILON,
+          nextIntUnsafe: () => 0,
+        }),
+        Layer.succeed(
+          Connectivity.Connectivity,
+          Connectivity.Connectivity.of({
+            status: Effect.succeed("online"),
+            changes: Stream.empty,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionWakeups.ConnectionWakeups,
+          ConnectionWakeups.ConnectionWakeups.of({
+            changes: Stream.fromQueue(wakeups),
+          }),
+        ),
+        Layer.succeed(
+          ConnectionDriver.ConnectionDriver,
+          ConnectionDriver.ConnectionDriver.of({
+            connect: Effect.fn("TestDriver.connect")(function* (entry, reportProgress) {
+              const call = yield* Ref.updateAndGet(connectCalls, (count) => count + 1);
+              yield* reportProgress({ stage: "preparing" });
+              if (call === 1) {
+                yield* Deferred.succeed(firstAttemptStarted, undefined);
+                return yield* Effect.never;
+              }
+              const prepared = preparedFor(entry.target);
+              const session = yield* makeLiveSession();
+              yield* reportProgress({ stage: "opening", prepared });
+              yield* reportProgress({ stage: "synchronizing", prepared, session });
+              return { prepared, session, refusedRouteIds: [] };
+            }),
+            preflight: () => Effect.succeed("unchecked"),
+            checkHost: () => Effect.succeed("answered"),
+          }),
+        ),
+      );
+
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(dependencies));
+
+      yield* Deferred.await(firstAttemptStarted);
+      yield* Queue.offer(wakeups, "network-changed");
+      // Must connect immediately without waiting out the 15s setup timeout or 1-2s backoff.
+      yield* TestClock.adjust("50 millis");
+      const current = yield* SubscriptionRef.get(supervisor.state);
+      expect(current.phase).toBe("connected");
+      expect(yield* Ref.get(connectCalls)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps in-flight direct LAN setup alive on credentials-changed while still aborting relay setup",
+    () =>
+      Effect.gen(function* () {
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const lanConnectCalls = yield* Ref.make(0);
+        const lanOpening = yield* Deferred.make<void>();
+        const makeDeps = (connect: ConnectionDriver.ConnectionDriver["Service"]["connect"]) =>
+          Layer.mergeAll(
+            Layer.succeed(Random.Random, {
+              nextDoubleUnsafe: () => 0.5,
+              nextIntUnsafe: () => 0,
+            }),
+            Layer.succeed(
+              Connectivity.Connectivity,
+              Connectivity.Connectivity.of({
+                status: Effect.succeed("online"),
+                changes: Stream.empty,
+              }),
+            ),
+            Layer.succeed(
+              ConnectionWakeups.ConnectionWakeups,
+              ConnectionWakeups.ConnectionWakeups.of({
+                changes: Stream.fromQueue(wakeups),
+              }),
+            ),
+            Layer.succeed(
+              ConnectionDriver.ConnectionDriver,
+              ConnectionDriver.ConnectionDriver.of({
+                connect,
+                preflight: () => Effect.succeed("unchecked"),
+                checkHost: () => Effect.succeed("answered"),
+              }),
+            ),
+          );
+
+        const directDeps = makeDeps(
+          Effect.fn("TestDriver.connectDirect")(function* (entry, reportProgress) {
+            yield* Ref.update(lanConnectCalls, (count) => count + 1);
+            const route = { target: entry.target, profile: entry.profile };
+            yield* reportProgress({ stage: "preparing", route });
+            const prepared = preparedFor(LAN_TARGET);
+            yield* reportProgress({ stage: "opening", prepared });
+            yield* Deferred.succeed(lanOpening, undefined);
+            yield* Effect.sleep("200 millis");
+            const session = yield* makeLiveSession();
+            yield* reportProgress({ stage: "synchronizing", prepared, session });
+            return { prepared, session, refusedRouteIds: [] };
+          }),
+        );
+
+        const directSupervisor = yield* EnvironmentSupervisor.make(MULTI_ROUTE_LAN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(directDeps));
+
+        yield* Deferred.await(lanOpening);
+        yield* Queue.offer(wakeups, "credentials-changed");
+        yield* TestClock.adjust("250 millis");
+        expect((yield* SubscriptionRef.get(directSupervisor.state)).phase).toBe("connected");
+        expect(yield* Ref.get(lanConnectCalls)).toBe(1);
+
+        // When the in-flight attempt is preparing Relay, credentials-changed still aborts it.
+        const relayWakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const relayConnectCalls = yield* Ref.make(0);
+        const relayPreparing = yield* Deferred.make<void>();
+        const relayDeps = Layer.mergeAll(
+          Layer.succeed(Random.Random, {
+            nextDoubleUnsafe: () => 0.5,
+            nextIntUnsafe: () => 0,
+          }),
+          Layer.succeed(
+            Connectivity.Connectivity,
+            Connectivity.Connectivity.of({
+              status: Effect.succeed("online"),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.succeed(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({
+              changes: Stream.fromQueue(relayWakeups),
+            }),
+          ),
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: Effect.fn("TestDriver.connectRelay")(function* (_entry, reportProgress) {
+                const call = yield* Ref.updateAndGet(relayConnectCalls, (count) => count + 1);
+                yield* reportProgress({
+                  stage: "preparing",
+                  route: { target: RELAY_TARGET, profile: Option.none() },
+                });
+                if (call === 1) {
+                  yield* Deferred.succeed(relayPreparing, undefined);
+                  return yield* Effect.never;
+                }
+                const prepared: PreparedConnection = {
+                  ...preparedFor(RELAY_TARGET),
+                  httpBaseUrl: "https://relay.example.test",
+                  socketUrl: "wss://relay.example.test/ws",
+                };
+                const session = yield* makeLiveSession();
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              }),
+              preflight: () => Effect.succeed("unchecked"),
+              checkHost: () => Effect.succeed("answered"),
+            }),
+          ),
+        );
+
+        const relaySupervisor = yield* EnvironmentSupervisor.make(MULTI_ROUTE_LAN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(relayDeps));
+
+        yield* Deferred.await(relayPreparing);
+        yield* Queue.offer(relayWakeups, "credentials-changed");
+        yield* TestClock.adjust("50 millis");
+        expect((yield* SubscriptionRef.get(relaySupervisor.state)).phase).toBe("connected");
+        expect(yield* Ref.get(relayConnectCalls)).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "arms speculative replacement on network-changed and deprioritizes silent old route",
+    () =>
+      Effect.gen(function* () {
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const observedCooldowns = yield* Ref.make<Array<ReadonlySet<string> | undefined>>([]);
+        const connectCalls = yield* Ref.make(0);
+        const dependencies = Layer.mergeAll(
+          Layer.succeed(Random.Random, {
+            nextDoubleUnsafe: () => 0.5,
+            nextIntUnsafe: () => 0,
+          }),
+          Layer.succeed(
+            Connectivity.Connectivity,
+            Connectivity.Connectivity.of({
+              status: Effect.succeed("online"),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.succeed(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({
+              changes: Stream.fromQueue(wakeups),
+            }),
+          ),
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: Effect.fn("TestDriver.connect")(function* (_entry, reportProgress, options) {
+                const call = yield* Ref.updateAndGet(connectCalls, (count) => count + 1);
+                yield* Ref.update(observedCooldowns, (list) => [
+                  ...list,
+                  options?.cooledDownRouteIds,
+                ]);
+                yield* reportProgress({ stage: "preparing" });
+                const prepared: PreparedConnection =
+                  call === 1
+                    ? preparedFor(LAN_TARGET)
+                    : {
+                        ...preparedFor(TAILNET_TARGET),
+                        httpBaseUrl: "http://100.101.102.10:3773",
+                        socketUrl: "ws://100.101.102.10:3773/ws",
+                      };
+                const session = yield* makeLiveSession({
+                  probe: call === 1 ? Effect.never : Effect.void,
+                });
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              }),
+              preflight: () => Effect.succeed("silent"),
+              checkHost: () => Effect.never,
+            }),
+          ),
+        );
+
+        const supervisor = yield* EnvironmentSupervisor.make(MULTI_ROUTE_LAN_TAILNET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(dependencies));
+
+        yield* awaitState(supervisor.state, (s) => s.phase === "connected" && s.generation === 1);
+        yield* Effect.yieldNow;
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* Effect.yieldNow;
+        // Must swap well before the 3s LAN probe timeout (150ms arm + 500ms multi-route check).
+        for (let step = 0; step < 8; step += 1) {
+          yield* TestClock.adjust("100 millis");
+        }
+
+        const current = yield* SubscriptionRef.get(supervisor.state);
+        expect(current.phase).toBe("connected");
+        expect(current.generation).toBe(2);
+        const cooldowns = yield* Ref.get(observedCooldowns);
+        expect(cooldowns[1]?.has(LAN_TARGET.connectionId)).toBe(true);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps LAN preferred during multi-route replacement when old host answers within 500ms",
+    () =>
+      Effect.gen(function* () {
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const observedCooldowns = yield* Ref.make<Array<ReadonlySet<string> | undefined>>([]);
+        const connectCalls = yield* Ref.make(0);
+        const dependencies = Layer.mergeAll(
+          Layer.succeed(Random.Random, {
+            nextDoubleUnsafe: () => 0.5,
+            nextIntUnsafe: () => 0,
+          }),
+          Layer.succeed(
+            Connectivity.Connectivity,
+            Connectivity.Connectivity.of({
+              status: Effect.succeed("online"),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.succeed(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({
+              changes: Stream.fromQueue(wakeups),
+            }),
+          ),
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: Effect.fn("TestDriver.connect")(function* (_entry, reportProgress, options) {
+                const call = yield* Ref.updateAndGet(connectCalls, (count) => count + 1);
+                yield* Ref.update(observedCooldowns, (list) => [
+                  ...list,
+                  options?.cooledDownRouteIds,
+                ]);
+                yield* reportProgress({ stage: "preparing" });
+                const prepared = preparedFor(LAN_TARGET);
+                const session = yield* makeLiveSession({
+                  probe: call === 1 ? Effect.never : Effect.void,
+                });
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              }),
+              preflight: () => Effect.succeed("silent"),
+              // Simulates a Wi-Fi wakeup answering after 350ms (within the 500ms check limit).
+              checkHost: () => Effect.sleep("350 millis").pipe(Effect.as("answered" as const)),
+            }),
+          ),
+        );
+
+        const supervisor = yield* EnvironmentSupervisor.make(MULTI_ROUTE_LAN_TAILNET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(dependencies));
+
+        yield* awaitState(supervisor.state, (s) => s.phase === "connected" && s.generation === 1);
+        yield* Effect.yieldNow;
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* Effect.yieldNow;
+        for (let step = 0; step < 7; step += 1) {
+          yield* TestClock.adjust("100 millis");
+        }
+
+        const current = yield* SubscriptionRef.get(supervisor.state);
+        expect(current.phase).toBe("connected");
+        expect(current.generation).toBe(2);
+        const cooldowns = yield* Ref.get(observedCooldowns);
+        expect(cooldowns[1]?.has(LAN_TARGET.connectionId) ?? false).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "debounces burst network-changed wakeups during setup within 750ms and allows interrupt after cooldown",
+    () =>
+      Effect.gen(function* () {
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const connectCalls = yield* Ref.make(0);
+        const firstAttemptStarted = yield* Deferred.make<void>();
+        const secondAttemptStarted = yield* Deferred.make<void>();
+        const dependencies = Layer.mergeAll(
+          Layer.succeed(Random.Random, {
+            nextDoubleUnsafe: () => 0.5,
+            nextIntUnsafe: () => 0,
+          }),
+          Layer.succeed(
+            Connectivity.Connectivity,
+            Connectivity.Connectivity.of({
+              status: Effect.succeed("online"),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.succeed(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({
+              changes: Stream.fromQueue(wakeups),
+            }),
+          ),
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: Effect.fn("TestDriver.connect")(function* (entry, reportProgress) {
+                const call = yield* Ref.updateAndGet(connectCalls, (count) => count + 1);
+                yield* reportProgress({ stage: "preparing" });
+                if (call === 1) {
+                  yield* Deferred.succeed(firstAttemptStarted, undefined);
+                  return yield* Effect.never;
+                }
+                if (call === 2) {
+                  yield* Deferred.succeed(secondAttemptStarted, undefined);
+                  return yield* Effect.never;
+                }
+                const prepared = preparedFor(entry.target);
+                const session = yield* makeLiveSession();
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              }),
+              preflight: () => Effect.succeed("unchecked"),
+              checkHost: () => Effect.succeed("answered"),
+            }),
+          ),
+        );
+
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(dependencies));
+
+        yield* Deferred.await(firstAttemptStarted);
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* Deferred.await(secondAttemptStarted);
+
+        // Burst wakeups inside 750ms cooldown must not starve the active setup attempt.
+        yield* TestClock.adjust("200 millis");
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* TestClock.adjust("200 millis");
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* TestClock.adjust("100 millis");
+        expect(yield* Ref.get(connectCalls)).toBe(2);
+
+        // Past the 750ms cooldown (total 800ms), another network-changed interrupts normally.
+        yield* TestClock.adjust("300 millis");
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* TestClock.adjust("50 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+        expect(yield* Ref.get(connectCalls)).toBe(3);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "retries immediately at 0ms when setup fails after a cooldown-suppressed network-changed",
+    () =>
+      Effect.gen(function* () {
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+        const connectCalls = yield* Ref.make(0);
+        const firstAttemptStarted = yield* Deferred.make<void>();
+        const secondAttemptStarted = yield* Deferred.make<void>();
+        const failSecondAttempt = yield* Deferred.make<void>();
+        const dependencies = Layer.mergeAll(
+          Layer.succeed(Random.Random, {
+            nextDoubleUnsafe: () => 1 - Number.EPSILON,
+            nextIntUnsafe: () => 0,
+          }),
+          Layer.succeed(
+            Connectivity.Connectivity,
+            Connectivity.Connectivity.of({
+              status: Effect.succeed("online"),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.succeed(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({
+              changes: Stream.fromQueue(wakeups),
+            }),
+          ),
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: Effect.fn("TestDriver.connect")(function* (entry, reportProgress) {
+                const call = yield* Ref.updateAndGet(connectCalls, (count) => count + 1);
+                yield* reportProgress({ stage: "preparing" });
+                if (call === 1) {
+                  yield* Deferred.succeed(firstAttemptStarted, undefined);
+                  return yield* Effect.never;
+                }
+                if (call === 2) {
+                  yield* Deferred.succeed(secondAttemptStarted, undefined);
+                  yield* Deferred.await(failSecondAttempt);
+                  return yield* new ConnectionTransientError({
+                    reason: "network",
+                    detail: "stale interface",
+                  });
+                }
+                const prepared = preparedFor(entry.target);
+                const session = yield* makeLiveSession();
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              }),
+              preflight: () => Effect.succeed("unchecked"),
+              checkHost: () => Effect.succeed("answered"),
+            }),
+          ),
+        );
+
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(dependencies));
+
+        yield* Deferred.await(firstAttemptStarted);
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* Deferred.await(secondAttemptStarted);
+
+        yield* TestClock.adjust("100 millis");
+        yield* Queue.offer(wakeups, "network-changed");
+        yield* TestClock.adjust("100 millis");
+        expect(yield* Ref.get(connectCalls)).toBe(2);
+
+        // Failing after the suppressed wakeup must still trigger an immediate 0ms retry.
+        yield* Deferred.succeed(failSecondAttempt, undefined);
+        yield* TestClock.adjust("10 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+        expect(yield* Ref.get(connectCalls)).toBe(3);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("caps reconnect backoff delay at 60 seconds", () =>
+    Effect.gen(function* () {
+      const dependencies = Layer.mergeAll(
+        Layer.succeed(Random.Random, {
+          nextDoubleUnsafe: () => 1 - Number.EPSILON,
+          nextIntUnsafe: () => 0,
+        }),
+        Layer.succeed(
+          Connectivity.Connectivity,
+          Connectivity.Connectivity.of({
+            status: Effect.succeed("online"),
+            changes: Stream.empty,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionWakeups.ConnectionWakeups,
+          ConnectionWakeups.ConnectionWakeups.of({
+            changes: Stream.empty,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionDriver.ConnectionDriver,
+          ConnectionDriver.ConnectionDriver.of({
+            connect: () =>
+              Effect.fail(
+                new ConnectionTransientError({
+                  reason: "network",
+                  detail: "host asleep",
+                }),
+              ),
+            preflight: () => Effect.succeed("silent"),
+            checkHost: () => Effect.succeed("silent"),
+          }),
+        ),
+      );
+
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(dependencies));
+
+      // Drive 7 failed attempts so exponential backoff reaches and holds the 60s cap.
+      for (let expectedAttempt = 1; expectedAttempt <= 7; expectedAttempt += 1) {
+        const backoff = yield* awaitState(
+          supervisor.state,
+          (s) => s.phase === "backoff" && s.attempt === expectedAttempt,
+        );
+        const now = yield* Clock.currentTimeMillis;
+        const delayMs = (backoff.retryAt ?? now) - now;
+        expect(delayMs).toBeLessThanOrEqual(60_000);
+        if (expectedAttempt >= 6) {
+          expect(delayMs).toBe(60_000);
+        }
+        if (expectedAttempt < 7) {
+          yield* TestClock.adjust(`${delayMs} millis`);
+        }
+      }
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 });

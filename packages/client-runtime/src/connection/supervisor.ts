@@ -46,14 +46,20 @@ import {
   entryWithLabel,
   entryWithRoutes,
   insertRoute,
+  signsInThroughConnect,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
-const RETRY_MAX_DELAY_MS = 300_000;
+const LEARNED_ROUTE_SAVE_MAX_DELAY_MS = 300_000;
+const RETRY_MAX_DELAY_MS = 60_000;
+const LOOP_DEFECT_RETRY_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
+// Bursty network transitions (e.g. NetInfo + Tailscale VPN) emit multiple
+// network-changed wakeups in quick succession; avoid starving in-flight setup.
+const NETWORK_INTERRUPT_COOLDOWN_MS = 750;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -83,6 +89,11 @@ const RESUME_REPLACEMENT_AFTER = "150 millis";
 const RESUME_HOST_CHECK_EVERY = Duration.millis(300);
 const RESUME_HOST_CHECKS = 3;
 const RESUME_HOST_CHECK_LIMIT = "1 second";
+// When alternate routes exist, match the route head start so Wi-Fi wakeups
+// can answer while a dead interface still fails over promptly.
+const MULTI_ROUTE_RESUME_HOST_CHECK_EVERY = Duration.millis(250);
+const MULTI_ROUTE_RESUME_HOST_CHECKS = 2;
+const MULTI_ROUTE_RESUME_HOST_CHECK_LIMIT = "500 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
@@ -578,7 +589,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             }
             return;
           }
-          delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
+          delay = Math.min(delay * 2, LEARNED_ROUTE_SAVE_MAX_DELAY_MS);
         }
       }).pipe(Effect.forkIn(scope));
       pendingRetry = {
@@ -867,6 +878,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
+  let activeAttemptUsesCloudCredential: boolean | undefined;
+
+  const usesCloudCredential = (connection: PreparedConnection) =>
+    connection.target._tag === "RelayConnectionTarget" ||
+    (connection.httpAuthorization?._tag === "Dpop" &&
+      connection.httpAuthorization.directConnection === undefined);
+
   const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -874,6 +892,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
     if ("prepared" in progress) {
+      activeAttemptUsesCloudCredential = usesCloudCredential(progress.prepared);
       yield* setLease(prepared, Option.some(progress.prepared));
       yield* setLease(
         openingSession,
@@ -882,6 +901,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : Option.none(),
       );
     } else {
+      activeAttemptUsesCloudCredential =
+        progress.route === undefined ? undefined : signsInThroughConnect(progress.route);
       yield* setLease(openingSession, Option.none());
     }
     yield* setState(
@@ -1038,16 +1059,30 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
   const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
-    yield* Effect.raceAll(
-      Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
-        Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
+    const entry = yield* Ref.get(currentEntry);
+    const hasAlternateRoutes = usableRoutes(entry).length > 1;
+    const hostChecks = hasAlternateRoutes ? MULTI_ROUTE_RESUME_HOST_CHECKS : RESUME_HOST_CHECKS;
+    const hostCheckEvery = hasAlternateRoutes
+      ? MULTI_ROUTE_RESUME_HOST_CHECK_EVERY
+      : RESUME_HOST_CHECK_EVERY;
+    const hostCheckLimit = hasAlternateRoutes
+      ? MULTI_ROUTE_RESUME_HOST_CHECK_LIMIT
+      : RESUME_HOST_CHECK_LIMIT;
+    const hostCheck = yield* Effect.raceAll(
+      Array.from({ length: hostChecks }, (_, turn) =>
+        Effect.sleep(Duration.times(hostCheckEvery, turn)).pipe(
           Effect.andThen(driver.checkHost(lease.prepared)),
           Effect.filterOrFail((check) => check !== "silent"),
         ),
       ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+    ).pipe(Effect.option, Effect.timeoutOption(hostCheckLimit));
+    const oldHostAnswered = Option.isSome(hostCheck) && Option.isSome(hostCheck.value);
     const scope = yield* Scope.make();
-    const cooledDownRouteIds = yield* activeCooldownIds;
+    const activeCooldowns = yield* activeCooldownIds;
+    const cooledDownRouteIds =
+      hasAlternateRoutes && !oldHostAnswered
+        ? new Set([...(activeCooldowns ?? []), connectionRouteId(lease.prepared.target)])
+        : activeCooldowns;
     // Progress is not published, so the live session stays the one on screen.
     const dial = driver.connect(
       yield* Ref.get(currentEntry),
@@ -1095,7 +1130,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   }).pipe(Effect.uninterruptible);
 
+  const shouldAbortSetupForCredentialsChange = Effect.gen(function* () {
+    if (activeAttemptUsesCloudCredential !== undefined) {
+      return activeAttemptUsesCloudCredential;
+    }
+    const routes = usableRoutes(yield* Ref.get(currentEntry));
+    return routes.length > 0 && routes.every(signsInThroughConnect);
+  });
+
   let wokeDuringSetup = false;
+  let lastNetworkInterruptAt: number | undefined;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
@@ -1127,15 +1171,33 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "BetterRouteAvailable":
           break;
         case "Wakeup":
-          // An attempt that ran into a long suspension is likely stuck.
+          // An attempt that ran into a long suspension or a network path switch
+          // (e.g., Wi-Fi -> cellular or Tailscale VPN coming up) is likely stuck
+          // on the dead interface.
           if (next.reason === "application-active-long") {
+            return true;
+          }
+          if (next.reason === "network-changed") {
+            const now = yield* Clock.currentTimeMillis;
+            if (
+              lastNetworkInterruptAt !== undefined &&
+              now >= lastNetworkInterruptAt &&
+              now - lastNetworkInterruptAt < NETWORK_INTERRUPT_COOLDOWN_MS
+            ) {
+              wokeDuringSetup = true;
+              break;
+            }
+            lastNetworkInterruptAt = now;
             return true;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
             wokeDuringSetup = true;
           }
-          if (next.reason === "credentials-changed" && usesRelay) {
+          if (
+            next.reason === "credentials-changed" &&
+            (yield* shouldAbortSetupForCredentialsChange)
+          ) {
             yield* logManagedRelayAccountChange;
             return false;
           }
@@ -1143,9 +1205,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
     }
   });
-
-  const isRelayLease = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
-    lease.prepared.target._tag === "RelayConnectionTarget";
 
   const connectedLeaseEnd = Effect.fnUntraced(function* (
     next: ConnectedLeaseSignal,
@@ -1162,8 +1221,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* Ref.set(preferredRouteId, Option.some(next.routeId));
       return "reset" as const;
     }
-    // Only a session over T3 Connect holds the old account's credential.
-    if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
+    // Only a session authenticated through T3 Connect holds the old account's credential.
+    if (
+      next._tag === "Wakeup" &&
+      next.reason === "credentials-changed" &&
+      usesCloudCredential(lease.prepared)
+    ) {
       yield* logManagedRelayAccountChange;
       return "end" as const;
     }
@@ -1187,6 +1250,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" &&
     (signal.reason === "application-active-probe" || signal.reason === "application-active-long");
+
+  const shouldArmReplacement = (signal: ConnectedLeaseSignal) =>
+    isResume(signal) || (signal._tag === "Wakeup" && signal.reason === "network-changed");
 
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
@@ -1362,8 +1428,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
-        if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isResume(signal)) return;
+        if (replacement !== undefined) {
+          const exit = replacement.pollUnsafe();
+          if (exit === undefined || Exit.isSuccess(exit)) return;
+          replacement = undefined;
+        }
+        if (replacementDue !== undefined) return;
+        if (!shouldArmReplacement(signal)) return;
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
       yield* armReplacement(next);
@@ -1502,6 +1573,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const switchingTo = yield* Ref.get(preferredRouteId);
     const usedStartupHint =
       Option.isNone(switchingTo) && Option.isSome(yield* Ref.get(startupRouteId));
+    activeAttemptUsesCloudCredential = undefined;
     const pending = replacement;
     const seamless = replacementReady;
     if (pending !== undefined) {
@@ -1890,25 +1962,27 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
-      // Use the first jittered delay once without resetting the ladder. Even a wake during
-      // every failed attempt must leave a full backoff between accelerated retries.
+      // Retry immediately once without resetting the ladder when a wakeup arrived during
+      // a failed setup. Even a wake during every failed attempt leaves a full backoff
+      // between accelerated retries.
       retryAfterWake =
         wokeDuringSetup &&
         !outcome.established &&
         !retryAfterWake &&
-        backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : firstLoss
-          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-          : error.reason === "approval-pending"
-            ? Math.max(
-                APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
-              )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+        : retryAfterWake
+          ? 0
+          : firstLoss
+            ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : error.reason === "approval-pending"
+              ? Math.max(
+                  APPROVAL_PENDING_RETRY_DELAY_MS,
+                  retryDelayMs(backoffFailures - 1, yield* Random.next),
+                )
+              : retryDelayMs(backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -2008,8 +2082,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     "http-origin-checker",
     Queue.take(httpOriginChecks).pipe(Effect.flatMap(checkHttpOriginForLease), Effect.forever),
   );
-  // A restarted loop has forgotten its retry ladder, so it waits out the
-  // ladder's ceiling unless a signal cuts the wait short.
+  // A restarted loop has forgotten its retry ladder, so it holds off past
+  // normal backoff unless a signal cuts the wait short.
   yield* run().pipe(
     Effect.catchCause((cause) =>
       Effect.gen(function* () {
@@ -2029,11 +2103,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                   attempt: 1,
                   generation,
                   lastFailure,
-                  retryAt: (yield* Clock.currentTimeMillis) + RETRY_MAX_DELAY_MS,
+                  retryAt: (yield* Clock.currentTimeMillis) + LOOP_DEFECT_RETRY_DELAY_MS,
                   refusedRouteIds: NO_REFUSED_ROUTES,
                 },
         );
-        yield* waitForRetrySignal(RETRY_MAX_DELAY_MS);
+        yield* waitForRetrySignal(LOOP_DEFECT_RETRY_DELAY_MS);
       }),
     ),
     Effect.forever,

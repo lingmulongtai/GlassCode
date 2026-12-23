@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -37,6 +38,7 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 export type ConnectionDriverProgress =
   | {
       readonly stage: "preparing";
+      readonly route?: ConnectionRoute;
     }
   | {
       readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
@@ -75,10 +77,18 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 );
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
+// A direct route that already missed its full probe check should not stall another 10s
+// on a tailnet/remote descriptor fetch when dialed as a silent fallback.
+const SILENT_ROUTE_DESCRIPTOR_TIMEOUT_MS = 4_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+
+interface CheckedRoute {
+  readonly status: RouteCheck;
+  readonly attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext;
+}
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -108,9 +118,10 @@ export class ConnectionDriver extends Context.Service<
 
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
-  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  checkRoute: (route: ConnectionRoute) => Effect.Effect<CheckedRoute>,
   connectRoute: (
     route: ConnectionRoute,
+    attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
@@ -125,10 +136,13 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   const refusedRouteIds: Array<string> = [];
   const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (
+    route: ConnectionRoute,
+    attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext,
+  ) {
     attemptedRouteIds.push(connectionRouteId(route.target));
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
+    const result = yield* connectRoute(route, attemptDirect).pipe(
       Scope.provide(routeScope),
       Effect.onError((cause) => Scope.close(routeScope, Exit.failCause(cause))),
       Effect.result,
@@ -154,8 +168,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
     // in the cooled tier.
     let tierHasTransient = false;
-    const attemptInTier = (route: ConnectionRoute) =>
-      attempt(route).pipe(
+    const attemptInTier = (
+      route: ConnectionRoute,
+      attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext,
+    ) =>
+      attempt(route, attemptDirect).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
@@ -197,11 +214,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         const checked = Fiber.join(checks[start]!);
         const check = yield* headStart === undefined
           ? checked
-          : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
-        if (check === "silent") {
+          : Effect.raceFirst(
+              checked,
+              Fiber.join(headStart).pipe(Effect.as<CheckedRoute>({ status: "silent" })),
+            );
+        if (check.status === "silent") {
           (headStart === undefined ? stillSilent : silent).push({ route, index: start });
         } else {
-          const result = yield* attemptInTier(route);
+          const result = yield* attemptInTier(route, check.attemptDirect);
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds, attemptedRouteIds };
           }
@@ -229,11 +249,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             break;
           }
           pending.splice(raced.position, 1);
-          if (raced.check === "silent") {
+          if (raced.check.status === "silent") {
             silent.push(raced.candidate);
             continue;
           }
-          const result = yield* attemptInTier(raced.candidate.route);
+          const result = yield* attemptInTier(raced.candidate.route, raced.check.attemptDirect);
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds, attemptedRouteIds };
           }
@@ -251,11 +271,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         ),
       );
       silent.splice(position, 1);
-      if (check === "silent") {
+      if (check.status === "silent") {
         stillSilent.push(candidate);
         continue;
       }
-      const result = yield* attemptInTier(candidate.route);
+      const result = yield* attemptInTier(candidate.route, check.attemptDirect);
       if (result._tag === "Success")
         return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -273,7 +293,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       // that retries, the retry reaches the next rotated silent route sooner than waiting here.
       if (tierHasTransient) break;
       const hadTransientBefore = transient !== undefined;
-      const result = yield* attemptInTier(route);
+      const result = yield* attemptInTier(route, {
+        descriptorTimeoutMs: SILENT_ROUTE_DESCRIPTOR_TIMEOUT_MS,
+      });
       if (result._tag === "Success")
         return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -322,21 +344,23 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
 });
 
 const preflightRoute = (
-  check: Effect.Effect<RouteCheck>,
-  prepare: Effect.Effect<unknown, ConnectionAttemptError>,
+  check: Effect.Effect<CheckedRoute>,
+  prepare: (
+    attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext,
+  ) => Effect.Effect<unknown, ConnectionAttemptError>,
 ): Effect.Effect<RoutePreflight> =>
   check.pipe(
-    Effect.filterOrElse(
-      (check): check is Exclude<RouteCheck, "answered"> => check !== "answered",
-      () =>
-        prepare.pipe(
-          Effect.as<RoutePreflight>("ready"),
-          Effect.catch((error) =>
-            Effect.succeed<RoutePreflight>(
-              isHostCredentialRefusal(error) ? "refused" : "unprepared",
+    Effect.flatMap((checked) =>
+      checked.status !== "answered"
+        ? Effect.succeed<RoutePreflight>(checked.status)
+        : prepare(checked.attemptDirect).pipe(
+            Effect.as<RoutePreflight>("ready"),
+            Effect.catch((error) =>
+              Effect.succeed<RoutePreflight>(
+                isHostCredentialRefusal(error) ? "refused" : "unprepared",
+              ),
             ),
           ),
-        ),
     ),
   );
 
@@ -363,10 +387,21 @@ export const make = Effect.gen(function* () {
       Effect.tap((descriptor) =>
         remote.rememberCheckedDescriptor(httpBaseUrl, descriptor, keepsItsHost),
       ),
-      Effect.map((descriptor): RouteCheck =>
-        Option.exists(descriptor, (value) => value.environmentId === environmentId)
-          ? "answered"
-          : "silent",
+      Effect.flatMap((descriptor): Effect.Effect<CheckedRoute> =>
+        Option.isSome(descriptor) && descriptor.value.environmentId === environmentId
+          ? Clock.monotonicTimeNanos.pipe(
+              Effect.map((at): CheckedRoute => ({
+                status: "answered",
+                attemptDirect: {
+                  checkedDescriptor: {
+                    httpBaseUrl,
+                    descriptor: descriptor.value,
+                    at,
+                  },
+                },
+              })),
+            )
+          : Effect.succeed<CheckedRoute>({ status: "silent" }),
       ),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
@@ -375,7 +410,7 @@ export const make = Effect.gen(function* () {
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
-    if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
+    if (httpBaseUrl === null) return Effect.succeed<CheckedRoute>({ status: "unchecked" });
     return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
@@ -389,6 +424,7 @@ export const make = Effect.gen(function* () {
       prepared.environmentId,
       prepared.httpBaseUrl.startsWith("https:"),
     ).pipe(
+      Effect.map((checked) => checked.status),
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
@@ -426,6 +462,22 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const prepareWithAttemptContext = (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    attemptDirect?: RemoteEnvironmentAuthorization.AttemptDirectEndpointContext,
+  ) => {
+    const prepared = resolver.prepare(routeEntry(entry, route));
+    return attemptDirect === undefined
+      ? prepared
+      : prepared.pipe(
+          Effect.provideService(
+            RemoteEnvironmentAuthorization.AttemptDirectEndpoint,
+            attemptDirect,
+          ),
+        );
+  };
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -441,9 +493,9 @@ export const make = Effect.gen(function* () {
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+      Effect.fnUntraced(function* (route, attemptDirect) {
+        yield* reportProgress({ stage: "preparing", route });
+        const prepared = yield* prepareWithAttemptContext(entry, route, attemptDirect);
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
@@ -491,9 +543,9 @@ export const make = Effect.gen(function* () {
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
     preflightRoute(
       sendsTokenInClear(connectionRoutes(entry), route)
-        ? Effect.succeed("silent" as const)
+        ? Effect.succeed<CheckedRoute>({ status: "silent" })
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      (attemptDirect) => prepareWithAttemptContext(entry, route, attemptDirect),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });

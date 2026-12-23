@@ -8,6 +8,7 @@ import {
   reportAtomCommandResult,
   runAtomCommand,
   settleAsyncResult,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,27 @@ import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
+let pendingDraftRestore: Promise<void> | null = null;
+let restoredInPrepareAccountId: string | null = null;
+
+const awaitPendingDraftRestore = async (): Promise<void> => {
+  const pending = pendingDraftRestore;
+  if (pending === null) return;
+  await pending.catch(() => undefined);
+};
+
+const startBackgroundDraftRestore = (accountId: string): void => {
+  const restore = settlePromise(() => restoreCloudComposerDrafts(accountId)).then((result) => {
+    reportAtomCommandResult(result, { label: "cloud composer drafts restore" });
+  });
+  const tracked = restore.finally(() => {
+    if (pendingDraftRestore === tracked) pendingDraftRestore = null;
+  });
+  pendingDraftRestore = tracked;
+};
+
 export function deactivateCloudRelayAccount(): void {
+  restoredInPrepareAccountId = null;
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
 }
@@ -55,6 +76,7 @@ const cleanUpCloudAccount = async (
   accountId: string | null,
   wasActive: boolean,
 ) => {
+  await awaitPendingDraftRestore();
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
@@ -86,6 +108,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   // Detaching is not a sign-out: the user is usually still signed in, so keep
   // lock-screen activities and the persisted registration for the next attach.
   detach: () => {
+    restoredInPrepareAccountId = null;
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
   },
@@ -93,16 +116,23 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
   prepare: async ({ source, accountId, isCurrent }) => {
+    restoredInPrepareAccountId = null;
+    await awaitPendingDraftRestore();
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
       await cleanUpCloudAccount(source, storedAccount, false);
+      if (!isCurrent()) return;
+      await restoreCloudComposerDrafts(accountId);
+      restoredInPrepareAccountId = accountId;
     }
-    if (!isCurrent()) return;
-    await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
+    const alreadyRestored = restoredInPrepareAccountId === accountId;
+    restoredInPrepareAccountId = null;
     activateCloudRelayAccount(accountId, clerkTokenReader(source));
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
+    // On same-account cold start, restore drafts concurrently so disk I/O never stalls relay auth.
+    if (!alreadyRestored) startBackgroundDraftRestore(accountId);
   },
 });

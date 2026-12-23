@@ -79,6 +79,24 @@ export interface AuthorizedRemoteHttpEnvironment {
   readonly httpAuthorization: Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>;
 }
 
+/**
+ * Attempt-local direct endpoint hints scoped to a single `ConnectionDriver`
+ * attempt via fiber context. Never persisted across attempts or network changes.
+ */
+export interface AttemptDirectEndpointContext {
+  readonly checkedDescriptor?: {
+    readonly httpBaseUrl: string;
+    readonly descriptor: ExecutionEnvironmentDescriptor;
+    readonly at: bigint;
+  };
+  readonly descriptorTimeoutMs?: number;
+}
+
+export const AttemptDirectEndpoint = Context.Reference<AttemptDirectEndpointContext | undefined>(
+  "@t3tools/client-runtime/authorization/service/AttemptDirectEndpoint",
+  { defaultValue: () => undefined },
+);
+
 export class RemoteEnvironmentAuthorization extends Context.Service<
   RemoteEnvironmentAuthorization,
   {
@@ -229,23 +247,36 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly httpBaseUrl: string;
       readonly connectionMethod: ClientConnectionMethod;
     }) {
+      const attemptDirect = yield* AttemptDirectEndpoint;
       const checked = checkedDescriptors.get(input.httpBaseUrl);
       checkedDescriptors.delete(input.httpBaseUrl);
+      const now = yield* Clock.monotonicTimeNanos;
+      const attemptChecked = attemptDirect?.checkedDescriptor;
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
       const descriptor =
-        checked !== undefined &&
-        checked.descriptor.environmentId === input.expectedEnvironmentId &&
-        (yield* Clock.monotonicTimeNanos) - checked.at <= CHECKED_DESCRIPTOR_TTL_NANOS
-          ? checked.descriptor
-          : yield* fetchDescriptor(
-              input.httpBaseUrl,
-              input.connectionMethod,
-              // An SSH forward listens on loopback but reaches a remote host.
-              input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
-                ? NEARBY_DESCRIPTOR_TIMEOUT_MS
-                : undefined,
-            ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        attemptChecked !== undefined &&
+        attemptChecked.httpBaseUrl === input.httpBaseUrl &&
+        attemptChecked.descriptor.environmentId === input.expectedEnvironmentId &&
+        now - attemptChecked.at <= CHECKED_DESCRIPTOR_TTL_NANOS
+          ? attemptChecked.descriptor
+          : checked !== undefined &&
+              checked.descriptor.environmentId === input.expectedEnvironmentId &&
+              now - checked.at <= CHECKED_DESCRIPTOR_TTL_NANOS
+            ? checked.descriptor
+            : yield* fetchDescriptor(
+                input.httpBaseUrl,
+                input.connectionMethod,
+                // An SSH forward listens on loopback but reaches a remote host.
+                input.connectionMethod === "direct"
+                  ? isNearbyAddress(input.httpBaseUrl)
+                    ? Math.min(
+                        NEARBY_DESCRIPTOR_TIMEOUT_MS,
+                        attemptDirect?.descriptorTimeoutMs ?? NEARBY_DESCRIPTOR_TIMEOUT_MS,
+                      )
+                    : attemptDirect?.descriptorTimeoutMs
+                  : undefined,
+              ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         return yield* environmentMismatchError({
           expected: input.expectedEnvironmentId,
@@ -405,16 +436,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
     ) {
       const bootstrap = yield* obtainBootstrap(environmentId, identity);
-      const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.withSpan("environment.authorization.descriptor"),
-      );
-      if (descriptor.environmentId !== environmentId) {
-        return yield* environmentMismatchError({
-          expected: environmentId,
-          actual: descriptor.environmentId,
-        });
-      }
       const bootstrapProof = yield* signer
         .createProof({
           method: "POST",
@@ -430,28 +451,51 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           ),
         );
       yield* assertSession(identity);
-      const access = yield* exchangeRemoteDpopAccessToken({
-        httpBaseUrl: bootstrap.endpoint.httpBaseUrl,
-        credential: bootstrap.credential,
-        dpopProof: bootstrapProof,
-        clientMetadata: presentation.metadata,
-      }).pipe(
-        Effect.mapError((error) =>
-          error._tag === "EnvironmentConnectApprovalPendingError"
-            ? approvalPendingError(descriptor.label, thumbprint, error.traceId)
-            : mapRemoteDpopEnvironmentError(error),
-        ),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.withSpan("environment.authorization.accessToken.exchange"),
+      // Relay HTTPS authenticates the endpoint, so descriptor and token requests
+      // can run concurrently; a mismatch rejects before any token is persisted.
+      const [descriptor, access] = yield* Effect.all(
+        [
+          fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.withSpan("environment.authorization.descriptor"),
+            Effect.filterOrFail(
+              (value) => value.environmentId === environmentId,
+              (value) =>
+                environmentMismatchError({
+                  expected: environmentId,
+                  actual: value.environmentId,
+                }),
+            ),
+          ),
+          exchangeRemoteDpopAccessToken({
+            httpBaseUrl: bootstrap.endpoint.httpBaseUrl,
+            credential: bootstrap.credential,
+            dpopProof: bootstrapProof,
+            clientMetadata: presentation.metadata,
+          }).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.withSpan("environment.authorization.accessToken.exchange"),
+            Effect.map((value) => ({ _tag: "Token" as const, value })),
+            Effect.catchTags({
+              EnvironmentConnectApprovalPendingError: (error) =>
+                Effect.succeed({ _tag: "ApprovalPending" as const, traceId: error.traceId }),
+            }),
+            Effect.mapError((error) => mapRemoteDpopEnvironmentError(error)),
+          ),
+        ],
+        { concurrency: "unbounded" },
       );
+      if (access._tag === "ApprovalPending") {
+        return yield* approvalPendingError(descriptor.label, thumbprint, access.traceId);
+      }
       const issuedAt = yield* Clock.currentTimeMillis;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,
         label: descriptor.label,
         endpoint: bootstrap.endpoint,
-        accessToken: access.access_token,
-        expiresAtEpochMs: issuedAt + access.expires_in * 1_000,
+        accessToken: access.value.access_token,
+        expiresAtEpochMs: issuedAt + access.value.expires_in * 1_000,
         dpopThumbprint: thumbprint,
       });
       return { token, descriptor } satisfies IssuedDpopToken;
