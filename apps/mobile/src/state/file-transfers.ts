@@ -14,6 +14,7 @@ import {
   type AttachmentPreviewFile,
   type FileDownloadProgress,
 } from "../lib/attachmentDownload";
+import { isVersionedCacheKey, peekCachedPreviewFile } from "../lib/filePreviewCache";
 
 let transferSequence = 0;
 
@@ -497,6 +498,7 @@ export interface StartSaveToDownloadsInput {
   readonly fileKey: string;
   readonly fileName: string;
   readonly mimeType: string;
+  readonly cacheKey?: string | null;
   readonly localUri?: string | null;
   readonly resolveUrl?: (signal: AbortSignal) => Promise<string | null>;
   readonly fallbackUrl?: string | null;
@@ -538,6 +540,21 @@ export function startSaveWorkspaceOrAttachmentToDownloads(
           attachment: { name: input.fileName, mimeType: input.mimeType },
           signal: controller.signal,
         });
+      }
+      if (input.cacheKey && isVersionedCacheKey(input.cacheKey)) {
+        const cached = await peekCachedPreviewFile(input.cacheKey);
+        if (cached !== null) {
+          try {
+            if (controller.signal.aborted) return null;
+            return await saveLocalFileToDownloads({
+              uri: cached.uri,
+              attachment: { name: input.fileName, mimeType: input.mimeType },
+              signal: controller.signal,
+            });
+          } finally {
+            cached.release();
+          }
+        }
       }
       const resolvedUrl =
         (await input.resolveUrl?.(controller.signal).catch(() => null)) ??
@@ -610,6 +627,7 @@ export interface StartShareFileInput {
   readonly fileName: string;
   readonly mimeType: string;
   readonly sourceIdentifier?: string;
+  readonly cacheKey?: string | null;
   readonly localUri?: string | null;
   readonly loadLocalPreview?: (signal: AbortSignal) => Promise<AttachmentPreviewFile | null>;
   readonly resolveUrl?: (signal: AbortSignal) => Promise<string | null>;
@@ -671,6 +689,47 @@ export function startShareFile(input: StartShareFileInput): Promise<void> {
             sourceIdentifier: input.sourceIdentifier,
           });
           return { outcome: controller.signal.aborted ? "cancelled" : "shared" };
+        }
+
+        const shareOrSaveLocalUri = async (
+          uri: string,
+        ): Promise<
+          | { readonly outcome: "shared" | "cancelled" }
+          | { readonly outcome: "saved"; readonly savedName: string }
+        > => {
+          if (controller.signal.aborted) return { outcome: "cancelled" };
+          if (isAppForegrounded()) {
+            await shareLocalAttachment({
+              uri,
+              attachment: { name: input.fileName, mimeType: input.mimeType },
+              signal: controller.signal,
+              sourceIdentifier: input.sourceIdentifier,
+            });
+            return { outcome: controller.signal.aborted ? "cancelled" : "shared" };
+          }
+          const { canSaveToDownloads } = await import("../lib/saveFileToDownloads");
+          if (canSaveToDownloads()) {
+            const saved = await saveLocalFileToDownloads({
+              uri,
+              attachment: { name: input.fileName, mimeType: input.mimeType },
+              signal: controller.signal,
+            });
+            if (saved && !controller.signal.aborted) {
+              return { outcome: "saved", savedName: saved.savedName || input.fileName };
+            }
+          }
+          return { outcome: "shared" };
+        };
+
+        if (input.cacheKey && isVersionedCacheKey(input.cacheKey)) {
+          const cached = await peekCachedPreviewFile(input.cacheKey);
+          if (cached !== null) {
+            try {
+              return await shareOrSaveLocalUri(cached.uri);
+            } finally {
+              cached.release();
+            }
+          }
         }
 
         const resolvedUrl = input.resolveUrl
@@ -793,6 +852,8 @@ export interface StartSaveMediaToLibraryInput {
   readonly fileName: string;
   readonly mimeType: string;
   readonly mediaKind?: "image" | "video";
+  readonly cacheKey?: string | null;
+  readonly localUri?: string | null;
   readonly loadLocalFile: (
     signal: AbortSignal,
     transferId: string,
@@ -837,11 +898,23 @@ export function startSaveMediaToLibrary(input: StartSaveMediaToLibraryInput): Pr
 
   const task = (async () => {
     const result = await settlePromise(async (): Promise<boolean> => {
-      const file = await input.loadLocalFile(controller.signal, transferId, (progress) => {
-        if (!controller.signal.aborted) {
-          updateTransferProgress(transferId, progress);
-        }
-      });
+      const cachedLease =
+        !input.localUri && input.cacheKey && isVersionedCacheKey(input.cacheKey)
+          ? await peekCachedPreviewFile(input.cacheKey)
+          : null;
+      if (controller.signal.aborted) {
+        cachedLease?.release();
+        return false;
+      }
+      const file = input.localUri
+        ? { uri: input.localUri, dispose: () => {} }
+        : cachedLease !== null
+          ? { uri: cachedLease.uri, dispose: cachedLease.release }
+          : await input.loadLocalFile(controller.signal, transferId, (progress) => {
+              if (!controller.signal.aborted) {
+                updateTransferProgress(transferId, progress);
+              }
+            });
       if (!file) return false;
       try {
         if (controller.signal.aborted) return false;

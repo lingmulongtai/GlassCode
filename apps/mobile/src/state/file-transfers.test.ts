@@ -80,6 +80,12 @@ vi.mock("../lib/saveToMediaLibrary", () => ({
 }));
 
 import {
+  buildFilePreviewCacheKey,
+  getOrDownloadCachedPreviewFile,
+  resetFilePreviewCacheForTest,
+} from "../lib/filePreviewCache";
+
+import {
   cancelFileTransfer,
   dismissFileTransfer,
   getFileTransfersSnapshot,
@@ -146,6 +152,7 @@ describe("file-transfers store", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     resetFileTransfersForTest();
+    resetFilePreviewCacheForTest({ fileSystem: null });
     delete (globalThis as { expo?: unknown }).expo;
   });
 
@@ -849,4 +856,220 @@ describe("file-transfers store", () => {
     gate.resolve();
     await task;
   });
+
+  it("never falls back to unversioned URL cache lookups on Save or Share when no versioned cacheKey is provided", async () => {
+    const previewFs = createPreviewCacheVirtualFs();
+    resetFilePreviewCacheForTest({ fileSystem: previewFs });
+
+    const remoteUrl = "https://env.test/api/assets/tok/report.pdf";
+    const urlCached = await getOrDownloadCachedPreviewFile({
+      cacheKey: buildFilePreviewCacheKey({ uri: remoteUrl, fileName: "report.pdf" }),
+      uri: remoteUrl,
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+    });
+    urlCached.release();
+    const unversionedCached = await getOrDownloadCachedPreviewFile({
+      cacheKey: "v1:ws:env-1:thread-1:report.pdf:v0",
+      uri: remoteUrl,
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+    });
+    unversionedCached.release();
+
+    mocks.downloadAndSaveToDownloads
+      .mockResolvedValueOnce({ savedName: "report.pdf" })
+      .mockResolvedValueOnce({ savedName: "report.pdf" });
+    mocks.downloadAttachmentForPreview.mockResolvedValueOnce({
+      uri: "file:///cache/fresh-report.pdf",
+      share: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    });
+
+    await startSaveWorkspaceOrAttachmentToDownloads({
+      fileKey: "save:no-cache-key",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      resolveUrl: async () => remoteUrl,
+    });
+
+    await startShareFile({
+      fileKey: "share:no-cache-key",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      resolveUrl: async () => remoteUrl,
+    });
+
+    await startSaveWorkspaceOrAttachmentToDownloads({
+      fileKey: "save:unversioned-cache-key",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      cacheKey: "v1:ws:env-1:thread-1:report.pdf:v0",
+      fallbackUrl: remoteUrl,
+    });
+
+    expect(mocks.saveLocalFileToDownloads).not.toHaveBeenCalled();
+    expect(mocks.shareLocalAttachment).not.toHaveBeenCalled();
+    expect(mocks.downloadAndSaveToDownloads).toHaveBeenCalledTimes(2);
+    expect(mocks.downloadAttachmentForPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses cached preview files on Save and Share when an explicit versioned cacheKey matches", async () => {
+    const previewFs = createPreviewCacheVirtualFs();
+    resetFilePreviewCacheForTest({ fileSystem: previewFs });
+
+    const savedCacheKey = "v1:ws:env-1:thread-1:report.pdf:rev-2";
+    const sharedCacheKey = "v1:att:env-1:att-9";
+    const cachedReport = await getOrDownloadCachedPreviewFile({
+      cacheKey: savedCacheKey,
+      uri: "https://env.test/report.pdf",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+    });
+    cachedReport.release();
+    const cachedDeck = await getOrDownloadCachedPreviewFile({
+      cacheKey: sharedCacheKey,
+      uri: "https://env.test/deck.pptx",
+      fileName: "deck.pptx",
+      mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
+    cachedDeck.release();
+
+    mocks.saveLocalFileToDownloads.mockResolvedValueOnce({ savedName: "report.pdf" });
+    mocks.shareLocalAttachment.mockResolvedValueOnce(undefined);
+    const resolveUrl = vi.fn(async () => "https://env.test/should-not-be-called");
+
+    await startSaveWorkspaceOrAttachmentToDownloads({
+      fileKey: "save:versioned",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      cacheKey: savedCacheKey,
+      resolveUrl,
+    });
+
+    await startShareFile({
+      fileKey: "share:versioned",
+      fileName: "deck.pptx",
+      mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      cacheKey: sharedCacheKey,
+      resolveUrl,
+    });
+
+    expect(resolveUrl).not.toHaveBeenCalled();
+    expect(mocks.downloadAndSaveToDownloads).not.toHaveBeenCalled();
+    expect(mocks.downloadAttachmentForPreview).not.toHaveBeenCalled();
+    expect(mocks.saveLocalFileToDownloads).toHaveBeenCalledWith(
+      expect.objectContaining({ uri: cachedReport.uri }),
+    );
+    expect(mocks.shareLocalAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({ uri: cachedDeck.uri }),
+    );
+  });
 });
+
+function createPreviewCacheVirtualFs() {
+  const dirs = new Set<string>(["file:///cache"]);
+  const files = new Map<string, { content: string; size: number }>();
+  const normalize = (uri: string) => uri.replace(/\/+$/, "");
+  const join = (parts: Array<string | { readonly uri: string }>) =>
+    parts
+      .map((part, index) => {
+        const raw = typeof part === "string" ? part : part.uri;
+        return index === 0 ? raw.replace(/\/+$/, "") : raw.replace(/^\/+|\/+$/g, "");
+      })
+      .filter((part) => part.length > 0)
+      .join("/");
+  const ensureParents = (uri: string) => {
+    const parts = normalize(uri).split("/");
+    for (let i = 3; i < parts.length; i += 1) {
+      dirs.add(parts.slice(0, i).join("/"));
+    }
+  };
+  const seed = (uri: string, content: string, size?: number) => {
+    const clean = normalize(uri);
+    ensureParents(clean);
+    files.set(clean, { content, size: size ?? content.length });
+  };
+
+  class VirtualDirectory {
+    readonly uri: string;
+    constructor(...parts: Array<string | VirtualDirectory | VirtualFile>) {
+      this.uri = join(parts).replace(/\/+$/, "");
+    }
+    get name(): string {
+      return this.uri.split("/").at(-1) ?? "";
+    }
+    get parentDirectory(): VirtualDirectory {
+      const idx = this.uri.lastIndexOf("/");
+      return new VirtualDirectory(idx > 0 ? this.uri.slice(0, idx) : this.uri);
+    }
+    get exists(): boolean {
+      return dirs.has(this.uri);
+    }
+    get size(): number {
+      return 0;
+    }
+    create(): void {
+      ensureParents(`${this.uri}/_`);
+      dirs.add(this.uri);
+    }
+    list(): Array<VirtualDirectory | VirtualFile> {
+      return [];
+    }
+    delete(): void {
+      dirs.delete(this.uri);
+    }
+  }
+
+  class VirtualFile {
+    static async downloadFileAsync(_url: string, destination: VirtualFile) {
+      seed(destination.uri, "BYTES", 2048);
+      return destination;
+    }
+    readonly uri: string;
+    constructor(...parts: Array<string | VirtualDirectory | VirtualFile>) {
+      this.uri = join(parts);
+    }
+    get name(): string {
+      return this.uri.split("/").at(-1) ?? "";
+    }
+    get parentDirectory(): VirtualDirectory {
+      const idx = this.uri.lastIndexOf("/");
+      return new VirtualDirectory(idx > 0 ? this.uri.slice(0, idx) : this.uri);
+    }
+    get exists(): boolean {
+      return files.has(this.uri);
+    }
+    get size(): number {
+      return files.get(this.uri)?.size ?? 0;
+    }
+    create(): void {
+      if (!files.has(this.uri)) seed(this.uri, "", 0);
+    }
+    async text(): Promise<string> {
+      const found = files.get(this.uri);
+      if (!found) throw new Error(`File not found: ${this.uri}`);
+      return found.content;
+    }
+    async write(content: string): Promise<void> {
+      seed(this.uri, content);
+    }
+    moveSync(destination: VirtualFile): void {
+      const found = files.get(this.uri);
+      if (!found) throw new Error(`File not found: ${this.uri}`);
+      files.delete(this.uri);
+      seed(destination.uri, found.content, found.size);
+    }
+    delete(): void {
+      files.delete(this.uri);
+    }
+  }
+
+  return {
+    Directory: VirtualDirectory,
+    File: VirtualFile,
+    Paths: { cache: "file:///cache" },
+  } as unknown as NonNullable<
+    NonNullable<Parameters<typeof resetFilePreviewCacheForTest>[0]>["fileSystem"]
+  >;
+}

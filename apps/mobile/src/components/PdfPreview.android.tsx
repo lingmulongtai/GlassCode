@@ -1,4 +1,5 @@
 import { FilePasswordPrompt } from "../features/files/FilePasswordPrompt";
+import type { AssetResource } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
@@ -15,15 +16,44 @@ import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
 
-const preparedPdfAtom = Atom.family((uri: string) =>
-  Atom.make(
-    // The downloaded copy lives as long as a viewer reads it; Retry refreshes the atom,
-    // which closes the scope and discards the copy before downloading again. Acquisition
-    // stays interruptible so closing the viewer aborts the download.
+export interface AndroidPdfPreviewProps extends PdfPreviewProps {
+  readonly environmentId?: string | null;
+  readonly resource?: AssetResource | null;
+  readonly fileName?: string | null;
+  readonly fileRevision?: string | null;
+  readonly sizeBytes?: number | null;
+  readonly cacheKey?: string | null;
+  readonly bypassCache?: boolean;
+}
+
+interface PreparedPdfRequest {
+  readonly uri: string;
+  readonly environmentId: string | null;
+  readonly resource: AssetResource | null;
+  readonly fileName: string | null;
+  readonly fileRevision: string | null;
+  readonly sizeBytes: number | null;
+  readonly cacheKey: string | null;
+  readonly bypassCache: boolean;
+}
+
+const preparedPdfAtom = Atom.family((serializedRequest: string) => {
+  const request = JSON.parse(serializedRequest) as PreparedPdfRequest;
+  return Atom.make(
+    // The downloaded copy lives as long as a viewer reads it; Retry switches to bypassCache
+    // (or refreshes the bypass atom), releasing the old lease and re-downloading fresh.
     Effect.acquireRelease(
       Effect.tryPromise({
         try: (signal) => {
-          const prepared = preparePdfPreview(uri, signal);
+          const prepared = preparePdfPreview(request.uri, signal, {
+            environmentId: request.environmentId,
+            resource: request.resource,
+            fileName: request.fileName,
+            fileRevision: request.fileRevision,
+            sizeBytes: request.sizeBytes,
+            cacheKey: request.cacheKey,
+            bypassCache: request.bypassCache,
+          });
           // An interrupt can land after the copy exists but before acquireRelease owns it.
           signal.addEventListener("abort", () => {
             void prepared.then(
@@ -43,33 +73,65 @@ const preparedPdfAtom = Atom.family((uri: string) =>
       ),
       (file) => Effect.sync(file.dispose),
     ),
-  ).pipe(Atom.withLabel(`android-pdf-preview:${uri}`)),
-);
-
-export function PdfPreview(props: PdfPreviewProps) {
-  // A retry can mint a URL on the connection's current address; a new opening URI replaces it.
-  const [retried, setRetried] = useState<{ readonly from: string; readonly uri: string } | null>(
-    null,
+  ).pipe(
+    Atom.withLabel(
+      `android-pdf-preview:${request.uri}:${request.bypassCache ? "bypass" : "cache"}`,
+    ),
   );
-  const uri = retried?.from === props.uri ? retried.uri : props.uri;
+});
+
+export function PdfPreview(props: AndroidPdfPreviewProps) {
+  // A retry can mint a URL on the connection's current address and must bypass any cached copy.
+  const [retried, setRetried] = useState<{
+    readonly from: string;
+    readonly uri: string;
+    readonly bypassCache: boolean;
+  } | null>(null);
+  const activeRetry = retried?.from === props.uri ? retried : null;
+  const uri = activeRetry ? activeRetry.uri : props.uri;
+  const bypassCache = Boolean(props.bypassCache) || Boolean(activeRetry?.bypassCache);
   return (
     <PdfPreviewSession
-      key={uri}
+      key={`${uri}:${bypassCache ? "bypass" : "cache"}`}
       uri={uri}
+      environmentId={props.environmentId ?? null}
+      resource={props.resource ?? null}
+      fileName={props.fileName ?? null}
+      fileRevision={props.fileRevision ?? null}
+      sizeBytes={props.sizeBytes ?? null}
+      cacheKey={props.cacheKey ?? null}
+      bypassCache={bypassCache}
       refreshUri={props.refreshUri}
-      onRefreshedUri={(next) => setRetried({ from: props.uri, uri: next })}
+      onRetry={(next) => setRetried({ from: props.uri, uri: next, bypassCache: true })}
     />
   );
 }
 
 function PdfPreviewSession(props: {
   readonly uri: string;
+  readonly environmentId: string | null;
+  readonly resource: AssetResource | null;
+  readonly fileName: string | null;
+  readonly fileRevision: string | null;
+  readonly sizeBytes: number | null;
+  readonly cacheKey: string | null;
+  readonly bypassCache: boolean;
   readonly refreshUri: PdfPreviewProps["refreshUri"];
-  readonly onRefreshedUri: (uri: string) => void;
+  readonly onRetry: (uri: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const atom = preparedPdfAtom(props.uri);
+  const requestKey = JSON.stringify({
+    uri: props.uri,
+    environmentId: props.environmentId,
+    resource: props.resource,
+    fileName: props.fileName,
+    fileRevision: props.fileRevision,
+    sizeBytes: props.sizeBytes,
+    cacheKey: props.cacheKey,
+    bypassCache: props.bypassCache,
+  } satisfies PreparedPdfRequest);
+  const atom = preparedPdfAtom(requestKey);
   const prepared = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const [retrying, setRetrying] = useState(false);
@@ -86,8 +148,12 @@ function PdfPreviewSession(props: {
     const next = await props.refreshUri?.().catch(() => null);
     if (closed.current) return;
     setRetrying(false);
-    if (next && next !== props.uri) props.onRefreshedUri(next);
-    else refresh();
+    const nextUri = next || props.uri;
+    if (nextUri !== props.uri || !props.bypassCache) {
+      props.onRetry(nextUri);
+    } else {
+      refresh();
+    }
   };
   // A render failure belongs to the downloaded copy that failed; Retry replaces it.
   const [unrenderable, setUnrenderable] = useState<unknown>(null);

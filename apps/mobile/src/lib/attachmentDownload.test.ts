@@ -408,11 +408,15 @@ describe("streaming progress and Android Downloads saving", () => {
     expect(mocks.nativeDownload).not.toHaveBeenCalled();
   });
 
-  it("gates Downloads saving on Android API 29+ and native PPTX extraction on Android", async () => {
+  it("gates Downloads saving on Android API 29+ and native PPTX extraction on native module availability", async () => {
     mocks.platform = { OS: "ios", Version: 18 };
-    mocks.nativeDownloadEnabled = true;
+    mocks.nativeDownloadEnabled = false;
     expect(canSaveToDownloads()).toBe(false);
     expect(canExtractPptxNatively()).toBe(false);
+
+    mocks.nativeDownloadEnabled = true;
+    expect(canSaveToDownloads()).toBe(false);
+    expect(canExtractPptxNatively()).toBe(true);
 
     mocks.platform = { OS: "android", Version: 28 };
     expect(canSaveToDownloads()).toBe(false);

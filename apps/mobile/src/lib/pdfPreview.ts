@@ -1,5 +1,11 @@
-import { downloadAttachmentForPreview } from "./attachmentDownload";
+import type { AssetResource } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react-native";
+
+import {
+  buildFilePreviewCacheKey,
+  getOrDownloadCachedPreviewFile,
+  invalidateCachedPreviewFile,
+} from "./filePreviewCache";
 
 export function isPdfPreviewUri(uri: string): boolean {
   try {
@@ -24,23 +30,97 @@ export function pdfLinkUrl(href: string, sourceUri: string): string | null {
   }
 }
 
-export async function preparePdfPreview(uri: string, signal: AbortSignal) {
+function pdfFileNameFromUri(source: string): string {
+  try {
+    const segment = new URL(source).pathname.split("/").at(-1) ?? "";
+    const decoded = decodeURIComponent(segment).trim();
+    if (decoded.length > 0 && /\.pdf$/i.test(decoded)) {
+      return decoded;
+    }
+  } catch {
+    // Fall back to a generic PDF filename.
+  }
+  return "preview.pdf";
+}
+
+export interface PreparedPdfPreview {
+  readonly uri: string;
+  readonly cacheKey?: string;
+  readonly fromCache: boolean;
+  readonly release: () => void;
+  /** Alias for `release()` so existing viewers release the cache lease without deleting the file. */
+  readonly dispose: () => void;
+}
+
+export interface PreparePdfPreviewOptions {
+  readonly cacheKey?: string | null;
+  readonly environmentId?: string | null;
+  readonly resource?: AssetResource | null;
+  readonly fileName?: string | null;
+  readonly fileRevision?: string | null;
+  readonly sizeBytes?: number | null;
+  readonly bypassCache?: boolean;
+}
+
+export async function preparePdfPreview(
+  uri: string,
+  signal: AbortSignal,
+  options?: PreparePdfPreviewOptions,
+): Promise<PreparedPdfPreview | null> {
   if (signal.aborted) return null;
   const source = uri.split("#", 1)[0]!;
-  const cached = /^(file|content):/.test(source)
-    ? { uri: source, dispose: () => {} }
-    : await downloadAttachmentForPreview({
-        url: source,
-        attachment: { name: "preview.pdf", mimeType: "application/pdf" },
+  let cached: PreparedPdfPreview;
+  let cachedKey: string | null = null;
+
+  if (/^(file|content):/.test(source)) {
+    cached = { uri: source, fromCache: true, release: () => {}, dispose: () => {} };
+  } else {
+    const fileName = options?.fileName?.trim() || pdfFileNameFromUri(source);
+    const explicitCacheKey = options?.cacheKey?.trim() || null;
+    const cacheKey =
+      explicitCacheKey ??
+      buildFilePreviewCacheKey({
+        environmentId: options?.environmentId,
+        resource: options?.resource,
+        uri: source,
+        fileRevision: options?.fileRevision,
+        sizeBytes: options?.sizeBytes,
+        fileName,
+      });
+    try {
+      const lease = await getOrDownloadCachedPreviewFile({
+        cacheKey,
+        uri: source,
+        fileName,
+        mimeType: "application/pdf",
+        ...(options?.sizeBytes !== undefined ? { sizeBytes: options.sizeBytes } : {}),
+        bypassCache: options?.bypassCache,
         signal,
       });
-  if (cached === null) return null;
+      cachedKey = lease.cacheKey;
+      cached = {
+        uri: lease.uri,
+        cacheKey: lease.cacheKey,
+        fromCache: lease.fromCache,
+        release: lease.release,
+        dispose: lease.release,
+      };
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
+    }
+  }
+
   try {
     const { File, FileMode } = await import("expo-file-system");
     const handle = new File(cached.uri).open(FileMode.ReadOnly);
     try {
       const header = await handle.readBytes(5);
       if (String.fromCharCode(...header) !== "%PDF-") {
+        if (cachedKey !== null) {
+          cached.release();
+          await invalidateCachedPreviewFile(cachedKey);
+        }
         throw new Error(
           (await getMessages())(
             msg("The server did not return a PDF. Check the connection and try again."),
@@ -51,12 +131,12 @@ export async function preparePdfPreview(uri: string, signal: AbortSignal) {
       handle.close();
     }
     if (signal.aborted) {
-      cached.dispose();
+      cached.release();
       return null;
     }
     return cached;
   } catch (error) {
-    cached.dispose();
+    cached.release();
     if (signal.aborted) return null;
     throw error;
   }

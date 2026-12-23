@@ -351,6 +351,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : [],
         },
+        page("SettingsClientStorage", "internaldrive", gt`Storage & cache`),
         page("SettingsLabs", "flask", gt`Labs`),
         page(
           "SettingsAbout",

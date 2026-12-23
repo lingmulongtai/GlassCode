@@ -291,6 +291,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
+  SettingsClientStorage: [
+    msg({ context: "settings search keyword" })`storage`,
+    msg({ context: "settings search keyword" })`cache`,
+    msg({ context: "settings search keyword" })`client storage`,
+    msg({ context: "settings search keyword" })`files`,
+    msg({ context: "settings search keyword" })`downloads`,
+    msg({ context: "settings search keyword" })`previews`,
+    msg({ context: "settings search keyword" })`image cache`,
+    msg({ context: "settings search keyword" })`clear cache`,
+  ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
     msg({ context: "settings search keyword" })`what's new`,

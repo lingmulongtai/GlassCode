@@ -12,6 +12,65 @@ const DOWNLOAD_RETENTION_MS = 24 * 60 * 60_000;
 const DOWNLOAD_DIRECTORY_NAME = /^(\d+)-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const activeDirectories = new Set<string>();
 
+function normalizeDirectoryUri(uri: string): string {
+  return uri.replace(/\/+$/, "");
+}
+
+function directoryNameFromUri(uri: string): string {
+  return normalizeDirectoryUri(uri).split("/").at(-1) ?? "";
+}
+
+export function isAttachmentDownloadDirectoryActive(nameOrUri: string): boolean {
+  const normalized = normalizeDirectoryUri(nameOrUri);
+  if (normalized.length === 0) return false;
+  for (const activeUri of activeDirectories) {
+    const normalizedActive = normalizeDirectoryUri(activeUri);
+    if (normalizedActive === normalized || directoryNameFromUri(normalizedActive) === normalized) {
+      return true;
+    }
+  }
+  return false;
+}
+
+type AttachmentDownloadFileSystem = Pick<typeof import("expo-file-system"), "Directory" | "Paths">;
+
+function sweepInactiveAttachmentDownloads(fs: AttachmentDownloadFileSystem): void {
+  const cache = new fs.Directory(fs.Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
+  try {
+    if (!cache.exists) return;
+    for (const entry of cache.list()) {
+      if (
+        isAttachmentDownloadDirectoryActive(entry.uri) ||
+        isAttachmentDownloadDirectoryActive(entry.name)
+      ) {
+        continue;
+      }
+      if (entry instanceof fs.Directory) {
+        removeDownloadDirectory(entry);
+      } else {
+        try {
+          if (entry.exists) entry.delete();
+        } catch (error) {
+          console.warn("[attachment-downloads] could not remove a cached file", error);
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("[attachment-downloads] could not clear inactive downloads", error);
+  }
+}
+
+export async function clearInactiveAttachmentDownloads(
+  fs?: AttachmentDownloadFileSystem,
+): Promise<void> {
+  if (fs) {
+    sweepInactiveAttachmentDownloads(fs);
+    return;
+  }
+  const expoFs = await import("expo-file-system");
+  sweepInactiveAttachmentDownloads(expoFs);
+}
+
 const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
   "video/mp4": ".mp4",
   "video/quicktime": ".mov",
@@ -250,7 +309,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         entry instanceof Directory &&
         match &&
         Number(match[1]) < now - DOWNLOAD_RETENTION_MS &&
-        !activeDirectories.has(entry.uri)
+        !isAttachmentDownloadDirectoryActive(entry.uri)
       ) {
         removeDownloadDirectory(entry);
       }
