@@ -2,6 +2,7 @@ import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/files
 import { useEnvironmentConnection } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { resolveMobileMarkdownMediaSource } from "../lib/markdownMediaSource";
+import { buildProxyImageSource, CHAT_IMAGE_PROXY_WIDTH } from "../lib/assetImageSource";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { MarkdownImageSourceResolver } from "./SelectableMarkdownText.types";
@@ -14,6 +15,20 @@ import { useMessages } from "gt-react-native";
 import { assetEnvironment } from "../state/assets";
 import { environmentSession, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+
+export function resolveNativeMarkdownImageSource(input: {
+  readonly uri: string;
+  readonly mimeType?: string | undefined;
+  readonly fileName?: string | undefined;
+}): { readonly uri: string } {
+  const proxied = buildProxyImageSource({
+    uri: input.uri,
+    maxWidth: CHAT_IMAGE_PROXY_WIDTH,
+    mimeType: input.mimeType,
+    fileName: input.fileName,
+  });
+  return { uri: proxied.uri };
+}
 
 export function useMarkdownImageSource(props: {
   readonly environmentId: EnvironmentId;
@@ -45,7 +60,13 @@ export function useMarkdownImageSource(props: {
         workspaceRoot,
         imageEmbed: true,
       });
-      if (media?.access === "direct") return { uri: normalizeNativeMarkdownUrl(media.uri) };
+      if (media?.access === "direct") {
+        return resolveNativeMarkdownImageSource({
+          uri: normalizeNativeMarkdownUrl(media.uri),
+          mimeType: media.mimeType,
+          fileName: media.name,
+        });
+      }
       if (
         captured ||
         !fileAccess.canReadFiles ||
@@ -62,7 +83,11 @@ export function useMarkdownImageSource(props: {
       if (result._tag !== "Success") throw new Error("Could not authorize Markdown image");
       const uri = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (uri === null) throw new Error("Markdown image URL is invalid");
-      return { uri };
+      return resolveNativeMarkdownImageSource({
+        uri,
+        mimeType: media.mimeType,
+        fileName: media.name,
+      });
     },
     [
       captured,

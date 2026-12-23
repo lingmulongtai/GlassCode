@@ -125,6 +125,17 @@ describe("buildProxyImageSource", () => {
       uri: "https://host/api/assets/tok/shot.jpg?proxy=1&w=1200",
     });
 
+    expect(
+      buildProxyImageSource({
+        uri: "https://host/api/assets/tok/item",
+        maxWidth: CHAT_IMAGE_PROXY_WIDTH,
+        mimeType: "image/*",
+        fileName: "image",
+      }),
+    ).toStrictEqual({
+      uri: "https://host/api/assets/tok/item?proxy=1&w=720",
+    });
+
     // Bucket boundaries: <=420 -> 360, <=860 -> 720, >860 -> 1200.
     expect(
       buildProxyImageSource({ uri: "https://host/api/assets/tok/a.png", maxWidth: 420 }).uri,

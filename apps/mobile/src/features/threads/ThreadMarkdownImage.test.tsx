@@ -11,6 +11,7 @@ const harness = vi.hoisted(() => ({
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   imageProps: {} as Record<string, unknown>,
+  viewOnLayout: undefined as ((event: unknown) => void) | undefined,
   Passthrough: ({ children }: { children?: unknown }) => children,
   pressable: {} as HandlerProps,
   pressablesByLabel: {} as Record<string, HandlerProps>,
@@ -22,16 +23,33 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => {
-  const View = ({ children, style }: { children?: ReactNode; style?: unknown }) => (
-    <div data-style={JSON.stringify(style)}>{children}</div>
-  );
+  const View = ({
+    children,
+    style,
+    onLayout,
+  }: {
+    children?: ReactNode;
+    style?: unknown;
+    onLayout?: (event: unknown) => void;
+  }) => {
+    harness.viewOnLayout = onLayout;
+    return (
+      <div data-style={JSON.stringify(style)} data-has-on-layout={onLayout ? "true" : "false"}>
+        {children}
+      </div>
+    );
+  };
   return {
     Platform: { OS: "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
       const label = (props as { accessibilityLabel?: string }).accessibilityLabel;
       if (label) harness.pressablesByLabel[label] = props;
-      return <View style={props.style}>{props.children}</View>;
+      return (
+        <div data-pressable="true" data-style={JSON.stringify(props.style)}>
+          {props.children}
+        </div>
+      );
     },
     StyleSheet: { absoluteFill: {} },
     View,
@@ -109,6 +127,7 @@ vi.mock("../../state/assets", () => ({
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { GALLERY_TILE_PROXY_WIDTH } from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import { refreshAssetUrl, useImageAssetUrlState } from "../../state/assets";
 import {
@@ -567,6 +586,74 @@ it("opens a repeated message image from the tapped copy, inside the message gall
     expect(onPressPreview).toHaveBeenLastCalledWith(
       expect.objectContaining({ sourceIdentifier: first }),
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("uses proxyMaxWidth=360 for compact tiles, skips container onLayout when context width is provided, keeps child count stable on load, and preserves knownSize", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onPressPreview = vi.fn();
+  const originalUri = "https://example.test/api/assets/tok-tile";
+  const frameSize = () =>
+    [...container.querySelectorAll<HTMLElement>("div[data-pressable]")]
+      .map((element) => JSON.parse(element.dataset.style ?? "null") as Record<string, unknown>)
+      .find((style) => typeof style?.width === "number");
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={420}>
+          <ThreadMarkdownImageView
+            uri={originalUri}
+            cacheKey="t3-file:tile"
+            sourceKey="workspace:tile.png"
+            unavailable={false}
+            alt={null}
+            knownSize={{ width: 1200, height: 900 }}
+            proxyMaxWidth={GALLERY_TILE_PROXY_WIDTH}
+            fileName="tile.png"
+            onPressPreview={onPressPreview}
+          />
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    expect(harness.imageProps.source).toEqual({
+      uri: "https://example.test/api/assets/tok-tile?proxy=1&w=360",
+      cacheKey: "t3-file:tile:proxy:360",
+    });
+    const outerView = container.firstElementChild as HTMLElement;
+    expect(outerView.dataset.hasOnLayout).toBe("false");
+
+    const pressableElement = container.querySelector<HTMLElement>("div[data-pressable]")!;
+    const beforeChildCount = pressableElement.childElementCount;
+    expect(frameSize()).toMatchObject({ width: 420, height: 315 });
+
+    // A proxied 360px bitmap must not shrink a wider knownSize frame or change child count.
+    await act(async () => harness.loadImage({ source: { width: 360, height: 270 } }));
+    expect(pressableElement.childElementCount).toBe(beforeChildCount);
+    expect(frameSize()).toMatchObject({ width: 420, height: 315 });
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenCalledWith(expect.objectContaining({ uri: originalUri }));
+
+    // Without context width, the outer view falls back to measuring via onLayout.
+    await act(async () =>
+      root.render(
+        <ThreadMarkdownImageView
+          uri={originalUri}
+          sourceKey="workspace:unmeasured.png"
+          unavailable={false}
+          alt={null}
+          knownSize={{ width: 1200, height: 900 }}
+          onPressPreview={onPressPreview}
+        />,
+      ),
+    );
+    expect((container.firstElementChild as HTMLElement).dataset.hasOnLayout).toBe("true");
+    await act(async () => harness.viewOnLayout?.({ nativeEvent: { layout: { width: 280 } } }));
+    expect(frameSize()).toMatchObject({ width: 280, height: 210 });
   } finally {
     await act(async () => root.unmount());
   }

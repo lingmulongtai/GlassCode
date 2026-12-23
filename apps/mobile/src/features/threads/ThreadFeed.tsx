@@ -212,6 +212,7 @@ import {
   assetImageCacheKey,
   buildProxyImageSource,
   CHAT_IMAGE_PROXY_WIDTH,
+  GALLERY_TILE_PROXY_WIDTH,
 } from "../../lib/assetImageSource";
 import {
   filePreviewGallery,
@@ -269,6 +270,7 @@ import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
+  type MarkdownImageRequest,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
@@ -491,7 +493,25 @@ const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const VIEWED_IMAGES_PER_ROW = 2;
 const AUTO_PREFETCH_IMAGE_THRESHOLD = 12;
+const THREAD_FEED_DEFAULT_DRAW_DISTANCE = 500;
+const THREAD_FEED_HEAVY_IMAGE_DRAW_DISTANCE = 260;
 const MARKDOWN_IMAGE_EMBED_PATTERN = /!\[[^\]]*\]\(|<img\b/gi;
+
+export function resolveThreadFeedDrawDistance(hasHeavyImages: boolean): number {
+  return hasHeavyImages ? THREAD_FEED_HEAVY_IMAGE_DRAW_DISTANCE : THREAD_FEED_DEFAULT_DRAW_DISTANCE;
+}
+
+export function lookupViewedImageStoredSize(
+  storedMediaSizes: Readonly<Record<string, { readonly width: number; readonly height: number }>>,
+  href: string,
+  resourcePath?: string | undefined,
+): { readonly width: number; readonly height: number } | undefined {
+  return (
+    storedMediaSizes[markdownImageSizeKey(href)] ??
+    storedMediaSizes[markdownImageSizeKey(viewedImageMarkdownSource(href))] ??
+    (resourcePath !== undefined ? storedMediaSizes[resourcePath] : undefined)
+  );
+}
 
 function countMarkdownImagesUpTo(text: string, remaining: number): number {
   if (
@@ -914,8 +934,8 @@ function MessageImage(props: {
   const [loadedSize, setSize] = useState<{ width: number; height: number } | null>(null);
   // Until it loads, assume a handed-off image is a photo larger than the bubble's caps.
   const size =
-    loadedSize ??
     props.knownSize ??
+    loadedSize ??
     (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
   const contentFit = props.maxWidth === undefined ? "cover" : "contain";
   const displaySize =
@@ -964,7 +984,9 @@ function MessageImage(props: {
         placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
         placeholderContentFit={contentFit}
         onLoad={(event) => {
-          if (props.maxWidth !== undefined) setSize((current) => current ?? event.source);
+          if (props.maxWidth !== undefined && props.knownSize === undefined) {
+            setSize((current) => current ?? event.source);
+          }
           props.onLoad?.(event.source);
         }}
         onError={props.onError}
@@ -2579,6 +2601,7 @@ function renderFeedEntry(
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
+    readonly renderViewedImageTile: MarkdownImageRenderer;
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
@@ -2781,7 +2804,7 @@ function renderFeedEntry(
                   onPressPreview={props.onPressPreview}
                 />
               ) : (
-                props.renderViewedImage({ href: path, alt: null, title: null })
+                props.renderViewedImageTile({ href: path, alt: null, title: null })
               )}
             </View>
           ))}
@@ -4739,7 +4762,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
-  const renderViewedImage: MarkdownImageRenderer = (image) => {
+  const renderViewedImageEntry = (image: MarkdownImageRequest, proxyMaxWidth?: number) => {
     const viewedImage = resolveViewedImageAsset(image.href, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
@@ -4758,6 +4781,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         environmentId={props.environmentId}
         resource={viewedImage.resource}
         alt={viewedImage.alt}
+        storedSize={lookupViewedImageStoredSize(
+          storedMediaSizes,
+          image.href,
+          viewedImage.resource.path,
+        )}
+        proxyMaxWidth={proxyMaxWidth}
         srcFragment={viewedImage.srcFragment}
         actionsSource={
           actionsSource && "resource" in actionsSource
@@ -4768,6 +4797,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     ) : null;
   };
+  const renderViewedImage: MarkdownImageRenderer = (image) => renderViewedImageEntry(image);
+  const renderViewedImageTile: MarkdownImageRenderer = (image) =>
+    renderViewedImageEntry(image, GALLERY_TILE_PROXY_WIDTH);
   const markdownStyles = useMarkdownStyles();
   const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
@@ -5882,6 +5914,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           markdownLinkHandlers,
           renderMarkdownImage,
           renderViewedImage,
+          renderViewedImageTile,
           renderReasoning,
           iconSubtleColor,
           replyActionSize,
@@ -6005,7 +6038,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   : `message:${entry.message.role}`;
               }}
               getFixedItemSize={getFixedItemSize}
-              drawDistance={500}
+              drawDistance={resolveThreadFeedDrawDistance(skipAutoPrefetchForHeavyImages)}
               {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
               keyboardShouldPersistTaps="always"
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}

@@ -106,6 +106,7 @@ export function ThreadMarkdownImageView(props: {
   readonly unavailableDetail?: string | undefined;
   readonly alt: string | null;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
+  readonly proxyMaxWidth?: number | undefined;
   readonly format?: "svg";
   readonly fileName?: string | undefined;
   readonly actionsSource?: MediaActionsSource;
@@ -118,10 +119,8 @@ export function ThreadMarkdownImageView(props: {
   const mediaActions = useMediaActions(props.actionsSource);
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
-  const availableWidth =
-    measuredWidth > 0 && contextWidth > 0
-      ? Math.min(contextWidth, measuredWidth)
-      : contextWidth || measuredWidth;
+  const hasContextWidth = contextWidth > 0;
+  const availableWidth = hasContextWidth ? contextWidth : measuredWidth;
   const retriedUrisRef = useRef(new Set<string>());
   const [refreshed, setRefreshed] = useState<{
     readonly forUri: string;
@@ -141,7 +140,13 @@ export function ThreadMarkdownImageView(props: {
   const [failure, setFailure] = useState({ uri: activeUri, failed: false });
   if (failure.uri !== activeUri) setFailure({ uri: activeUri, failed: false });
 
-  const sourceSize = decodedSize ?? props.knownSize ?? null;
+  const hasKnownSize =
+    props.knownSize !== undefined &&
+    Number.isFinite(props.knownSize.width) &&
+    Number.isFinite(props.knownSize.height) &&
+    props.knownSize.width > 0 &&
+    props.knownSize.height > 0;
+  const sourceSize = svgDocument?.size ?? (hasKnownSize ? props.knownSize! : decodedSize);
   const displaySize: MarkdownImageDisplaySize | null =
     sourceSize === null || availableWidth <= 0
       ? null
@@ -162,7 +167,7 @@ export function ThreadMarkdownImageView(props: {
       ? buildProxyImageSource({
           uri: activeUri,
           cacheKey: props.cacheKey,
-          maxWidth: CHAT_IMAGE_PROXY_WIDTH,
+          maxWidth: props.proxyMaxWidth ?? CHAT_IMAGE_PROXY_WIDTH,
           mimeType: props.actionsSource?.mimeType,
           fileName: props.fileName ?? props.actionsSource?.name,
         })
@@ -199,7 +204,9 @@ export function ThreadMarkdownImageView(props: {
 
   return (
     <View
-      onLayout={(event) => setMeasuredWidth(event.nativeEvent.layout.width)}
+      onLayout={
+        hasContextWidth ? undefined : (event) => setMeasuredWidth(event.nativeEvent.layout.width)
+      }
       style={{ alignSelf: "stretch", gap: 6 }}
     >
       {activeUri === null || failed ? (
@@ -257,7 +264,8 @@ export function ThreadMarkdownImageView(props: {
                   <ThreadMarkdownImageRequest
                     uri={proxiedSource!.uri}
                     cacheKey={proxiedSource!.cacheKey}
-                    onLoad={(size) =>
+                    onLoad={(size) => {
+                      if (hasKnownSize) return;
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -265,8 +273,8 @@ export function ThreadMarkdownImageView(props: {
                         current?.sourceKey === props.sourceKey
                           ? current
                           : { sourceKey: props.sourceKey, size },
-                      )
-                    }
+                      );
+                    }}
                     onError={handleImageError}
                   />
                 )}
@@ -305,31 +313,24 @@ function ThreadMarkdownImageRequest(props: {
   readonly onLoad: (sourceSize: ImageSize) => void;
   readonly onError: () => void;
 }) {
-  const [loaded, setLoaded] = useState(false);
-
+  // Keep child count stable across decode: unmounting an overlay view triggers Android glass subtree rescans.
   return (
-    <>
-      <Image
-        source={
-          props.cacheKey !== undefined
-            ? { uri: props.uri, cacheKey: props.cacheKey }
-            : { uri: props.uri }
-        }
-        recyclingKey={props.cacheKey ?? props.uri}
-        contentFit="contain"
-        cachePolicy="memory-disk"
-        allowDownscaling
-        enforceEarlyResizing
-        accessible={false}
-        onLoad={(event) => {
-          setLoaded(true);
-          props.onLoad(event.source);
-        }}
-        onError={props.onError}
-        style={{ width: "100%", height: "100%", opacity: loaded ? 1 : 0 }}
-      />
-      {loaded ? null : <ThreadMarkdownImageLoading />}
-    </>
+    <Image
+      source={
+        props.cacheKey !== undefined
+          ? { uri: props.uri, cacheKey: props.cacheKey }
+          : { uri: props.uri }
+      }
+      recyclingKey={props.cacheKey ?? props.uri}
+      contentFit="contain"
+      cachePolicy="memory-disk"
+      allowDownscaling
+      enforceEarlyResizing
+      accessible={false}
+      onLoad={(event) => props.onLoad(event.source)}
+      onError={props.onError}
+      style={{ width: "100%", height: "100%" }}
+    />
   );
 }
 
@@ -363,6 +364,7 @@ export function ThreadMarkdownImage(props: {
   readonly alt: string | null;
   /** The size its message recorded, used until the asset URL brings the file's own. */
   readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
+  readonly proxyMaxWidth?: number | undefined;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -411,6 +413,7 @@ export function ThreadMarkdownImage(props: {
       knownSize={
         (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.storedSize
       }
+      proxyMaxWidth={props.proxyMaxWidth}
       format={
         (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
         /\.svg$/i.test(props.resource.path)
