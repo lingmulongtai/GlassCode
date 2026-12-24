@@ -710,10 +710,38 @@ const preserveUploadedAttachmentsForEditor = Effect.fn(
   yield* Effect.promise(() => flushComposerDrafts());
 });
 
+const EMPTY_DELIVERY_INPUTS = {
+  editingQueuedMessageIds: Object.freeze({}) as Atom.Type<typeof editingQueuedMessageIdsAtom>,
+  queuedMessagesByThreadKey: Object.freeze({}) as Atom.Type<
+    typeof threadOutboxManager.queuedMessagesByThreadKeyAtom
+  >,
+  shellStatuses: new Map() as Atom.Type<typeof threadOutboxShellStatusesAtom>,
+  threads: Object.freeze([]) as Atom.Type<typeof environmentThreadShells.threadShellsAtom>,
+  projects: Object.freeze([]) as Atom.Type<typeof environmentProjects.projectsAtom>,
+  serverConfigs: new Map() as Atom.Type<typeof environmentServerConfigsAtom>,
+  connectedEnvironments: Object.freeze([]) as Atom.Type<
+    typeof workspaceConnections.environmentsAtom
+  >,
+  operableEnvironments: new Set<EnvironmentId>(),
+  directUploadEnvironments: new Set<EnvironmentId>(),
+};
+
+function hasAnyQueuedMessages(
+  byThreadKey: Atom.Type<typeof threadOutboxManager.queuedMessagesByThreadKeyAtom>,
+): boolean {
+  for (const messages of Object.values(byThreadKey)) {
+    if (messages.length > 0) return true;
+  }
+  return false;
+}
+
 // Everything delivery decides from. Each queued environment's session is read
 // here so a granted or revoked operate scope wakes delivery.
-
 const deliveryInputsAtom = Atom.make((get) => {
+  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  if (!hasAnyQueuedMessages(queuedMessagesByThreadKey)) {
+    return EMPTY_DELIVERY_INPUTS;
+  }
   const connectedEnvironments = get(workspaceConnections.environmentsAtom);
   const serverConfigs = get(environmentServerConfigsAtom);
   const operableEnvironments = new Set<EnvironmentId>();
@@ -741,7 +769,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
-    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    queuedMessagesByThreadKey,
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
     projects: get(environmentProjects.projectsAtom),
@@ -752,12 +780,25 @@ const deliveryInputsAtom = Atom.make((get) => {
   };
 }).pipe(Atom.withLabel("mobile:thread-outbox:delivery-inputs"));
 
+const EMPTY_SETTLED_CREATION_OUTCOME_KEYS: ReadonlyArray<string> = Object.freeze([]);
+
+function stringArraysEqual(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 // Read through the shell atom, not once: the shell often lands before the
 // outcome is recorded, and that entry must still be collected when it does.
 const settledCreationOutcomeKeysAtom = Atom.make((get): ReadonlyArray<string> => {
   const outcomes = get(pendingThreadCreationOutcomesAtom);
+  const entries = Object.entries(outcomes);
+  if (entries.length === 0) return EMPTY_SETTLED_CREATION_OUTCOME_KEYS;
   const threads = get(environmentThreadShells.threadShellsAtom);
-  return Object.entries(outcomes).flatMap(([threadKey, outcome]) =>
+  const settled = entries.flatMap(([threadKey, outcome]) =>
     outcome.kind === "delivered" &&
     threads.some(
       (thread) =>
@@ -770,7 +811,11 @@ const settledCreationOutcomeKeysAtom = Atom.make((get): ReadonlyArray<string> =>
       ? [threadKey]
       : [],
   );
-}).pipe(Atom.withLabel("mobile:thread-outbox:settled-creation-outcomes"));
+  return settled.length === 0 ? EMPTY_SETTLED_CREATION_OUTCOME_KEYS : settled;
+}).pipe(
+  Atom.withEquality(stringArraysEqual),
+  Atom.withLabel("mobile:thread-outbox:settled-creation-outcomes"),
+);
 
 function deliveredSequence(
   result: AtomCommandResult<{ readonly sequence?: number }, unknown>,

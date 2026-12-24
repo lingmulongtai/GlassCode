@@ -2,8 +2,10 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  EnvironmentSupervisor,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
+import { setQueryPollingForeground } from "@t3tools/client-runtime/state/runtime";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
@@ -27,6 +29,7 @@ import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
+import { flushPendingComposerDrafts } from "../state/use-composer-drafts";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { classifyPrefetchNetworkState, setPrefetchNetworkClass } from "./network-class";
@@ -87,8 +90,18 @@ const layerWakeups = Wakeups.layer({
         Effect.acquireRelease(
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis;
+            const syncForeground = (state: string | null | undefined) => {
+              const foreground = state !== "background";
+              EnvironmentSupervisor.setBetterRouteChecksForeground(foreground);
+              setQueryPollingForeground(foreground);
+            };
+            syncForeground(AppState.currentState);
             let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
             return AppState.addEventListener("change", (state) => {
+              syncForeground(state);
+              if (state === "background" || state === "inactive") {
+                void flushPendingComposerDrafts().catch(() => {});
+              }
               if (state === "background") {
                 backgroundedAtMs = Date.now();
                 return;
@@ -100,7 +113,12 @@ const layerWakeups = Wakeups.layer({
               }
             });
           }),
-          (subscription) => Effect.sync(() => subscription.remove()),
+          (subscription) =>
+            Effect.sync(() => {
+              subscription.remove();
+              EnvironmentSupervisor.setBetterRouteChecksForeground(true);
+              setQueryPollingForeground(true);
+            }),
         ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(

@@ -30,6 +30,38 @@ export const THREAD_CACHE_LIMITS: CachePruneLimits = {
 };
 
 const THREAD_CACHE_TOUCH_INTERVAL_MS = 60 * 60_000;
+const CACHE_PRUNE_WRITE_INTERVAL = 8;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+interface CacheScopePruneState {
+  estimatedRows: number;
+  estimatedBytes: number;
+  oldestUpdatedAt: number;
+  writesSincePrune: number;
+  readonly knownKeys: Set<string>;
+}
 
 export const ClientCacheKind = Schema.Literals([
   "shell",
@@ -166,6 +198,19 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
       : kind === "thread"
         ? threadCacheLimits
         : null;
+  const scopePruneStates = new Map<string, CacheScopePruneState>();
+  const scopeKeyFor = (environmentId: EnvironmentId, kind: ClientCacheKind) =>
+    `${environmentId}\u0000${kind}`;
+  const clearScopePruneState = (environmentId: EnvironmentId, kind?: ClientCacheKind) => {
+    if (kind !== undefined) {
+      scopePruneStates.delete(scopeKeyFor(environmentId, kind));
+      return;
+    }
+    const prefix = `${environmentId}\u0000`;
+    for (const key of scopePruneStates.keys()) {
+      if (key.startsWith(prefix)) scopePruneStates.delete(key);
+    }
+  };
   let closed = false;
   let openedDatabase: SQLiteDatabase | null = null;
 
@@ -301,32 +346,51 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
         function* (environmentId, kind, cacheKey, schemaVersion, payload) {
           const now = yield* Clock.currentTimeMillis;
           const limits = limitsForKind(kind);
+          const payloadBytes = limits !== null ? utf8ByteLength(payload) : 0;
+          // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
+          if (kind === "pull-request" && payloadBytes > PULL_REQUEST_CACHE_LIMITS.maxEntryBytes) {
+            return;
+          }
           yield* withDatabase("save-cache", async (database) => {
-            // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
-            if (
-              kind === "pull-request" &&
-              new TextEncoder().encode(payload).length > PULL_REQUEST_CACHE_LIMITS.maxEntryBytes
-            )
-              return;
-            const save = async (transaction: SQLiteDatabase) => {
-              await transaction.runAsync(
-                `INSERT INTO client_cache
+            await database.runAsync(
+              `INSERT INTO client_cache
                 (environment_id, kind, cache_key, schema_version, payload, updated_at)
                VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
                  schema_version = excluded.schema_version,
                  payload = excluded.payload,
                  updated_at = excluded.updated_at`,
-                environmentId,
-                kind,
-                cacheKey,
-                schemaVersion,
-                payload,
-                now,
-              );
-              if (limits !== null) {
-                await transaction.runAsync(
-                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
+              environmentId,
+              kind,
+              cacheKey,
+              schemaVersion,
+              payload,
+              now,
+            );
+            if (limits === null) return;
+            const scopeKey = scopeKeyFor(environmentId, kind);
+            const state = scopePruneStates.get(scopeKey);
+            const nextEstimatedRows =
+              state === undefined
+                ? Number.POSITIVE_INFINITY
+                : state.estimatedRows + (state.knownKeys.has(cacheKey) ? 0 : 1);
+            const nextEstimatedBytes =
+              state === undefined ? Number.POSITIVE_INFINITY : state.estimatedBytes + payloadBytes;
+            const shouldPrune =
+              state === undefined ||
+              state.writesSincePrune + 1 >= CACHE_PRUNE_WRITE_INTERVAL ||
+              nextEstimatedRows > limits.maxRows ||
+              nextEstimatedBytes > limits.maxBytes ||
+              now - state.oldestUpdatedAt > limits.maxAgeMs;
+            if (!shouldPrune) {
+              state.estimatedRows = nextEstimatedRows;
+              state.estimatedBytes = nextEstimatedBytes;
+              state.writesSincePrune += 1;
+              state.knownKeys.add(cacheKey);
+              return;
+            }
+            await database.runAsync(
+              `DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
                  AND cache_key IN (
                    SELECT cache_key FROM (
                      SELECT cache_key, updated_at,
@@ -338,17 +402,36 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
                      FROM client_cache WHERE environment_id = ? AND kind = ?
                    ) WHERE position > ? OR total_bytes > ? OR updated_at < ?
                  )`,
-                  environmentId,
-                  kind,
-                  environmentId,
-                  kind,
-                  limits.maxRows,
-                  limits.maxBytes,
-                  now - limits.maxAgeMs,
-                );
-              }
-            };
-            await save(database);
+              environmentId,
+              kind,
+              environmentId,
+              kind,
+              limits.maxRows,
+              limits.maxBytes,
+              now - limits.maxAgeMs,
+            );
+            const summary = await database.getFirstAsync<{
+              readonly rowCount: number;
+              readonly totalBytes: number;
+              readonly oldestUpdatedAt: number | null;
+            }>(
+              `SELECT
+                 COUNT(*) AS rowCount,
+                 COALESCE(SUM(octet_length(payload)), 0) AS totalBytes,
+                 MIN(updated_at) AS oldestUpdatedAt
+               FROM client_cache
+               WHERE environment_id = ? AND kind = ?`,
+              environmentId,
+              kind,
+            );
+            const rowCount = summary?.rowCount ?? 0;
+            scopePruneStates.set(scopeKey, {
+              estimatedRows: rowCount,
+              estimatedBytes: summary?.totalBytes ?? 0,
+              oldestUpdatedAt: summary?.oldestUpdatedAt ?? now,
+              writesSincePrune: 0,
+              knownKeys: rowCount === 0 ? new Set() : new Set([cacheKey]),
+            });
           }).pipe(Effect.asVoid);
         },
       ),
@@ -361,7 +444,10 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
             kind,
             cacheKey,
           ),
-        ).pipe(Effect.asVoid),
+        ).pipe(
+          Effect.tap(() => Effect.sync(() => clearScopePruneState(environmentId, kind))),
+          Effect.asVoid,
+        ),
       ),
       clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
         withDatabase("clear-cache-kind", (database) =>
@@ -370,16 +456,25 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
             environmentId,
             kind,
           ),
-        ).pipe(Effect.asVoid),
+        ).pipe(
+          Effect.tap(() => Effect.sync(() => clearScopePruneState(environmentId, kind))),
+          Effect.asVoid,
+        ),
       ),
       clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
         withDatabase("clear-environment-cache", (database) =>
           database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
-        ).pipe(Effect.asVoid),
+        ).pipe(
+          Effect.tap(() => Effect.sync(() => clearScopePruneState(environmentId))),
+          Effect.asVoid,
+        ),
       ),
       clearAllCaches: withDatabase("clear-all-caches", (database) =>
         database.runAsync("DELETE FROM client_cache"),
-      ).pipe(Effect.asVoid),
+      ).pipe(
+        Effect.tap(() => Effect.sync(() => scopePruneStates.clear())),
+        Effect.asVoid,
+      ),
       inspectCaches: withDatabase("inspect-caches", (database) =>
         database.getAllAsync<unknown>(`
               SELECT

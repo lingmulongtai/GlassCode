@@ -253,4 +253,81 @@ describe("remote environment projections", () => {
     expect(readded).not.toBe(singleHost);
     expect(readded.get(thirdId)).toBe("Build Box");
   });
+
+  it("keeps runtimeStateAtom stable across checkedAt-only provider and usageLimitSources refreshes", () => {
+    const harness = makeHarness();
+    const baseProviders = [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        status: "ready",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "5h", label: "5h", usedPercent: 10 }],
+        },
+      },
+    ];
+    const baseSources = [
+      {
+        id: "src-1",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "a-1",
+            usageLimits: { checkedAt: "2026-10-25T00:00:00.000Z", windows: [] },
+          },
+        ],
+      },
+    ];
+    const baseConfig = {
+      cwd: "/workspace",
+      providers: baseProviders,
+      usageLimitSources: baseSources,
+    } as unknown as ServerConfig;
+
+    harness.registry.set(harness.serverConfigAtom(ENVIRONMENT_ID), baseConfig);
+    const atom = harness.projections.runtimeStateAtom(ENVIRONMENT_ID);
+    const initial = harness.registry.get(atom);
+    expect(initial?.serverConfig).toBe(baseConfig);
+
+    // checkedAt-only refresh keeps the exact same runtimeState reference.
+    harness.registry.set(harness.serverConfigAtom(ENVIRONMENT_ID), {
+      ...baseConfig,
+      providers: [
+        {
+          ...baseProviders[0]!,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          usageLimits: {
+            ...baseProviders[0]!.usageLimits,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+          },
+        },
+      ],
+      usageLimitSources: [
+        {
+          ...baseSources[0]!,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          accounts: [
+            {
+              ...baseSources[0]!.accounts[0]!,
+              usageLimits: {
+                ...baseSources[0]!.accounts[0]!.usageLimits,
+                checkedAt: "2026-10-25T00:05:00.000Z",
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig);
+    expect(harness.registry.get(atom)).toBe(initial);
+
+    // Real provider status change updates runtimeState.
+    harness.registry.set(harness.serverConfigAtom(ENVIRONMENT_ID), {
+      ...baseConfig,
+      providers: [{ ...baseProviders[0]!, status: "warning" }],
+    } as unknown as ServerConfig);
+    expect(harness.registry.get(atom)).not.toBe(initial);
+  });
 });

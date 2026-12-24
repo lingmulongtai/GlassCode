@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   activeListeners: new Set<() => void>(),
   screenListeners: new Set<(deepLink: string | null) => void>(),
   presentLocalNotification: vi.fn((..._args: unknown[]) => Promise.resolve(true)),
+  updateAndroidLocalBackgroundMonitor: vi.fn(),
+  stopAndroidLocalBackgroundMonitor: vi.fn(),
   rawAtom: null as Atom.Writable<{
     snapshot: Option.Option<OrchestrationV2ShellSnapshot>;
     status: "empty" | "cached" | "synchronizing" | "live";
@@ -123,9 +125,10 @@ vi.mock("../../widgets/publishAgentActivityWidget", () => ({
 }));
 vi.mock("./androidNotifications", () => ({
   setAndroidNotificationLargeIcon: async () => false,
-  stopAndroidLocalBackgroundMonitor: () => {},
+  stopAndroidLocalBackgroundMonitor: () => state.stopAndroidLocalBackgroundMonitor(),
   syncAndroidAlertSound: () => {},
-  updateAndroidLocalBackgroundMonitor: () => {},
+  updateAndroidLocalBackgroundMonitor: (payload: unknown) =>
+    state.updateAndroidLocalBackgroundMonitor(payload),
 }));
 vi.mock("./localNotificationDelivery", () => ({
   presentLocalNotification: (...args: unknown[]) => state.presentLocalNotification(...args),
@@ -168,6 +171,8 @@ describe("localThreadSourcesAtom", () => {
   afterEach(() => {
     vi.useRealTimers();
     state.presentLocalNotification.mockClear();
+    state.updateAndroidLocalBackgroundMonitor.mockClear();
+    state.stopAndroidLocalBackgroundMonitor.mockClear();
     state.appActive = true;
     state.deepLinkOnScreen = null;
     state.overlaidSnapshot = null;
@@ -301,6 +306,68 @@ describe("localThreadSourcesAtom", () => {
 
       vi.advanceTimersByTime(COMPLETION_CONFIRM_GRACE_MS + 1_000);
       expect(state.presentLocalNotification).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("ignores latestVisibleMessage-only shell deltas and deduplicates Android background monitor updates", () => {
+    const now = Date.parse("2026-04-01T12:00:00.000Z");
+    const runningThread = makeRawThreadShell({
+      id: threadId,
+      title: "Fix latency",
+      status: "running",
+      latestRunId: RunId.make("run-stream"),
+      updatedAt: DateTime.makeUnsafe(now),
+      latestVisibleMessage: {
+        id: "msg-1" as never,
+        role: "assistant",
+        text: "Step 1",
+        updatedAt: DateTime.makeUnsafe(now),
+      },
+    });
+    state.registry!.set(state.prefsAtom!, AsyncResult.success({}));
+    pushShell("live", {
+      snapshotSequence: 1,
+      schemaVersion: 2,
+      projects: [],
+      archivedThreads: [],
+      threads: [runningThread],
+    });
+
+    const dispose = installLocalThreadNotifications();
+    try {
+      expect(state.updateAndroidLocalBackgroundMonitor).toHaveBeenCalledTimes(1);
+
+      // Streaming text preview + sequence churn leaves alert fields identical -> no monitor bridge call.
+      pushShell("live", {
+        snapshotSequence: 2,
+        schemaVersion: 2,
+        projects: [],
+        archivedThreads: [],
+        threads: [
+          {
+            ...runningThread,
+            updatedAt: DateTime.makeUnsafe(now + 100),
+            latestVisibleMessage: {
+              ...runningThread.latestVisibleMessage!,
+              text: "Step 1, 2, 3",
+              updatedAt: DateTime.makeUnsafe(now + 100),
+            },
+          },
+        ],
+      });
+      expect(state.updateAndroidLocalBackgroundMonitor).toHaveBeenCalledTimes(1);
+
+      // Real title change updates the background monitor notification once.
+      pushShell("live", {
+        snapshotSequence: 3,
+        schemaVersion: 2,
+        projects: [],
+        archivedThreads: [],
+        threads: [{ ...runningThread, title: "Fix latency (done soon)" }],
+      });
+      expect(state.updateAndroidLocalBackgroundMonitor).toHaveBeenCalledTimes(2);
     } finally {
       dispose();
     }

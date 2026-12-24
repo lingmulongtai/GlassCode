@@ -1,7 +1,13 @@
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
-import type { EnvironmentId, ScheduledTask, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationProjectShell,
+  OrchestrationV2ThreadShell,
+  ScheduledTask,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Notifications from "expo-notifications";
@@ -53,6 +59,117 @@ const USAGE_REFRESH_COOLDOWN_MS = 30_000;
 
 export { COMPLETION_CONFIRM_GRACE_MS };
 
+function sameAlertRelevantThread(
+  left: OrchestrationV2ThreadShell,
+  right: OrchestrationV2ThreadShell,
+): boolean {
+  if (left === right) return true;
+  return (
+    left.id === right.id &&
+    left.title === right.title &&
+    left.status === right.status &&
+    left.latestRunId === right.latestRunId &&
+    left.latestRunCompletedAt === right.latestRunCompletedAt &&
+    left.latestRunBackgroundWake === right.latestRunBackgroundWake &&
+    left.latestRunStopRequested === right.latestRunStopRequested &&
+    left.latestRunQuiet === right.latestRunQuiet &&
+    left.pendingRuntimeRequest === right.pendingRuntimeRequest &&
+    left.archivedAt === right.archivedAt &&
+    left.deletedAt === right.deletedAt &&
+    left.settledOverride === right.settledOverride &&
+    left.lastVisitedAt === right.lastVisitedAt &&
+    left.lineage === right.lineage &&
+    left.delegatedFrom === right.delegatedFrom &&
+    left.pendingBackgroundTasks === right.pendingBackgroundTasks &&
+    left.activityRunStatus === right.activityRunStatus &&
+    left.runningSubagentCount === right.runningSubagentCount &&
+    left.blockedOnThreadWait === right.blockedOnThreadWait &&
+    left.snoozedUntil === right.snoozedUntil &&
+    left.snoozedAt === right.snoozedAt &&
+    left.projectId === right.projectId &&
+    left.modelSelection === right.modelSelection
+  );
+}
+
+function sameAlertRelevantThreads(
+  left: ReadonlyArray<OrchestrationV2ThreadShell>,
+  right: ReadonlyArray<OrchestrationV2ThreadShell>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (!sameAlertRelevantThread(left[index]!, right[index]!)) return false;
+  }
+  return true;
+}
+
+function sameAlertRelevantProjects(
+  left: ReadonlyArray<OrchestrationProjectShell>,
+  right: ReadonlyArray<OrchestrationProjectShell>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a !== b && (a.id !== b.id || a.title !== b.title)) return false;
+  }
+  return true;
+}
+
+function areLocalThreadSourcesEqual(
+  left: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly shell: {
+      readonly status: string;
+      readonly error: Option.Option<unknown>;
+      readonly snapshot: Option.Option<{
+        readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+        readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+      }>;
+    };
+    readonly scheduledTasks: ReadonlyArray<ScheduledTask> | null;
+  }>,
+  right: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly shell: {
+      readonly status: string;
+      readonly error: Option.Option<unknown>;
+      readonly snapshot: Option.Option<{
+        readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+        readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+      }>;
+    };
+    readonly scheduledTasks: ReadonlyArray<ScheduledTask> | null;
+  }>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.environmentId !== b.environmentId ||
+      a.shell.status !== b.shell.status ||
+      Option.isNone(a.shell.error) !== Option.isNone(b.shell.error) ||
+      a.scheduledTasks !== b.scheduledTasks
+    ) {
+      return false;
+    }
+    const aSnapshot = Option.getOrNull(a.shell.snapshot);
+    const bSnapshot = Option.getOrNull(b.shell.snapshot);
+    if (aSnapshot === bSnapshot) continue;
+    if (aSnapshot === null || bSnapshot === null) return false;
+    if (
+      !sameAlertRelevantThreads(aSnapshot.threads, bSnapshot.threads) ||
+      !sameAlertRelevantProjects(aSnapshot.projects, bSnapshot.projects)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const localThreadSourcesAtom = Atom.make((get) =>
   Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)), (environmentId) => {
     const shell = get(environmentShell.stateValueAtom(environmentId));
@@ -71,7 +188,7 @@ export const localThreadSourcesAtom = Atom.make((get) =>
       scheduledTasks,
     };
   }),
-);
+).pipe(Atom.withEquality(areLocalThreadSourcesEqual));
 
 async function attachProjectIcon(
   environmentId: EnvironmentId,
@@ -105,6 +222,16 @@ export function installLocalThreadNotifications(): () => void {
   const deliveredAlertKeys = new Set<string>();
   const lastUsageRefreshAt = new Map<EnvironmentId, number>();
   let lastSyncedSound: NotificationSoundId | null = null;
+  let lastMonitorPayload:
+    | {
+        readonly activeCount: number;
+        readonly title: string;
+        readonly body: string;
+        readonly path: string;
+        readonly dismissLabel: string;
+      }
+    | null
+    | undefined = undefined;
   let lastAlertPresentedAt = -Infinity;
   let sweepDirty = false;
   let sweepRunning = false;
@@ -259,11 +386,14 @@ export function installLocalThreadNotifications(): () => void {
       agentAwarenessNotificationsReady() ||
       runningThreads.length === 0
     ) {
-      stopAndroidLocalBackgroundMonitor();
+      if (lastMonitorPayload !== null) {
+        lastMonitorPayload = null;
+        stopAndroidLocalBackgroundMonitor();
+      }
       return;
     }
     const primary = runningThreads[0]!;
-    updateAndroidLocalBackgroundMonitor({
+    const nextPayload = {
       activeCount: runningThreads.length,
       title: m(
         msg`${plural(
@@ -280,7 +410,19 @@ export function installLocalThreadNotifications(): () => void {
         .join(", "),
       path: `/threads/${encodeURIComponent(primary.environmentId)}/${encodeURIComponent(primary.id)}`,
       dismissLabel: m(msg({ context: "notification action" })`Dismiss`),
-    });
+    };
+    if (
+      lastMonitorPayload != null &&
+      lastMonitorPayload.activeCount === nextPayload.activeCount &&
+      lastMonitorPayload.title === nextPayload.title &&
+      lastMonitorPayload.body === nextPayload.body &&
+      lastMonitorPayload.path === nextPayload.path &&
+      lastMonitorPayload.dismissLabel === nextPayload.dismissLabel
+    ) {
+      return;
+    }
+    lastMonitorPayload = nextPayload;
+    updateAndroidLocalBackgroundMonitor(nextPayload);
   };
 
   const evaluate = () => {

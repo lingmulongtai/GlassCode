@@ -10,12 +10,16 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { serverEnvironment } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { shellEnvironment } from "../../state/shell";
 import {
   readEnvironmentScope,
@@ -48,6 +52,41 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+
+interface ThreadHeaderConfig {
+  readonly snoozePresets: ServerConfig["settings"]["snoozePresets"];
+  readonly hasDevinEditor: boolean;
+  readonly environmentLabel: string;
+}
+
+function sameThreadHeaderConfig(
+  left: ThreadHeaderConfig | null,
+  right: ThreadHeaderConfig | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return (
+    left.snoozePresets === right.snoozePresets &&
+    left.hasDevinEditor === right.hasDevinEditor &&
+    left.environmentLabel === right.environmentLabel
+  );
+}
+
+const threadHeaderConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ThreadHeaderConfig | null => {
+    const config =
+      get(environmentPresentations.presentationAtom(environmentId))?.serverConfig ?? null;
+    if (config === null) return null;
+    return {
+      snoozePresets: config.settings.snoozePresets,
+      hasDevinEditor: config.availableEditors.includes("devin"),
+      environmentLabel: config.environment.label,
+    };
+  }).pipe(
+    Atom.withEquality(sameThreadHeaderConfig),
+    Atom.withLabel(`mobile:thread-header-config:${environmentId}`),
+  ),
+);
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -86,9 +125,9 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const headerConfig = useAtomValue(threadHeaderConfigAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const thread = !denied && serverConfig ? props.thread : undefined;
+  const thread = !denied && headerConfig ? props.thread : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -98,7 +137,7 @@ export function ThreadHeader(props: {
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
-  if (thread && menu && serverConfig) {
+  if (thread && menu && headerConfig) {
     const pin = menu.pin;
     titleMenu.push({
       id: pin,
@@ -109,7 +148,7 @@ export function ThreadHeader(props: {
     });
     if (snoozeKey) {
       const date = new Date(now);
-      const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
+      const choices = threadTitleSnoozes(date, headerConfig.snoozePresets, m);
       titleMenu.push({
         id: `${snoozeKey}:${date.toDateString()}`,
         title: gt`Snooze until`,
@@ -208,11 +247,11 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
-  if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
+  if (props.cwd && headerConfig?.hasDevinEditor) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
-      subtitle: serverConfig.environment.label,
+      subtitle: headerConfig.environmentLabel,
       overflowOnly: true,
       disabled: !canOperate,
       onPress: async () => {

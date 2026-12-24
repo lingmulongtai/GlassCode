@@ -21,11 +21,7 @@ import { createWidgetTheme } from "./widgetTheme";
 const INITIAL_PUBLISH_DELAY_MS = 600;
 const PUBLISH_DEBOUNCE_MS = 200;
 
-/**
- * Keeps agent-made Home Screen widgets synced with connected environments and drains
- * interactive checklist toggles, counter steps, and button actions back to the server.
- */
-export function HomeWidgetSyncCoordinator() {
+function AndroidHomeWidgetSubscriber() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const {
     themeMode,
@@ -38,7 +34,7 @@ export function HomeWidgetSyncCoordinator() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes agent-made widget snapshots to the native Android HomeWidgetProvider
   useEffect(() => {
-    if (Platform.OS !== "android" || !catalog.isReady || !appearanceReady) return;
+    if (!catalog.isReady || !appearanceReady) return;
     const delay = hasPublishedOnceRef.current ? PUBLISH_DEBOUNCE_MS : INITIAL_PUBLISH_DELAY_MS;
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
@@ -57,9 +53,12 @@ export function HomeWidgetSyncCoordinator() {
     resolve,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drains pending checklist/counter edits and button actions whenever GlassCode returns to foreground
+  return null;
+}
+
+function AndroidHomeWidgetSyncCoordinator() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drains pending Android home widget checklist/counter edits and button actions
   useEffect(() => {
-    if (Platform.OS !== "android") return;
     const drainActions = () => {
       void consumePendingNativeHomeWidgetActions()
         .then(async (envelopes) => {
@@ -87,5 +86,16 @@ export function HomeWidgetSyncCoordinator() {
     };
   }, []);
 
-  return null;
+  // Keep the Android widget catalog populated even before any widget is pinned so
+  // HomeWidgetConfigureActivity and in-app pinning can read widgets on first placement.
+  return <AndroidHomeWidgetSubscriber />;
+}
+
+/**
+ * Keeps agent-made Home Screen widgets synced with connected environments and drains
+ * interactive checklist toggles, counter steps, and button actions back to the server.
+ */
+export function HomeWidgetSyncCoordinator() {
+  if (Platform.OS !== "android") return null;
+  return <AndroidHomeWidgetSyncCoordinator />;
 }

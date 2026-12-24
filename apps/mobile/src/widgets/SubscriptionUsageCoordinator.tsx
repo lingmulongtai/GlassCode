@@ -10,7 +10,6 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
 import {
-  isAndroidWidgetsNativeAvailable,
   refreshNativeWidget,
   subscribeAndroidWidgetRefreshRequests,
   syncNativeWidgetAppContext,
@@ -126,11 +125,7 @@ function areSubscriptionUsageSnapshotsEqual(
   right: SubscriptionUsageSnapshot,
 ): boolean {
   if (left === right) return true;
-  if (
-    left.checkedAt !== right.checkedAt ||
-    left.url !== right.url ||
-    left.providers.length !== right.providers.length
-  ) {
+  if (left.url !== right.url || left.providers.length !== right.providers.length) {
     return false;
   }
   for (let p = 0; p < left.providers.length; p += 1) {
@@ -302,9 +297,6 @@ export function SubscriptionUsageCoordinator() {
     });
   }, []);
 
-  // Native Glance widgets on Android also rely on cached snapshots for Settings previews.
-  const shouldPublishUsage =
-    widgetInstalled || (Platform.OS === "android" && isAndroidWidgetsNativeAvailable());
-  if (!shouldPublishUsage) return null;
+  if (!widgetInstalled) return null;
   return <SubscriptionUsagePublisher locale={locale} resolve={resolve} />;
 }

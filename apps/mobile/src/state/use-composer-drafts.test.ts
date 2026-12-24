@@ -202,6 +202,7 @@ import {
   type ComposerDraft,
   findNewTaskDraftKeys,
   flushComposerDrafts,
+  flushPendingComposerDrafts,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
@@ -213,6 +214,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
+  unsentComposerDraftKeysAtom,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
@@ -1867,5 +1869,28 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsentComposerDraftKeysAtom stable while editing an already-unsent draft and flushes pending writes immediately", async () => {
+    const key = "environment-1:thread-unsent";
+    setComposerDraftText(key, "First");
+    let notifications = 0;
+    const stop = appAtomRegistry.subscribe(unsentComposerDraftKeysAtom, () => {
+      notifications += 1;
+    });
+    try {
+      const initial = appAtomRegistry.get(unsentComposerDraftKeysAtom);
+      expect(initial).toContain(key);
+      setComposerDraftText(key, "First edit");
+      setComposerDraftText(key, "Second edit");
+      expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).toBe(initial);
+      expect(notifications).toBe(0);
+
+      composerDraftFileMocks.resetWrites();
+      await flushPendingComposerDrafts();
+      expect(composerDraftFileMocks.getWrites().length).toBeGreaterThan(0);
+    } finally {
+      stop();
+    }
   });
 });

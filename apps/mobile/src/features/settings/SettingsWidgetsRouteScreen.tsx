@@ -1,6 +1,6 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,6 +18,7 @@ import {
 } from "../../widgets/androidWidgetBridge";
 import type { WidgetStylePreset } from "../../widgets/androidWidgetConfig";
 import { estimateWidgetGridCells } from "../../widgets/androidWidgetLayout";
+import { subscriptionUsageWidgetPresence } from "../../widgets/subscriptionUsageWidgetPresence";
 import { triggerImmediateSubscriptionUsageRefresh } from "../../widgets/useSubscriptionUsage";
 import { AgentHomeWidgetsSection } from "./AgentHomeWidgetsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -45,6 +46,7 @@ export function SettingsWidgetsRouteScreen() {
   const [placed, setPlaced] = useState<ReadonlyArray<PlacedAndroidWidget>>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const pinPresenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadWidgets = useCallback(() => {
     void listPlacedAndroidWidgets()
@@ -65,6 +67,17 @@ export function SettingsWidgetsRouteScreen() {
   const handleAddWidget = (kind: "agents" | "usage") => {
     void requestPinAndroidWidget(kind).then(() => {
       loadWidgets();
+      if (kind === "usage") {
+        void subscriptionUsageWidgetPresence.refresh();
+        if (pinPresenceTimerRef.current !== null) {
+          clearTimeout(pinPresenceTimerRef.current);
+        }
+        // Launcher pin confirmation sheets do not change AppState; re-check after confirmation.
+        pinPresenceTimerRef.current = setTimeout(() => {
+          pinPresenceTimerRef.current = null;
+          void subscriptionUsageWidgetPresence.refresh();
+        }, 1500);
+      }
     });
   };
 

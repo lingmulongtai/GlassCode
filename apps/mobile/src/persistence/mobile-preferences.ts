@@ -1102,6 +1102,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  let cachedPreferences: Preferences | null = null;
+  let fallbackCleared = false;
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -1175,20 +1177,27 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-      return;
+      fallbackCleared = false;
+      return false;
     }
-    yield* secureStorage
-      .removeItem(PREFERENCES_FALLBACK_KEY)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not remove the mobile preferences fallback.").pipe(
-            Effect.annotateLogs({ error }),
-          ),
-        ),
+    if (fallbackCleared) {
+      return true;
+    }
+    const removeResult = yield* Effect.result(secureStorage.removeItem(PREFERENCES_FALLBACK_KEY));
+    if (removeResult._tag === "Success") {
+      fallbackCleared = true;
+    } else {
+      yield* Effect.logWarning("Could not remove the mobile preferences fallback.").pipe(
+        Effect.annotateLogs({ error: removeResult.failure }),
       );
+    }
+    return true;
   });
 
   const loadUnlocked = Effect.gen(function* () {
+    if (cachedPreferences !== null) {
+      return cachedPreferences;
+    }
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
@@ -1200,30 +1209,57 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
     }
 
-    const storedPreferences = Option.isSome(storedJson)
-      ? parsePayload(storedJson.value.payload)
-      : null;
-
-    if (storedPreferences !== null && Option.isSome(storedJson)) {
-      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      return sanitizePreferences(storedPreferences);
-    }
-
-    // Only touch SecureStore (Android Keystore/Tink init) when SQLite has no preferences row.
-    const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
-    if (fallbackResult._tag === "Success") {
-      fallbackJson = fallbackResult.success;
-    } else {
-      return yield* fallbackResult.failure;
+    let fallbackChecked = fallbackCleared;
+    if (!fallbackCleared) {
+      const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
+      if (fallbackResult._tag === "Success") {
+        fallbackJson = fallbackResult.success;
+        fallbackChecked = true;
+        if (fallbackJson === null) {
+          fallbackCleared = true;
+        }
+      } else if (Option.isNone(storedJson)) {
+        return yield* fallbackResult.failure;
+      } else {
+        yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
+          Effect.annotateLogs({ error: fallbackResult.failure }),
+        );
+      }
     }
 
     const fallback = parseFallback(fallbackJson);
+    const storedPreferences = Option.isSome(storedJson)
+      ? parsePayload(storedJson.value.payload)
+      : null;
+    const fallbackIsNewer =
+      fallback !== null &&
+      (storedPreferences === null ||
+        (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
+
     let parsed: Preferences | null = null;
-    if (fallback !== null) {
+    let persistedCleanly = databaseAvailable && fallbackChecked;
+    if (fallbackIsNewer) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-      if (databaseAvailable) yield* saveJson(fallback.payload, fallback.updatedAt);
+      if (databaseAvailable) {
+        persistedCleanly = yield* saveJson(fallback.payload, fallback.updatedAt);
+      }
+    } else if (storedPreferences !== null && Option.isSome(storedJson)) {
+      parsed = storedPreferences;
+      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
+      if (fallbackJson !== null) {
+        const removeResult = yield* Effect.result(
+          secureStorage.removeItem(PREFERENCES_FALLBACK_KEY),
+        );
+        if (removeResult._tag === "Success") {
+          fallbackCleared = true;
+        } else {
+          yield* Effect.logWarning("Could not remove a stale mobile preferences fallback.").pipe(
+            Effect.annotateLogs({ error: removeResult.failure }),
+          );
+        }
+      }
     }
 
     if (parsed === null) {
@@ -1231,20 +1267,26 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
-        yield* saveJson(legacyJson);
-        yield* secureStorage
-          .removeItem(PREFERENCES_KEY)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not remove migrated mobile preferences.").pipe(
-                Effect.annotateLogs({ error }),
+        persistedCleanly = yield* saveJson(legacyJson);
+        if (persistedCleanly) {
+          yield* secureStorage
+            .removeItem(PREFERENCES_KEY)
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove migrated mobile preferences.").pipe(
+                  Effect.annotateLogs({ error }),
+                ),
               ),
-            ),
-          );
+            );
+        }
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const sanitized = parsed === null ? {} : sanitizePreferences(parsed);
+    if (persistedCleanly) {
+      cachedPreferences = sanitized;
+    }
+    return sanitized;
   });
 
   const load = lock
@@ -1261,10 +1303,12 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
-            const payload = yield* encode(PREFERENCES_KEY, next);
-            yield* saveJson(payload);
-            return next;
+            const merged: Preferences = { ...current, ...patch };
+            const payload = yield* encode(PREFERENCES_KEY, merged);
+            const savedToDatabase = yield* saveJson(payload);
+            const sanitized = sanitizePreferences(merged);
+            cachedPreferences = savedToDatabase ? sanitized : null;
+            return sanitized;
           }),
         )
         .pipe(

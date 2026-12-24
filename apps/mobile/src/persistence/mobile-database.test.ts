@@ -249,9 +249,7 @@ describe("offline pull request cache", () => {
         expect(untouched.count).toBe(2);
 
         // Verify 256-row cap with small entries.
-        sqlite.exec(
-          `DELETE FROM client_cache WHERE environment_id = '${environmentId}' AND kind = 'pull-request'`,
-        );
+        yield* database.clearCacheKind(environmentId, "pull-request");
         for (let index = 0; index < 257; index += 1) {
           insert.run(
             environmentId,
@@ -306,6 +304,75 @@ describe("offline pull request cache", () => {
         Option.some('{"ok":true}'),
       );
       sqlite.close();
+    }),
+  );
+
+  it.effect("skips window-function prune queries on repeated writes well below cache limits", () =>
+    Effect.gen(function* () {
+      const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));
+      const sqlite = new DatabaseSync(":memory:");
+      let pruneDeleteCalls = 0;
+      const database = {
+        execAsync: async (sql: string) => {
+          sqlite.exec(sql);
+        },
+        runAsync: async (sql: string, ...args: Array<string | number>) => {
+          if (sql.includes("ROW_NUMBER() OVER")) pruneDeleteCalls += 1;
+          return sqlite.prepare(sql).run(...args);
+        },
+        getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
+          sqlite.prepare(sql).get(...args),
+        getAllAsync: async (sql: string, ...args: Array<string | number>) =>
+          sqlite.prepare(sql).all(...args),
+        withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
+          await run(database);
+        },
+        closeAsync: async () => {
+          sqlite.close();
+        },
+      };
+      openDatabaseAsync.mockResolvedValueOnce(database);
+
+      const handle = yield* MobileDatabase.make;
+      yield* TestClock.setTime(1_000_000);
+      for (let index = 0; index < 8; index += 1) {
+        yield* handle.saveCache(environmentId, "thread", `t-${index}`, 6, "small");
+      }
+      // First write initializes & prunes once; writes 2..8 stay well under limits and skip pruning.
+      expect(pruneDeleteCalls).toBe(1);
+      // 9th write hits the periodic prune interval (8 writes since last prune).
+      yield* handle.saveCache(environmentId, "thread", "t-8", 6, "small");
+      expect(pruneDeleteCalls).toBe(2);
+    }),
+  );
+
+  it.effect("clears knownKeys when a prune evicts the just-written oversized entry", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => sqliteDatabase());
+      const database = yield* MobileDatabase.makeWithOptions({
+        threadCacheLimits: {
+          maxRows: 1,
+          maxBytes: 10,
+          maxAgeMs: 30 * 24 * 60 * 60_000,
+        },
+      });
+      yield* TestClock.setTime(1_000_000);
+
+      // Oversized payload is evicted immediately, leaving 0 rows in the scope.
+      yield* database.saveCache(environmentId, "thread", "t-1", 6, "x".repeat(20));
+      expect(yield* database.loadCache(environmentId, "thread", "t-1")).toEqual(Option.none());
+
+      // Writing t-1 again must increment estimatedRows to 1 so a second key triggers pruning.
+      yield* TestClock.adjust("1 second");
+      yield* database.saveCache(environmentId, "thread", "t-1", 6, "ok");
+      yield* TestClock.adjust("1 second");
+      yield* database.saveCache(environmentId, "thread", "t-2", 6, "ok");
+
+      expect(yield* database.loadCache(environmentId, "thread", "t-1")).toEqual(Option.none());
+      expect(yield* database.loadCache(environmentId, "thread", "t-2")).toEqual(Option.some("ok"));
+      expect(yield* database.inspectCaches).toEqual([
+        { environmentId, kind: "thread", recordCount: 1, payloadBytes: 2 },
+      ]);
     }),
   );
 });

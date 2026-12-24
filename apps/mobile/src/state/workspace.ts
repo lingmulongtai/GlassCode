@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state/shell";
+import { workspaceStatesEqual } from "@t3tools/client-runtime/state/workspace";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentShell } from "./shell";
@@ -20,13 +22,23 @@ const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   leftOutEnvironmentIdsAtom: workspaceConnections.leftOutEnvironmentIdsAtom,
 });
 
+// Gate on the primitive status atom so live shell deltas never wake workspace chrome.
+const isEnvironmentShellPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const status = get(environmentShell.statusAtom(environmentId));
+    if (status === "synchronizing") return true;
+    if (status !== "empty") return false;
+    return isEnvironmentShellPending(get(environmentShell.stateValueAtom(environmentId)));
+  }).pipe(Atom.withLabel(`mobile:environment-shell-pending:${environmentId}`)),
+);
+
 // A disconnected environment's retries also leave its shell synchronizing.
 const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
   get(workspaceConnections.environmentsAtom).some(
     (environment) =>
       environment.isEnabled &&
       environment.connectionState === "connected" &&
-      isEnvironmentShellPending(get(environmentShell.stateValueAtom(environment.environmentId))),
+      get(isEnvironmentShellPendingAtom(environment.environmentId)),
   ),
 ).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
 
@@ -50,7 +62,7 @@ export const workspaceStateAtom = Atom.make((get) =>
     shellSummary: get(environmentShellSummaryAtom),
     hasSyncingConnectedEnvironment: get(hasSyncingConnectedEnvironmentAtom),
   }),
-).pipe(Atom.withLabel("mobile:workspace-state"));
+).pipe(Atom.withEquality(workspaceStatesEqual), Atom.withLabel("mobile:workspace-state"));
 
 export function useWorkspaceState() {
   return {

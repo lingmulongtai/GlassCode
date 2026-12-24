@@ -83,7 +83,7 @@ import {
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
 const COMPOSER_DRAFTS_FILE = "drafts.json";
-const PERSIST_DEBOUNCE_MS = 200;
+const PERSIST_DEBOUNCE_MS = 800;
 
 export const composerContextImportsAtom = Atom.make<Record<string, boolean>>({}).pipe(
   Atom.keepAlive,
@@ -1174,6 +1174,13 @@ registerComposerAttachmentUnusedHandler((attachment) => {
   scheduleUnusedComposerAttachmentCleanup([attachment]);
 });
 
+export function flushPendingComposerDrafts(): Promise<void> {
+  if (persistTimer === null && !persistRetryNeeded) {
+    return Promise.resolve();
+  }
+  return flushComposerDrafts();
+}
+
 export function schedulePersistComposerState(): void {
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
@@ -1747,6 +1754,29 @@ export function isFreshSessionPending(draftKey: string): boolean {
   return getComposerDraftSnapshot(draftKey).freshContext === true;
 }
 
+function draftMatchesEqual(
+  left: ReadonlyArray<readonly [string, ComposerDraft]>,
+  right: ReadonlyArray<readonly [string, ComposerDraft]>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]![0] !== right[index]![0] || left[index]![1] !== right[index]![1]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stringArraysEqual(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
@@ -1787,7 +1817,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       }
     }
     return matches;
-  });
+  }).pipe(Atom.withEquality(draftMatchesEqual));
   const unsubscribeMatches = input.registry.subscribe(
     matchesAtom,
     (matches) => {
@@ -1815,7 +1845,7 @@ export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts)
   Object.entries(drafts).flatMap(([key, draft]) =>
     draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
   ),
-);
+).pipe(Atom.withEquality(stringArraysEqual));
 
 /**
  * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An

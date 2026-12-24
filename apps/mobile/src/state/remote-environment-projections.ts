@@ -10,6 +10,102 @@ import { Atom } from "effect/reactivity";
 import type { SavedRemoteConnection } from "../lib/connection";
 import type { EnvironmentRuntimeState } from "./remote-runtime-types";
 
+const PROVIDER_CHECKED_AT_NESTED_KEYS = new Set(["usageLimits", "versionAdvisory"]);
+
+function sameValueIgnoringCheckedAt(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameValueIgnoringCheckedAt(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  const afterKeys = Object.keys(after);
+  if (Object.keys(before).length !== afterKeys.length) return false;
+  for (const key of afterKeys) {
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "checkedAt") continue;
+    if (!sameValueIgnoringCheckedAt(before[key], after[key])) return false;
+  }
+  return true;
+}
+
+function sameProviderIgnoringCheckedAt(left: object, right: object, nested: boolean): boolean {
+  if (Object.is(left, right)) return true;
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  const afterKeys = Object.keys(after);
+  if (Object.keys(before).length !== afterKeys.length) return false;
+  for (const key of afterKeys) {
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "checkedAt") continue;
+    const prevValue = before[key];
+    const nextValue = after[key];
+    if (Object.is(prevValue, nextValue)) continue;
+    if (
+      !nested &&
+      PROVIDER_CHECKED_AT_NESTED_KEYS.has(key) &&
+      typeof prevValue === "object" &&
+      typeof nextValue === "object" &&
+      prevValue !== null &&
+      nextValue !== null &&
+      !Array.isArray(prevValue) &&
+      !Array.isArray(nextValue) &&
+      sameProviderIgnoringCheckedAt(prevValue, nextValue, true)
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function sameProvidersIgnoringCheckedAt(
+  left: ServerConfig["providers"],
+  right: ServerConfig["providers"],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (!sameProviderIgnoringCheckedAt(left[index]!, right[index]!, false)) return false;
+  }
+  return true;
+}
+
+function sameServerConfigIgnoringCheckedAt(
+  left: ServerConfig | null,
+  right: ServerConfig | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  const rightKeys = Object.keys(right) as Array<keyof ServerConfig>;
+  if (Object.keys(left).length !== rightKeys.length) return false;
+  for (const key of rightKeys) {
+    if (!Object.hasOwn(left, key)) return false;
+    const prevValue = left[key];
+    const nextValue = right[key];
+    if (Object.is(prevValue, nextValue)) continue;
+    if (key === "providers") {
+      if (!sameProvidersIgnoringCheckedAt(left.providers, right.providers)) return false;
+      continue;
+    }
+    if (key === "usageLimitSources") {
+      if (!sameValueIgnoringCheckedAt(prevValue, nextValue)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 export function createRemoteEnvironmentProjectionAtoms(input: {
   readonly presentationAtom: (
     environmentId: EnvironmentId,
@@ -104,7 +200,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
         connection.i18nError === previousConnection?.i18nError &&
         connection.traceId === previousConnection?.traceId &&
         connection.awaitingApproval === previousConnection?.awaitingApproval &&
-        serverConfig === previousServerConfig
+        sameServerConfigIgnoringCheckedAt(previousServerConfig, serverConfig)
       ) {
         return previous;
       }

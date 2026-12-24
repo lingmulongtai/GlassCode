@@ -92,29 +92,33 @@ describe("mobile voice preferences persistence", () => {
     }),
   );
 
-  it.effect("skips SecureStore reads on load when SQLite already has preferences data", () =>
-    Effect.gen(function* () {
-      const getItem = vi.fn(() => Effect.succeed(null));
-      const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
-        loadPreferencesJson: Effect.succeedSome({
-          payload: JSON.stringify({ baseFontSize: 18 }),
-          updatedAt: 42,
-        }),
-        savePreferencesJson: () => Effect.void,
-      });
-      const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
-        getItem,
-        setItem: () => Effect.void,
-        removeItem: () => Effect.void,
-      });
-      const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
-        Effect.provide(
-          MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
-        ),
-      );
-      expect(yield* store.load).toEqual({ baseFontSize: 18 });
-      expect(getItem).not.toHaveBeenCalled();
-    }),
+  it.effect(
+    "checks SecureStore fallback once on cold load when SQLite has data and skips SecureStore afterward",
+    () =>
+      Effect.gen(function* () {
+        const getItem = vi.fn(() => Effect.succeed(null));
+        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+          loadPreferencesJson: Effect.succeedSome({
+            payload: JSON.stringify({ baseFontSize: 18 }),
+            updatedAt: 42,
+          }),
+          savePreferencesJson: () => Effect.void,
+        });
+        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+          getItem,
+          setItem: () => Effect.void,
+          removeItem: () => Effect.void,
+        });
+        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.provide(
+            MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+          ),
+        );
+        expect(yield* store.load).toEqual({ baseFontSize: 18 });
+        expect(yield* store.load).toEqual({ baseFontSize: 18 });
+        expect(getItem).toHaveBeenCalledTimes(1);
+        expect(getItem).toHaveBeenCalledWith("t3code.preferences.fallback");
+      }),
   );
 
   it.effect("falls back to SecureStore when SQLite returns no preferences row", () =>
@@ -444,5 +448,193 @@ describe("mobile voice preferences persistence", () => {
       );
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
+  );
+
+  it.effect(
+    "caches sanitized preferences in memory and skips redundant fallback deletes after cleanup",
+    () =>
+      Effect.gen(function* () {
+        let savedPayload: MobileDatabase.StoredPreferencesJson | null = {
+          payload: JSON.stringify({ baseFontSize: 16 }),
+          updatedAt: 10,
+        };
+        const staleFallback = JSON.stringify({
+          payload: JSON.stringify({ baseFontSize: 14 }),
+          updatedAt: 5,
+        });
+        const loadPreferencesJson = vi.fn(() =>
+          Effect.sync(() => Option.fromNullishOr(savedPayload)),
+        );
+        const savePreferencesJson = vi.fn((payload: string, updatedAt: number) =>
+          Effect.sync(() => {
+            savedPayload = { payload, updatedAt };
+          }),
+        );
+        const removeItem = vi.fn(() => Effect.void);
+        const databaseLayer = Layer.succeed(
+          MobileDatabase.MobileDatabase,
+          MobileDatabase.MobileDatabase.of({
+            loadCache: () => Effect.succeedNone,
+            listCache: () => Effect.succeed([]),
+            saveCache: () => Effect.void,
+            removeCache: () => Effect.void,
+            clearCacheKind: () => Effect.void,
+            clearEnvironmentCache: () => Effect.void,
+            clearAllCaches: Effect.void,
+            inspectCaches: Effect.succeed([]),
+            loadPreferencesJson: Effect.suspend(() => loadPreferencesJson()),
+            savePreferencesJson,
+          }),
+        );
+        const secureLayer = Layer.succeed(
+          MobileSecureStorage.MobileSecureStorage,
+          MobileSecureStorage.MobileSecureStorage.of({
+            getItem: (key) =>
+              Effect.succeed(key === "t3code.preferences.fallback" ? staleFallback : null),
+            setItem: () => Effect.void,
+            removeItem,
+          }),
+        );
+        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.provide(
+            MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+          ),
+        );
+
+        yield* store.savePatch({ baseFontSize: 18 });
+        yield* store.savePatch({ baseFontSize: 20 });
+        yield* store.savePatch({ baseFontSize: 22 });
+
+        expect(yield* store.load).toEqual({ baseFontSize: 22 });
+        expect(loadPreferencesJson).toHaveBeenCalledTimes(1);
+        expect(savePreferencesJson).toHaveBeenCalledTimes(3);
+        expect(removeItem).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it.effect(
+    "does not poison cache or wipe preferences when SQLite fails transiently on startup",
+    () =>
+      Effect.gen(function* () {
+        let databaseAvailable = false;
+        let savedPayload: MobileDatabase.StoredPreferencesJson | null = {
+          payload: JSON.stringify({ baseFontSize: 19, language: "ja" }),
+          updatedAt: 50,
+        };
+        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+          loadPreferencesJson: Effect.suspend(() =>
+            databaseAvailable
+              ? Effect.succeed(Option.fromNullishOr(savedPayload))
+              : Effect.fail(
+                  new MobileDatabase.MobileDatabaseError({
+                    operation: "load-preferences",
+                    cause: new Error("SQLite busy"),
+                  }),
+                ),
+          ),
+          savePreferencesJson: (payload, updatedAt) =>
+            Effect.suspend(() => {
+              if (!databaseAvailable) {
+                return Effect.fail(
+                  new MobileDatabase.MobileDatabaseError({
+                    operation: "save-preferences",
+                    cause: new Error("SQLite busy"),
+                  }),
+                );
+              }
+              savedPayload = { payload, updatedAt };
+              return Effect.void;
+            }),
+        });
+        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+          getItem: () => Effect.succeed(null),
+          setItem: () => Effect.void,
+          removeItem: () => Effect.void,
+        });
+        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.provide(
+            MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+          ),
+        );
+
+        // Startup read while SQLite is temporarily unavailable returns empty defaults without caching `{}`.
+        expect(yield* store.load).toEqual({});
+
+        // Once SQLite recovers, the next load and update read the real stored preferences instead of wiping them.
+        databaseAvailable = true;
+        expect(yield* store.load).toEqual({ baseFontSize: 19, language: "ja" });
+
+        yield* store.savePatch({ codeWordBreak: true });
+        expect(yield* store.load).toEqual({
+          baseFontSize: 19,
+          language: "ja",
+          codeWordBreak: true,
+        });
+        expect(JSON.parse(savedPayload!.payload)).toEqual({
+          baseFontSize: 19,
+          language: "ja",
+          codeWordBreak: true,
+        });
+      }),
+  );
+
+  it.effect(
+    "reconciles a newer SecureStore fallback over an older SQLite row on cold load and cleans up fallback",
+    () =>
+      Effect.gen(function* () {
+        let savedPayload: MobileDatabase.StoredPreferencesJson = {
+          payload: JSON.stringify({ baseFontSize: 16, language: "en" }),
+          updatedAt: 100,
+        };
+        const secure = new Map<string, string>([
+          [
+            "t3code.preferences.fallback",
+            JSON.stringify({
+              payload: JSON.stringify({ baseFontSize: 22, language: "ja" }),
+              updatedAt: 200,
+            }),
+          ],
+        ]);
+        const savePreferencesJson = vi.fn((payload: string, updatedAt: number) =>
+          Effect.sync(() => {
+            savedPayload = { payload, updatedAt };
+          }),
+        );
+        const removeItem = vi.fn((key: string) =>
+          Effect.sync(() => {
+            secure.delete(key);
+          }),
+        );
+        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+          loadPreferencesJson: Effect.sync(() => Option.some(savedPayload)),
+          savePreferencesJson,
+        });
+        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+          getItem: (key) => Effect.sync(() => secure.get(key) ?? null),
+          setItem: (key, value) =>
+            Effect.sync(() => {
+              secure.set(key, value);
+            }),
+          removeItem,
+        });
+        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.provide(
+            MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+          ),
+        );
+
+        expect(yield* store.load).toEqual({ baseFontSize: 22, language: "ja" });
+        expect(savedPayload).toEqual({
+          payload: JSON.stringify({ baseFontSize: 22, language: "ja" }),
+          updatedAt: 200,
+        });
+        expect(secure.has("t3code.preferences.fallback")).toBe(false);
+        expect(removeItem).toHaveBeenCalledTimes(1);
+
+        // Subsequent writes skip redundant SecureStore fallback deletes.
+        yield* store.savePatch({ codeWordBreak: true });
+        expect(removeItem).toHaveBeenCalledTimes(1);
+        expect(savePreferencesJson).toHaveBeenCalledTimes(2);
+      }),
   );
 });

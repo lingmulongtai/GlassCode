@@ -60,7 +60,6 @@ function areUsageWindowsSnapshotsEqual(
       a.key !== b.key ||
       a.provider !== b.provider ||
       a.window !== b.window ||
-      a.checkedAt !== b.checkedAt ||
       a.usedPercent !== b.usedPercent ||
       a.resetsAt !== b.resetsAt
     ) {
