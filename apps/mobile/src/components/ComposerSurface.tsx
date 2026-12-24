@@ -709,13 +709,19 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
   const auraColor = energyFade.glow?.colors[0];
 
-  // Animate every native frame or glass and content jump to final height inside the clip.
+  // Keep drop shadow on an unclipped host and overflow:hidden on the inner clip layer so iOS
+  // renders the shadow without CALayer clipping. Outer shadow, clip mask, and glass backdrop
+  // animate height together so none snaps to the target Yoga frame ahead of the others.
   return (
-    <View collapsable={false} style={ANDROID_AURA_HOST_STYLE}>
+    <Animated.View
+      collapsable={false}
+      className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
+      layout={layoutTransition}
+      style={[ANDROID_AURA_HOST_STYLE, animatedShapeStyle]}
+    >
       {energyFade.glow && auraColor ? (
         <Animated.View
           pointerEvents="none"
-          layout={layoutTransition}
           style={[
             StyleSheet.absoluteFill,
             animatedShapeStyle,
@@ -731,7 +737,6 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
         />
       ) : null}
       <Animated.View
-        className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
         layout={layoutTransition}
         style={[
           animatedShapeStyle,
@@ -774,7 +779,6 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
         {energyFade.glow ? (
           <Animated.View
             pointerEvents="none"
-            layout={layoutTransition}
             style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
           >
             <EnergyGlow
@@ -801,7 +805,6 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
         {energyFade.borderColor ? (
           <Animated.View
             pointerEvents="none"
-            layout={layoutTransition}
             style={[
               ANDROID_GLASS_FILL_STYLE,
               animatedShapeStyle,
@@ -810,16 +813,15 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
             ]}
           />
         ) : null}
-        <Animated.View
+        <View
           collapsable={false}
           className={props.tone === "warning" ? "bg-warning" : undefined}
-          layout={layoutTransition}
-          style={[props.style, animatedShapeStyle]}
+          style={props.style}
         >
           {props.children}
-        </Animated.View>
+        </View>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 

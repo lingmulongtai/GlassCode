@@ -8,19 +8,21 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AppState, Platform, StyleSheet, View } from "react-native";
+import { AppState, Platform, StyleSheet, View, type ViewInstance } from "react-native";
 import { WebView } from "react-native-webview";
 
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import {
   toAsciiHostOptions,
   toAsciiPageSettings,
   type AsciiAnimalsSettings,
 } from "../../lib/asciiAnimalsBackground";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
 const ASCII_BG_COLOR = "#0a0c11";
 
-// Opaque full-screen modals and immersive routes completely cover the root backdrop on Android.
+// Full-screen modals, opaque surfaces, and heavy document/diff viewers where the wallpaper is covered.
 const ASCII_ANIMALS_OCCLUDING_ROUTES: ReadonlySet<string> = new Set([
   "ThreadDevicePreview",
   "ThreadBrowserPreview",
@@ -29,11 +31,27 @@ const ASCII_ANIMALS_OCCLUDING_ROUTES: ReadonlySet<string> = new Set([
   "ThreadInspectorFullscreen",
   "LinkedThread",
   "LinkedThreadFullscreen",
+  "PullRequest",
+  "PullRequestFile",
+  "PullRequestGuideStop",
+  "PullRequestDiscussion",
   "PullRequestInlineComment",
+  "ActionsRun",
+  "ThreadFiles",
+  "ThreadFile",
+  "NewTaskFiles",
+  "NewTaskFile",
+  "ThreadMediaGallery",
+  "ThreadTerminal",
+  "ThreadAttachment",
+  "NewTaskAttachment",
   "ThreadReviewComment",
   "SettingsAuth",
   "SettingsWaitlist",
   "SettingsLegal",
+  "SettingsOpenSourceLicenses",
+  "SettingsOpenSourceLicense",
+  "SettingsDiagnostics",
 ]);
 
 let routeOccluded = false;
@@ -108,11 +126,16 @@ function renderAsciiLoading() {
   return <View style={styles.webView} />;
 }
 
-let forwardTap: ((x: number, y: number) => void) | null = null;
+interface AsciiAnimalsTapRegistration {
+  readonly token: symbol;
+  readonly handler: (x: number, y: number) => void;
+}
+
+const tapRegistrations: AsciiAnimalsTapRegistration[] = [];
 
 /** Lets a tap anywhere in the app startle or feed the animals, like a click on the upstream page. */
 export function forwardAsciiAnimalsTap(x: number, y: number) {
-  forwardTap?.(x, y);
+  tapRegistrations.at(-1)?.handler(x, y);
 }
 
 function serializePageSettings(settings: AsciiAnimalsSettings): string {
@@ -137,12 +160,22 @@ export function AsciiAnimalsBackdrop() {
   return <AsciiAnimalsWebView settings={settings} />;
 }
 
-export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSettings }) {
+export function AsciiAnimalsWebView(props: {
+  readonly settings: AsciiAnimalsSettings;
+  readonly paused?: boolean;
+  /** Horizontal offset of this column in window coordinates when hosted inside a split pane. */
+  readonly backdropOffsetX?: number;
+}) {
+  const containerRef = useRef<ViewInstance>(null);
   const webView = useRef<WebView<object>>(null);
   const [generation, setGeneration] = useState(0);
   const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const isScreenFocused = useOptionalScreenFocused();
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
   const occluded = useAsciiAnimalsOccluded();
-  const paused = !appActive || occluded;
+  const paused = !appActive || occluded || !isScreenFocused || !tabActive || props.paused === true;
+  const backdropOffsetX = props.backdropOffsetX ?? 0;
   const { maxFps, renderScale } = props.settings;
   const pageSettingsJson = useMemo(() => serializePageSettings(props.settings), [props.settings]);
   // Seeded once per load; later changes go through __asciiAnimalsApply without a reload.
@@ -170,18 +203,43 @@ export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSett
   }, [current]);
 
   const tapInteraction = props.settings.tapInteraction;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the module-level tap forwarder used by the app root touch handler
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this WebView's tap forwarder on a stack so unmounting a pushed screen never clobbers the underlying screen
   useEffect(() => {
-    if (!tapInteraction) return;
-    forwardTap = (x, y) =>
-      webView.current?.injectJavaScript(`window.__asciiAnimalsTap?.(${x},${y});true;`);
+    if (!tapInteraction || paused) return;
+    const token = Symbol("ascii-animals-tap");
+    tapRegistrations.push({
+      token,
+      handler: (x, y) => {
+        const dispatch = (localX: number, localY: number) => {
+          webView.current?.injectJavaScript(
+            `window.__asciiAnimalsTap?.(${localX},${localY});true;`,
+          );
+        };
+        const node = containerRef.current;
+        if (node && typeof node.measureInWindow === "function") {
+          node.measureInWindow((fx, fy, width, height) => {
+            if (width <= 0 || height <= 0) return;
+            const localX = x - fx;
+            const localY = y - fy;
+            if (localX < 0 || localX > width || localY < 0 || localY > height) return;
+            dispatch(localX, localY);
+          });
+          return;
+        }
+        const localX = x - backdropOffsetX;
+        if (localX < 0) return;
+        dispatch(localX, y);
+      },
+    });
     return () => {
-      forwardTap = null;
+      const index = tapRegistrations.findIndex((entry) => entry.token === token);
+      if (index !== -1) tapRegistrations.splice(index, 1);
     };
-  }, [tapInteraction]);
+  }, [backdropOffsetX, paused, tapInteraction]);
 
   return (
     <View
+      ref={containerRef}
       pointerEvents="none"
       collapsable={false}
       style={[StyleSheet.absoluteFill, styles.backdrop]}

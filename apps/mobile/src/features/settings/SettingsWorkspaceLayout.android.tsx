@@ -87,11 +87,26 @@ const STACK_SLIDE_EASING = Easing.bezier(0.22, 1, 0.36, 1);
 const MemoWarmedSettingsSidebar = memo(function WarmedSettingsSidebar(props: {
   readonly route: { readonly key: string; readonly name: string };
   readonly selected: string | null;
+  readonly frozen: boolean;
 }) {
+  const [mountedOnce, setMountedOnce] = useState(() => !props.frozen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers freezing until after the warmed sidebar commits its initial frame
+  useEffect(() => {
+    if (mountedOnce) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setMountedOnce(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mountedOnce]);
   return (
     <PaneContext value="sidebar">
       <NavigationRouteContext value={props.route}>
-        <SettingsListScreen sidebar selected={props.selected} />
+        <Freeze freeze={props.frozen && mountedOnce}>
+          <SettingsListScreen sidebar selected={props.selected} />
+        </Freeze>
       </NavigationRouteContext>
     </PaneContext>
   );
@@ -713,7 +728,11 @@ export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidt
                 : { marginRight: layout.listPaneGap ?? 0 },
             ]}
           >
-            <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
+            <MemoWarmedSettingsSidebar
+              route={route}
+              selected={root?.settingsPage ?? null}
+              frozen={!split}
+            />
           </Animated.View>
         </NativeWorkspaceTabActivityContext>
         {showSettingsDivider ? (

@@ -642,10 +642,30 @@ function wrapAndroidThreadCard(
     readonly isDark: boolean;
     readonly selected: boolean;
     readonly multiSelected?: boolean;
+    readonly sidebarPane?: boolean;
   },
 ): ReactNode {
   if (Platform.OS !== "android" && Platform.OS !== "ios") return content;
   const highlighted = options.selected || options.multiSelected === true;
+  // On iOS split-view sidebars, keep full Liquid Glass on the selected pill and phone cards,
+  // while unselected sidebar rows use translucent hairline cards to avoid 20-40 concurrent
+  // UIVisualEffectView/CABackdropLayer blur passes beside an active chat.
+  if (Platform.OS === "ios" && options.sidebarPane && !highlighted) {
+    return (
+      <View
+        className="overflow-hidden"
+        style={{
+          borderRadius: 20,
+          borderCurve: "continuous",
+          backgroundColor: options.isDark ? "rgba(18, 25, 40, 0.42)" : "rgba(255, 255, 255, 0.56)",
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: options.isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(17, 17, 20, 0.08)",
+        }}
+      >
+        {content}
+      </View>
+    );
+  }
   const iosShade =
     Platform.OS === "ios"
       ? options.selected
@@ -1833,7 +1853,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 )}
               </RowPressable>
             </Menu>,
-            { isDark: rowAppearance.isDark, selected },
+            { isDark: rowAppearance.isDark, selected, sidebarPane },
           )
         }
       </ThreadSwipeable>
@@ -3229,7 +3249,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </RowPressable>
     );
 
-  const androidCardOptions = { isDark: rowAppearance.isDark, selected, multiSelected };
+  const androidCardOptions = { isDark: rowAppearance.isDark, selected, multiSelected, sidebarPane };
 
   if (props.preview || selectionMode || !canUseMenu)
     return (

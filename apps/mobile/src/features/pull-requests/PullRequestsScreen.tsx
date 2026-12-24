@@ -11,7 +11,6 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -19,14 +18,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceTabActivityContext,
+} from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { useWorkspaceState } from "../../state/workspace";
-import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
+import { workspaceConnections } from "../../state/workspace";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -93,6 +97,8 @@ function PullRequestListError(props: { readonly message: string }) {
   );
 }
 
+const EMPTY_PR_TARGETS: readonly Parameters<typeof usePullRequestList>[0][number][] = [];
+
 export function PullRequestsScreen(
   props: {
     readonly sidebar?: boolean;
@@ -108,11 +114,15 @@ export function PullRequestsScreen(
   const navigation = useNavigation();
   const gt = useGT();
   const primaryColumn = use(NativePrimaryColumnContext);
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
+  const isScreenFocused = useOptionalScreenFocused();
+  const active = isScreenFocused && tabActive;
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.pullRequests)!;
-  const { environments } = useWorkspaceState();
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, active);
   // Without providers, so a provider status check does not re-render the list.
-  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const configs = useAtomValueWhileVisible(environmentPresentations.serverConfigsAtom, active);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const glassHeaderTopInset = useGlassHeaderTopInset();
@@ -153,7 +163,7 @@ export function PullRequestsScreen(
     };
     selectDetail({ name: "PullRequest", params });
   };
-  const allProjects = useProjects();
+  const allProjects = useAtomValueWhileVisible(environmentProjects.projectsAtom, active);
   const savedControls = listControls.controlsFor(environmentId);
   const controls = useMemo(
     () => withoutScratchProjectScope(savedControls, allProjects),
@@ -176,7 +186,24 @@ export function PullRequestsScreen(
         })),
     [environments, environmentId, configs, controls, query],
   );
-  const result = usePullRequestList(targets);
+  const scopeKey = JSON.stringify(targets);
+  const liveResult = usePullRequestList(active ? targets : EMPTY_PR_TARGETS);
+  const [heldResult, setHeldResult] = useState(() => ({ scopeKey, result: liveResult }));
+  if (
+    active &&
+    (heldResult.scopeKey !== scopeKey || heldResult.result !== liveResult) &&
+    (liveResult.entries.length > 0 ||
+      !liveResult.isPending ||
+      heldResult.scopeKey !== scopeKey ||
+      heldResult.result.entries.length === 0)
+  ) {
+    setHeldResult({ scopeKey, result: liveResult });
+  }
+  const canUseHeld = !active || heldResult.scopeKey === scopeKey;
+  const result =
+    active && (liveResult.entries.length > 0 || !liveResult.isPending || !canUseHeld)
+      ? liveResult
+      : heldResult.result;
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>
@@ -403,7 +430,7 @@ export function PullRequestsScreen(
               filters={filters}
             />
             {result.data?.errors.length ? (
-              <View key={JSON.stringify(targets)}>
+              <View key={scopeKey}>
                 {result.data.errors.map((error) => (
                   <PullRequestListError
                     key={`${error.environmentId} ${error.projectTitle} ${error.message}`}

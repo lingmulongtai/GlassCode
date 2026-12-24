@@ -168,7 +168,15 @@ export function V5CardStackView(
           const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
           if (!descriptor) return null;
           const options = slotScreenOptions(slot, route.key, descriptor.options);
-          const attached = props.state.routes.some((current) => current.key === route.key);
+          const attachedIndex = props.state.routes.findIndex(
+            (current) => current.key === route.key,
+          );
+          const attached = attachedIndex >= 0;
+          const topAttachedIndex = props.state.index;
+          // Keep at most the top screen and its immediate swipe-back predecessor mounted;
+          // pause the predecessor so only 1 WKWebView animates at a time without swipe-back flashes.
+          const disableAsciiWebView = !attached || attachedIndex < topAttachedIndex - 1;
+          const pauseAsciiWebView = attachedIndex !== topAttachedIndex;
           const rootRouteKey = props.state.routes[0]?.key;
           const rootOptions = rootRouteKey
             ? slotScreenOptions(
@@ -279,6 +287,8 @@ export function V5CardStackView(
                       inFormSheet={inFormSheet}
                       backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
                       showHeaderBackdrop={options.headerShown !== false}
+                      disableAsciiWebView={disableAsciiWebView}
+                      pauseAsciiWebView={pauseAsciiWebView}
                       insetHorizontally={
                         (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
                       }

@@ -136,6 +136,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const androidRoot = useAndroidWorkspaceRoot();
   const imperativeTargetIndexRef = useRef<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const [settled, setSettled] = useState(true);
+  const [observedSelected, setObservedSelected] = useState(props.selected);
+  if (observedSelected !== props.selected) {
+    setObservedSelected(props.selected);
+    if (props.swipeEnabled) setSettled(false);
+  }
+  const transitionIdRef = useRef(0);
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
   const trackOpacitySv = useSharedValue(1);
@@ -188,10 +196,32 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     if (props.selected.length > 0) pulseNativeGlassBackdrop(360);
   }, [props.selected, props.swipeEnabled]);
 
+  const finishTrackTransition = useEffectEvent((id: number) => {
+    if (transitionIdRef.current === id) {
+      setSettled(true);
+    }
+  });
+
+  const handleSwipeStart = useEffectEvent(() => {
+    setIsSwiping(true);
+    setSettled(false);
+  });
+
+  const handleSwipeSettled = useEffectEvent(() => {
+    setIsSwiping(false);
+    setSettled(true);
+  });
+
   const driveTrackToIndex = useEffectEvent((targetIndex: number) => {
     if (!props.swipeEnabled) return;
     const distance = Math.abs(progressSv.get() - targetIndex);
-    if (distance === 0) return;
+    if (distance === 0) {
+      setSettled(true);
+      return;
+    }
+
+    const transitionId = ++transitionIdRef.current;
+    setSettled(false);
 
     const pulseDuration = scaleAnimationDuration(
       Math.min(720, Math.max(420, Math.round(distance * 240 + 200))),
@@ -199,26 +229,41 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     );
     pulseNativeGlassBackdrop(pulseDuration);
 
+    const onDone = (finished?: boolean) => {
+      "worklet";
+      if (finished) {
+        runOnJS(finishTrackTransition)(transitionId);
+      }
+    };
+
     if (reduceMotion) {
       cancelAnimation(progressSv);
       progressSv.set(targetIndex);
       trackOpacitySv.set(0.72);
       trackOpacitySv.set(
-        withTiming(1, {
-          duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
-          easing: Easing.out(Easing.quad),
-          reduceMotion: ReduceMotion.Never,
-        }),
+        withTiming(
+          1,
+          {
+            duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          },
+          onDone,
+        ),
       );
       return;
     }
 
     trackOpacitySv.set(1);
     progressSv.set(
-      withSpring(targetIndex, {
-        ...tabSpring,
-        reduceMotion: ReduceMotion.Never,
-      }),
+      withSpring(
+        targetIndex,
+        {
+          ...tabSpring,
+          reduceMotion: ReduceMotion.Never,
+        },
+        onDone,
+      ),
     );
   });
 
@@ -334,6 +379,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       dragStartProgress.set(progressSv.get());
       pendingSwipeTargetSv.set(-1);
       isSwipingSv.set(true);
+      runOnJS(handleSwipeStart)();
       runOnJS(pulseTabBackdrop)(640);
     })
     .onUpdate((event) => {
@@ -357,6 +403,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         if (finished) {
           isSwipingSv.set(false);
           runOnJS(publishPosition)(-1);
+          runOnJS(handleSwipeSettled)();
         }
       };
       if (reduceMotionSv.get()) {
@@ -396,12 +443,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           if (finished) {
             isSwipingSv.set(false);
             runOnJS(publishPosition)(-1);
+            runOnJS(handleSwipeSettled)();
           }
         };
         if (reduceMotionSv.get()) {
           progressSv.set(fallbackTarget);
           isSwipingSv.set(false);
           runOnJS(publishPosition)(-1);
+          runOnJS(handleSwipeSettled)();
         } else {
           progressSv.set(
             withSpring(
@@ -467,7 +516,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                 tab={tab}
                 active={active}
                 deferActivity={deferActivity}
-                frozen={false}
+                frozen={!active}
                 hidden={false}
                 renderTab={props.renderTab}
               />
@@ -479,8 +528,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }
 
   // Mount neighboring swipe tabs after post-splash idle (or immediately on gesture begin) so cold
-  // start renders only the active tab. Once mounted, keep track panes live (unfrozen, not hidden)
-  // so every swipe and tap slides over real content without native remount stalls or blank glass.
+  // start renders only the active tab. Keep the active tab and immediate swipe neighbors unfrozen
+  // so drags and tab taps never flash blank waiting for react-freeze; freeze only tabs >= 2 away
+  // once settled.
   const preloadedIndices = new Set<number>(
     resolveMountedTrackTabIndices({
       selectedIndex,
@@ -515,6 +565,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           {trackTabs.map((tab, index) => {
             const mounted = visited.includes(tab) || preloadedIndices.has(index);
             const isActive = tab === props.selected;
+            const isAdjacentOrActive = Math.abs(index - selectedIndex) <= 1;
             return (
               <View
                 key={tab}
@@ -529,7 +580,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                     tab={tab}
                     active={isActive}
                     deferActivity={true}
-                    frozen={false}
+                    frozen={!isAdjacentOrActive && !isSwiping && settled}
                     hidden={false}
                     renderTab={props.renderTab}
                   />
@@ -576,6 +627,18 @@ function WorkspaceTabPane<Tab extends string>(props: {
   // panes apply activity immediately so sidebar headers switch on the same frame as the list.
   const deferredActive = useDeferredValue(props.active);
   const effectiveActive = props.deferActivity ? deferredActive : props.active;
+  const [mountedOnce, setMountedOnce] = useState(!props.frozen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets preloaded inactive panes finish their first mount before freezing
+  useEffect(() => {
+    if (mountedOnce) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setMountedOnce(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mountedOnce]);
   const activeRef = useRef(props.active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes active flag for tab switch cleanups
   useLayoutEffect(() => {
@@ -594,7 +657,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
           tab={props.tab}
           deferredActive={effectiveActive}
           isActive={isActive}
-          frozen={props.frozen}
+          frozen={props.frozen && mountedOnce}
           renderTab={props.renderTab}
         />
       </NativeWorkspaceTabImmediateActivityContext>

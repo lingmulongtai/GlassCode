@@ -674,9 +674,7 @@ function WorkspaceColumns(
                         columnWidth={detailColumnWidth}
                         backdropOffsetX={detailBackdropOffsetX}
                         alignBackdropToWindow={layout.usesSplitView}
-                        disableAsciiWebView={
-                          !layout.usesSplitView || !attached || route.key !== activeDetailKey
-                        }
+                        disableAsciiWebView={!attached || route.key !== activeDetailKey}
                         attached={attached}
                         animatesPush={!shownPages.keys.has(route.key)}
                         onDismiss={handleNativeDismiss}

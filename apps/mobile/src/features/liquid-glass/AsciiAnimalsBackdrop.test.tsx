@@ -1,7 +1,14 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import { act, useImperativeHandle, type ReactElement, type ReactNode, type Ref } from "react";
+import {
+  act,
+  useImperativeHandle,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -17,12 +24,19 @@ const testState = vi.hoisted(() => ({
       ? Object.assign({}, ...style.flat(Infinity).filter(Boolean))
       : ((style as Record<string, unknown> | null) ?? {}),
   platformOS: "android" as "android" | "ios",
+  themeAppearance: "dark" as "dark" | "light",
+  screenFocused: true,
+  measureInWindow: null as
+    | null
+    | ((cb: (x: number, y: number, width: number, height: number) => void) => void),
   asciiHook: {
     isReady: true,
     settings: null as AsciiAnimalsSettings | null,
     update: vi.fn(),
   },
   injectJavaScript: vi.fn<(script: string) => void>(),
+  injectJavaScriptById: new Map<string, ReturnType<typeof vi.fn<(script: string) => void>>>(),
+  nextWebViewId: 0,
   lastWebViewProps: null as Record<string, unknown> | null,
   wallpaperProps: [] as Array<Record<string, unknown>>,
 }));
@@ -42,12 +56,28 @@ vi.mock("react-native", () => ({
     create: <T extends Record<string, unknown>>(styles: T) => styles,
     flatten: (style: unknown): Record<string, unknown> => testState.flattenStyle(style),
   },
+  useWindowDimensions: () => ({ width: 1024, height: 768 }),
   View: (props: {
+    readonly ref?: Ref<unknown>;
     readonly children?: ReactNode;
     readonly pointerEvents?: string;
     readonly style?: unknown;
   }) => (
     <div
+      ref={(node) => {
+        if (node && testState.measureInWindow) {
+          (
+            node as unknown as {
+              measureInWindow?: typeof testState.measureInWindow;
+            }
+          ).measureInWindow = testState.measureInWindow;
+        }
+        if (typeof props.ref === "function") {
+          props.ref(node);
+        } else if (props.ref && typeof props.ref === "object") {
+          (props.ref as { current: unknown }).current = node;
+        }
+      }}
       data-testid="ascii-backdrop-wrapper"
       data-pointer-events={props.pointerEvents ?? ""}
       style={testState.flattenStyle(props.style) as React.CSSProperties}
@@ -67,14 +97,22 @@ vi.mock("react-native-webview", () => ({
     } & Record<string, unknown>,
   ) {
     testState.lastWebViewProps = props;
+    const idRef = useRef<string | null>(null);
+    if (idRef.current === null) {
+      idRef.current = `wv-${++testState.nextWebViewId}`;
+      testState.injectJavaScriptById.set(idRef.current, vi.fn<(script: string) => void>());
+    }
+    const id = idRef.current;
     useImperativeHandle(props.ref, () => ({
       injectJavaScript: (script: string) => {
         testState.injectJavaScript(script);
+        testState.injectJavaScriptById.get(id)?.(script);
       },
     }));
     return (
       <div
         data-testid="ascii-webview"
+        data-webview-id={id}
         data-container-style={JSON.stringify(props.containerStyle)}
         data-style={JSON.stringify(props.style)}
       >
@@ -82,6 +120,10 @@ vi.mock("react-native-webview", () => ({
       </div>
     );
   },
+}));
+
+vi.mock("../../components/ui/ScreenContent", () => ({
+  useOptionalScreenFocused: () => testState.screenFocused,
 }));
 
 vi.mock("../../native/T3LiquidGlass", () => ({
@@ -100,20 +142,26 @@ vi.mock("./LiquidGlassProvider", () => ({
 }));
 
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+  useAppearancePreferences: () => ({ themeAppearance: testState.themeAppearance }),
 }));
 
 vi.mock("./useAsciiAnimalsSettings", () => ({
   useAsciiAnimalsSettings: () => testState.asciiHook,
 }));
 
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import {
   AsciiAnimalsBackdrop,
   AsciiAnimalsWebView,
   forwardAsciiAnimalsTap,
+  isAsciiAnimalsOccludingRoute,
   setAsciiAnimalsRouteOccluded,
 } from "./AsciiAnimalsBackdrop";
-import { AndroidGlassWallpaperBackdrop, GlassWallpaperBackdrop } from "./GlassWallpaperBackdrop";
+import {
+  AndroidGlassWallpaperBackdrop,
+  GlassWallpaperBackdrop,
+  IosGlassWallpaperBackdrop,
+} from "./GlassWallpaperBackdrop";
 
 const roots: Root[] = [];
 
@@ -132,12 +180,17 @@ function createMountedRoot() {
 beforeEach(() => {
   const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
   testState.platformOS = isAndroid ? "android" : "ios";
+  testState.themeAppearance = "dark";
+  testState.screenFocused = true;
+  testState.measureInWindow = null;
   testState.asciiHook = {
     isReady: true,
     settings: { ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true },
     update: vi.fn(),
   };
   testState.injectJavaScript.mockClear();
+  testState.injectJavaScriptById.clear();
+  testState.nextWebViewId = 0;
   testState.lastWebViewProps = null;
   testState.wallpaperProps.length = 0;
 });
@@ -458,5 +511,152 @@ describe("AsciiAnimalsBackdrop", () => {
     act(() => setAsciiAnimalsRouteOccluded(false));
     expect(testState.injectJavaScript).toHaveBeenCalledTimes(1);
     expect(testState.injectJavaScript.mock.calls[0]![0]).toContain('"paused":false');
+  });
+
+  it("pauses when screen focus, tab activity, or explicit paused prop is false", () => {
+    const { render } = createMountedRoot();
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+        <AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />
+      </NativeWorkspaceTabActivityContext>,
+    );
+    testState.injectJavaScript.mockClear();
+
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active: false, isActive: () => false }}>
+        <AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />
+      </NativeWorkspaceTabActivityContext>,
+    );
+    expect(testState.injectJavaScript.mock.calls.at(-1)?.[0]).toContain('"paused":true');
+
+    testState.injectJavaScript.mockClear();
+    testState.screenFocused = false;
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+        <AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />
+      </NativeWorkspaceTabActivityContext>,
+    );
+    expect(testState.injectJavaScript).not.toHaveBeenCalled();
+
+    testState.screenFocused = true;
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+        <AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />
+      </NativeWorkspaceTabActivityContext>,
+    );
+    expect(testState.injectJavaScript.mock.calls.at(-1)?.[0]).toContain('"paused":false');
+
+    testState.injectJavaScript.mockClear();
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+        <AsciiAnimalsWebView
+          settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }}
+          paused
+        />
+      </NativeWorkspaceTabActivityContext>,
+    );
+    expect(testState.injectJavaScript.mock.calls.at(-1)?.[0]).toContain('"paused":true');
+  });
+
+  it("preserves underlying screen tap forwarding when a pushed screen unmounts", () => {
+    const homeRoot = createMountedRoot();
+    const threadRoot = createMountedRoot();
+    const settings = { ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true, tapInteraction: true };
+
+    homeRoot.render(<AsciiAnimalsWebView settings={settings} />);
+    const homeId = homeRoot.container
+      .querySelector('[data-testid="ascii-webview"]')!
+      .getAttribute("data-webview-id")!;
+
+    threadRoot.render(<AsciiAnimalsWebView settings={settings} />);
+    const threadId = threadRoot.container
+      .querySelector('[data-testid="ascii-webview"]')!
+      .getAttribute("data-webview-id")!;
+
+    const homeInject = testState.injectJavaScriptById.get(homeId)!;
+    const threadInject = testState.injectJavaScriptById.get(threadId)!;
+    homeInject.mockClear();
+    threadInject.mockClear();
+
+    forwardAsciiAnimalsTap(100, 200);
+    expect(threadInject).toHaveBeenCalledWith("window.__asciiAnimalsTap?.(100,200);true;");
+    expect(homeInject).not.toHaveBeenCalled();
+
+    // Popping Thread must remove only Thread's registration and keep Home's tap forwarder intact.
+    threadRoot.render(null);
+    homeInject.mockClear();
+    threadInject.mockClear();
+
+    forwardAsciiAnimalsTap(240, 360);
+    expect(homeInject).toHaveBeenCalledWith("window.__asciiAnimalsTap?.(240,360);true;");
+    expect(threadInject).not.toHaveBeenCalled();
+  });
+
+  it("marks heavy/opaque routes as occluding while keeping Home, Thread, and SettingsLabs visible", () => {
+    expect(isAsciiAnimalsOccludingRoute("ThreadFiles")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("ThreadMediaGallery")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("PullRequest")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("ActionsRun")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("SettingsLegal")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("Home")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("Thread")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("SettingsLabs")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("SettingsAppearance")).toBe(false);
+  });
+
+  it("uses dark auxiliary ASCII backdrop even in light mode to avoid a black/white iPad split seam", () => {
+    testState.platformOS = "ios";
+    testState.themeAppearance = "light";
+    const { container, render } = createMountedRoot();
+    render(<IosGlassWallpaperBackdrop tone="navigation" disableAsciiWebView />);
+
+    const wrappers = container.querySelectorAll('[data-testid="ascii-backdrop-wrapper"]');
+    expect(wrappers.length).toBe(2);
+    expect((wrappers[0] as HTMLElement).style.backgroundColor).toBe("rgb(10, 12, 17)");
+    expect((wrappers[1] as HTMLElement).style.backgroundColor).toBe("rgba(6, 10, 20, 0.42)");
+  });
+
+  it("checks window frame bounds and offsets split-column taps via measureInWindow and backdropOffsetX", () => {
+    testState.measureInWindow = (cb) => cb(320, 44, 704, 724);
+    const { render } = createMountedRoot();
+    render(
+      <AsciiAnimalsWebView
+        settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true, tapInteraction: true }}
+        backdropOffsetX={320}
+      />,
+    );
+    testState.injectJavaScript.mockClear();
+
+    // Taps outside the split column's window frame are ignored.
+    forwardAsciiAnimalsTap(120, 300);
+    forwardAsciiAnimalsTap(1050, 300);
+    forwardAsciiAnimalsTap(500, 10);
+    forwardAsciiAnimalsTap(500, 800);
+    expect(testState.injectJavaScript).not.toHaveBeenCalled();
+
+    // Tap inside the split column is translated to WebView-local coordinates.
+    forwardAsciiAnimalsTap(500, 344);
+    expect(testState.injectJavaScript).toHaveBeenCalledWith(
+      "window.__asciiAnimalsTap?.(180,300);true;",
+    );
+
+    // Fallback path when measureInWindow is unavailable uses backdropOffsetX.
+    testState.measureInWindow = null;
+    const fallbackRoot = createMountedRoot();
+    fallbackRoot.render(
+      <AsciiAnimalsWebView
+        settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true, tapInteraction: true }}
+        backdropOffsetX={320}
+      />,
+    );
+    testState.injectJavaScript.mockClear();
+
+    forwardAsciiAnimalsTap(100, 260);
+    expect(testState.injectJavaScript).not.toHaveBeenCalled();
+
+    forwardAsciiAnimalsTap(520, 260);
+    expect(testState.injectJavaScript).toHaveBeenCalledWith(
+      "window.__asciiAnimalsTap?.(200,260);true;",
+    );
   });
 });

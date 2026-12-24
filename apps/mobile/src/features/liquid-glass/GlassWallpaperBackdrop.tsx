@@ -17,7 +17,6 @@ const IOS_CONTENT_LIGHT_VEIL = "rgba(244, 247, 252, 0.44)";
 const IOS_INSPECTOR_DARK_VEIL = "rgba(6, 10, 20, 0.42)";
 const IOS_INSPECTOR_LIGHT_VEIL = "rgba(244, 247, 252, 0.44)";
 const IOS_ASCII_AUXILIARY_DARK = "#0A0C11";
-const IOS_ASCII_AUXILIARY_LIGHT = "#E8EEF7";
 
 export type IosWallpaperBackdropTone = "navigation" | "content" | "inspector" | "screen";
 
@@ -48,8 +47,10 @@ export function IosGlassWallpaperBackdrop(props?: {
   /** Horizontal offset of this split column in window coordinates for continuous wallpaper alignment. */
   readonly backdropOffsetX?: number;
   readonly alignToWindow?: boolean;
-  /** Avoid spawning duplicate ASCII Animals WebViews in secondary split columns. */
+  /** Avoid spawning duplicate ASCII Animals WebViews in secondary split columns or hidden tabs. */
   readonly disableAsciiWebView?: boolean;
+  /** Keep a mounted WebView paused while covered (e.g. directly below the top card for smooth swipe-back). */
+  readonly pauseAsciiWebView?: boolean;
 }) {
   const { themeAppearance } = useAppearancePreferences();
   const { wallpaper } = useLiquidGlass();
@@ -74,6 +75,14 @@ export function IosGlassWallpaperBackdrop(props?: {
 
   if (ascii.isReady && ascii.settings.enabled) {
     if (props?.disableAsciiWebView) {
+      const asciiPaneVeil =
+        tone === "navigation"
+          ? IOS_NAVIGATION_DARK_VEIL
+          : tone === "content"
+            ? IOS_CONTENT_DARK_VEIL
+            : tone === "inspector"
+              ? IOS_INSPECTOR_DARK_VEIL
+              : null;
       return (
         <View
           pointerEvents="none"
@@ -81,20 +90,26 @@ export function IosGlassWallpaperBackdrop(props?: {
             StyleSheet.absoluteFill,
             {
               zIndex: 0,
-              backgroundColor: isDark ? IOS_ASCII_AUXILIARY_DARK : IOS_ASCII_AUXILIARY_LIGHT,
+              backgroundColor: IOS_ASCII_AUXILIARY_DARK,
             },
           ]}
         >
-          {paneVeil ? (
+          {asciiPaneVeil ? (
             <View
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: paneVeil }]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: asciiPaneVeil }]}
             />
           ) : null}
         </View>
       );
     }
-    return <AsciiAnimalsWebView settings={ascii.settings} />;
+    return (
+      <AsciiAnimalsWebView
+        settings={ascii.settings}
+        paused={props?.pauseAsciiWebView}
+        backdropOffsetX={props?.backdropOffsetX}
+      />
+    );
   }
 
   const offsetX = Math.max(0, Math.min(windowWidth, props?.backdropOffsetX ?? 0));

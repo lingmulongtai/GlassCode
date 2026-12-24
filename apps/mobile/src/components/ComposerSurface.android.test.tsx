@@ -14,6 +14,11 @@ const harness = vi.hoisted(() => ({
   activityPillCatPropsList: [] as Array<Record<string, unknown>>,
   fabPropsList: [] as Array<Record<string, unknown>>,
   animatedViewStyles: [] as Array<unknown>,
+  animatedViewRecords: [] as Array<{
+    readonly className?: string;
+    readonly hasLayout: boolean;
+    readonly style: Record<string, unknown>;
+  }>,
 }));
 
 function flattenStyle(style: unknown): Record<string, unknown> {
@@ -82,11 +87,17 @@ vi.mock("react-native-reanimated", () => {
 
   const AnimatedView = (props: {
     readonly children?: ReactNode;
+    readonly className?: string;
     readonly style?: unknown;
     readonly layout?: unknown;
   }) => {
     const flat = flattenStyle(props.style);
     harness.animatedViewStyles.push(flat);
+    harness.animatedViewRecords.push({
+      className: props.className,
+      hasLayout: Boolean(props.layout),
+      style: flat,
+    });
     return (
       <div
         data-animated-view="true"
@@ -135,6 +146,12 @@ vi.mock("react-native-reanimated", () => {
 
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
+}));
+
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn(),
+  impactAsync: vi.fn(),
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
 }));
 
 vi.mock("expo-glass-effect", () => ({
@@ -264,6 +281,9 @@ vi.mock("../features/threads/thread-work-log", () => ({
     <span>{props.children}</span>
   ),
 }));
+vi.mock("../features/threads/use-visible-second-clock", () => ({
+  useVisibleSecondClock: () => 0,
+}));
 
 import type { SharedValue } from "react-native-reanimated";
 import { ComposerSurface, useCompactComposerEditor } from "./ComposerSurface";
@@ -291,6 +311,7 @@ afterEach(() => {
   harness.activityPillCatPropsList.length = 0;
   harness.fabPropsList.length = 0;
   harness.animatedViewStyles.length = 0;
+  harness.animatedViewRecords.length = 0;
 });
 
 describe("ComposerSurface Android Liquid Glass geometry", () => {
@@ -352,7 +373,7 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(harness.animatedViewStyles[0]).toMatchObject({ height: 54, borderRadius: 27 });
   });
 
-  it("preserves iOS ComposerSurface rendering without Android animatedProps overrides", () => {
+  it("preserves iOS ComposerSurface rendering without conflicting shadow+overflow or redundant inner layout", () => {
     harness.os = "ios";
     const markup = renderToStaticMarkup(
       <ComposerSurface style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}>
@@ -365,6 +386,22 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(glass.tintColor).toBe("rgba(14, 20, 34, 0.36)");
     expect(glass.__resolvedAnimatedProps).toBeNull();
     expect(markup).toContain("iOS Composer");
+
+    // Outer shadow host must stay unclipped; inner clip view must not also carry the drop shadow.
+    const shadowHost = harness.animatedViewRecords.find((record) =>
+      record.className?.includes("shadow-[0_6px_28px]"),
+    );
+    expect(shadowHost).toBeDefined();
+    expect(shadowHost!.style.overflow).not.toBe("hidden");
+
+    const clipLayer = harness.animatedViewRecords.find(
+      (record) => record.style.overflow === "hidden",
+    );
+    expect(clipLayer).toBeDefined();
+    expect(clipLayer!.className).toBeUndefined();
+
+    // Only the outer shadow host and clip layer are Animated.Views (content uses plain View).
+    expect(harness.animatedViewRecords).toHaveLength(2);
   });
 
   it("keeps Android compact editor fixed at 4-line max height with scrolling disabled until overflow", () => {

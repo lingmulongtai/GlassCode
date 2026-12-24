@@ -3,6 +3,7 @@ import { NavigationRouteContext } from "@react-navigation/native";
 import { use, useState, type ReactNode } from "react";
 import { StyleSheet, useWindowDimensions, View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { isAsciiAnimalsOccludingRoute } from "../features/liquid-glass/AsciiAnimalsBackdrop";
 import { IosGlassHeaderBackdrop } from "../features/liquid-glass/IosGlassHeaderBackdrop";
 import { IosGlassWallpaperBackdrop } from "../features/liquid-glass/GlassWallpaperBackdrop";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
@@ -79,6 +80,7 @@ export function NativeColumnContent(props: {
   readonly backdropOffsetX?: number;
   readonly alignBackdropToWindow?: boolean;
   readonly disableAsciiWebView?: boolean;
+  readonly pauseAsciiWebView?: boolean;
   /** Shares this column's metrics across workspace tabs; see `WorkspaceColumnMetricsContext`. */
   readonly column?: string;
 }) {
@@ -116,9 +118,12 @@ export function NativeColumnContent(props: {
   };
   const metrics = measured ?? cachedMetrics;
   const usesGlassBackdrop = !props.backgroundColor || props.backgroundColor === "transparent";
-  // Prewarmed header-only tabs never show their body, so skip spawning a hidden WKWebView.
+  // Inactive tabs, prewarmed header-only tabs, and opaque routes skip spawning a hidden WKWebView.
   const disableAsciiWebView =
-    props.disableAsciiWebView === true || tabActivity?.headerOnly === true;
+    props.disableAsciiWebView === true ||
+    tabActivity?.headerOnly === true ||
+    tabActivity?.active === false ||
+    isAsciiAnimalsOccludingRoute(routeName);
   return (
     <View
       className="flex-1 bg-transparent"
@@ -151,6 +156,7 @@ export function NativeColumnContent(props: {
           backdropOffsetX={props.backdropOffsetX}
           alignToWindow={props.alignBackdropToWindow}
           disableAsciiWebView={disableAsciiWebView}
+          pauseAsciiWebView={props.pauseAsciiWebView}
         />
       ) : null}
       <SafeAreaProvider style={{ flex: 1 }}>

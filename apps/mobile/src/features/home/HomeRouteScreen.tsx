@@ -1,4 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { uuidv4 } from "../../lib/uuid";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -18,19 +20,37 @@ import {
 import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
 import { emitManualConnectionWakeup } from "../../connection/platform";
-import { useProjects } from "../../state/entities";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
+  buildPendingNewTasks,
+  isQueuedCreationSending,
+  type ThreadOutboxSendGate,
+} from "../../state/pending-new-tasks-model";
+import {
+  pendingThreadCreationOutcomesAtom,
+  withLaunchingThreads,
+} from "../../state/pending-thread-creation";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
+import { environmentSession, sessionHasScope } from "../../state/session";
+import { threadOutboxManager } from "../../state/thread-outbox";
+import { flattenQueuedThreadMessages } from "../../state/thread-outbox-model";
+import {
+  environmentThreadShells,
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
   useThreadListOnScreen,
 } from "../../state/threads";
-import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
+import { newTaskComposerDraftsAtom } from "../../state/use-composer-drafts";
+import {
+  editingQueuedMessageIdsAtom,
+  retryingQueuedMessageIdsAtom,
+  threadOutboxShellStatusesAtom,
+} from "../../state/use-thread-outbox";
 import {
   createThreadPrefetchViewport,
   usePrewarmVisibleThreads,
 } from "../../state/use-prewarm-visible-threads";
-import { useWorkspaceState } from "../../state/workspace";
+import { workspaceConnections, workspaceStateAtom } from "../../state/workspace";
 import {
   useRemoteConnections,
   useSavedEnvironmentLabels,
@@ -67,16 +87,66 @@ import { isTemporaryChatProject, isTemporaryChatScope } from "../threads/tempora
 import { ensureTemporaryChatProject } from "../threads/temporaryChatProvisioning";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 
+const homePendingOutboxAtom = Atom.make((get) => {
+  const connected = get(workspaceConnections.environmentsAtom).flatMap((environment) =>
+    environment.connectionState === "connected" ? [environment.environmentId] : [],
+  );
+  const sendGate: ThreadOutboxSendGate = {
+    connectedEnvironmentIds: new Set(connected),
+    operableEnvironmentIds: new Set(
+      connected.filter((environmentId) =>
+        sessionHasScope(
+          get(environmentSession.sessionStateAtom(environmentId)),
+          AuthOrchestrationOperateScope,
+        ),
+      ),
+    ),
+    shellStatuses: get(threadOutboxShellStatusesAtom),
+    retryingMessageIds: get(retryingQueuedMessageIdsAtom),
+    heldMessageIds: get(editingQueuedMessageIdsAtom),
+  };
+  return {
+    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    drafts: get(newTaskComposerDraftsAtom),
+    outcomes: get(pendingThreadCreationOutcomesAtom),
+    hiddenThreadKeys: get(environmentThreadShells.hiddenThreadKeysAtom),
+    sendGate,
+  };
+}).pipe(Atom.withLabel("mobile:home:pending-outbox"));
+
 export function HomeRouteScreen() {
+  const nativePrimaryColumn = use(NativePrimaryColumnContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
+  if (layout.usesSplitView && !nativePrimaryColumn) {
+    return <HomeEmptyDetailRouteScreen />;
+  }
+  return <HomeListRouteScreen hasNativePrimaryColumn={Boolean(nativePrimaryColumn)} />;
+}
+
+function HomeEmptyDetailRouteScreen() {
+  const { startNewTask } = useAdaptiveWorkspaceLayout();
+  const navigation = useNavigation();
+  const visible = useHomeRouteVisible();
+  const catalogState = useAtomValueWhileVisible(workspaceStateAtom, visible);
+  return (
+    <WorkspaceListEmptyDetail
+      hasConnections={catalogState.hasConnections}
+      onAddConnection={() => navigation.navigate("SettingsEnvironmentNew")}
+      onStartNewTask={startNewTask}
+    />
+  );
+}
+
+function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const nativePrimaryColumn = use(NativePrimaryColumnContext);
+  const { hasNativePrimaryColumn } = props;
   const { layout, setPrimarySidebarSearchQuery, startNewTask } = useAdaptiveWorkspaceLayout();
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
-  const projects = useProjects();
-  // Stop rebuilding the streaming thread list while Thread covers Home.
+  // Stop rebuilding the thread list and workspace metadata while Thread covers Home.
   const visible = useHomeRouteVisible();
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, visible);
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const [androidSearchActive, setAndroidSearchActive] = useState(false);
@@ -87,18 +157,37 @@ export function HomeRouteScreen() {
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
-  useThreadListOnScreen(
-    visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
+  useThreadListOnScreen(visible && !searching && (!layout.usesSplitView || hasNativePrimaryColumn));
+  const rawThreads = useAtomValueWhileVisible(
+    searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
+    visible,
   );
-  const threads = useLaunchingThreads(
-    useAtomValueWhileVisible(
-      searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
-      visible,
-    ),
-  );
+  const pendingOutbox = useAtomValueWhileVisible(homePendingOutboxAtom, visible);
+  const threads = useMemo(() => {
+    const launches = [
+      ...flattenQueuedThreadMessages(pendingOutbox.queuedMessagesByThreadKey).filter((message) =>
+        isQueuedCreationSending(message, pendingOutbox.sendGate),
+      ),
+      ...Object.values(pendingOutbox.outcomes).flatMap((outcome) =>
+        outcome.kind === "delivered" ? [outcome.message] : [],
+      ),
+    ];
+    return withLaunchingThreads(
+      {
+        threads: rawThreads,
+        launches,
+        hiddenThreadKeys: pendingOutbox.hiddenThreadKeys,
+      },
+      m,
+    );
+  }, [m, pendingOutbox, rawThreads]);
   const [prefetchViewport] = useState(createThreadPrefetchViewport);
   usePrewarmVisibleThreads(threads, visible, { viewport: prefetchViewport });
-  const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
+  const workspaceEnvironments = useAtomValueWhileVisible(
+    workspaceConnections.environmentsAtom,
+    visible,
+  );
+  const catalogState = useAtomValueWhileVisible(workspaceStateAtom, visible);
   const { onReconnectEnvironment } = useRemoteConnections();
   const environmentLabelsById = useSavedEnvironmentLabels();
   const navigation = useNavigation();
@@ -150,13 +239,23 @@ export function HomeRouteScreen() {
     regenerateThreadTitle,
     unsettleThread,
   } = threadListActions;
-  const pendingTasks = usePendingNewTasks();
+  const pendingTasks = useMemo(() => {
+    const queuedMessages = flattenQueuedThreadMessages(
+      pendingOutbox.queuedMessagesByThreadKey,
+    ).filter((message) => !pendingOutbox.hiddenThreadKeys.has(threadKey(message)));
+    return buildPendingNewTasks(
+      {
+        queuedMessages,
+        drafts: pendingOutbox.drafts,
+        sendGate: pendingOutbox.sendGate,
+      },
+      m,
+    );
+  }, [m, pendingOutbox]);
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
-  const machines = useAtomValue(
-    threadListEnvironmentsAtom,
-    (state) => state.machineByEnvironmentId,
-  );
+  const threadListEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, visible);
+  const machines = threadListEnvironments.machineByEnvironmentId;
   const environments = homeListFilterEnvironments(workspaceEnvironments, machines);
   const availableEnvironmentIds = useMemo(
     () => new Set(environments.map((environment) => environment.environmentId)),
@@ -170,7 +269,7 @@ export function HomeRouteScreen() {
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const selectedAgentKey = listOptions.selectedAgentKey;
-  const { providersByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
+  const { providersByEnvironmentId } = threadListEnvironments;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -251,16 +350,6 @@ export function HomeRouteScreen() {
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 450));
   };
-
-  if (layout.usesSplitView && !nativePrimaryColumn) {
-    return (
-      <WorkspaceListEmptyDetail
-        hasConnections={catalogState.hasConnections}
-        onAddConnection={() => navigation.navigate("SettingsEnvironmentNew")}
-        onStartNewTask={startNewTask}
-      />
-    );
-  }
 
   return (
     <>

@@ -19,6 +19,7 @@ import {
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
 import { use, useEffect, useState, type ComponentProps } from "react";
+import { Freeze } from "react-freeze";
 import { View } from "react-native";
 
 import { AndroidInWindowSheet } from "../../components/ui/AndroidInWindowSheet.android";
@@ -168,7 +169,7 @@ function AndroidInWindowFormSheetHost(props: {
   );
 }
 
-function WorkspaceStackView(props: ViewProps) {
+export function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
   const { layout } = useAdaptiveWorkspaceLayout();
   const { preventedRoutes } = usePreventRemoveContext();
@@ -238,8 +239,13 @@ function WorkspaceStackView(props: ViewProps) {
     layout.usesSplitView ||
     topNativeOverlayPresentation === "transparentModal" ||
     topNativeOverlayPresentation === "containedTransparentModal";
-  // Keep Home unfrozen behind open split-view details so its extra tab panes (GitHub/Usage)
-  // prewarm on idle and switch instantaneously without thawing or cold-mounting on tap.
+  // Freeze the hidden detail-column Home only when covered 2+ levels deep (e.g. [Home, Thread,
+  // Detail]). At depth 2 ([Home, Thread]), Android Predictive Back peeks behind Thread, so
+  // freezing Home would flash blank; HomeEmptyDetailRouteScreen is already lightweight and
+  // visibility-gated. Disable freezeOnBlur on Home to avoid double-freezing with <Freeze>.
+  const homeStackIndex = home ? stackRoutes.findIndex((route) => route.key === home.key) : -1;
+  const detailHomeDeeplyCovered =
+    layout.usesSplitView && homeStackIndex >= 0 && homeStackIndex <= stackRoutes.length - 3;
   const homeDescriptor = home ? props.descriptors[home.key] : undefined;
   const innerStackDescriptors =
     layout.usesSplitView && home && homeDescriptor
@@ -251,6 +257,9 @@ function WorkspaceStackView(props: ViewProps) {
               ...homeDescriptor.options,
               freezeOnBlur: false,
             },
+            render: () => (
+              <Freeze freeze={detailHomeDeeplyCovered}>{homeDescriptor.render()}</Freeze>
+            ),
           },
         }
       : props.descriptors;

@@ -13,12 +13,11 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { use, useState } from "react";
+import { use, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,16 +28,20 @@ import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { useEnvironments } from "../../state/environments";
+import { projectEnvironmentPresentation } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
   getRememberedWorkspaceSection,
@@ -262,7 +265,23 @@ export function WorkflowsScreen() {
 }
 
 function WorkflowsScreenContent() {
-  const { environments, isReady } = useEnvironments();
+  const isScreenFocused = useOptionalScreenFocused();
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
+  const active = isScreenFocused && tabActive;
+  const catalog = useAtomValueWhileVisible(environmentCatalog.catalogValueAtom, active);
+  const presentationById = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    active,
+  );
+  const environments = useMemo(
+    () =>
+      [...presentationById.entries()].map(([environmentId, presentation]) =>
+        projectEnvironmentPresentation(environmentId, presentation),
+      ),
+    [presentationById],
+  );
+  const isReady = catalog.isReady;
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const usesSidebarSections =
@@ -282,12 +301,13 @@ function WorkflowsScreenContent() {
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const gt = useGT();
   const m = useMessages();
-  const live = useAtomValue(
+  const live = useAtomValueWhileVisible(
     serverEnvironment.workflowsLiveAcross(
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
+    active,
   );
-  const preferences = useAtomValue(mobilePreferencesAtom);
+  const preferences = useAtomValueWhileVisible(mobilePreferencesAtom, active);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const sections = environments.map((environment) => {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;

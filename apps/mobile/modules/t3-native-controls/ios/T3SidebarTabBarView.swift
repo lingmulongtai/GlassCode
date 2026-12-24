@@ -3,9 +3,20 @@ import UIKit
 
 private final class WorkspaceTabBar: UITabBar {
   var onContentLayout: ((CGRect) -> Void)?
+  var tracksContentLayout = false {
+    didSet {
+      if !tracksContentLayout {
+        lastReportedRow = .null
+        lastReportedFrame = .null
+      }
+    }
+  }
+  private(set) var lastReportedRow = CGRect.null
+  private var lastReportedFrame = CGRect.null
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    guard tracksContentLayout else { return }
     // iOS 26.6 doesn't copy item identifiers onto its tab buttons; the bar holds no other controls.
     let identified = tabButtons(in: self) { $0.accessibilityIdentifier?.hasPrefix("workspace-tab-") == true }
     let candidates = identified.isEmpty ? tabButtons(in: self) { _ in true } : identified
@@ -17,7 +28,12 @@ private final class WorkspaceTabBar: UITabBar {
       return abs(size.width - $0.bounds.width) < 1 && abs(size.height - $0.bounds.height) < 1
     }
     let row = buttons.reduce(CGRect.null) { $0.union(convert($1.bounds, from: $1)) }
-    if !row.isNull { onContentLayout?(row) }
+    guard !row.isNull else { return }
+    if lastReportedRow.isNull || !row.equalTo(lastReportedRow) || !frame.equalTo(lastReportedFrame) {
+      lastReportedRow = row
+      lastReportedFrame = frame
+      onContentLayout?(row)
+    }
   }
 
   override func safeAreaInsetsDidChange() {
@@ -59,6 +75,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   var showsCompose = false {
     didSet {
       composeButton.isHidden = !showsCompose
+      tabBar.tracksContentLayout = showsCompose
       tabBarTrailing.constant = 0
       setNeedsLayout()
       tabBar.setNeedsLayout()
@@ -302,6 +319,13 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     composeButton.frame = CGRect(x: max(8, x), y: max(0, y), width: size, height: size)
   }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if showsCompose, !tabBar.lastReportedRow.isNull {
+      layoutCompose(alongside: tabBar.lastReportedRow)
+    }
+  }
+
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     if showsCompose, !composeButton.isHidden,
        composeButton.frame.insetBy(dx: -4, dy: -4).contains(point) {
@@ -325,7 +349,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
 
   // Give symbols and bitmap assets the same image box; UIKit otherwise scales symbols independently.
   private func tabIcon(_ image: UIImage?) -> UIImage? {
-    guard let image else { return nil }
+    guard let image, image.size.width > 0, image.size.height > 0 else { return nil }
     let canvas = CGSize(width: 24, height: 24)
     let scale = min(21 / image.size.width, 21 / image.size.height)
     let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)

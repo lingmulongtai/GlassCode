@@ -22,6 +22,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 
+import { useOptionalScreenFocused } from "../components/ui/ScreenContent";
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
@@ -153,11 +154,14 @@ export function useUsage(
     ],
   );
   const messages = useMessages();
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
+  const screenFocused = useOptionalScreenFocused();
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
-  // Usage tab holds its last value until shown.
+  // or covered Usage screen holds its last value until visible again.
   const markedEnvironments = useAtomValueWhileVisible(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    tabActive && screenFocused,
   );
   const environments = useMemo(
     () =>

@@ -14,23 +14,28 @@ import {
   parseGitHubStack,
   safeGitHubAvatarUrl,
 } from "@t3tools/shared/githubProfileParsers";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
 import { msg } from "gt-react-native";
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { use, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { m } from "../../i18n/messages";
+import { useAppActive } from "../../lib/appState";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import type { StoredGitHubDashboardLayout } from "../../persistence/mobile-preferences";
-import { useProjects, useServerConfigs } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentProjects } from "../../state/projects";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useWorkspaceState } from "../../state/workspace";
+import { workspaceConnections } from "../../state/workspace";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
   computePublicContributionWindows,
   defaultGitHubDashboardLayout,
@@ -516,9 +521,15 @@ interface DashboardOverrideState {
 
 export function useGitHubDashboard() {
   const registry = useContext(RegistryContext);
-  const { environments } = useWorkspaceState();
-  const projects = useProjects();
-  const serverConfigs = useServerConfigs();
+  const isScreenFocused = useOptionalScreenFocused();
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
+  const appActive = useAppActive();
+  const active = isScreenFocused && tabActive && appActive;
+
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, active);
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, active);
+  const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, active);
   const connectedEnvironments = useMemo(
     () => environments.filter((env) => env.isEnabled && env.connectionState === "connected"),
     [environments],
@@ -535,8 +546,8 @@ export function useGitHubDashboard() {
   const envSignature = connectedIds.join(",");
   const primaryEnvironmentId = connectedIds[0] ?? null;
 
-  const sourceEntries = useAtomValue(dashboardSourcesFamily(queryKey));
-  const discoveryEntries = useAtomValue(discoverySourcesFamily(envSignature));
+  const sourceEntries = useAtomValueWhileVisible(dashboardSourcesFamily(queryKey), active);
+  const discoveryEntries = useAtomValueWhileVisible(discoverySourcesFamily(envSignature), active);
 
   const { githubDiscovery, discoveredLogin, canServerSignIn, discoveryWaiting } = useMemo(() => {
     let firstGitHub: SourceControlDiscoveryResult["sourceControlProviders"][number] | null = null;
@@ -584,7 +595,7 @@ export function useGitHubDashboard() {
     reportFailure: false,
   });
 
-  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const preferencesResult = useAtomValueWhileVisible(mobilePreferencesAtom, active);
   const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
 
   const [overrideState, setOverrideState] = useState<DashboardOverrideState | null>(null);
@@ -603,10 +614,11 @@ export function useGitHubDashboard() {
     getMobileGitHubTokenSnapshot,
     () => null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted GitHub token from device secure storage on mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted GitHub token from device secure storage while the dashboard is active
   useEffect(() => {
+    if (!active) return;
     void hydrateMobileGitHubToken();
-  }, []);
+  }, [active]);
 
   const queryDerived = useMemo(() => {
     let authed: GitHubDashboardResult | null = null;
@@ -672,6 +684,7 @@ export function useGitHubDashboard() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads authenticated GitHub dashboard including private commits using the device's stored GitHub token
   useEffect(() => {
     if (
+      !active ||
       !mobileToken ||
       !mobileAuthKey ||
       !needsMobileAuthFetch ||
@@ -698,6 +711,7 @@ export function useGitHubDashboard() {
       cancelled = true;
     };
   }, [
+    active,
     envSignature,
     mobileAuthKey,
     mobileToken,
@@ -722,6 +736,7 @@ export function useGitHubDashboard() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically fetches public GitHub profile fallback when connected servers lack githubDashboard support or GitHub auth
   useEffect(() => {
     if (
+      !active ||
       !needsAutoFallback ||
       knownLogin === null ||
       cachedFallback !== null ||
@@ -751,6 +766,7 @@ export function useGitHubDashboard() {
       cancelled = true;
     };
   }, [
+    active,
     autoFallbackKey,
     cachedFallback,
     envSignature,
@@ -780,7 +796,12 @@ export function useGitHubDashboard() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically syncs GitHub CLI auth from connected T3 Code servers so private repos and commits load without manual phone login
   useEffect(() => {
-    if (!registry || !hasAttemptableServerTokenSync || settledServerSyncKey === envSignature) {
+    if (
+      !active ||
+      !registry ||
+      !hasAttemptableServerTokenSync ||
+      settledServerSyncKey === envSignature
+    ) {
       return;
     }
 
@@ -821,6 +842,7 @@ export function useGitHubDashboard() {
       cancelled = true;
     };
   }, [
+    active,
     connectedIds,
     envSignature,
     hasAttemptableServerTokenSync,
@@ -864,6 +886,7 @@ export function useGitHubDashboard() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the discovered GitHub login to mobile preferences so cold opens can fall back immediately
   useEffect(() => {
     if (
+      !active ||
       !AsyncResult.isSuccess(preferencesResult) ||
       !persistLoginCandidate ||
       !isValidGitHubLogin(persistLoginCandidate) ||
@@ -872,7 +895,7 @@ export function useGitHubDashboard() {
       return;
     }
     void savePreferences({ lastGitHubLogin: persistLoginCandidate });
-  }, [persistLoginCandidate, preferencesResult, savePreferences]);
+  }, [active, persistLoginCandidate, preferencesResult, savePreferences]);
 
   const refresh = async () => {
     if (connectedIds.length === 0 && !mobileToken) return;

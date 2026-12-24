@@ -14,7 +14,6 @@ import Animated, {
 
 import type { MenuVerticalPlacement } from "../../lib/menu-placement";
 import type { AndroidAnchoredMenuPhase } from "./AndroidAnchoredMenuMotion.android";
-import { GlassSurface } from "./GlassSurface";
 import { resolveMenuFinalRect, type GlassMorphAnchorRect } from "./glassMorph";
 
 // Matches iOS 26/27 native UIMenu Liquid Glass popover spring feel.
@@ -255,18 +254,20 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
         animatedStyle,
       ]}
     >
-      <GlassSurface
-        glassEffectStyle="regular"
-        cornerRadius={cornerRadius}
-        tintColor={tintColor ?? (isDark ? "rgba(10, 14, 24, 0.30)" : "rgba(255, 255, 255, 0.54)")}
-        shadeColor={isDark ? "rgba(6, 10, 20, 0.18)" : "rgba(255, 255, 255, 0.16)"}
-        rimColor={rimColor ?? (isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(17, 17, 20, 0.08)")}
-        fallbackClassName="bg-popover"
-        style={
+      <View
+        style={[
+          styles.surface,
+          {
+            borderRadius: cornerRadius,
+            borderColor:
+              rimColor ?? (isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.10)"),
+            backgroundColor:
+              tintColor ?? (isDark ? "rgba(10, 14, 24, 0.34)" : "rgba(255, 255, 255, 0.56)"),
+          },
           finalRect !== null
             ? { width: finalRect.width, height: finalRect.height }
-            : { width: menuWidth }
-        }
+            : { width: menuWidth },
+        ]}
       >
         <BlurView
           pointerEvents="none"
@@ -280,7 +281,7 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
             StyleSheet.absoluteFill,
             {
               backgroundColor:
-                shadeColor ?? (isDark ? "rgba(8, 12, 22, 0.56)" : "rgba(255, 255, 255, 0.34)"),
+                shadeColor ?? (isDark ? "rgba(8, 12, 22, 0.42)" : "rgba(255, 255, 255, 0.28)"),
             },
           ]}
         />
@@ -296,7 +297,7 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
             {props.children}
           </View>
         </ScrollView>
-      </GlassSurface>
+      </View>
     </Animated.View>
   );
 }
@@ -304,5 +305,10 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
 const styles = StyleSheet.create({
   host: {
     position: "absolute",
+  },
+  surface: {
+    overflow: "hidden",
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
   },
 });

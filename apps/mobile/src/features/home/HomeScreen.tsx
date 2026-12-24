@@ -21,7 +21,6 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import {
   use,
   useEffect,
@@ -141,6 +140,7 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-sw
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
+import { useAtomValueWhileVisible } from "./home-route-visibility";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -221,9 +221,9 @@ const HOME_VISIBLE_LAYOUT_ANIMATION_SETTLE_MS = 320;
 
 type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
-// swipe-row-activation), so render further ahead: a fast fling then reaches
-// rows that are already built instead of rows still being rebuilt.
-const THREAD_LIST_DRAW_DISTANCE = 1_000;
+// swipe-row-activation). Keep a shorter draw distance on iOS to limit
+// offscreen UIVisualEffectView instances while preserving smooth flings.
+const THREAD_LIST_DRAW_DISTANCE = Platform.OS === "ios" ? 450 : 1_000;
 
 interface ListScrollTarget {
   readonly index: number;
@@ -619,7 +619,7 @@ export function HomeScreen(props: HomeScreenProps) {
     }
   };
   const now = useThreadListNow(props.threads);
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, props.visible);
   const {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -632,7 +632,10 @@ export function HomeScreen(props: HomeScreenProps) {
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
-  const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
+  const rowPermissionsByEnvironmentId = useAtomValueWhileVisible(
+    threadRowPermissionsAtom,
+    props.visible,
+  );
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
@@ -1117,10 +1120,11 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId === null
       ? null
       : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
-  const discovering = useAtomValue(
+  const discoveryState = useAtomValueWhileVisible(
     relayEnvironmentDiscovery.stateValueAtom,
-    (state) => !props.catalogState.hasConnections && state.refreshing,
+    props.visible && !props.catalogState.hasConnections,
   );
+  const discovering = !props.catalogState.hasConnections && discoveryState.refreshing;
   const emptyState = deriveHomeEmptyState(
     discovering ? { ...props.catalogState, isLoadingConnections: true } : props.catalogState,
     props.projects.length,

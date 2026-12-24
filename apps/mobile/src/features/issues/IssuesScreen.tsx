@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
@@ -37,17 +37,22 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { useProjects } from "../../state/entities";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceTabActivityContext,
+} from "../../native/v5-workspace-context";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useWorkspaceState } from "../../state/workspace";
+import { workspaceConnections } from "../../state/workspace";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
@@ -109,6 +114,8 @@ const rowKey = (item: EnvironmentIssueEntry) =>
     issueKey: item.key,
   });
 
+const EMPTY_ISSUE_TARGETS: readonly Parameters<typeof useIssueList>[0][number][] = [];
+
 export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
@@ -121,12 +128,16 @@ export function IssuesScreen(
   const gt = useGT();
   const messages = useMessages();
   const primaryColumn = use(NativePrimaryColumnContext);
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active && !tabActivity.headerOnly : true;
+  const isScreenFocused = useOptionalScreenFocused();
+  const active = isScreenFocused && tabActive;
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
-  const { environments } = useWorkspaceState();
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, active);
   // Without providers, so a provider status check does not re-render the list.
-  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
-  const projects = useProjects();
+  const configs = useAtomValueWhileVisible(environmentPresentations.serverConfigsAtom, active);
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, active);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const glassHeaderTopInset = useGlassHeaderTopInset();
@@ -177,13 +188,30 @@ export function IssuesScreen(
   const targets = scopedConnected
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const list = useIssueList(targets);
+  const scopeKey = JSON.stringify(targets);
+  const liveList = useIssueList(active ? targets : EMPTY_ISSUE_TARGETS);
+  const [heldList, setHeldList] = useState(() => ({ scopeKey, list: liveList }));
+  if (
+    active &&
+    (heldList.scopeKey !== scopeKey || heldList.list !== liveList) &&
+    (liveList.answers.length > 0 ||
+      !liveList.isPending ||
+      heldList.scopeKey !== scopeKey ||
+      heldList.list.answers.length === 0)
+  ) {
+    setHeldList({ scopeKey, list: liveList });
+  }
+  const canUseHeld = !active || heldList.scopeKey === scopeKey;
+  const list =
+    active && (liveList.answers.length > 0 || !liveList.isPending || !canUseHeld)
+      ? liveList
+      : heldList.list;
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
   const [pages, setPages] = useAtom(pagesAtom);
-  const listKey = JSON.stringify(targets);
+  const listKey = scopeKey;
   const held = holdIssuePages(list.answers, pages, listKey);
   const activeListKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
@@ -205,6 +233,7 @@ export function IssuesScreen(
   const [rereadPages] = useState(createIssuePageRereader);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
   useEffect(() => {
+    if (!active) return;
     rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );

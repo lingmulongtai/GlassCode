@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
@@ -23,9 +23,10 @@ import {
   type SpeechRecommendationRole,
 } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { Platform, Pressable, Text as NativeText, View } from "react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useAppActive } from "../../lib/appState";
 
 import { cn } from "../../lib/cn";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -65,13 +66,14 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
   const downloading = requested !== null || models.some(isDownloading);
+  const appActive = useAppActive();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the environment's download progress while one runs
-  useEffect(() => {
-    if (!downloading) return;
+  const pollDownloadProgress = useCallback(() => {
+    if (!downloading || !appActive) return;
     const timer = setInterval(refreshModels, 1_000);
     return () => clearInterval(timer);
-  }, [downloading, refreshModels]);
+  }, [appActive, downloading, refreshModels]);
+  useFocusEffect(pollDownloadProgress);
 
   const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
     if (downloadId) setRequested(downloadId);

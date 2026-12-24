@@ -25,21 +25,26 @@ type SystemMonitorSubTab = "performance" | "processes" | "history";
 const EMPTY_HISTORY: readonly SystemMonitorHistoryPoint[] = [];
 
 function ConnectingCard(props: {
+  readonly active: boolean;
   readonly computer: string;
   readonly phase: SystemMonitorPhase;
   readonly progress: number | null;
 }) {
   const gt = useGT();
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  if (!props.active && elapsedSeconds !== 0) {
+    setElapsedSeconds(0);
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts elapsed seconds while waiting for the first system monitor sample
   useEffect(() => {
+    if (!props.active) return;
     const startedAt = Date.now();
     const timer = setInterval(() => {
       setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [props.active]);
 
   const installPercent = Math.round((props.progress ?? 0) * 100);
   const phaseLabel =
@@ -53,7 +58,7 @@ function ConnectingCard(props: {
 
   return (
     <MonitorCard className="items-center gap-4 py-6">
-      <AppActivityIndicator size="large" />
+      <AppActivityIndicator size="large" animating={props.active} />
       <Text className="text-center text-base font-t3-medium text-foreground">{phaseLabel}</Text>
       {props.phase === "installing" && props.progress !== null ? (
         <Progress className="w-full" label={phaseLabel} value={props.progress} />
@@ -110,7 +115,8 @@ export function SystemMonitorSection(props: {
     props.environments[0] ??
     null;
   const environmentId = selectedEnvironment?.environmentId ?? null;
-  const monitorState = useSystemMonitor(environmentId, props.active);
+  const monitorActive = props.active && appActive;
+  const monitorState = useSystemMonitor(environmentId, monitorActive);
   const { status, phase, progress } = monitorState;
   const liveSamples = monitorState.samples;
   const liveHistory = monitorState.history ?? EMPTY_HISTORY;
@@ -217,6 +223,7 @@ export function SystemMonitorSection(props: {
       <View className="gap-4">
         {picker}
         <ConnectingCard
+          active={monitorActive}
           computer={selectedEnvironment?.label ?? gt`this computer`}
           phase={phase}
           progress={progress}

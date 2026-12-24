@@ -59,7 +59,9 @@ import {
   forwardAsciiAnimalsTap,
   isAsciiAnimalsOccludingRoute,
   setAsciiAnimalsRouteOccluded,
+  useAsciiAnimalsOccluded,
 } from "./features/liquid-glass/AsciiAnimalsBackdrop";
+import { useAsciiAnimalsSettings } from "./features/liquid-glass/useAsciiAnimalsSettings";
 import { GlassWallpaperBackdrop } from "./features/liquid-glass/GlassWallpaperBackdrop";
 import { LiquidGlassProvider } from "./features/liquid-glass/LiquidGlassProvider";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
@@ -550,7 +552,8 @@ export default function App() {
 }
 
 function AppContent() {
-  const { asciiAnimalsEnabled } = useAppearancePreferences();
+  const ascii = useAsciiAnimalsSettings();
+  const asciiOccluded = useAsciiAnimalsOccluded();
   const navigationTheme = useMobileNavigationTheme();
   const asciiTapStartRef = useRef<{
     readonly x: number;
@@ -558,7 +561,9 @@ function AppContent() {
     readonly t: number;
   } | null>(null);
   const lastAsciiTapMsRef = useRef(0);
-  const captureTouches = Boolean(asciiAnimalsEnabled || perfProbe);
+  const asciiTapActive =
+    ascii.isReady && ascii.settings.enabled && ascii.settings.tapInteraction && !asciiOccluded;
+  const captureTouches = Boolean(asciiTapActive || perfProbe);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the dark app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -574,7 +579,7 @@ function AppContent() {
           readonly nativeEvent: { readonly pageX: number; readonly pageY: number };
         }) => {
           perfProbe?.touchStart();
-          if (!asciiAnimalsEnabled) return;
+          if (!asciiTapActive) return;
           const touch = event.nativeEvent;
           asciiTapStartRef.current = { x: touch.pageX, y: touch.pageY, t: Date.now() };
         },
@@ -582,7 +587,7 @@ function AppContent() {
           readonly nativeEvent: { readonly pageX: number; readonly pageY: number };
         }) => {
           perfProbe?.touchEnd();
-          if (!asciiAnimalsEnabled) return;
+          if (!asciiTapActive) return;
           const start = asciiTapStartRef.current;
           asciiTapStartRef.current = null;
           if (!start) return;

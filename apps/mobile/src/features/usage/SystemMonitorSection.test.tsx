@@ -16,6 +16,9 @@ const mockState = vi.hoisted(() => ({
     samples: [] as SystemMonitorSample[],
     history: [] as SystemMonitorHistoryPoint[],
   } as SystemMonitorState,
+  appActive: true,
+  useSystemMonitorCalls: [] as Array<{ readonly environmentId: unknown; readonly active: boolean }>,
+  activityIndicatorAnimating: [] as Array<boolean | undefined>,
   reduceMotion: false,
   cancelAnimationCalls: 0,
   withTimingCalls: [] as {
@@ -273,7 +276,10 @@ vi.mock("react-native-svg", () => ({
 }));
 
 vi.mock("../../components/ui/AppActivityIndicator", () => ({
-  AppActivityIndicator: () => null,
+  AppActivityIndicator: (props: { readonly animating?: boolean }) => {
+    mockState.activityIndicatorAnimating.push(props.animating);
+    return null;
+  },
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: () => null,
@@ -354,13 +360,16 @@ vi.mock("../../components/ui/useControlTheme", () => ({
   useControlTheme: () => ({ colorScheme: "dark" }),
 }));
 vi.mock("../../lib/appState", () => ({
-  useAppActive: () => true,
+  useAppActive: () => mockState.appActive,
   useReduceMotionEnabled: () => mockState.reduceMotion,
 }));
 vi.mock("./useSystemMonitor", () => ({
   SYSTEM_MONITOR_HISTORY: 90,
   SYSTEM_MONITOR_INTERVAL_MS: 2000,
-  useSystemMonitor: () => mockState.monitor,
+  useSystemMonitor: (environmentId: unknown, active: boolean) => {
+    mockState.useSystemMonitorCalls.push({ environmentId, active });
+    return mockState.monitor;
+  },
 }));
 
 import { resolveEffectiveRollingMode, RollingNumber } from "../../components/ui/RollingNumber";
@@ -563,6 +572,9 @@ afterEach(() => {
     samples: [],
     history: [],
   };
+  mockState.appActive = true;
+  mockState.useSystemMonitorCalls.length = 0;
+  mockState.activityIndicatorAnimating.length = 0;
   mockState.reduceMotion = false;
   mockState.cancelAnimationCalls = 0;
   mockState.withTimingCalls.length = 0;
@@ -1295,5 +1307,96 @@ describe("SystemMonitorSection component rendering", () => {
     });
     expect(container.querySelector('[role="progressbar"]')?.children.length).toBe(1);
     expect(container.querySelector('[role="image"]')?.children.length).toBe(1);
+  });
+
+  it("pauses useSystemMonitor, ConnectingCard spinner, and 1s elapsed timer when inactive or backgrounded", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mockState.monitor = {
+      status: "starting",
+      phase: "opening",
+      progress: null,
+      samples: [],
+      history: [],
+    };
+    mockState.appActive = false;
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    try {
+      act(() => {
+        root.render(
+          <SystemMonitorSection
+            environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+            active
+            wide={false}
+          />,
+        );
+      });
+
+      expect(mockState.useSystemMonitorCalls.at(-1)).toEqual({
+        environmentId: ENV_ID,
+        active: false,
+      });
+      expect(mockState.activityIndicatorAnimating.at(-1)).toBe(false);
+
+      // Even after 15 seconds while backgrounded, ConnectingCard must not tick its 1s timer.
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(container.textContent).not.toContain("Still connecting");
+
+      // Returning to foreground activates monitor, spinner, and elapsed timer.
+      mockState.appActive = true;
+      act(() => {
+        root.render(
+          <SystemMonitorSection
+            environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+            active
+            wide={false}
+          />,
+        );
+      });
+      expect(mockState.useSystemMonitorCalls.at(-1)).toEqual({
+        environmentId: ENV_ID,
+        active: true,
+      });
+      expect(mockState.activityIndicatorAnimating.at(-1)).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(11_000);
+      });
+      expect(container.textContent).toContain("Still connecting");
+
+      // Backgrounding resets elapsedSeconds so returning to foreground does not flash stale seconds.
+      mockState.appActive = false;
+      act(() => {
+        root.render(
+          <SystemMonitorSection
+            environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+            active
+            wide={false}
+          />,
+        );
+      });
+      expect(container.textContent).not.toContain("Still connecting");
+
+      mockState.appActive = true;
+      act(() => {
+        root.render(
+          <SystemMonitorSection
+            environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+            active
+            wide={false}
+          />,
+        );
+      });
+      expect(container.textContent).not.toContain("Still connecting");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

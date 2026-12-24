@@ -863,10 +863,10 @@ function MachinePerformancePopoverBody(props: {
   const canOperateTerminal = useEnvironmentScope(props.environmentId, AuthTerminalOperateScope);
   const monitor = useSystemMonitor(
     props.environmentId,
-    props.active && health.isConnected && canOperateTerminal,
+    props.active && appActive && health.isConnected && canOperateTerminal,
   );
   const liveHostResources = useEnvironmentQuery(
-    props.active && health.isConnected
+    props.active && appActive && health.isConnected
       ? serverEnvironment.liveHostResources({ environmentId: props.environmentId, input: {} })
       : null,
   );
