@@ -53,8 +53,10 @@ export function ThreadSubagentGroup(props: {
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
   const liveAgents = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, members[0]!.threadId)),
-    (thread) => thread?.projection.subagents,
+    environmentThreadDetails.subagentsSourceAtom(
+      scopeThreadRef(props.environmentId, members[0]!.threadId),
+    ),
+    (source) => source?.subagents,
   );
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);

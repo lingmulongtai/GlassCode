@@ -20,7 +20,17 @@ import {
 import { cleanSelectionCopyText } from "../lib/markdownEmphasis";
 import { markdownWithNativeMath } from "../lib/nativeMath";
 import { useGT } from "gt-react-native";
-import { isValidElement, use, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  createContext,
+  isValidElement,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -64,6 +74,199 @@ export {
   promoteSoftBreakImageParagraphs,
   type MarkdownImagePlacementClassification,
 };
+
+export const MarkdownStreamingContext = createContext(false);
+
+const MARKDOWN_PREP_CACHE_LIMIT = 96;
+const FILE_EMBED_PREP_CACHE_LIMIT = 32;
+const MAX_CACHED_MARKDOWN_CHARS = 200_000;
+const STREAMING_THROTTLE_MIN_CHARS = 2_000;
+const STREAMING_THROTTLE_MS = 35;
+const EMPTY_FILE_HREFS: ReadonlySet<string> = new Set();
+
+export interface PreparedNativeMarkdown {
+  readonly markdown: string;
+  readonly fileHrefs: ReadonlySet<string>;
+  readonly hasInjectedEmphasis: boolean;
+}
+
+type PreparedMarkdownImages = ReturnType<typeof prepareMarkdownImages>;
+type FileEmbedLabelFn = NonNullable<SelectableMarkdownTextProps["fileEmbedLabel"]>;
+
+const preparedMarkdownCache = new Map<string, PreparedNativeMarkdown>();
+const fileEmbedPreparedMarkdownCaches = new WeakMap<
+  FileEmbedLabelFn,
+  Map<string, PreparedNativeMarkdown>
+>();
+const preparedImageCache = new Map<string, PreparedMarkdownImages>();
+
+function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const value = cache.get(key);
+  if (value === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+
+function lruSet<V>(cache: Map<string, V>, key: string, value: V, limit: number): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+/** Clears module-level markdown prep caches; intended for deterministic unit tests. */
+export function resetMarkdownPrepCachesForTest(): void {
+  preparedMarkdownCache.clear();
+  preparedImageCache.clear();
+}
+
+export function prepareMarkdownForNative(input: {
+  readonly markdown: string;
+  readonly mathEnabled: boolean;
+  readonly windowsDrivePaths: boolean | undefined;
+  readonly fileEmbedLabel: SelectableMarkdownTextProps["fileEmbedLabel"];
+}): PreparedNativeMarkdown {
+  const { markdown: rawMarkdown, mathEnabled, windowsDrivePaths, fileEmbedLabel } = input;
+  const mayHaveEmbeds =
+    fileEmbedLabel !== undefined && (rawMarkdown.includes("![") || /<img\b/i.test(rawMarkdown));
+  const cacheable = rawMarkdown.length <= MAX_CACHED_MARKDOWN_CHARS;
+  const cacheKey = cacheable
+    ? `${mathEnabled ? "1" : "0"}:${windowsDrivePaths ? "1" : "0"}:${rawMarkdown}`
+    : null;
+
+  if (cacheKey !== null) {
+    if (!mayHaveEmbeds) {
+      const hit = lruGet(preparedMarkdownCache, cacheKey);
+      if (hit !== undefined) return hit;
+    } else {
+      const embedCache = fileEmbedPreparedMarkdownCaches.get(fileEmbedLabel);
+      const hit = embedCache ? lruGet(embedCache, cacheKey) : undefined;
+      if (hit !== undefined) return hit;
+    }
+  }
+
+  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  const source = mathEnabled ? markdownWithNativeMath(rawMarkdown) : rawMarkdown;
+  let result: PreparedNativeMarkdown;
+  if (!mayHaveEmbeds) {
+    const prepared = markdownWithTextDirection(
+      markdownForNativeRendering(source, fileLink),
+      mathEnabled,
+    );
+    const emphasized = markdownWithNativeEmphasis(prepared, {
+      mathRenderingEnabled: mathEnabled,
+    });
+    result = {
+      markdown: emphasized,
+      fileHrefs: EMPTY_FILE_HREFS,
+      hasInjectedEmphasis: emphasized !== prepared,
+    };
+  } else {
+    const content = markdownWithInlineFileLinks(markdownForNativeParsing(source), fileLink);
+    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
+    const prepared = markdownWithTextDirection(
+      markdownWithTableBreaks(files.markdown),
+      mathEnabled,
+    );
+    const emphasized = markdownWithNativeEmphasis(prepared, {
+      mathRenderingEnabled: mathEnabled,
+    });
+    result = {
+      ...files,
+      markdown: emphasized,
+      hasInjectedEmphasis: emphasized !== prepared,
+    };
+  }
+
+  if (cacheKey !== null) {
+    if (!mayHaveEmbeds) {
+      lruSet(preparedMarkdownCache, cacheKey, result, MARKDOWN_PREP_CACHE_LIMIT);
+    } else {
+      let embedCache = fileEmbedPreparedMarkdownCaches.get(fileEmbedLabel);
+      if (embedCache === undefined) {
+        embedCache = new Map();
+        fileEmbedPreparedMarkdownCaches.set(fileEmbedLabel, embedCache);
+      }
+      lruSet(embedCache, cacheKey, result, FILE_EMBED_PREP_CACHE_LIMIT);
+    }
+  }
+  return result;
+}
+
+export function prepareCachedMarkdownImages(markdown: string): PreparedMarkdownImages {
+  if (!markdown.includes("![")) return prepareMarkdownImages(markdown);
+  const cacheable = markdown.length <= MAX_CACHED_MARKDOWN_CHARS;
+  if (cacheable) {
+    const hit = lruGet(preparedImageCache, markdown);
+    if (hit !== undefined) return hit;
+  }
+  const prepared = prepareMarkdownImages(markdown);
+  if (cacheable) {
+    lruSet(preparedImageCache, markdown, prepared, MARKDOWN_PREP_CACHE_LIMIT);
+  }
+  return prepared;
+}
+
+export function shouldBypassStreamingMarkdownThrottle(
+  markdown: string,
+  throttled: string,
+  streaming: boolean,
+): boolean {
+  if (!streaming || markdown.length <= STREAMING_THROTTLE_MIN_CHARS) return true;
+  if (markdown.length < throttled.length) return true;
+  return (
+    throttled.length > 0 && !markdown.startsWith(throttled.slice(0, Math.min(64, throttled.length)))
+  );
+}
+
+function useThrottledStreamingMarkdown(markdown: string, streaming: boolean): string {
+  const [throttled, setThrottled] = useState(markdown);
+  const bypass = shouldBypassStreamingMarkdownThrottle(markdown, throttled, streaming);
+  if (bypass && throttled !== markdown) {
+    setThrottled(markdown);
+  }
+  const lastFlushedAtRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRef = useRef(markdown);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- trailing-edge throttles large streaming markdown updates to bound synchronous remark parses
+  useEffect(() => {
+    pendingRef.current = markdown;
+    if (bypass || markdown === throttled) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastFlushedAtRef.current = Date.now();
+      return;
+    }
+    if (timerRef.current === null) {
+      const delay = Math.max(0, STREAMING_THROTTLE_MS - (Date.now() - lastFlushedAtRef.current));
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        lastFlushedAtRef.current = Date.now();
+        setThrottled(pendingRef.current);
+      }, delay);
+    }
+  }, [markdown, throttled, bypass]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending streaming markdown throttle timer on unmount
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return bypass ? markdown : throttled;
+}
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
@@ -254,8 +457,13 @@ function codeBlockElement(
   return undefined;
 }
 
-export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+export function MobileEnrichedMarkdownText(
+  props: SelectableMarkdownTextProps & { readonly streaming?: boolean },
+) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
+  const contextStreaming = use(MarkdownStreamingContext);
+  const streaming = props.streaming ?? contextStreaming;
+  const effectiveSourceMarkdown = useThrottledStreamingMarkdown(props.markdown, streaming);
   const outerImageAvailableWidth = use(MarkdownImageAvailableWidthContext);
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
@@ -294,38 +502,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { windowsDrivePaths } = props;
-  const { markdown, fileHrefs, hasInjectedEmphasis } = useMemo(() => {
-    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-    const source = mathEnabled ? markdownWithNativeMath(props.markdown) : props.markdown;
-    if (!fileEmbedLabel) {
-      const prepared = markdownWithTextDirection(
-        markdownForNativeRendering(source, fileLink),
+  const { markdown, fileHrefs, hasInjectedEmphasis } = useMemo(
+    () =>
+      prepareMarkdownForNative({
+        markdown: effectiveSourceMarkdown,
         mathEnabled,
-      );
-      const emphasized = markdownWithNativeEmphasis(prepared, {
-        mathRenderingEnabled: mathEnabled,
-      });
-      return {
-        markdown: emphasized,
-        fileHrefs: new Set<string>(),
-        hasInjectedEmphasis: emphasized !== prepared,
-      };
-    }
-    const content = markdownWithInlineFileLinks(markdownForNativeParsing(source), fileLink);
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    const prepared = markdownWithTextDirection(
-      markdownWithTableBreaks(files.markdown),
-      mathEnabled,
-    );
-    const emphasized = markdownWithNativeEmphasis(prepared, {
-      mathRenderingEnabled: mathEnabled,
-    });
-    return {
-      ...files,
-      markdown: emphasized,
-      hasInjectedEmphasis: emphasized !== prepared,
-    };
-  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
+        windowsDrivePaths,
+        fileEmbedLabel,
+      }),
+    [effectiveSourceMarkdown, fileEmbedLabel, mathEnabled, windowsDrivePaths],
+  );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
@@ -416,7 +602,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     if (!renderImage) {
       return { renderedMarkdown: markdown, imagePlacements: null };
     }
-    const prepared = prepareMarkdownImages(markdown);
+    const prepared = prepareCachedMarkdownImages(markdown);
     return { renderedMarkdown: prepared.markdown, imagePlacements: prepared.placements };
   }, [markdown, renderImage]);
   const onSelectionCopy = (event: SelectionCopyEvent) => {
@@ -538,6 +724,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         <EnrichedMarkdownText
           markdown={renderedMarkdown}
           markdownStyle={markdownStyle}
+          streaming={streaming}
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}
           renderers={renderers}

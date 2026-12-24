@@ -83,7 +83,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
+import { useViewability, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
@@ -163,6 +163,7 @@ import {
 } from "@t3tools/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -266,6 +267,7 @@ import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
+import { MarkdownStreamingContext } from "../../native/EnrichedMarkdownText";
 import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
@@ -1604,7 +1606,174 @@ function MessageAttachmentUnknown(props: { readonly name: string }) {
 }
 
 // LegendList only computes hook visibility when the list has a viewability config.
-const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
+const THREAD_MEDIA_VIEWABILITY_CONFIG = {
+  id: "thread-media",
+  itemVisiblePercentThreshold: 0.001,
+};
+
+const MARKDOWN_REF_DEFINITION_RE = /^\s*\[[^\]]+\]:\s*(.+)$/gm;
+const HTML_IMG_SRC_RE = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+
+function isPlayableMediaPath(dest: string): boolean {
+  const trimmed = dest.trim();
+  if (!trimmed) return false;
+  const kind = mediaKindFromPath(trimmed);
+  return kind === "video" || kind === "audio";
+}
+
+function destinationIsPlayableMedia(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("<")) {
+    const closeIndex = trimmed.indexOf(">", 1);
+    return closeIndex > 1 && isPlayableMediaPath(trimmed.slice(1, closeIndex));
+  }
+  const firstToken = trimmed.split(/\s+/, 1)[0] ?? "";
+  if (isPlayableMediaPath(firstToken)) return true;
+  const withoutTitle = trimmed.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, "");
+  return withoutTitle !== firstToken && isPlayableMediaPath(withoutTitle);
+}
+
+export function hasMarkdownPlayableMediaEmbed(markdown: string): boolean {
+  const hasBangImage = markdown.includes("![");
+  const hasHtmlImg = markdown.includes("<") && /<img\b/i.test(markdown);
+  if (!hasBangImage && !hasHtmlImg) return false;
+
+  if (hasBangImage) {
+    let cursor = 0;
+    while ((cursor = markdown.indexOf("![", cursor)) !== -1) {
+      let i = cursor + 2;
+      let bracketDepth = 1;
+      while (i < markdown.length && bracketDepth > 0) {
+        const ch = markdown.charCodeAt(i);
+        if (ch === 92) {
+          i += 2;
+          continue;
+        }
+        if (ch === 91) bracketDepth += 1;
+        else if (ch === 93) bracketDepth -= 1;
+        i += 1;
+      }
+      if (bracketDepth !== 0) break;
+      if (markdown.charCodeAt(i) === 40) {
+        const destStart = i + 1;
+        let j = destStart;
+        while (
+          j < markdown.length &&
+          (markdown.charCodeAt(j) === 32 || markdown.charCodeAt(j) === 9)
+        ) {
+          j += 1;
+        }
+        if (markdown.charCodeAt(j) === 60) {
+          const angleStart = j + 1;
+          let k = angleStart;
+          while (k < markdown.length) {
+            const ch = markdown.charCodeAt(k);
+            if (ch === 92) {
+              k += 2;
+              continue;
+            }
+            if (ch === 62 || ch === 10) break;
+            k += 1;
+          }
+          if (markdown.charCodeAt(k) === 62 && isPlayableMediaPath(markdown.slice(angleStart, k))) {
+            return true;
+          }
+        } else {
+          let parenDepth = 1;
+          while (j < markdown.length && parenDepth > 0) {
+            const ch = markdown.charCodeAt(j);
+            if (ch === 10) break;
+            if (ch === 92) {
+              j += 2;
+              continue;
+            }
+            if (ch === 40) parenDepth += 1;
+            else if (ch === 41) parenDepth -= 1;
+            if (parenDepth > 0) j += 1;
+          }
+          if (parenDepth === 0 && destinationIsPlayableMedia(markdown.slice(destStart, j))) {
+            return true;
+          }
+        }
+      }
+      cursor += 2;
+    }
+
+    MARKDOWN_REF_DEFINITION_RE.lastIndex = 0;
+    for (
+      let match = MARKDOWN_REF_DEFINITION_RE.exec(markdown);
+      match !== null;
+      match = MARKDOWN_REF_DEFINITION_RE.exec(markdown)
+    ) {
+      if (destinationIsPlayableMedia(match[1] ?? "")) return true;
+    }
+  }
+
+  if (hasHtmlImg) {
+    HTML_IMG_SRC_RE.lastIndex = 0;
+    for (
+      let match = HTML_IMG_SRC_RE.exec(markdown);
+      match !== null;
+      match = HTML_IMG_SRC_RE.exec(markdown)
+    ) {
+      if (isPlayableMediaPath(match[1] ?? match[2] ?? match[3] ?? "")) return true;
+    }
+  }
+
+  return false;
+}
+
+function attachmentIsPlayableMedia(attachment: {
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+  readonly sizeBytes?: number | undefined;
+}): boolean {
+  if (inlineFilePreviewKind(attachment) !== null) return true;
+  if (videoMimeType({ name: attachment.name, mimeType: attachment.mimeType ?? "" }) !== null) {
+    return true;
+  }
+  return (
+    typeof attachment.sizeBytes === "number" &&
+    voiceMessageDuration({
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+    }) !== null
+  );
+}
+
+/** Whether a feed row can mount a video/audio player needing viewability tracking. */
+export function rowMayContainPlayableMedia(entry: GroupedThreadFeedRow): boolean {
+  if (entry.type === "message") {
+    if (entry.message.streaming) return true;
+    if (entry.message.attachments.some(attachmentIsPlayableMedia)) return true;
+    if (entry.pendingMessage?.attachments.some(attachmentIsPlayableMedia)) return true;
+    return hasMarkdownPlayableMediaEmbed(entry.message.text);
+  }
+  if (entry.type === "guest-pending") {
+    return entry.message.attachments?.some(attachmentIsPlayableMedia) ?? false;
+  }
+  if (entry.type === "sent-message") {
+    return hasMarkdownPlayableMediaEmbed(entry.text);
+  }
+  if (entry.type === "activity-group") {
+    return entry.activities.some((activity) => {
+      const item = activity.projectedItem.item;
+      if (item.type === "reasoning") {
+        return (
+          (activity.lifecycleStatus === "inProgress" && item.streaming) ||
+          hasMarkdownPlayableMediaEmbed(activity.workEntry.detail ?? "")
+        );
+      }
+      if (item.type === "proposed_plan") {
+        return hasMarkdownPlayableMediaEmbed(item.markdown);
+      }
+      return false;
+    });
+  }
+  return false;
+}
 
 const AndroidFeedTranslateYContext = createContext<SharedValue<number> | null>(null);
 const ANDROID_FEED_CONTENT_WRAPPER_STYLE = { width: "100%" } as const;
@@ -1647,16 +1816,25 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
   );
 }
 
+function ThreadMediaVisibilityObserver(props: {
+  readonly onVisibleChange: (visible: boolean) => void;
+}) {
+  const { onVisibleChange } = props;
+  useViewability<ThreadFeedEntry>(
+    useCallback((token) => onVisibleChange(token.isViewable), [onVisibleChange]),
+    THREAD_MEDIA_VIEWABILITY_CONFIG.id,
+  );
+  return null;
+}
+
 function ThreadMediaVisibility(props: {
+  readonly enabled: boolean;
   readonly rowId: string;
   readonly setRetainedRowId: Dispatch<SetStateAction<string | null>>;
   readonly children: ReactNode;
 }) {
-  const { rowId, setRetainedRowId } = props;
+  const { enabled, rowId, setRetainedRowId } = props;
   const [visible, setVisible] = useState(false);
-  useViewabilityAmount<ThreadFeedEntry>(
-    useCallback((token) => setVisible(token.sizeVisible > 0), []),
-  );
   const retain = useCallback(
     (retained: boolean) =>
       setRetainedRowId((current) => (retained ? rowId : current === rowId ? null : current)),
@@ -1664,7 +1842,10 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
+      <ThreadMediaVisibleContext value={enabled ? visible : false}>
+        {enabled ? <ThreadMediaVisibilityObserver onVisibleChange={setVisible} /> : null}
+        {props.children}
+      </ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
 }
@@ -1754,6 +1935,7 @@ function ArtifactTemplateCard(props: {
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly streaming?: boolean;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
@@ -1810,6 +1992,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        streaming={props.streaming}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1879,6 +2062,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly streaming?: boolean;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
@@ -1957,10 +2141,13 @@ function AssistantMarkdownBlocks(props: {
         <ReadAloudMarkdownText
           key={`markdown:${offset}`}
           {...markdownProps}
+          streaming={props.streaming}
           readAloud={props.readAloud}
         />
       ) : (
-        <SelectableMarkdownText key={`markdown:${offset}`} {...markdownProps} />
+        <MarkdownStreamingContext key={`markdown:${offset}`} value={props.streaming ?? false}>
+          <SelectableMarkdownText {...markdownProps} />
+        </MarkdownStreamingContext>
       );
     });
   });
@@ -2494,6 +2681,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={renderedText}
+            streaming={message.streaming}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -3811,6 +3999,1576 @@ function useThreadFeedPresentation(
   return { presentation, failedRunIds };
 }
 
+const EMPTY_STORED_MEDIA_SIZES: Readonly<
+  Record<string, { readonly width: number; readonly height: number }>
+> = {};
+
+function serializeStoredMediaSizes(feed: ThreadFeedProps["feed"]): string {
+  let sizes: Record<string, { readonly width: number; readonly height: number }> | null = null;
+  for (const entry of feed) {
+    if (entry.type === "message" && entry.message.mediaSizes) {
+      if (sizes === null) sizes = {};
+      Object.assign(sizes, entry.message.mediaSizes);
+    }
+  }
+  return sizes === null ? "" : JSON.stringify(sizes);
+}
+
+function buildMarkdownLinkHandlers(input: MarkdownLinkHandlers): MarkdownLinkHandlers {
+  return input;
+}
+
+function createRenderMarkdownImage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string | null | undefined;
+  readonly storedMediaSizes: Readonly<
+    Record<string, { readonly width: number; readonly height: number }>
+  >;
+  readonly assistantLinkStyle: {
+    readonly color: string;
+    readonly fontSize: number;
+    readonly lineHeight: number;
+  };
+  readonly onMarkdownLinkPress: (
+    href: string,
+    imageEmbed?: boolean,
+    reply?: MarkdownLinkReply,
+  ) => void;
+  readonly onInlinePlaybackStart: () => void;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly openFileFallbackLabel: string;
+  readonly openNamedFileLabel: (name: string) => string;
+}): MarkdownImageRenderer {
+  return (image) => {
+    const media = resolveMarkdownMediaPreview(image.href, {
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      workspaceRoot: input.workspaceRoot,
+      imageEmbed: true,
+    });
+    if (media?.kind === "video") {
+      return (
+        <ThreadMarkdownVideo
+          key={image.href}
+          source={{ ...media.source, name: image.alt ?? media.source.name }}
+          onPlaybackStart={input.onInlinePlaybackStart}
+        />
+      );
+    }
+    if (media?.kind === "audio") {
+      return (
+        <ThreadInlineFilePreview
+          key={image.href}
+          source={media.source}
+          onOpen={() => input.onMarkdownLinkPress(image.href, true)}
+          onPlaybackStart={input.onInlinePlaybackStart}
+        />
+      );
+    }
+    const fileLink = resolveMarkdownLinkPresentation(image.href);
+    if (
+      (media && (media.kind === "pdf" || media.kind === "document" || media.kind === "file")) ||
+      (fileLink.kind === "file" && fileLink.line !== undefined)
+    ) {
+      const name =
+        media?.source.name ??
+        (fileLink.kind === "file" ? fileLink.label : input.openFileFallbackLabel);
+      return (
+        <Text
+          accessibilityRole="link"
+          accessibilityLabel={input.openNamedFileLabel(name)}
+          onPress={() => input.onMarkdownLinkPress(image.href, true)}
+          style={input.assistantLinkStyle}
+        >
+          {name}
+        </Text>
+      );
+    }
+    const imageSource = classifyMarkdownImageSource(image.href, input.workspaceRoot ?? null);
+    if (imageSource._tag === "Direct") {
+      return (
+        <ThreadMarkdownImageView
+          uri={normalizeNativeMarkdownUrl(imageSource.uri)}
+          sourceKey={imageSource.uri}
+          format={
+            /\.svg(?:[?#]|$)/i.test(imageSource.uri) || INLINE_SVG_DATA_URL.test(imageSource.uri)
+              ? "svg"
+              : undefined
+          }
+          unavailable={false}
+          alt={image.alt}
+          actionsSource={media?.source.actionsSource}
+          onPressPreview={input.onPressPreview}
+        />
+      );
+    }
+    if (
+      media?.kind !== "image" ||
+      !("resource" in media.source) ||
+      media.source.resource._tag !== "media-file"
+    ) {
+      return <ThreadMarkdownImageUnavailable alt={image.alt} />;
+    }
+    return (
+      <ThreadMarkdownImage
+        environmentId={media.source.environmentId}
+        resource={media.source.resource}
+        alt={image.alt}
+        storedSize={input.storedMediaSizes[markdownImageSizeKey(image.href)]}
+        srcFragment={media.source.srcFragment}
+        actionsSource={media.source.actionsSource}
+        onPressPreview={input.onPressPreview}
+      />
+    );
+  };
+}
+
+function createRenderReasoning(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly assistantMarkdownStyles: MarkdownStyleSet;
+  readonly markdownLinkHandlers: MarkdownLinkHandlers;
+  readonly renderMarkdownImage: MarkdownImageRenderer;
+  readonly skills: ThreadFeedProps["skills"];
+  readonly onCiteAssistantText: ThreadFeedProps["onCiteAssistantText"];
+  readonly onCopyThought: (text: string) => void;
+}): RenderReasoning {
+  return (text, options) => (
+    <AssistantMarkdownContent
+      markdown={text}
+      streaming={options?.streaming}
+      environmentId={input.environmentId}
+      onCopyThought={options?.copyThought ? () => input.onCopyThought(text) : undefined}
+      {...(options?.sourceId
+        ? {
+            citationSource: { threadId: input.threadId, messageId: options.sourceId },
+            onCiteAssistantText: input.onCiteAssistantText,
+          }
+        : {})}
+      markdownStyles={input.assistantMarkdownStyles}
+      linkHandlers={input.markdownLinkHandlers}
+      renderImage={input.renderMarkdownImage}
+      skills={input.skills}
+    />
+  );
+}
+
+// Keeps imperative markdown press handlers reading latest props without invalidating row memoization.
+function useThreadMarkdownActions(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly detailRef: ScopedThreadRef | null;
+  readonly workspaceRoot: string | null | undefined;
+  readonly feed: ThreadFeedProps["feed"];
+  readonly queuedMessages: ThreadFeedProps["queuedMessages"];
+  readonly skills: ThreadFeedProps["skills"];
+  readonly markdownLinkScope: string;
+  readonly previewTunnelOff: boolean;
+  readonly openPreview: (
+    scope: string,
+    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+  ) => void;
+  readonly copyThought: (text: string) => Promise<void>;
+  readonly shareFileChip: ReturnType<typeof useFileChipShare>;
+  readonly openThreadLink: ReturnType<typeof useOpenThreadLink>;
+  readonly openLocalPreview: ReturnType<typeof useOpenLocalPreview>;
+  readonly openPullRequest: ReturnType<typeof useOpenPullRequest>;
+  readonly workRowCopyRef: RefObject<WorkRowCopyCoordinator | null>;
+}) {
+  const { workRowCopyRef, markdownLinkScope } = input;
+  const navigation = useNavigation();
+  const markdownLinkRequest = useRef<AbortController | null>(null);
+  const threadImageGalleryCacheRef = useRef<{
+    readonly projection: OrchestrationV2ThreadProjection | null;
+    readonly feed: ThreadFeedProps["feed"] | null;
+    readonly queuedMessages: ThreadFeedProps["queuedMessages"];
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly workspaceRoot: string | null | undefined;
+    readonly images: readonly FilePreviewItem[];
+  } | null>(null);
+
+  const latestRef = useRef({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    detailRef: input.detailRef,
+    workspaceRoot: input.workspaceRoot,
+    feed: input.feed,
+    queuedMessages: input.queuedMessages,
+    skills: input.skills,
+    markdownLinkScope,
+    previewTunnelOff: input.previewTunnelOff,
+    openPreview: input.openPreview,
+    copyThought: input.copyThought,
+    shareFileChip: input.shareFileChip,
+    openThreadLink: input.openThreadLink,
+    openLocalPreview: input.openLocalPreview,
+    openPullRequest: input.openPullRequest,
+    navigation,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps imperative markdown press handlers reading latest props without invalidating row memoization
+  useLayoutEffect(() => {
+    latestRef.current = {
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      detailRef: input.detailRef,
+      workspaceRoot: input.workspaceRoot,
+      feed: input.feed,
+      queuedMessages: input.queuedMessages,
+      skills: input.skills,
+      markdownLinkScope,
+      previewTunnelOff: input.previewTunnelOff,
+      openPreview: input.openPreview,
+      copyThought: input.copyThought,
+      shareFileChip: input.shareFileChip,
+      openThreadLink: input.openThreadLink,
+      openLocalPreview: input.openLocalPreview,
+      openPullRequest: input.openPullRequest,
+      navigation,
+    };
+  });
+
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        markdownLinkRequest.current?.abort();
+        workRowCopyRef.current?.cancel();
+      },
+      [workRowCopyRef],
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to app clipboard writes so a slow work-row detail fetch never overwrites a newer copy
+  useEffect(
+    () => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()),
+    [workRowCopyRef],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A scope change (thread or presentation) aborts pending link lookups and copy detail fetches opened from the old scope.
+  useLayoutEffect(
+    () => () => {
+      markdownLinkRequest.current?.abort();
+      workRowCopyRef.current?.cancel();
+    },
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-run cleanup whenever scope changes
+    [markdownLinkScope, workRowCopyRef],
+  );
+
+  const onInlinePlaybackStart = useCallback(() => {
+    markdownLinkRequest.current?.abort();
+  }, []);
+
+  const cancelPendingWorkRowCopy = useCallback(() => {
+    notifyClipboardWriteStart();
+  }, []);
+
+  const onCopyThought = useCallback((text: string) => {
+    void latestRef.current.copyThought(text);
+  }, []);
+
+  const withThreadImageGallery = useCallback((source: FilePreviewSource): FilePreviewSource => {
+    if (source.kind !== "image") return source;
+    const latest = latestRef.current;
+    const projection =
+      latest.detailRef !== null
+        ? (appAtomRegistry.get(environmentThreadDetails.threadAtom(latest.detailRef))?.projection ??
+          null)
+        : null;
+    const feedKey = projection === null ? latest.feed : null;
+    const cached = threadImageGalleryCacheRef.current;
+    let threadImages: readonly FilePreviewItem[];
+    if (
+      cached !== null &&
+      cached.projection === projection &&
+      cached.feed === feedKey &&
+      (cached.queuedMessages === latest.queuedMessages ||
+        (cached.queuedMessages.length === 0 && latest.queuedMessages.length === 0)) &&
+      cached.environmentId === latest.environmentId &&
+      cached.threadId === latest.threadId &&
+      cached.workspaceRoot === latest.workspaceRoot
+    ) {
+      threadImages = cached.images;
+    } else {
+      threadImages =
+        projection !== null
+          ? extractThreadChronologicalImagePreviews({
+              projection,
+              environmentId: latest.environmentId,
+              threadId: latest.threadId,
+              workspaceRoot: latest.workspaceRoot,
+              pendingMessages: latest.queuedMessages,
+            })
+          : [
+              ...latest.feed.flatMap((entry) =>
+                entry.type === "message"
+                  ? messageImageGallery(entry.message, {
+                      environmentId: latest.environmentId,
+                      threadId: latest.threadId,
+                      workspaceRoot: latest.workspaceRoot,
+                    })
+                  : [],
+              ),
+              ...extractThreadChronologicalImagePreviews({
+                projection: null,
+                environmentId: latest.environmentId,
+                threadId: latest.threadId,
+                workspaceRoot: latest.workspaceRoot,
+                pendingMessages: latest.queuedMessages,
+              }),
+            ];
+      threadImageGalleryCacheRef.current = {
+        projection,
+        feed: feedKey,
+        queuedMessages: latest.queuedMessages,
+        environmentId: latest.environmentId,
+        threadId: latest.threadId,
+        workspaceRoot: latest.workspaceRoot,
+        images: threadImages,
+      };
+    }
+    const baseSource: FilePreviewSource =
+      source.gallery === undefined ? source : { ...source, gallery: undefined };
+    return {
+      ...baseSource,
+      gallery: filePreviewGallery(baseSource, threadImages, { insertUnmatchedAt: "end" }),
+    };
+  }, []);
+
+  const findFileLinkTarget = useCallback(
+    async (
+      linkPath: string,
+      path: string,
+      signal: AbortSignal,
+      reply: MarkdownLinkReply | undefined,
+    ): Promise<string> => {
+      const latest = latestRef.current;
+      const relativePath = resolveWorkspaceRelativeFilePath(latest.workspaceRoot, path);
+      const exactPath = linkPath.replace(/^(?:\.[\\/]+)+/, "");
+      if (
+        !latest.workspaceRoot ||
+        !relativePath ||
+        /[\\/]$/.test(linkPath) ||
+        workspaceLinkLookupQuery(exactPath, latest.workspaceRoot) === null ||
+        !readEnvironmentScope(latest.environmentId, AuthFilesystemReadScope)
+      ) {
+        return relativePath ?? path;
+      }
+      const workspaceRoot = latest.workspaceRoot;
+      const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
+      const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
+      const queryOptions = { signal, reportFailure: false, reportDefect: false };
+      const searchFiles = (root: string) =>
+        executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.searchEntries({
+            environmentId: latest.environmentId,
+            input: {
+              cwd: root,
+              query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
+              kind: "file",
+              limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+            },
+          }),
+          queryOptions,
+        ).then((result) => ({
+          root,
+          entries: result._tag === "Success" ? result.value.entries : [],
+        }));
+      const searchRoot =
+        exactPath === linkPath ? searchFiles : async (root: string) => ({ root, entries: [] });
+      const metadataOf = (target: string) =>
+        executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.fileMetadata({
+            environmentId: latest.environmentId,
+            input: { path: target },
+          }),
+          queryOptions,
+        );
+      const lookup = async () => {
+        const own = await searchRoot(workspaceRoot);
+        let match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
+        const otherProject = match === null;
+        let projectSearches: ReadonlyArray<typeof own> = [];
+        if (otherProject) {
+          const threadProjectId = appAtomRegistry.get(
+            environmentThreadShells.threadShellAtom(
+              scopeThreadRef(latest.environmentId, latest.threadId),
+            ),
+          )?.projectId;
+          const otherRoots = appAtomRegistry
+            .get(environmentProjects.projectsAtom)
+            .flatMap((project) =>
+              project.environmentId === latest.environmentId &&
+              project.id !== threadProjectId &&
+              project.workspaceRoot !== workspaceRoot
+                ? [project.workspaceRoot]
+                : [],
+            );
+          if (otherRoots.length > 0) {
+            projectSearches = await Promise.all(otherRoots.map(searchRoot));
+            match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
+          }
+        }
+        const caseInsensitiveMatch = () =>
+          pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches);
+        if (match === null && reply !== undefined && !signal.aborted) {
+          const original = await metadataOf(originalPath);
+          if (original._tag !== "Success" || original.value !== null) return relativePath;
+          const items =
+            appAtomRegistry.get(
+              environmentThreadDetails.quietThreadAtom(
+                scopeThreadRef(latest.environmentId, latest.threadId),
+              ),
+            )?.projection.visibleTurnItems ?? [];
+          const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
+            (root) => root !== workspaceRoot,
+          );
+          const delegates = async () =>
+            agentDelegateWorktrees(
+              items,
+              reply,
+              [workspaceRoot, ...visited],
+              await threadFamilies.readWithFamily(
+                appAtomRegistry,
+                latest.environmentId,
+                reply.sourceThreadId,
+                () =>
+                  appAtomRegistry.get(
+                    environmentThreadShells.environmentThreadsAtom(latest.environmentId),
+                  ),
+                5_000,
+                signal,
+              ),
+            );
+          const literalFile = async (roots: ReadonlyArray<string>) => {
+            const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
+            const found = await Promise.all(paths.map(metadataOf));
+            if (signal.aborted) return null;
+            const index = found.findIndex(
+              (result) => result._tag === "Success" && result.value?.kind === "file",
+            );
+            return paths[index] ?? null;
+          };
+          return (
+            (await findAgentReplyFile(
+              relativePath,
+              [() => visited, delegates],
+              literalFile,
+              searchRoot,
+            )) ??
+            caseInsensitiveMatch() ??
+            relativePath
+          );
+        }
+        if (match === null) match = caseInsensitiveMatch();
+        if (!match || match === relativePath || signal.aborted) return relativePath;
+        const metadata = await metadataOf(originalPath);
+        return metadata._tag === "Success" &&
+          (basenameLookup && !otherProject
+            ? metadata.value?.kind !== "directory"
+            : metadata.value === null)
+          ? match
+          : relativePath;
+      };
+      return lookup().catch(() => relativePath);
+    },
+    [],
+  );
+
+  const onMarkdownLinkPress = useCallback(
+    (href: string, imageEmbed = false, reply?: MarkdownLinkReply) => {
+      const latest = latestRef.current;
+      markdownLinkRequest.current?.abort();
+      const request = new AbortController();
+      markdownLinkRequest.current = request;
+      const openSkillInstructions = (path: string) => {
+        void Haptics.selectionAsync();
+        latest.navigation.navigate("ThreadFile", {
+          environmentId: String(latest.environmentId),
+          threadId: String(latest.threadId),
+          path: fileRoutePathSegments(path),
+        });
+      };
+      const readHomeDirectory = () =>
+        appAtomRegistry.get(serverEnvironment.configValueAtom(latest.environmentId))?.homeDirectory;
+      const parseMessageThreadLink = (targetHref: string) => {
+        const connection = appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(latest.environmentId),
+        );
+        return parseThreadLinkHref(
+          targetHref,
+          Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
+        );
+      };
+      const resolveLinkedThread = (targetHref: string) => {
+        const link = parseMessageThreadLink(targetHref);
+        if (!link) return null;
+        const resolved = resolveThreadLink(
+          (atom) => appAtomRegistry.get(atom),
+          link,
+          latest.environmentId,
+        );
+        if (resolved !== null || link.environmentId !== null) return resolved;
+        return scopeThreadRef(latest.environmentId, link.threadId);
+      };
+      const skill = enrichedSkillReference(href, latest.skills);
+      if (skill) {
+        const instructionsPath = enrichedSkillInstructionsPath(skill);
+        if (instructionsPath) openSkillInstructions(instructionsPath);
+        return;
+      }
+      const deviceUrl = latest.previewTunnelOff ? null : loopbackUrlForDevice(href);
+      if (deviceUrl) {
+        latest.openLocalPreview(
+          { environmentId: String(latest.environmentId), threadId: String(latest.threadId) },
+          deviceUrl,
+        );
+        return;
+      }
+      if (parseMessageThreadLink(href)) {
+        const target = resolveLinkedThread(href);
+        if (target) latest.openThreadLink(target);
+        return;
+      }
+      const workflowRun = parseWorkflowRunHref(href);
+      if (workflowRun) {
+        latest.navigation.navigate("WorkflowRun", workflowRun);
+        return;
+      }
+      const media = resolveMarkdownMediaPreview(href, {
+        environmentId: latest.environmentId,
+        threadId: latest.threadId,
+        workspaceRoot: latest.workspaceRoot,
+        imageEmbed,
+      });
+      if (media && media.kind !== "file") {
+        void Haptics.selectionAsync();
+        const scope = latest.markdownLinkScope;
+        const openMediaPreview = (preview = media) => {
+          if (request.signal.aborted) return;
+          latest.openPreview(
+            scope,
+            preview.kind === "video"
+              ? { video: preview.source }
+              : { file: withThreadImageGallery(preview.source) },
+          );
+        };
+        const resource = "resource" in media.source ? media.source.resource : null;
+        const mediaPath = resource && "path" in resource ? resource.path : null;
+        if (
+          typeof mediaPath === "string" &&
+          readEnvironmentScope(latest.environmentId, AuthFilesystemReadScope)
+        ) {
+          void executeAtomQuery(
+            appAtomRegistry,
+            projectEnvironment.fileMetadata({
+              environmentId: latest.environmentId,
+              input: { path: mediaPath },
+            }),
+            { signal: request.signal, reportFailure: false, reportDefect: false },
+          )
+            .then(async (result) => {
+              if (request.signal.aborted) return;
+              if (result._tag === "Success" && result.value?.kind === "directory") {
+                latest.navigation.navigate("ThreadFile", {
+                  environmentId: String(latest.environmentId),
+                  threadId: String(latest.threadId),
+                  path: fileRoutePathSegments(mediaPath),
+                });
+                return;
+              }
+              if (result._tag === "Success" && result.value === null) {
+                const presentation = resolveMarkdownLinkPresentation(href);
+                if (presentation.kind === "file") {
+                  const target = await findFileLinkTarget(
+                    presentation.path,
+                    mediaPath,
+                    request.signal,
+                    reply,
+                  );
+                  if (request.signal.aborted) return;
+                  const fullPath =
+                    latest.workspaceRoot && !isAbsolutePath(target)
+                      ? resolveWorkspaceFilePath(latest.workspaceRoot, target)
+                      : target;
+                  if (fullPath !== mediaPath) {
+                    openMediaPreview(
+                      retargetMarkdownMediaPreview(media, fullPath, latest.workspaceRoot),
+                    );
+                    return;
+                  }
+                }
+              }
+              openMediaPreview();
+            })
+            .catch(() => openMediaPreview());
+        } else openMediaPreview();
+        return;
+      }
+
+      const presentation = resolveMarkdownLinkPresentation(href);
+      if (presentation.kind === "file") {
+        const path = resolveFileLinkPath(
+          latest.workspaceRoot,
+          presentation.path,
+          readHomeDirectory(),
+        );
+        if (path === null) return;
+        void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
+          if (request.signal.aborted) return;
+          void Haptics.selectionAsync();
+          latest.navigation.navigate("ThreadFile", {
+            environmentId: String(latest.environmentId),
+            threadId: String(latest.threadId),
+            path: fileRoutePathSegments(target),
+            ...(presentation.line ? { line: String(presentation.line) } : {}),
+          });
+        });
+        return;
+      }
+
+      if (presentation.href) {
+        if (/^https?:\/\//i.test(presentation.href) && isPdfFile({ name: presentation.href })) {
+          latest.openPreview(latest.markdownLinkScope, {
+            file: { kind: "pdf", uri: presentation.href, name: "Document.pdf" },
+          });
+          return;
+        }
+        void latest.openPullRequest(presentation.href);
+      }
+    },
+    [findFileLinkTarget, withThreadImageGallery],
+  );
+
+  const onPressPreview = useCallback(
+    (source: FilePreviewSource) => {
+      markdownLinkRequest.current?.abort();
+      const latest = latestRef.current;
+      latest.openPreview(latest.markdownLinkScope, { file: withThreadImageGallery(source) });
+    },
+    [withThreadImageGallery],
+  );
+
+  const onLinkPress = useCallback(
+    (href: string, reply?: MarkdownLinkReply) => onMarkdownLinkPress(href, false, reply),
+    [onMarkdownLinkPress],
+  );
+
+  const onImagePress = useCallback(
+    (href: string) => onMarkdownLinkPress(href, true),
+    [onMarkdownLinkPress],
+  );
+
+  const onFileContextMenuAction = useCallback(
+    (href: string, actionId: string, reply?: MarkdownLinkReply) => {
+      const latest = latestRef.current;
+      const skill = enrichedSkillReference(href, latest.skills);
+      if (skill) {
+        const instructionsPath = enrichedSkillInstructionsPath(skill);
+        if (actionId === "open-skill" && instructionsPath) {
+          void Haptics.selectionAsync();
+          latest.navigation.navigate("ThreadFile", {
+            environmentId: String(latest.environmentId),
+            threadId: String(latest.threadId),
+            path: fileRoutePathSegments(instructionsPath),
+          });
+        } else if (actionId === "copy-skill") {
+          cancelPendingWorkRowCopy();
+          copyTextWithHaptic(`$${skill.name}`);
+        }
+        return;
+      }
+      const connection = appAtomRegistry.get(
+        environmentSession.preparedConnectionValueAtom(latest.environmentId),
+      );
+      const link = parseThreadLinkHref(
+        href,
+        Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
+      );
+      const thread = link
+        ? (resolveThreadLink((atom) => appAtomRegistry.get(atom), link, latest.environmentId) ??
+          (link.environmentId === null
+            ? scopeThreadRef(latest.environmentId, link.threadId)
+            : null))
+        : null;
+      if (thread) {
+        if (actionId === "open-thread") onMarkdownLinkPress(href);
+        else if (actionId === "copy-thread-link") {
+          cancelPendingWorkRowCopy();
+          copyTextWithHaptic(hostedThreadLink(thread));
+        }
+        return;
+      }
+      const deviceUrl = latest.previewTunnelOff ? null : loopbackUrlForDevice(href);
+      if (deviceUrl) {
+        if (actionId === "open-on-device") {
+          markdownLinkRequest.current?.abort();
+          latest.openLocalPreview(
+            { environmentId: String(latest.environmentId), threadId: String(latest.threadId) },
+            deviceUrl,
+          );
+        } else if (actionId === "copy-link") {
+          cancelPendingWorkRowCopy();
+          copyTextWithHaptic(href);
+        }
+        return;
+      }
+      const homeDirectory = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(latest.environmentId),
+      )?.homeDirectory;
+      const target = resolveFileChipTarget(href, latest.workspaceRoot, homeDirectory);
+      if (!target) return;
+      switch (actionId) {
+        case "copy-full-path":
+        case "copy-relative-path": {
+          const presentation = resolveMarkdownLinkPresentation(href);
+          const path =
+            presentation.kind === "file"
+              ? resolveFileLinkPath(latest.workspaceRoot, presentation.path, homeDirectory)
+              : null;
+          if (presentation.kind !== "file" || path === null) return;
+          cancelPendingWorkRowCopy();
+          markdownLinkRequest.current?.abort();
+          const request = new AbortController();
+          markdownLinkRequest.current = request;
+          void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
+            if (request.signal.aborted) return;
+            const fullPath =
+              latest.workspaceRoot && !isAbsolutePath(found)
+                ? resolveWorkspaceFilePath(latest.workspaceRoot, found)
+                : found;
+            const clipboardPath = fileChipClipboardPath(
+              {
+                ...target,
+                ...(target.fullPath ? { fullPath } : {}),
+                ...(target.relativePath
+                  ? {
+                      relativePath:
+                        resolveWorkspaceRelativeFilePath(latest.workspaceRoot, fullPath) ??
+                        target.relativePath,
+                    }
+                  : {}),
+              },
+              actionId,
+            );
+            if (clipboardPath !== undefined) copyTextWithHaptic(clipboardPath);
+          });
+          return;
+        }
+        case "open-file":
+          onMarkdownLinkPress(href, false, reply);
+          return;
+        case "save-to-library":
+          latest.shareFileChip(target, "save-to-library");
+          return;
+        case "save":
+          latest.shareFileChip(target);
+          return;
+      }
+    },
+    [cancelPendingWorkRowCopy, findFileLinkTarget, onMarkdownLinkPress],
+  );
+
+  return {
+    onInlinePlaybackStart,
+    cancelPendingWorkRowCopy,
+    onCopyThought,
+    onMarkdownLinkPress,
+    onPressPreview,
+    onLinkPress,
+    onImagePress,
+    onFileContextMenuAction,
+  };
+}
+
+// Isolated hook so ThreadFeed's render-time state guards cannot drop React Compiler caching
+// for markdown link/image/reasoning handlers passed into every message row.
+function useThreadMarkdownPresentation(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly detailRef: ScopedThreadRef | null;
+  readonly workspaceRoot: string | null | undefined;
+  readonly feed: ThreadFeedProps["feed"];
+  readonly queuedMessages: ThreadFeedProps["queuedMessages"];
+  readonly skills: ThreadFeedProps["skills"];
+  readonly onCiteAssistantText: ThreadFeedProps["onCiteAssistantText"];
+  readonly markdownLinkScope: string;
+  readonly previewTunnelOff: boolean;
+  readonly markdownStyles: MarkdownStyleSets;
+  readonly openPreview: (
+    scope: string,
+    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+  ) => void;
+  readonly copyThought: (text: string) => Promise<void>;
+  readonly shareFileChip: ReturnType<typeof useFileChipShare>;
+  readonly openThreadLink: ReturnType<typeof useOpenThreadLink>;
+  readonly openLocalPreview: ReturnType<typeof useOpenLocalPreview>;
+  readonly openPullRequest: ReturnType<typeof useOpenPullRequest>;
+  readonly workRowCopyRef: RefObject<WorkRowCopyCoordinator | null>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const {
+    onInlinePlaybackStart,
+    cancelPendingWorkRowCopy,
+    onCopyThought,
+    onMarkdownLinkPress,
+    onPressPreview,
+    onLinkPress,
+    onImagePress,
+    onFileContextMenuAction,
+  } = useThreadMarkdownActions(input);
+
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(input.environmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
+  const resolveImageSource = useMarkdownImageSource({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    workspaceRoot: input.workspaceRoot ?? null,
+  });
+
+  const fileEmbedLabel = (href: string, standalone: boolean) =>
+    markdownFileEmbedLabel(
+      href,
+      {
+        environmentId: input.environmentId,
+        threadId: input.threadId,
+        workspaceRoot: input.workspaceRoot,
+      },
+      standalone,
+    );
+
+  const fileContextMenu = (href: string) => {
+    const skill = enrichedSkillReference(href, input.skills);
+    if (skill) {
+      return {
+        title: formatProviderSkillDisplayName(skill),
+        actions: [
+          {
+            id: "open-skill",
+            title: gt`View instructions`,
+            disabled: !enrichedSkillInstructionsPath(skill),
+          },
+          { id: "copy-skill", title: gt`Copy skill` },
+        ],
+      };
+    }
+    const connection = appAtomRegistry.get(
+      environmentSession.preparedConnectionValueAtom(input.environmentId),
+    );
+    const link = parseThreadLinkHref(
+      href,
+      Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
+    );
+    const thread = link
+      ? (resolveThreadLink((atom) => appAtomRegistry.get(atom), link, input.environmentId) ??
+        (link.environmentId === null ? scopeThreadRef(input.environmentId, link.threadId) : null))
+      : null;
+    if (thread) {
+      return {
+        title:
+          appAtomRegistry.get(environmentThreadShells.threadShellAtom(thread))?.title ?? gt`Thread`,
+        actions: [
+          { id: "open-thread", title: gt`Open thread` },
+          { id: "copy-thread-link", title: gt`Copy link` },
+        ],
+      };
+    }
+    if (!input.previewTunnelOff && loopbackUrlForDevice(href)) {
+      return {
+        title: href,
+        actions: [
+          { id: "open-on-device", title: gt`Open on this device` },
+          { id: "copy-link", title: gt`Copy link` },
+        ],
+      };
+    }
+    const homeDirectory = appAtomRegistry.get(
+      serverEnvironment.configValueAtom(input.environmentId),
+    )?.homeDirectory;
+    const target = resolveFileChipTarget(href, input.workspaceRoot, homeDirectory);
+    return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
+  };
+
+  const markdownLinkHandlers = buildMarkdownLinkHandlers({
+    fileEmbedLabel,
+    onLinkPress,
+    linkCustomization: enrichedThreadLinkCustomization,
+    onImagePress,
+    resolveImageSource,
+    windowsDrivePaths,
+    fileContextMenu,
+    onFileContextMenuAction,
+  });
+
+  // Preserve identity across non-media feed updates (tool calls, text messages) via serialized key.
+  const storedMediaSizesKey = serializeStoredMediaSizes(input.feed);
+  const storedMediaSizes: Readonly<
+    Record<string, { readonly width: number; readonly height: number }>
+  > = storedMediaSizesKey
+    ? (JSON.parse(storedMediaSizesKey) as Record<
+        string,
+        { readonly width: number; readonly height: number }
+      >)
+    : EMPTY_STORED_MEDIA_SIZES;
+
+  const assistantLinkStyle = {
+    color: input.markdownStyles.assistant.nativeTextStyle.linkColor,
+    fontSize: input.markdownStyles.assistant.nativeTextStyle.fontSize,
+    lineHeight: input.markdownStyles.assistant.nativeTextStyle.lineHeight,
+  };
+  const openFileFallbackLabel = gt`Open file`;
+  const openNamedFileLabel = (name: string) => gt`Open ${{ name }}`;
+
+  const renderMarkdownImage = createRenderMarkdownImage({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    workspaceRoot: input.workspaceRoot,
+    storedMediaSizes,
+    assistantLinkStyle,
+    onMarkdownLinkPress,
+    onInlinePlaybackStart,
+    onPressPreview,
+    openFileFallbackLabel,
+    openNamedFileLabel,
+  });
+
+  const renderViewedImageEntry = (image: MarkdownImageRequest, proxyMaxWidth?: number) => {
+    const viewedImage = resolveViewedImageAsset(image.href, {
+      threadId: input.threadId,
+      workspaceRoot: input.workspaceRoot,
+    });
+    const media = viewedImage
+      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(image.href), {
+          environmentId: input.environmentId,
+          threadId: input.threadId,
+          workspaceRoot: input.workspaceRoot,
+          imageEmbed: true,
+        })
+      : null;
+    const actionsSource = media?.source.actionsSource;
+    return viewedImage ? (
+      <ThreadMarkdownImage
+        environmentId={input.environmentId}
+        resource={viewedImage.resource}
+        alt={viewedImage.alt}
+        storedSize={lookupViewedImageStoredSize(
+          storedMediaSizes,
+          image.href,
+          viewedImage.resource.path,
+        )}
+        proxyMaxWidth={proxyMaxWidth}
+        srcFragment={viewedImage.srcFragment}
+        actionsSource={
+          actionsSource && "resource" in actionsSource
+            ? { ...actionsSource, resource: viewedImage.resource }
+            : undefined
+        }
+        onPressPreview={onPressPreview}
+      />
+    ) : null;
+  };
+  const renderViewedImage: MarkdownImageRenderer = (image) => renderViewedImageEntry(image);
+  const renderViewedImageTile: MarkdownImageRenderer = (image) =>
+    renderViewedImageEntry(image, GALLERY_TILE_PROXY_WIDTH);
+
+  const renderReasoning = createRenderReasoning({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    assistantMarkdownStyles: input.markdownStyles.assistant,
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    skills: input.skills,
+    onCiteAssistantText: input.onCiteAssistantText,
+    onCopyThought,
+  });
+
+  return {
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    renderViewedImage,
+    renderViewedImageTile,
+    renderReasoning,
+    onPressPreview,
+    onInlinePlaybackStart,
+    cancelPendingWorkRowCopy,
+  };
+}
+
+function deriveGroupedThreadFeed(
+  groupFeed: ReturnType<typeof createThreadFeedGrouping>,
+  presentedFeed: ReadonlyArray<ThreadFeedRow>,
+  workflowOpeningMessageId: string | undefined,
+  setupAnchorIndex: number | undefined,
+) {
+  return groupFeed(presentedFeed, {
+    workflowOpeningMessageId,
+    setupAnchorIndex,
+  });
+}
+
+function useThreadFeedRows(input: {
+  readonly basePresentedFeed: ReturnType<typeof useThreadFeedPresentation>["presentation"];
+  readonly feed: ThreadFeedProps["feed"];
+  readonly guestShare: ReturnType<typeof useThreadGuestShare>;
+  readonly toolCallVisibility: ToolCallVisibility | undefined;
+  readonly worktreeSetup: ThreadFeedProps["worktreeSetup"];
+  readonly preparingWorktree: ThreadFeedProps["preparingWorktree"];
+  readonly workflowOpening: WorkflowOpening | null;
+  readonly historyGaps: NonNullable<ThreadFeedProps["historyControls"]>["gaps"] | undefined;
+}) {
+  const m = useMessages();
+  const [appendPendingTurn] = useState(createPendingTurnAppender);
+  const [viewedImagesChunkCache] = useState(
+    () => new WeakMap<ThreadFeedRow, ReadonlyArray<ThreadFeedRow>>(),
+  );
+  const [groupFeed] = useState(createThreadFeedGrouping);
+
+  const presentedFeed = chunkViewedImagesFeedRows(
+    appendGuestPendingMessages(
+      appendPendingTurn(input.basePresentedFeed, { zen: input.toolCallVisibility === "zen" }, m),
+      input.guestShare,
+      m,
+    ),
+    viewedImagesChunkCache,
+  );
+  const skipAutoPrefetchForHeavyImages = hasHeavyLoadedFeedImages(input.basePresentedFeed);
+  const pendingFoldMessageId =
+    presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
+    presentedFeed,
+    input.worktreeSetup && worktreeSetupHandedOff(input.worktreeSetup)
+      ? input.worktreeSetup.snapshot
+      : null,
+  );
+  // As on web, setup still running after the agent took the turn rides on the live Working row.
+  const setupFoldRowId =
+    input.worktreeSetup &&
+    worktreeSetupHandedOff(input.worktreeSetup) &&
+    input.worktreeSetup.snapshot.phase === "running"
+      ? (presentedFeed.find(
+          (entry, index) =>
+            index > setupAnchorIndex &&
+            entry.type === "run-fold" &&
+            entry.workingSince !== undefined,
+        )?.id ?? null)
+      : null;
+  const groupedFeed = deriveGroupedThreadFeed(
+    groupFeed,
+    presentedFeed,
+    input.workflowOpening?.messageId,
+    input.worktreeSetup || input.preparingWorktree ? setupAnchorIndex : undefined,
+  );
+  const gapSeamsByRow = historyGapSeamsByRow(
+    input.historyGaps,
+    groupedFeed,
+    (row) =>
+      row.type === "guest-pending" || row.type === "pending-fold"
+        ? undefined
+        : feedEntryHistoryEndOrdinal(row),
+    (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
+  );
+  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  const terminalAssistantMessageIds = (() => {
+    const terminalIdsByTurn = new Map<RunId, string>();
+    for (const entry of input.feed) {
+      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
+        terminalIdsByTurn.set(entry.message.runId, entry.message.id);
+      }
+    }
+    return new Set(terminalIdsByTurn.values());
+  })();
+  const hasPlayableMediaRows = groupedFeed.some(rowMayContainPlayableMedia);
+  const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
+
+  return {
+    presentedFeed,
+    groupedFeed,
+    skipAutoPrefetchForHeavyImages,
+    pendingFoldMessageId,
+    setupAnchorIndex,
+    setupFoldRowId,
+    gapSeamsByRow,
+    gapRowsKey,
+    terminalAssistantMessageIds,
+    hasPlayableMediaRows,
+    hasHtmlRenders,
+  };
+}
+
+interface ThreadFeedListAppearanceData {
+  readonly locale: string;
+  readonly syncing: boolean | undefined;
+  readonly setupDetailsOpen: boolean;
+  readonly disclosureLayout: DisclosureLayout | null;
+  readonly reduceMotion: boolean;
+  readonly onCiteAssistantText: ThreadFeedProps["onCiteAssistantText"];
+  readonly formatMessageTime: (input: string) => string;
+  readonly worktreeSetup: ThreadFeedProps["worktreeSetup"];
+  readonly preparingWorktree: ThreadFeedProps["preparingWorktree"];
+  readonly dispatchingMessageId: MessageId | null;
+  readonly uploadingMessageId: MessageId | null;
+  readonly unsettledTurnId: RunId | null;
+  readonly copiedRowId: string | null;
+  readonly expandedWorkGroups: Record<string, boolean>;
+  readonly expandedWorkRows: Record<string, boolean>;
+  readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+  readonly iconSubtleColor: ColorValue;
+  readonly markdownStyles: MarkdownStyleSets;
+  readonly reviewCommentColors: ReturnType<typeof useReviewCommentColors>;
+  readonly themeAppearance: "light" | "dark";
+  readonly userBubbleColor: ColorValue;
+  readonly viewportWidth: number;
+  readonly contentWidth: number;
+  readonly skills: ThreadFeedProps["skills"];
+  readonly workflowOpening: WorkflowOpening | null;
+}
+
+function buildThreadFeedListAppearanceData(
+  input: ThreadFeedListAppearanceData,
+): ThreadFeedListAppearanceData {
+  return input;
+}
+
+function buildThreadFeedListExtraData(
+  appearance: ThreadFeedListAppearanceData,
+  gapRowsKey: string,
+  gapLoading: boolean,
+) {
+  return { appearance, gapRowsKey, gapLoading };
+}
+
+function useThreadFeedListExtraData(
+  appearanceInput: Omit<ThreadFeedListAppearanceData, "locale">,
+  gapRowsKey: string,
+  gapLoading: boolean,
+) {
+  // Rows hold translated text, so a language switch has to invalidate them.
+  const locale = useLocale();
+  const {
+    syncing,
+    setupDetailsOpen,
+    disclosureLayout,
+    reduceMotion,
+    onCiteAssistantText,
+    formatMessageTime,
+    worktreeSetup,
+    preparingWorktree,
+    dispatchingMessageId,
+    uploadingMessageId,
+    unsettledTurnId,
+    copiedRowId,
+    expandedWorkGroups,
+    expandedWorkRows,
+    workRowSizing,
+    iconSubtleColor,
+    markdownStyles,
+    reviewCommentColors,
+    themeAppearance,
+    userBubbleColor,
+    viewportWidth,
+    contentWidth,
+    skills,
+    workflowOpening,
+  } = appearanceInput;
+  const listAppearanceData = buildThreadFeedListAppearanceData({
+    locale,
+    syncing,
+    setupDetailsOpen,
+    disclosureLayout,
+    reduceMotion,
+    onCiteAssistantText,
+    formatMessageTime,
+    worktreeSetup,
+    preparingWorktree,
+    dispatchingMessageId,
+    uploadingMessageId,
+    unsettledTurnId,
+    copiedRowId,
+    expandedWorkGroups,
+    expandedWorkRows,
+    workRowSizing,
+    iconSubtleColor,
+    markdownStyles,
+    reviewCommentColors,
+    themeAppearance,
+    userBubbleColor,
+    viewportWidth,
+    contentWidth,
+    skills,
+    workflowOpening,
+  });
+  return buildThreadFeedListExtraData(listAppearanceData, gapRowsKey, gapLoading);
+}
+
+interface ThreadFeedRenderItemInput {
+  readonly newSessionLabel: string;
+  readonly m: ReturnType<typeof useMessages>;
+  readonly locale: string;
+  readonly detailRef: ScopedThreadRef | null;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly workspaceRoot: string | null | undefined;
+  readonly skills: ThreadFeedProps["skills"];
+  readonly syncing: boolean | undefined;
+  readonly disclosureLayout: DisclosureLayout | null;
+  readonly setRetainedMediaRowId: Dispatch<SetStateAction<string | null>>;
+  readonly gapSeamsByRow: ReadonlyMap<string | null, ReadonlyArray<string>>;
+  readonly historyLoading: boolean;
+  readonly hasOnLoadGap: boolean;
+  readonly formatMessageTime: (input: string) => string;
+  readonly dispatchingMessageId: MessageId | null;
+  readonly uploadingMessageId: MessageId | null;
+  readonly pendingFoldMessageId: string | null;
+  readonly setupAnchorIndex: number;
+  readonly setupFoldRowId: string | null;
+  readonly worktreeSetup: ThreadFeedProps["worktreeSetup"];
+  readonly preparingWorktree: ThreadFeedProps["preparingWorktree"];
+  readonly setupDetailsOpen: boolean;
+  readonly copiedRowId: string | null;
+  readonly expandedWorkRows: Record<string, boolean>;
+  readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+  readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  readonly terminalAssistantMessageIds: ReadonlySet<string>;
+  readonly unsettledTurnId: RunId | null;
+  readonly compactionLabelsByEntryId: ReturnType<typeof threadFeedCompactionLabels>;
+  readonly failedRunIds: ReadonlySet<RunId>;
+  readonly hasOnEditPendingMessage: boolean;
+  readonly hasOnOpenAgents: boolean;
+  readonly hasOnUseArtifactTemplate: boolean;
+  readonly hasOnCiteAssistantText: boolean;
+  readonly onCancelPendingWorkRowCopy: () => void;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onPlaybackStart: () => void;
+  readonly markdownLinkHandlers: MarkdownLinkHandlers;
+  readonly renderMarkdownImage: MarkdownImageRenderer;
+  readonly renderViewedImage: MarkdownImageRenderer;
+  readonly renderViewedImageTile: MarkdownImageRenderer;
+  readonly renderReasoning: RenderReasoning;
+  readonly iconSubtleColor: ColorValue;
+  readonly replyActionSize: { readonly button: number; readonly icon: number };
+  readonly screenColor: string;
+  readonly userBubbleColor: ColorValue;
+  readonly markdownStyles: MarkdownStyleSets;
+  readonly reviewCommentColors: ReturnType<typeof useReviewCommentColors>;
+  readonly reviewCommentBubbleWidth: number;
+  readonly themeAppearance: "light" | "dark";
+  readonly duoColumns: boolean;
+  readonly userBubbleMaxWidth: number;
+  readonly markdownContentWidth: number;
+  readonly contentWidth: number;
+  readonly workflowOpening: WorkflowOpening | null;
+  readonly stableActions: {
+    readonly onLoadGap: (seam: string) => Promise<unknown>;
+    readonly onOpenSetupDetails: () => void;
+    readonly onEditPendingMessage: NonNullable<ThreadFeedProps["onEditPendingMessage"]>;
+    readonly onOpenAgents: NonNullable<ThreadFeedProps["onOpenAgents"]>;
+    readonly onUseArtifactTemplate: NonNullable<ThreadFeedProps["onUseArtifactTemplate"]>;
+    readonly onCiteAssistantText: NonNullable<ThreadFeedProps["onCiteAssistantText"]>;
+    readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
+    readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
+    readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
+    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+    readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
+    readonly onToggleTurnFold: (runId: RunId) => void;
+  };
+}
+
+function createThreadFeedRenderItem(input: ThreadFeedRenderItemInput) {
+  return (info: { item: GroupedThreadFeedRow; index: number }) => {
+    const gapNodes = input.hasOnLoadGap
+      ? input.gapSeamsByRow
+          .get(info.item.id)
+          ?.map((seam) => (
+            <ThreadFeedGapControl
+              key={seam}
+              loading={input.historyLoading}
+              onLoad={() => input.stableActions.onLoadGap(seam)}
+            />
+          ))
+      : null;
+    const body = (
+      <>
+        {gapNodes}
+        {info.item.type === "message" &&
+        info.item.message.projectedItem?.item.type === "user_message" &&
+        info.item.message.projectedItem.item.freshContext ? (
+          <ThreadContextDivider
+            label={input.newSessionLabel}
+            icon="arrow.clockwise"
+            iconColor={input.iconSubtleColor}
+          />
+        ) : null}
+        {info.item.type === "message" &&
+        !isCompactionCommandFeedEntry(info.item) &&
+        info.item.message.projectedItem?.item.type === "user_message" &&
+        info.item.message.projectedItem.item.modelSwitch ? (
+          <ThreadModelSwitchDivider
+            environmentId={input.environmentId}
+            modelSwitch={info.item.message.projectedItem.item.modelSwitch}
+            iconColor={input.iconSubtleColor}
+          />
+        ) : null}
+        {renderFeedEntry(info, {
+          m: input.m,
+          detailRef: input.detailRef,
+          userMessageGrouping: info.item.userMessageGrouping,
+          formatMessageTime: input.formatMessageTime,
+          environmentId: input.environmentId,
+          dispatchingMessageId: input.dispatchingMessageId,
+          uploadingMessageId: input.uploadingMessageId,
+          pendingFoldMessageId: input.pendingFoldMessageId,
+          setupFoldRowId: input.setupFoldRowId,
+          worktreeSetup: input.worktreeSetup,
+          setupDetailsOpen: input.setupDetailsOpen,
+          onOpenSetupDetails: input.stableActions.onOpenSetupDetails,
+          onEditPendingMessage: input.hasOnEditPendingMessage
+            ? input.stableActions.onEditPendingMessage
+            : null,
+          onOpenAgents: input.hasOnOpenAgents ? input.stableActions.onOpenAgents : undefined,
+          onUseArtifactTemplate: input.hasOnUseArtifactTemplate
+            ? input.stableActions.onUseArtifactTemplate
+            : undefined,
+          onCiteAssistantText: input.hasOnCiteAssistantText
+            ? input.stableActions.onCiteAssistantText
+            : undefined,
+          threadId: input.threadId,
+          copiedRowId: input.copiedRowId,
+          expandedWorkRows: input.expandedWorkRows,
+          workRowSizing: input.workRowSizing,
+          workGroupScrollPositions: input.workGroupScrollPositions,
+          terminalAssistantMessageIds: input.terminalAssistantMessageIds,
+          unsettledTurnId: input.unsettledTurnId,
+          compactionLabelsByEntryId: input.compactionLabelsByEntryId,
+          locale: input.locale,
+          failedRunIds: input.failedRunIds,
+          onCancelPendingWorkRowCopy: input.onCancelPendingWorkRowCopy,
+          onCopyWorkRow: input.stableActions.onCopyWorkRow,
+          onToggleWorkGroup: input.stableActions.onToggleWorkGroup,
+          onToggleWorkRow: input.stableActions.onToggleWorkRow,
+          onToggleToolRow: input.stableActions.onToggleToolRow,
+          onToggleUserMessage: input.stableActions.onToggleUserMessage,
+          onToggleTurnFold: input.stableActions.onToggleTurnFold,
+          onPressPreview: input.onPressPreview,
+          onPlaybackStart: input.onPlaybackStart,
+          markdownLinkHandlers: input.markdownLinkHandlers,
+          renderMarkdownImage: input.renderMarkdownImage,
+          renderViewedImage: input.renderViewedImage,
+          renderViewedImageTile: input.renderViewedImageTile,
+          renderReasoning: input.renderReasoning,
+          iconSubtleColor: input.iconSubtleColor,
+          replyActionSize: input.replyActionSize,
+          screenColor: input.screenColor,
+          userBubbleColor: input.userBubbleColor,
+          markdownStyles: input.markdownStyles,
+          reviewCommentColors: input.reviewCommentColors,
+          reviewCommentBubbleWidth: input.reviewCommentBubbleWidth,
+          themeAppearance: input.themeAppearance,
+          duoColumns: input.duoColumns,
+          userBubbleMaxWidth: input.userBubbleMaxWidth,
+          markdownContentWidth: input.markdownContentWidth,
+          contentWidth: input.contentWidth,
+          threadTitle: input.threadTitle,
+          skills: input.skills,
+          workspaceRoot: input.workspaceRoot,
+          workflowOpening: input.workflowOpening,
+        })}
+        {input.worktreeSetup && info.index === input.setupAnchorIndex ? (
+          <WorktreeSetupCard
+            key={input.threadId}
+            {...input.worktreeSetup}
+            chipCarried={input.setupFoldRowId !== null}
+            detailsOpen={input.setupDetailsOpen}
+            onOpenDetails={input.stableActions.onOpenSetupDetails}
+          />
+        ) : input.preparingWorktree && info.index === input.setupAnchorIndex ? (
+          <WorktreePreparingHeader />
+        ) : null}
+      </>
+    );
+    return (
+      <DisclosureRow
+        key={info.item.id}
+        itemKey={info.item.id}
+        index={info.index}
+        layout={input.disclosureLayout}
+        // Messages waiting to send are this device's own, so they stay clear.
+        dimmed={
+          input.syncing === true &&
+          info.item.type !== "guest-pending" &&
+          info.item.type !== "pending-fold" &&
+          info.item.pendingMessage === undefined
+        }
+      >
+        <ThreadMediaVisibility
+          enabled={rowMayContainPlayableMedia(info.item)}
+          rowId={info.item.id}
+          setRetainedRowId={input.setRetainedMediaRowId}
+        >
+          {body}
+        </ThreadMediaVisibility>
+      </DisclosureRow>
+    );
+  };
+}
+
+function useStableThreadFeedActions(input: {
+  readonly onLoadGap: ((seam: string) => Promise<unknown> | void) | undefined;
+  readonly onOpenSetupDetails: () => void;
+  readonly onEditPendingMessage: ThreadFeedProps["onEditPendingMessage"];
+  readonly onOpenAgents: ThreadFeedProps["onOpenAgents"];
+  readonly onUseArtifactTemplate: ThreadFeedProps["onUseArtifactTemplate"];
+  readonly onCiteAssistantText: ThreadFeedProps["onCiteAssistantText"];
+  readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
+  readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
+  readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
+  readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+  readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
+  readonly onToggleTurnFold: (runId: RunId) => void;
+}) {
+  const actionsRef = useRef({
+    onLoadGap: input.onLoadGap,
+    onOpenSetupDetails: input.onOpenSetupDetails,
+    onEditPendingMessage: input.onEditPendingMessage,
+    onOpenAgents: input.onOpenAgents,
+    onUseArtifactTemplate: input.onUseArtifactTemplate,
+    onCiteAssistantText: input.onCiteAssistantText,
+    onCopyWorkRow: input.onCopyWorkRow,
+    onToggleWorkGroup: input.onToggleWorkGroup,
+    onToggleWorkRow: input.onToggleWorkRow,
+    onToggleToolRow: input.onToggleToolRow,
+    onToggleUserMessage: input.onToggleUserMessage,
+    onToggleTurnFold: input.onToggleTurnFold,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps renderItem callbacks stable while always invoking latest handlers
+  useLayoutEffect(() => {
+    actionsRef.current = {
+      onLoadGap: input.onLoadGap,
+      onOpenSetupDetails: input.onOpenSetupDetails,
+      onEditPendingMessage: input.onEditPendingMessage,
+      onOpenAgents: input.onOpenAgents,
+      onUseArtifactTemplate: input.onUseArtifactTemplate,
+      onCiteAssistantText: input.onCiteAssistantText,
+      onCopyWorkRow: input.onCopyWorkRow,
+      onToggleWorkGroup: input.onToggleWorkGroup,
+      onToggleWorkRow: input.onToggleWorkRow,
+      onToggleToolRow: input.onToggleToolRow,
+      onToggleUserMessage: input.onToggleUserMessage,
+      onToggleTurnFold: input.onToggleTurnFold,
+    };
+  });
+
+  return useMemo(
+    () => ({
+      onLoadGap: (seam: string) => Promise.resolve(actionsRef.current.onLoadGap?.(seam)),
+      onOpenSetupDetails: () => actionsRef.current.onOpenSetupDetails(),
+      onEditPendingMessage: (
+        pending: Parameters<NonNullable<ThreadFeedProps["onEditPendingMessage"]>>[0],
+      ) => actionsRef.current.onEditPendingMessage?.(pending),
+      onOpenAgents: () => actionsRef.current.onOpenAgents?.(),
+      onUseArtifactTemplate: (template: CodexArtifactTemplate) =>
+        actionsRef.current.onUseArtifactTemplate?.(template),
+      onCiteAssistantText: (citation: AssistantCitation) =>
+        actionsRef.current.onCiteAssistantText?.(citation),
+      onCopyWorkRow: (request: WorkRowCopyRequest) => actionsRef.current.onCopyWorkRow(request),
+      onToggleWorkGroup: (groupId: string, anchorKey: string) =>
+        actionsRef.current.onToggleWorkGroup(groupId, anchorKey),
+      onToggleWorkRow: (rowId: string, anchorKey: string) =>
+        actionsRef.current.onToggleWorkRow(rowId, anchorKey),
+      onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) =>
+        actionsRef.current.onToggleToolRow(rowId, anchorKey, groupId),
+      onToggleUserMessage: (rowId: string, anchorKey: string) =>
+        actionsRef.current.onToggleUserMessage(rowId, anchorKey),
+      onToggleTurnFold: (runId: RunId) => actionsRef.current.onToggleTurnFold(runId),
+    }),
+    [],
+  );
+}
+
+function useThreadFeedRenderItem(
+  input: Omit<ThreadFeedRenderItemInput, "newSessionLabel" | "stableActions"> & {
+    readonly onLoadGap: ((seam: string) => Promise<unknown> | void) | undefined;
+    readonly onOpenSetupDetails: () => void;
+    readonly onEditPendingMessage: ThreadFeedProps["onEditPendingMessage"];
+    readonly onOpenAgents: ThreadFeedProps["onOpenAgents"];
+    readonly onUseArtifactTemplate: ThreadFeedProps["onUseArtifactTemplate"];
+    readonly onCiteAssistantText: ThreadFeedProps["onCiteAssistantText"];
+    readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
+    readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
+    readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
+    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+    readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
+    readonly onToggleTurnFold: (runId: RunId) => void;
+  },
+) {
+  const gt = useGT();
+  const stableActions = useStableThreadFeedActions(input);
+
+  return createThreadFeedRenderItem({
+    newSessionLabel: gt`New session`,
+    m: input.m,
+    locale: input.locale,
+    detailRef: input.detailRef,
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    threadTitle: input.threadTitle,
+    workspaceRoot: input.workspaceRoot,
+    skills: input.skills,
+    syncing: input.syncing,
+    disclosureLayout: input.disclosureLayout,
+    setRetainedMediaRowId: input.setRetainedMediaRowId,
+    gapSeamsByRow: input.gapSeamsByRow,
+    historyLoading: input.historyLoading,
+    hasOnLoadGap: input.hasOnLoadGap,
+    formatMessageTime: input.formatMessageTime,
+    dispatchingMessageId: input.dispatchingMessageId,
+    uploadingMessageId: input.uploadingMessageId,
+    pendingFoldMessageId: input.pendingFoldMessageId,
+    setupAnchorIndex: input.setupAnchorIndex,
+    setupFoldRowId: input.setupFoldRowId,
+    worktreeSetup: input.worktreeSetup,
+    preparingWorktree: input.preparingWorktree,
+    setupDetailsOpen: input.setupDetailsOpen,
+    copiedRowId: input.copiedRowId,
+    expandedWorkRows: input.expandedWorkRows,
+    workRowSizing: input.workRowSizing,
+    workGroupScrollPositions: input.workGroupScrollPositions,
+    terminalAssistantMessageIds: input.terminalAssistantMessageIds,
+    unsettledTurnId: input.unsettledTurnId,
+    compactionLabelsByEntryId: input.compactionLabelsByEntryId,
+    failedRunIds: input.failedRunIds,
+    hasOnEditPendingMessage: input.hasOnEditPendingMessage,
+    hasOnOpenAgents: input.hasOnOpenAgents,
+    hasOnUseArtifactTemplate: input.hasOnUseArtifactTemplate,
+    hasOnCiteAssistantText: input.hasOnCiteAssistantText,
+    onCancelPendingWorkRowCopy: input.onCancelPendingWorkRowCopy,
+    onPressPreview: input.onPressPreview,
+    onPlaybackStart: input.onPlaybackStart,
+    markdownLinkHandlers: input.markdownLinkHandlers,
+    renderMarkdownImage: input.renderMarkdownImage,
+    renderViewedImage: input.renderViewedImage,
+    renderViewedImageTile: input.renderViewedImageTile,
+    renderReasoning: input.renderReasoning,
+    iconSubtleColor: input.iconSubtleColor,
+    replyActionSize: input.replyActionSize,
+    screenColor: input.screenColor,
+    userBubbleColor: input.userBubbleColor,
+    markdownStyles: input.markdownStyles,
+    reviewCommentColors: input.reviewCommentColors,
+    reviewCommentBubbleWidth: input.reviewCommentBubbleWidth,
+    themeAppearance: input.themeAppearance,
+    duoColumns: input.duoColumns,
+    userBubbleMaxWidth: input.userBubbleMaxWidth,
+    markdownContentWidth: input.markdownContentWidth,
+    contentWidth: input.contentWidth,
+    workflowOpening: input.workflowOpening,
+    stableActions,
+  });
+}
+
 type DisclosureLayout = {
   /** Each row's top relative to the anchor row's top, before the toggle. */
   positions: ReadonlyMap<string, number>;
@@ -3946,13 +5704,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
-  const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const openLocalPreview = useOpenLocalPreview();
   const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
-  // Without the tunnel, loopback links fall through to the system browser like any other link.
-  const deviceLoopbackUrl = (href: string) =>
-    previewTunnelOff ? null : loopbackUrlForDevice(href);
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
@@ -4013,24 +5767,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
     interactionState;
-  const markdownLinkRequest = useRef<AbortController | null>(null);
-  const onInlinePlaybackStart = () => {
-    markdownLinkRequest.current?.abort();
-  };
-  const cancelPendingWorkRowCopy = () => {
-    notifyClipboardWriteStart();
-  };
-  useFocusEffect(
-    useCallback(
-      () => () => {
-        markdownLinkRequest.current?.abort();
-        workRowCopyRef.current?.cancel();
-      },
-      [],
-    ),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to app clipboard writes so a slow work-row detail fetch never overwrites a newer copy
-  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
   // A preview belongs to the thread and presentation it was opened from: a change closes it and
   // aborts a pending lookup.
   const markdownLinkScope = JSON.stringify([
@@ -4038,15 +5774,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.threadId,
     props.contentPresentation.kind,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A scope change (thread or presentation) aborts pending link lookups and copy detail fetches opened from the old scope.
-  useLayoutEffect(
-    () => () => {
-      markdownLinkRequest.current?.abort();
-      workRowCopyRef.current?.cancel();
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-run cleanup whenever scope changes
-    [markdownLinkScope],
-  );
   const [preview, setPreview] = useState<{
     readonly scope: string;
     readonly file: FilePreviewSource | null;
@@ -4142,682 +5869,36 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const screenColor = theme["--color-screen"];
   const userBubbleColor = theme["--color-user-bubble"];
-  const openSkillInstructions = (path: string) => {
-    void Haptics.selectionAsync();
-    navigation.navigate("ThreadFile", {
-      environmentId: String(props.environmentId),
-      threadId: String(props.threadId),
-      path: fileRoutePathSegments(path),
-    });
-  };
-  // The message's own server serves T3 Code, so its thread routes open here too.
-  const parseMessageThreadLink = (href: string) => {
-    const connection = appAtomRegistry.get(
-      environmentSession.preparedConnectionValueAtom(props.environmentId),
-    );
-    return parseThreadLinkHref(
-      href,
-      Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
-    );
-  };
-  const resolveLinkedThread = (href: string) => {
-    const link = parseMessageThreadLink(href);
-    if (!link) return null;
-    const resolved = resolveThreadLink(
-      (atom) => appAtomRegistry.get(atom),
-      link,
-      props.environmentId,
-    );
-    if (resolved !== null || link.environmentId !== null) return resolved;
-    // A v1 link names no environment, so it falls back to this message's.
-    return scopeThreadRef(props.environmentId, link.threadId);
-  };
-  const readHomeDirectory = () =>
-    appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
-  // Prefer the thread workspace before looking across projects or in agent directories.
-  const findFileLinkTarget = async (
-    linkPath: string,
-    path: string,
-    signal: AbortSignal,
-    reply: MarkdownLinkReply | undefined,
-  ): Promise<string> => {
-    const relativePath = resolveWorkspaceRelativeFilePath(props.workspaceRoot, path);
-    // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
-    const exactPath = linkPath.replace(/^(?:\.[\\/]+)+/, "");
-    if (
-      !props.workspaceRoot ||
-      !relativePath ||
-      /[\\/]$/.test(linkPath) ||
-      workspaceLinkLookupQuery(exactPath, props.workspaceRoot) === null ||
-      !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
-    ) {
-      return relativePath ?? path;
-    }
-    const workspaceRoot = props.workspaceRoot;
-    const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
-    const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
-    const queryOptions = { signal, reportFailure: false, reportDefect: false };
-    const searchFiles = (root: string) =>
-      executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.searchEntries({
-          environmentId: props.environmentId,
-          input: {
-            cwd: root,
-            query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
-            kind: "file",
-            limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
-          },
-        }),
-        queryOptions,
-      ).then((result) => ({
-        root,
-        entries: result._tag === "Success" ? result.value.entries : [],
-      }));
-    const searchRoot =
-      exactPath === linkPath ? searchFiles : async (root: string) => ({ root, entries: [] });
-    const metadataOf = (target: string) =>
-      executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.fileMetadata({
-          environmentId: props.environmentId,
-          input: { path: target },
-        }),
-        queryOptions,
-      );
-    const lookup = async () => {
-      const own = await searchRoot(workspaceRoot);
-      let match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
-      const otherProject = match === null;
-      let projectSearches: ReadonlyArray<typeof own> = [];
-      if (otherProject) {
-        const threadProjectId = appAtomRegistry.get(
-          environmentThreadShells.threadShellAtom(
-            scopeThreadRef(props.environmentId, props.threadId),
-          ),
-        )?.projectId;
-        const otherRoots = appAtomRegistry
-          .get(environmentProjects.projectsAtom)
-          .flatMap((project) =>
-            project.environmentId === props.environmentId &&
-            project.id !== threadProjectId &&
-            project.workspaceRoot !== workspaceRoot
-              ? [project.workspaceRoot]
-              : [],
-          );
-        if (otherRoots.length > 0) {
-          projectSearches = await Promise.all(otherRoots.map(searchRoot));
-          match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
-        }
-      }
-      const caseInsensitiveMatch = () =>
-        pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches);
-      if (match === null && reply !== undefined && !signal.aborted) {
-        // An unresolved project lookup falls back to the agent's working directories.
-        const original = await metadataOf(originalPath);
-        if (original._tag !== "Success" || original.value !== null) return relativePath;
-        const items =
-          appAtomRegistry.get(
-            environmentThreadDetails.quietThreadAtom(
-              scopeThreadRef(props.environmentId, props.threadId),
-            ),
-          )?.projection.visibleTurnItems ?? [];
-        const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
-          (root) => root !== workspaceRoot,
-        );
-        const delegates = async () =>
-          agentDelegateWorktrees(
-            items,
-            reply,
-            [workspaceRoot, ...visited],
-            await threadFamilies.readWithFamily(
-              appAtomRegistry,
-              props.environmentId,
-              reply.sourceThreadId,
-              () =>
-                appAtomRegistry.get(
-                  environmentThreadShells.environmentThreadsAtom(props.environmentId),
-                ),
-              5_000,
-              signal,
-            ),
-          );
-        const literalFile = async (roots: ReadonlyArray<string>) => {
-          const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
-          const found = await Promise.all(paths.map(metadataOf));
-          if (signal.aborted) return null;
-          const index = found.findIndex(
-            (result) => result._tag === "Success" && result.value?.kind === "file",
-          );
-          return paths[index] ?? null;
-        };
-        return (
-          (await findAgentReplyFile(
-            relativePath,
-            [() => visited, delegates],
-            literalFile,
-            searchRoot,
-          )) ??
-          caseInsensitiveMatch() ??
-          relativePath
-        );
-      }
-      if (match === null) match = caseInsensitiveMatch();
-      if (!match || match === relativePath || signal.aborted) return relativePath;
-      const metadata = await metadataOf(originalPath);
-      // Another project's file never replaces a thread-local file the search missed.
-      return metadata._tag === "Success" &&
-        (basenameLookup && !otherProject
-          ? metadata.value?.kind !== "directory"
-          : metadata.value === null)
-        ? match
-        : relativePath;
-    };
-    return lookup().catch(() => relativePath);
-  };
-  const threadImageGalleryCacheRef = useRef<{
-    readonly projection: OrchestrationV2ThreadProjection | null;
-    readonly feed: typeof props.feed | null;
-    readonly queuedMessages: typeof props.queuedMessages;
-    readonly environmentId: typeof props.environmentId;
-    readonly threadId: typeof props.threadId;
-    readonly workspaceRoot: typeof props.workspaceRoot;
-    readonly images: readonly FilePreviewItem[];
-  } | null>(null);
-  const withThreadImageGallery = (source: FilePreviewSource): FilePreviewSource => {
-    if (source.kind !== "image") return source;
-    const projection =
-      props.detailRef !== null
-        ? (appAtomRegistry.get(environmentThreadDetails.threadAtom(props.detailRef))?.projection ??
-          null)
-        : null;
-    const feedKey = projection === null ? props.feed : null;
-    const cached = threadImageGalleryCacheRef.current;
-    let threadImages: readonly FilePreviewItem[];
-    if (
-      cached !== null &&
-      cached.projection === projection &&
-      cached.feed === feedKey &&
-      (cached.queuedMessages === props.queuedMessages ||
-        (cached.queuedMessages.length === 0 && props.queuedMessages.length === 0)) &&
-      cached.environmentId === props.environmentId &&
-      cached.threadId === props.threadId &&
-      cached.workspaceRoot === props.workspaceRoot
-    ) {
-      threadImages = cached.images;
-    } else {
-      threadImages =
-        projection !== null
-          ? extractThreadChronologicalImagePreviews({
-              projection,
-              environmentId: props.environmentId,
-              threadId: props.threadId,
-              workspaceRoot: props.workspaceRoot,
-              pendingMessages: props.queuedMessages,
-            })
-          : [
-              ...props.feed.flatMap((entry) =>
-                entry.type === "message"
-                  ? messageImageGallery(entry.message, {
-                      environmentId: props.environmentId,
-                      threadId: props.threadId,
-                      workspaceRoot: props.workspaceRoot,
-                    })
-                  : [],
-              ),
-              ...extractThreadChronologicalImagePreviews({
-                projection: null,
-                environmentId: props.environmentId,
-                threadId: props.threadId,
-                workspaceRoot: props.workspaceRoot,
-                pendingMessages: props.queuedMessages,
-              }),
-            ];
-      threadImageGalleryCacheRef.current = {
-        projection,
-        feed: feedKey,
-        queuedMessages: props.queuedMessages,
-        environmentId: props.environmentId,
-        threadId: props.threadId,
-        workspaceRoot: props.workspaceRoot,
-        images: threadImages,
-      };
-    }
-    const baseSource: FilePreviewSource =
-      source.gallery === undefined ? source : { ...source, gallery: undefined };
-    return {
-      ...baseSource,
-      gallery: filePreviewGallery(baseSource, threadImages, { insertUnmatchedAt: "end" }),
-    };
-  };
-  const onMarkdownLinkPress = (href: string, imageEmbed = false, reply?: MarkdownLinkReply) => {
-    markdownLinkRequest.current?.abort();
-    const request = new AbortController();
-    markdownLinkRequest.current = request;
-    const skill = enrichedSkillReference(href, props.skills);
-    if (skill) {
-      const instructionsPath = enrichedSkillInstructionsPath(skill);
-      if (instructionsPath) openSkillInstructions(instructionsPath);
-      return;
-    }
-    // Safari would open the phone's own localhost, so these open on the device by default.
-    const deviceUrl = deviceLoopbackUrl(href);
-    if (deviceUrl) {
-      openLocalPreview(
-        { environmentId: String(props.environmentId), threadId: String(props.threadId) },
-        deviceUrl,
-      );
-      return;
-    }
-    if (parseMessageThreadLink(href)) {
-      const target = resolveLinkedThread(href);
-      if (target) openThreadLink(target);
-      return;
-    }
-    const workflowRun = parseWorkflowRunHref(href);
-    if (workflowRun) {
-      navigation.navigate("WorkflowRun", workflowRun);
-      return;
-    }
-    const media = resolveMarkdownMediaPreview(href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId,
-      workspaceRoot: props.workspaceRoot,
-      imageEmbed,
-    });
-    if (media && media.kind !== "file") {
-      void Haptics.selectionAsync();
-      const scope = markdownLinkScope;
-      const openMediaPreview = (preview = media) => {
-        if (request.signal.aborted) return;
-        openPreview(
-          scope,
-          preview.kind === "video"
-            ? { video: preview.source }
-            : { file: withThreadImageGallery(preview.source) },
-        );
-      };
-      const resource = "resource" in media.source ? media.source.resource : null;
-      const mediaPath = resource && "path" in resource ? resource.path : null;
-      if (
-        typeof mediaPath === "string" &&
-        readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
-      ) {
-        void executeAtomQuery(
-          appAtomRegistry,
-          projectEnvironment.fileMetadata({
-            environmentId: props.environmentId,
-            input: { path: mediaPath },
-          }),
-          { signal: request.signal, reportFailure: false, reportDefect: false },
-        )
-          .then(async (result) => {
-            if (request.signal.aborted) return;
-            if (result._tag === "Success" && result.value?.kind === "directory") {
-              navigation.navigate("ThreadFile", {
-                environmentId: String(props.environmentId),
-                threadId: String(props.threadId),
-                path: fileRoutePathSegments(mediaPath),
-              });
-              return;
-            }
-            if (result._tag === "Success" && result.value === null) {
-              const presentation = resolveMarkdownLinkPresentation(href);
-              if (presentation.kind === "file") {
-                const target = await findFileLinkTarget(
-                  presentation.path,
-                  mediaPath,
-                  request.signal,
-                  reply,
-                );
-                if (request.signal.aborted) return;
-                const fullPath =
-                  props.workspaceRoot && !isAbsolutePath(target)
-                    ? resolveWorkspaceFilePath(props.workspaceRoot, target)
-                    : target;
-                if (fullPath !== mediaPath) {
-                  openMediaPreview(
-                    retargetMarkdownMediaPreview(media, fullPath, props.workspaceRoot),
-                  );
-                  return;
-                }
-              }
-            }
-            openMediaPreview();
-          })
-          .catch(() => openMediaPreview());
-      } else openMediaPreview();
-      return;
-    }
-
-    const presentation = resolveMarkdownLinkPresentation(href);
-    if (presentation.kind === "file") {
-      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
-      if (path === null) return;
-      void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
-        if (request.signal.aborted) return;
-        void Haptics.selectionAsync();
-        navigation.navigate("ThreadFile", {
-          environmentId: String(props.environmentId),
-          threadId: String(props.threadId),
-          path: fileRoutePathSegments(target),
-          ...(presentation.line ? { line: String(presentation.line) } : {}),
-        });
-      });
-      return;
-    }
-
-    if (presentation.href) {
-      if (/^https?:\/\//i.test(presentation.href) && isPdfFile({ name: presentation.href })) {
-        openPreview(markdownLinkScope, {
-          file: { kind: "pdf", uri: presentation.href, name: "Document.pdf" },
-        });
-        return;
-      }
-      void openPullRequest(presentation.href);
-    }
-  };
-  const windowsDrivePaths = useAtomValue(
-    serverEnvironment.configValueAtom(props.environmentId),
-    (config) => config?.environment.capabilities.windowsDrivePaths,
-  );
-  const resolveImageSource = useMarkdownImageSource({
+  const markdownStyles = useMarkdownStyles();
+  const {
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    renderViewedImage,
+    renderViewedImageTile,
+    renderReasoning,
+    onPressPreview,
+    onInlinePlaybackStart,
+    cancelPendingWorkRowCopy,
+  } = useThreadMarkdownPresentation({
     environmentId: props.environmentId,
     threadId: props.threadId,
-    workspaceRoot: props.workspaceRoot ?? null,
+    detailRef: props.detailRef,
+    workspaceRoot: props.workspaceRoot,
+    feed: props.feed,
+    queuedMessages: props.queuedMessages,
+    skills: props.skills,
+    onCiteAssistantText: props.onCiteAssistantText,
+    markdownLinkScope,
+    previewTunnelOff,
+    markdownStyles,
+    openPreview,
+    copyThought,
+    shareFileChip,
+    openThreadLink,
+    openLocalPreview,
+    openPullRequest,
+    workRowCopyRef,
   });
-  const markdownLinkHandlers: MarkdownLinkHandlers = {
-    fileEmbedLabel: (href, standalone) =>
-      markdownFileEmbedLabel(
-        href,
-        {
-          environmentId: props.environmentId,
-          threadId: props.threadId,
-          workspaceRoot: props.workspaceRoot,
-        },
-        standalone,
-      ),
-    onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
-    linkCustomization: enrichedThreadLinkCustomization,
-    onImagePress: (href) => onMarkdownLinkPress(href, true),
-    resolveImageSource,
-    windowsDrivePaths,
-    fileContextMenu: (href) => {
-      const skill = enrichedSkillReference(href, props.skills);
-      if (skill) {
-        return {
-          title: formatProviderSkillDisplayName(skill),
-          actions: [
-            {
-              id: "open-skill",
-              title: gt`View instructions`,
-              disabled: !enrichedSkillInstructionsPath(skill),
-            },
-            { id: "copy-skill", title: gt`Copy skill` },
-          ],
-        };
-      }
-      const thread = resolveLinkedThread(href);
-      if (thread) {
-        return {
-          title:
-            appAtomRegistry.get(environmentThreadShells.threadShellAtom(thread))?.title ??
-            gt`Thread`,
-          actions: [
-            { id: "open-thread", title: gt`Open thread` },
-            { id: "copy-thread-link", title: gt`Copy link` },
-          ],
-        };
-      }
-      // The environment's localhost, which this device can only reach through the tunnel.
-      if (deviceLoopbackUrl(href)) {
-        return {
-          title: href,
-          actions: [
-            { id: "open-on-device", title: gt`Open on this device` },
-            { id: "copy-link", title: gt`Copy link` },
-          ],
-        };
-      }
-      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
-      return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
-    },
-    onFileContextMenuAction: (href, actionId, reply) => {
-      const skill = enrichedSkillReference(href, props.skills);
-      if (skill) {
-        const instructionsPath = enrichedSkillInstructionsPath(skill);
-        if (actionId === "open-skill" && instructionsPath) openSkillInstructions(instructionsPath);
-        else if (actionId === "copy-skill") {
-          cancelPendingWorkRowCopy();
-          copyTextWithHaptic(`$${skill.name}`);
-        }
-        return;
-      }
-      const thread = resolveLinkedThread(href);
-      if (thread) {
-        if (actionId === "open-thread") onMarkdownLinkPress(href);
-        else if (actionId === "copy-thread-link") {
-          cancelPendingWorkRowCopy();
-          copyTextWithHaptic(hostedThreadLink(thread));
-        }
-        return;
-      }
-      const deviceUrl = deviceLoopbackUrl(href);
-      if (deviceUrl) {
-        if (actionId === "open-on-device") {
-          markdownLinkRequest.current?.abort();
-          openLocalPreview(
-            { environmentId: String(props.environmentId), threadId: String(props.threadId) },
-            deviceUrl,
-          );
-        } else if (actionId === "copy-link") {
-          cancelPendingWorkRowCopy();
-          copyTextWithHaptic(href);
-        }
-        return;
-      }
-      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
-      if (!target) return;
-      switch (actionId) {
-        case "copy-full-path":
-        case "copy-relative-path": {
-          const presentation = resolveMarkdownLinkPresentation(href);
-          const path =
-            presentation.kind === "file"
-              ? resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory())
-              : null;
-          if (presentation.kind !== "file" || path === null) return;
-          cancelPendingWorkRowCopy();
-          markdownLinkRequest.current?.abort();
-          const request = new AbortController();
-          markdownLinkRequest.current = request;
-          void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
-            if (request.signal.aborted) return;
-            const fullPath =
-              props.workspaceRoot && !isAbsolutePath(found)
-                ? resolveWorkspaceFilePath(props.workspaceRoot, found)
-                : found;
-            const clipboardPath = fileChipClipboardPath(
-              {
-                ...target,
-                ...(target.fullPath ? { fullPath } : {}),
-                ...(target.relativePath
-                  ? {
-                      relativePath:
-                        resolveWorkspaceRelativeFilePath(props.workspaceRoot, fullPath) ??
-                        target.relativePath,
-                    }
-                  : {}),
-              },
-              actionId,
-            );
-            if (clipboardPath !== undefined) copyTextWithHaptic(clipboardPath);
-          });
-          return;
-        }
-        case "open-file":
-          onMarkdownLinkPress(href, false, reply);
-          return;
-        case "save-to-library":
-          shareFileChip(target, "save-to-library");
-          return;
-        case "save":
-          shareFileChip(target);
-          return;
-      }
-    },
-  };
-  // The image renderer is shared by every row; a size key names one host file, so merge them.
-  const storedMediaSizes = useMemo(() => {
-    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
-    for (const entry of props.feed) {
-      if (entry.type === "message" && entry.message.mediaSizes) {
-        Object.assign(sizes, entry.message.mediaSizes);
-      }
-    }
-    return sizes;
-  }, [props.feed]);
-  const renderMarkdownImage: MarkdownImageRenderer = (image) => {
-    const media = resolveMarkdownMediaPreview(image.href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId,
-      workspaceRoot: props.workspaceRoot,
-      imageEmbed: true,
-    });
-    if (media?.kind === "video") {
-      return (
-        <ThreadMarkdownVideo
-          key={image.href}
-          source={{ ...media.source, name: image.alt ?? media.source.name }}
-          onPlaybackStart={onInlinePlaybackStart}
-        />
-      );
-    }
-    if (media?.kind === "audio") {
-      return (
-        <ThreadInlineFilePreview
-          key={image.href}
-          source={media.source}
-          onOpen={() => onMarkdownLinkPress(image.href, true)}
-          onPlaybackStart={onInlinePlaybackStart}
-        />
-      );
-    }
-    const fileLink = resolveMarkdownLinkPresentation(image.href);
-    if (
-      (media && (media.kind === "pdf" || media.kind === "document" || media.kind === "file")) ||
-      (fileLink.kind === "file" && fileLink.line !== undefined)
-    ) {
-      const name =
-        media?.source.name ?? (fileLink.kind === "file" ? fileLink.label : gt`Open file`);
-      return (
-        <Text
-          accessibilityRole="link"
-          accessibilityLabel={gt`Open ${{ name }}`}
-          onPress={() => onMarkdownLinkPress(image.href, true)}
-          style={{
-            color: markdownStyles.assistant.nativeTextStyle.linkColor,
-            fontSize: markdownStyles.assistant.nativeTextStyle.fontSize,
-            lineHeight: markdownStyles.assistant.nativeTextStyle.lineHeight,
-          }}
-        >
-          {name}
-        </Text>
-      );
-    }
-    const imageSource = classifyMarkdownImageSource(image.href, props.workspaceRoot ?? null);
-    if (imageSource._tag === "Direct") {
-      return (
-        <ThreadMarkdownImageView
-          uri={normalizeNativeMarkdownUrl(imageSource.uri)}
-          sourceKey={imageSource.uri}
-          format={
-            /\.svg(?:[?#]|$)/i.test(imageSource.uri) || INLINE_SVG_DATA_URL.test(imageSource.uri)
-              ? "svg"
-              : undefined
-          }
-          unavailable={false}
-          alt={image.alt}
-          actionsSource={media?.source.actionsSource}
-          onPressPreview={onPressPreview}
-        />
-      );
-    }
-    if (
-      media?.kind !== "image" ||
-      !("resource" in media.source) ||
-      media.source.resource._tag !== "media-file"
-    ) {
-      return <ThreadMarkdownImageUnavailable alt={image.alt} />;
-    }
-    return (
-      <ThreadMarkdownImage
-        environmentId={media.source.environmentId}
-        resource={media.source.resource}
-        alt={image.alt}
-        storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
-        srcFragment={media.source.srcFragment}
-        actionsSource={media.source.actionsSource}
-        onPressPreview={onPressPreview}
-      />
-    );
-  };
-  const renderViewedImageEntry = (image: MarkdownImageRequest, proxyMaxWidth?: number) => {
-    const viewedImage = resolveViewedImageAsset(image.href, {
-      threadId: props.threadId,
-      workspaceRoot: props.workspaceRoot,
-    });
-    const media = viewedImage
-      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(image.href), {
-          environmentId: props.environmentId,
-          threadId: props.threadId,
-          workspaceRoot: props.workspaceRoot,
-          imageEmbed: true,
-        })
-      : null;
-    const actionsSource = media?.source.actionsSource;
-    return viewedImage ? (
-      <ThreadMarkdownImage
-        environmentId={props.environmentId}
-        resource={viewedImage.resource}
-        alt={viewedImage.alt}
-        storedSize={lookupViewedImageStoredSize(
-          storedMediaSizes,
-          image.href,
-          viewedImage.resource.path,
-        )}
-        proxyMaxWidth={proxyMaxWidth}
-        srcFragment={viewedImage.srcFragment}
-        actionsSource={
-          actionsSource && "resource" in actionsSource
-            ? { ...actionsSource, resource: viewedImage.resource }
-            : undefined
-        }
-        onPressPreview={onPressPreview}
-      />
-    ) : null;
-  };
-  const renderViewedImage: MarkdownImageRenderer = (image) => renderViewedImageEntry(image);
-  const renderViewedImageTile: MarkdownImageRenderer = (image) =>
-    renderViewedImageEntry(image, GALLERY_TILE_PROXY_WIDTH);
-  const markdownStyles = useMarkdownStyles();
-  const renderReasoning: RenderReasoning = (text, options) => (
-    <AssistantMarkdownContent
-      markdown={text}
-      environmentId={props.environmentId}
-      onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
-      {...(options?.sourceId
-        ? {
-            citationSource: { threadId: props.threadId, messageId: options.sourceId },
-            onCiteAssistantText: props.onCiteAssistantText,
-          }
-        : {})}
-      markdownStyles={markdownStyles.assistant}
-      linkHandlers={markdownLinkHandlers}
-      renderImage={renderMarkdownImage}
-      skills={props.skills}
-    />
-  );
   const reviewCommentColors = useReviewCommentColors();
   const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
   const compactionLabelsByEntryId = useMemo(
@@ -4831,34 +5912,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [setupDetailsThreadId, setSetupDetailsThreadId] = useState<string | null>(null);
   const setupDetailsOpen = setupDetailsThreadId === props.threadId && !!props.worktreeSetup;
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
-  const listAppearanceData = {
-    // Rows hold translated text, so a language switch has to invalidate them.
-    locale,
-    syncing: props.syncing,
-    setupDetailsOpen,
-    disclosureLayout,
-    reduceMotion,
-    onCiteAssistantText: props.onCiteAssistantText,
-    formatMessageTime,
-    worktreeSetup: props.worktreeSetup,
-    preparingWorktree: props.preparingWorktree,
-    dispatchingMessageId: props.dispatchingMessageId,
-    uploadingMessageId: props.uploadingMessageId ?? null,
-    unsettledTurnId,
-    copiedRowId,
-    expandedWorkGroups,
-    expandedWorkRows,
-    workRowSizing,
-    iconSubtleColor,
-    markdownStyles,
-    reviewCommentColors,
-    themeAppearance,
-    userBubbleColor,
-    viewportWidth,
-    contentWidth,
-    skills: props.skills,
-    workflowOpening,
-  };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {
       return;
@@ -5010,30 +6063,34 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
-  const [appendPendingTurn] = useState(createPendingTurnAppender);
-  const [viewedImagesChunkCache] = useState(
-    () => new WeakMap<ThreadFeedRow, ReadonlyArray<ThreadFeedRow>>(),
-  );
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
     expandedWorkGroups,
     revealedMessageId,
   );
-  const presentedFeed = chunkViewedImagesFeedRows(
-    appendGuestPendingMessages(
-      appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
-      guestShare,
-      m,
-    ),
-    viewedImagesChunkCache,
-  );
-  const skipAutoPrefetchForHeavyImages = useMemo(
-    () => hasHeavyLoadedFeedImages(basePresentedFeed),
-    [basePresentedFeed],
-  );
-  const pendingFoldMessageId =
-    presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const {
+    presentedFeed,
+    groupedFeed,
+    skipAutoPrefetchForHeavyImages,
+    pendingFoldMessageId,
+    setupAnchorIndex,
+    setupFoldRowId,
+    gapSeamsByRow,
+    gapRowsKey,
+    terminalAssistantMessageIds,
+    hasPlayableMediaRows,
+    hasHtmlRenders,
+  } = useThreadFeedRows({
+    basePresentedFeed,
+    feed: props.feed,
+    guestShare,
+    toolCallVisibility: props.toolCallVisibility,
+    worktreeSetup: props.worktreeSetup,
+    preparingWorktree: props.preparingWorktree,
+    workflowOpening,
+    historyGaps: props.historyControls?.gaps,
+  });
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
@@ -5045,31 +6102,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       expandedTurnIds: new Set(current.expandedTurnIds).add(jumpRunId),
     }));
   }
-  const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
-    presentedFeed,
-    props.worktreeSetup && worktreeSetupHandedOff(props.worktreeSetup)
-      ? props.worktreeSetup.snapshot
-      : null,
-  );
-  // As on web, setup still running after the agent took the turn rides on the live Working row.
-  const setupFoldRowId =
-    props.worktreeSetup &&
-    worktreeSetupHandedOff(props.worktreeSetup) &&
-    props.worktreeSetup.snapshot.phase === "running"
-      ? (presentedFeed.find(
-          (entry, index) =>
-            index > setupAnchorIndex &&
-            entry.type === "run-fold" &&
-            entry.workingSince !== undefined,
-        )?.id ?? null)
-      : null;
-  const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
-    workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
-  });
   const firstFeedEntryId = groupedFeed[0]?.id ?? null;
   const { historyControls } = props;
+  const lastReportedAtEndRef = useRef<{
+    readonly threadKey: string;
+    readonly atEnd: boolean;
+  } | null>(null);
   const finishLanding = (threadKey: string) => {
     if (landingFallback.current !== null) {
       clearTimeout(landingFallback.current);
@@ -5122,7 +6160,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const nextAtEnd = settling || state.isAtEnd || state.isFollowingEnd;
+    if (
+      lastReportedAtEndRef.current?.threadKey !== feedThreadKey ||
+      lastReportedAtEndRef.current.atEnd !== nextAtEnd
+    ) {
+      lastReportedAtEndRef.current = { threadKey: feedThreadKey, atEnd: nextAtEnd };
+      onIsAtEndChange?.(nextAtEnd);
+    }
 
     if (autoPrefetchRef.current.key !== feedThreadKey) {
       autoPrefetchRef.current = { key: feedThreadKey, count: 0, firstEntryId: null };
@@ -5152,22 +6197,37 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
-  const gapSeamsByRow = historyGapSeamsByRow(
-    props.historyControls?.gaps,
-    groupedFeed,
-    (row) =>
-      row.type === "guest-pending" || row.type === "pending-fold"
-        ? undefined
-        : feedEntryHistoryEndOrdinal(row),
-    (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
-  );
-  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;
-  const listExtraData = {
-    appearance: listAppearanceData,
+  const listExtraData = useThreadFeedListExtraData(
+    {
+      syncing: props.syncing,
+      setupDetailsOpen,
+      disclosureLayout,
+      reduceMotion,
+      onCiteAssistantText: props.onCiteAssistantText,
+      formatMessageTime,
+      worktreeSetup: props.worktreeSetup,
+      preparingWorktree: props.preparingWorktree,
+      dispatchingMessageId: props.dispatchingMessageId,
+      uploadingMessageId: props.uploadingMessageId ?? null,
+      unsettledTurnId,
+      copiedRowId,
+      expandedWorkGroups,
+      expandedWorkRows,
+      workRowSizing,
+      iconSubtleColor,
+      markdownStyles,
+      reviewCommentColors,
+      themeAppearance,
+      userBubbleColor,
+      viewportWidth,
+      contentWidth,
+      skills: props.skills,
+      workflowOpening,
+    },
     gapRowsKey,
-    gapLoading: gapSeamsByRow.size > 0 && historyLoading,
-  };
+    gapSeamsByRow.size > 0 && historyLoading,
+  );
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
     onLoadGap
@@ -5461,15 +6521,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     historyLeadingItemId,
     historyLoading,
   ]);
-  const terminalAssistantMessageIds = (() => {
-    const terminalIdsByTurn = new Map<RunId, string>();
-    for (const entry of props.feed) {
-      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
-        terminalIdsByTurn.set(entry.message.runId, entry.message.id);
-      }
-    }
-    return new Set(terminalIdsByTurn.values());
-  })();
   // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
   if (previousLatestRun !== props.latestRun) {
@@ -5717,11 +6768,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onPressPreview = (source: FilePreviewSource) => {
-    markdownLinkRequest.current?.abort();
-    openPreview(markdownLinkScope, { file: withThreadImageGallery(source) });
-  };
-
   // Without this, every row above the viewport is assumed to be
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
@@ -5774,7 +6820,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // after the commit that hands it rows at the new geometry; clearing earlier
   // re-caches old sizes.
   const { textSizeKey } = workRowSizing;
-  const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
   const previousRowGeometry = useRef({ textSizeKey, contentWidth, gapRowsKey });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears LegendList size caches after the commit that brings new row geometry
   useLayoutEffect(() => {
@@ -5840,113 +6885,76 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reflowAnchorRef,
   ]);
 
-  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
-    <DisclosureRow
-      key={info.item.id}
-      itemKey={info.item.id}
-      index={info.index}
-      layout={disclosureLayout}
-      // Messages waiting to send are this device's own, so they stay clear.
-      dimmed={
-        props.syncing === true &&
-        info.item.type !== "guest-pending" &&
-        info.item.type !== "pending-fold" &&
-        info.item.pendingMessage === undefined
-      }
-    >
-      <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-        {gapControls(info.item.id)}
-        {info.item.type === "message" &&
-        info.item.message.projectedItem?.item.type === "user_message" &&
-        info.item.message.projectedItem.item.freshContext ? (
-          <ThreadContextDivider
-            label={gt`New session`}
-            icon="arrow.clockwise"
-            iconColor={iconSubtleColor}
-          />
-        ) : null}
-        {info.item.type === "message" &&
-        !isCompactionCommandFeedEntry(info.item) &&
-        info.item.message.projectedItem?.item.type === "user_message" &&
-        info.item.message.projectedItem.item.modelSwitch ? (
-          <ThreadModelSwitchDivider
-            environmentId={props.environmentId}
-            modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-            iconColor={iconSubtleColor}
-          />
-        ) : null}
-        {renderFeedEntry(info, {
-          m,
-          detailRef: props.detailRef,
-          userMessageGrouping: info.item.userMessageGrouping,
-          formatMessageTime,
-          environmentId: props.environmentId,
-          dispatchingMessageId: props.dispatchingMessageId,
-          uploadingMessageId: props.uploadingMessageId ?? null,
-          pendingFoldMessageId,
-          setupFoldRowId,
-          worktreeSetup: props.worktreeSetup,
-          setupDetailsOpen,
-          onOpenSetupDetails: openSetupDetails,
-          onEditPendingMessage: props.onEditPendingMessage,
-          onOpenAgents: props.onOpenAgents,
-          onUseArtifactTemplate: props.onUseArtifactTemplate,
-          onCiteAssistantText: props.onCiteAssistantText,
-          threadId: props.threadId,
-          copiedRowId,
-          expandedWorkRows,
-          workRowSizing,
-          workGroupScrollPositions,
-          terminalAssistantMessageIds,
-          unsettledTurnId,
-          compactionLabelsByEntryId,
-          locale,
-          failedRunIds,
-          onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
-          onCopyWorkRow,
-          onToggleWorkGroup,
-          onToggleWorkRow,
-          onToggleToolRow,
-          onToggleUserMessage,
-          onToggleTurnFold,
-          onPressPreview,
-          onPlaybackStart: onInlinePlaybackStart,
-          markdownLinkHandlers,
-          renderMarkdownImage,
-          renderViewedImage,
-          renderViewedImageTile,
-          renderReasoning,
-          iconSubtleColor,
-          replyActionSize,
-          screenColor,
-          userBubbleColor,
-          markdownStyles,
-          reviewCommentColors,
-          reviewCommentBubbleWidth,
-          themeAppearance,
-          duoColumns,
-          userBubbleMaxWidth,
-          markdownContentWidth,
-          contentWidth,
-          threadTitle: props.threadTitle,
-          skills: props.skills,
-          workspaceRoot: props.workspaceRoot,
-          workflowOpening,
-        })}
-        {props.worktreeSetup && info.index === setupAnchorIndex ? (
-          <WorktreeSetupCard
-            key={props.threadId}
-            {...props.worktreeSetup}
-            chipCarried={setupFoldRowId !== null}
-            detailsOpen={setupDetailsOpen}
-            onOpenDetails={openSetupDetails}
-          />
-        ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
-          <WorktreePreparingHeader />
-        ) : null}
-      </ThreadMediaVisibility>
-    </DisclosureRow>
-  );
+  const renderItem = useThreadFeedRenderItem({
+    m,
+    locale,
+    detailRef: props.detailRef,
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    threadTitle: props.threadTitle,
+    workspaceRoot: props.workspaceRoot,
+    skills: props.skills,
+    syncing: props.syncing,
+    disclosureLayout,
+    setRetainedMediaRowId,
+    gapSeamsByRow,
+    historyLoading,
+    hasOnLoadGap: onLoadGap !== undefined,
+    formatMessageTime,
+    dispatchingMessageId: props.dispatchingMessageId,
+    uploadingMessageId: props.uploadingMessageId ?? null,
+    pendingFoldMessageId,
+    setupAnchorIndex,
+    setupFoldRowId,
+    worktreeSetup: props.worktreeSetup,
+    preparingWorktree: props.preparingWorktree,
+    setupDetailsOpen,
+    copiedRowId,
+    expandedWorkRows,
+    workRowSizing,
+    workGroupScrollPositions,
+    terminalAssistantMessageIds,
+    unsettledTurnId,
+    compactionLabelsByEntryId,
+    failedRunIds,
+    hasOnEditPendingMessage: props.onEditPendingMessage !== null,
+    hasOnOpenAgents: props.onOpenAgents !== undefined,
+    hasOnUseArtifactTemplate: props.onUseArtifactTemplate !== undefined,
+    hasOnCiteAssistantText: props.onCiteAssistantText !== undefined,
+    onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
+    onPressPreview,
+    onPlaybackStart: onInlinePlaybackStart,
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    renderViewedImage,
+    renderViewedImageTile,
+    renderReasoning,
+    iconSubtleColor,
+    replyActionSize,
+    screenColor,
+    userBubbleColor,
+    markdownStyles,
+    reviewCommentColors,
+    reviewCommentBubbleWidth,
+    themeAppearance,
+    duoColumns,
+    userBubbleMaxWidth,
+    markdownContentWidth,
+    contentWidth,
+    workflowOpening,
+    onLoadGap,
+    onOpenSetupDetails: openSetupDetails,
+    onEditPendingMessage: props.onEditPendingMessage,
+    onOpenAgents: props.onOpenAgents,
+    onUseArtifactTemplate: props.onUseArtifactTemplate,
+    onCiteAssistantText: props.onCiteAssistantText,
+    onCopyWorkRow,
+    onToggleWorkGroup,
+    onToggleWorkRow,
+    onToggleToolRow,
+    onToggleUserMessage,
+    onToggleTurnFold,
+  });
 
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
@@ -6019,7 +7027,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               data={groupedFeed}
               extraData={listExtraData}
               renderItem={renderItem}
-              viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
+              viewabilityConfig={hasPlayableMediaRows ? THREAD_MEDIA_VIEWABILITY_CONFIG : undefined}
               keyExtractor={(entry) => entry.id}
               getItemType={(entry) => {
                 // Same container as the live fold that replaces it.

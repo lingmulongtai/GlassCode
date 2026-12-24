@@ -1,6 +1,11 @@
 import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+  type TerminalSpan,
+  type TerminalSpanStyle,
+} from "@t3tools/shared/terminalOutput";
 import type React from "react";
 import { useMemo, useRef } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
@@ -14,6 +19,86 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 
 const FOLLOW_SLACK = 8;
+const MAX_INLINE_COMMAND_OUTPUT_CHARS = 24_000;
+const MAX_INLINE_COMMAND_OUTPUT_SPANS = 800;
+
+function terminalSpanStylesEqual(
+  left: TerminalSpanStyle | null,
+  right: TerminalSpanStyle | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return (
+    left.color === right.color &&
+    left.backgroundColor === right.backgroundColor &&
+    left.fontWeight === right.fontWeight &&
+    left.opacity === right.opacity &&
+    left.fontStyle === right.fontStyle &&
+    left.textDecorationLine === right.textDecorationLine
+  );
+}
+
+function skipPartialLeadingAnsiEscape(text: string, cut: number): number {
+  let start = cut;
+  const searchFrom = Math.max(0, cut - 64);
+  const lastEsc = text.lastIndexOf("\u001b", cut - 1);
+  if (lastEsc >= searchFrom && text[lastEsc + 1] === "[") {
+    let cursor = lastEsc + 2;
+    while (cursor < text.length) {
+      const code = text.charCodeAt(cursor);
+      if (code >= 0x40 && code <= 0x7e) {
+        if (cursor >= cut) start = cursor + 1;
+        break;
+      }
+      if (code < 0x20 || code > 0x3f) break;
+      cursor += 1;
+    }
+    if (cursor === text.length && cursor >= cut) {
+      start = cursor;
+    }
+  }
+  if (start < text.length) {
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  }
+  return start;
+}
+
+/** Slices giant inline command output to a line-aligned tail (SGR resets at line boundaries). */
+export function sliceCommandOutputTail(
+  text: string,
+  maxChars = MAX_INLINE_COMMAND_OUTPUT_CHARS,
+): { readonly text: string; readonly truncated: boolean } {
+  if (text.length <= maxChars) return { text, truncated: false };
+  const cut = text.length - maxChars;
+  const lineBreak = text.indexOf("\n", cut);
+  const start =
+    lineBreak !== -1 && lineBreak + 1 < text.length
+      ? lineBreak + 1
+      : skipPartialLeadingAnsiEscape(text, cut);
+  return { text: text.slice(start), truncated: true };
+}
+
+/** Merges adjacent ANSI spans with identical styles so RN creates fewer nested Text ShadowNodes. */
+export function coalesceTerminalOutputSpans(
+  spans: ReadonlyArray<TerminalSpan>,
+): ReadonlyArray<TerminalSpan> {
+  if (spans.length <= 1) return spans;
+  const coalesced: Array<TerminalSpan> = [];
+  for (const span of spans) {
+    if (span.text.length === 0) continue;
+    const previous = coalesced.at(-1);
+    if (previous && terminalSpanStylesEqual(previous.style, span.style)) {
+      coalesced[coalesced.length - 1] = {
+        text: previous.text + span.text,
+        style: previous.style,
+      };
+    } else {
+      coalesced.push(span);
+    }
+  }
+  return coalesced;
+}
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
   return (
@@ -38,12 +123,23 @@ export function ThreadCommandOutput(props: {
   );
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const followRef = useRef(true);
-  const text = data?.output.text ?? "";
+  const rawText = data?.output.text ?? "";
+  const { text, truncated: tailTruncated } = useMemo(
+    () => sliceCommandOutputTail(rawText),
+    [rawText],
+  );
   const spans = useMemo(
-    () => terminalOutputSpans(text, TERMINAL_PALETTES[props.themeAppearance]),
+    () =>
+      coalesceTerminalOutputSpans(
+        terminalOutputSpans(
+          text,
+          TERMINAL_PALETTES[props.themeAppearance],
+          MAX_INLINE_COMMAND_OUTPUT_SPANS,
+        ),
+      ),
     [text, props.themeAppearance],
   );
-  if (text.length === 0) {
+  if (rawText.length === 0) {
     const message = error
       ? gt`Couldn't load output: ${{ error }}`
       : data === null
@@ -78,7 +174,7 @@ export function ThreadCommandOutput(props: {
         if (followRef.current) scrollRef.current?.scrollToEnd({ animated: false });
       }}
     >
-      {data?.output.truncated ? (
+      {data?.output.truncated || tailTruncated ? (
         <Text className="pb-0.5 text-3xs text-foreground-muted">
           <T>Earlier output not shown</T>
         </Text>

@@ -8,6 +8,7 @@ import type {
   TextHighlight,
 } from "react-native-enriched-markdown";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { MarkdownStreamingContext } from "../../native/EnrichedMarkdownText";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdownText.types";
 import { alertReadAloudError, useReadAloudHighlight } from "./ReadAloudButton";
@@ -47,6 +48,7 @@ function locator(markdown: string, shown: RenderedTextChangeEvent, math: boolean
  */
 export function ReadAloudMarkdownText(
   props: SelectableMarkdownTextProps & {
+    readonly streaming?: boolean;
     readonly readAloud: {
       readonly id: string;
       readonly markdown: string;
@@ -54,19 +56,23 @@ export function ReadAloudMarkdownText(
     };
   },
 ) {
-  const { readAloud, ...markdownProps } = props;
+  const { readAloud, streaming = false, ...markdownProps } = props;
   const settings = useReadAloudSettings();
   const highlight = useReadAloudHighlight(readAloud.id);
-  const reading = useSyncExternalStore(readAloudController.subscribe, () =>
-    readAloudController.isReading(readAloud.id),
-  );
+  const readIsReading = () => readAloudController.isReading(readAloud.id);
+  const reading = useSyncExternalStore(readAloudController.subscribe, readIsReading, readIsReading);
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled: math } = useAppearancePreferences();
+  // Gate native rendered-text serialization to active reading or settled readable replies with Read Aloud on.
+  const trackRenderedText =
+    reading || (!streaming && readAloud.readable && settings.provider !== "off");
   const [shown, setShown] = useState<RenderedTextChangeEvent | null>(null);
+  const activeShown = trackRenderedText ? shown : null;
   const container = useRef<ViewInstance>(null);
-  const ranges = highlight && shown ? locator(readAloud.markdown, shown, math)(highlight) : null;
+  const ranges =
+    highlight && activeShown ? locator(readAloud.markdown, activeShown, math)(highlight) : null;
   // Code blocks and tables are tinted whole, so only the paragraph tint marks them.
-  const opaque = shown?.blocks.find(
+  const opaque = activeShown?.blocks.find(
     (block) =>
       block.kind !== "text" &&
       ranges?.word &&
@@ -91,46 +97,55 @@ export function ReadAloudMarkdownText(
   };
   return (
     <View ref={container} collapsable={false} style={{ flexShrink: 1, minWidth: 0 }}>
-      <SelectableMarkdownText
-        {...markdownProps}
-        highlights={highlights}
-        // Only while the reply is read, so taps elsewhere keep their native behavior.
-        onTextPress={
-          reading && shown
-            ? (tap) => {
-                const place = readAloudTapSource(readAloud.markdown, shown, tap, { math });
-                const moved = !place
-                  ? null
-                  : place.word
-                    ? readAloudController.seek(readAloud.id, place.from)
-                    : readAloudController.jump(readAloud.id, place.from);
-                void moved?.then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
-              }
-            : undefined
-        }
-        onReadFromSelection={
-          readAloud.readable && settings.provider !== "off" && shown
-            ? (selection) => {
-                const from = readAloudSelectionSource(readAloud.markdown, shown, selection, {
-                  math,
-                });
-                void (
-                  from === null
-                    ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
-                    : readAloudController.start(
-                        readAloud.id,
-                        readAloud.markdown,
-                        settings,
-                        from,
-                        true,
-                      )
-                ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
-              }
-            : undefined
-        }
-        onRenderedTextChange={setShown}
-        onHighlightLayout={onHighlightLayout}
-      />
+      <MarkdownStreamingContext value={streaming}>
+        <SelectableMarkdownText
+          {...markdownProps}
+          highlights={highlights}
+          // Only while the reply is read, so taps elsewhere keep their native behavior.
+          onTextPress={
+            reading && activeShown
+              ? (tap) => {
+                  const place = readAloudTapSource(readAloud.markdown, activeShown, tap, { math });
+                  const moved = !place
+                    ? null
+                    : place.word
+                      ? readAloudController.seek(readAloud.id, place.from)
+                      : readAloudController.jump(readAloud.id, place.from);
+                  void moved?.then(() =>
+                    alertReadAloudError(readAloud.id, gt`Could not read aloud`),
+                  );
+                }
+              : undefined
+          }
+          onReadFromSelection={
+            !streaming && readAloud.readable && settings.provider !== "off" && activeShown
+              ? (selection) => {
+                  const from = readAloudSelectionSource(
+                    readAloud.markdown,
+                    activeShown,
+                    selection,
+                    {
+                      math,
+                    },
+                  );
+                  void (
+                    from === null
+                      ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
+                      : readAloudController.start(
+                          readAloud.id,
+                          readAloud.markdown,
+                          settings,
+                          from,
+                          true,
+                        )
+                  ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
+                }
+              : undefined
+          }
+          onRenderedTextChange={trackRenderedText ? setShown : undefined}
+          onHighlightLayout={highlight ? onHighlightLayout : undefined}
+        />
+      </MarkdownStreamingContext>
     </View>
   );
 }

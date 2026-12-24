@@ -57,6 +57,7 @@ import {
   type FloatingWorkingStatus,
 } from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 const CONTROL_HEIGHT = 44;
 const CONTROL_GAP = 10;
@@ -1123,31 +1124,9 @@ function WaitingElapsedStaticText(props: { readonly startedAt: number }) {
 
 function WaitingElapsedLiveText(props: { readonly startedAt: number }) {
   const messages = useMessages();
-  const [shownMs, setShownMs] = useState(() =>
-    workingDurationShownMs(Math.max(0, Date.now() - props.startedAt)),
+  const shownMs = useVisibleSecondClock(true, (nowMs) =>
+    workingDurationShownMs(Math.max(0, nowMs - props.startedAt)),
   );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the waiting pill elapsed label on whole-second or whole-minute boundaries
-  useEffect(() => {
-    const update = () =>
-      setShownMs(workingDurationShownMs(Math.max(0, Date.now() - props.startedAt)));
-    update();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      const elapsed = Math.max(0, Date.now() - props.startedAt);
-      const stepMs = elapsed < 60_000 ? 1_000 : 60_000;
-      const delay = stepMs - (elapsed % stepMs) + 25;
-      timer = setTimeout(() => {
-        update();
-        schedule();
-      }, delay);
-    };
-    schedule();
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [props.startedAt]);
-
   return (
     <Text className="shrink-0 font-t3-regular text-xs tabular-nums text-foreground-muted">
       {formatWorkingDurationLabel(shownMs, messages)}

@@ -174,12 +174,18 @@ describe("React Compiler coverage", () => {
     }
   });
 
-  // The compiler once silently dropped this cache, so every
-  // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
-  it("caches the thread feed derivation", () => {
-    expect(
-      compilerCachedCalls("src/features/threads/ThreadFeed.tsx", "deriveThreadFeedPresentation"),
-    ).toEqual([true]);
+  // The compiler once silently dropped these caches, so every
+  // ThreadFeed render rebuilt the feed, markdown handlers, extraData, and renderItem.
+  it("caches the thread feed derivation, markdown presentation, extraData, and renderItem", () => {
+    const file = "src/features/threads/ThreadFeed.tsx";
+    expect(compilerCachedCalls(file, "deriveThreadFeedPresentation")).toEqual([true]);
+    expect(compilerCachedCalls(file, "buildMarkdownLinkHandlers")).toEqual([true]);
+    expect(compilerCachedCalls(file, "createRenderMarkdownImage")).toEqual([true]);
+    expect(compilerCachedCalls(file, "createRenderReasoning")).toEqual([true]);
+    expect(compilerCachedCalls(file, "deriveGroupedThreadFeed")).toEqual([true]);
+    expect(compilerCachedCalls(file, "buildThreadFeedListAppearanceData")).toEqual([true]);
+    expect(compilerCachedCalls(file, "buildThreadFeedListExtraData")).toEqual([true]);
+    expect(compilerCachedCalls(file, "createThreadFeedRenderItem")).toEqual([true]);
   });
 
   // The compiler once silently dropped these caches, so the new-task context

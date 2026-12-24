@@ -30,7 +30,7 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
@@ -83,7 +83,7 @@ import {
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
@@ -111,7 +111,6 @@ import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/com
 import * as Haptics from "expo-haptics";
 import {
   use,
-  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -346,6 +345,8 @@ import { threadOpens } from "../../state/threadOpens";
 import { openSettings } from "../settings/settings-navigation";
 import { EMPTY_MOBILE_PROMPT_SUGGESTIONS } from "../../state/mobile-prompt-suggestion";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+
+const EMPTY_LIVE_SERVER_CONFIG_ATOM = Atom.make<T3ServerConfig | null>(null);
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -1075,32 +1076,46 @@ function ThreadDetailBody(
     props.selectedThread.pendingBackgroundTasks,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
-  const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
-  useFocusEffect(
-    useCallback(() => {
-      setLifecycleNow(new Date().toISOString());
-      const timer = setInterval(() => setLifecycleNow(new Date().toISOString()), 60_000);
-      return () => clearInterval(timer);
-    }, []),
+  const threadBodyFocused = useIsFocused();
+  const scheduledTasksQuery = useEnvironmentQuery(
+    contentPresentationKind === "ready" && !props.draftMode
+      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
+  const pendingOneShotTimer = findEarliestPendingOneShotTimer(
+    scheduledTasksQuery.data?.tasks ?? [],
+    props.selectedThread.id,
   );
   const supportsSettlement =
     props.serverConfig?.environment.capabilities.threadSettlement !== false;
   const supportsSnooze = props.serverConfig?.environment.capabilities.threadSnooze !== false;
-  const snoozed = supportsSnooze && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   const snoozedUntil = props.selectedThread.snoozedUntil;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
-  useEffect(() => {
-    if (!snoozed || snoozedUntil === null) return;
-    const timer = setTimeout(
-      () => setLifecycleNow(new Date().toISOString()),
-      Math.min(Math.max(0, Date.parse(snoozedUntil) - Date.now()) + 50, 2_147_483_647),
-    );
-    return () => clearTimeout(timer);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-arm if timer clamping fires before the wake time.
-  }, [snoozed, snoozedUntil, lifecycleNow]);
+  const parsedSnoozeDeadlineMs =
+    supportsSnooze && snoozedUntil !== null && !isIndefiniteSnooze(snoozedUntil)
+      ? Date.parse(snoozedUntil)
+      : Number.NaN;
+  const finiteSnoozeDeadlineMs = Number.isFinite(parsedSnoozeDeadlineMs)
+    ? parsedSnoozeDeadlineMs
+    : null;
+  const pendingTimerNextRunAt = pendingOneShotTimer?.nextRunAt ?? null;
+  const parsedTimerDeadlineMs =
+    pendingTimerNextRunAt !== null ? Date.parse(pendingTimerNextRunAt) : Number.NaN;
+  const finiteTimerDeadlineMs = Number.isFinite(parsedTimerDeadlineMs)
+    ? parsedTimerDeadlineMs
+    : null;
+  const snoozeDeadlineNowMs = useNowAfter(finiteSnoozeDeadlineMs);
+  const timerDeadlineNowMs = useNowAfter(finiteTimerDeadlineMs);
+  const needsLifecycleMinuteClock =
+    threadBodyFocused &&
+    ((finiteSnoozeDeadlineMs !== null && snoozeDeadlineNowMs < finiteSnoozeDeadlineMs) ||
+      (finiteTimerDeadlineMs !== null && timerDeadlineNowMs < finiteTimerDeadlineMs));
+  const lifecycleMinuteMs = useNowMinuteMs(needsLifecycleMinuteClock);
+  const lifecycleNowMs = Math.max(lifecycleMinuteMs, snoozeDeadlineNowMs, timerDeadlineNowMs);
+  const lifecycleNow = new Date(lifecycleNowMs).toISOString();
+  const snoozed = supportsSnooze && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   // The usage-limit recovery card shows this snooze and its Wake now.
   const lifecycleSnoozed =
-    snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread, Date.parse(lifecycleNow));
+    snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread, lifecycleNowMs);
   const settled = supportsSettlement && props.selectedThread.settledOverride === "settled";
   const wokeAt = supportsSnooze ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
   const woke = isThreadWokeUnseen({
@@ -1135,7 +1150,7 @@ function ThreadDetailBody(
             ? await unsettleThread({ ...target, input: { ...target.input, reason: "user" } })
             : await visitThread({
                 ...target,
-                input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
+                input: { ...target.input, visitedAt: wokeAt ?? new Date().toISOString() },
               });
     props.setStatusRequests((current) =>
       current[request.threadKey] !== request
@@ -1290,30 +1305,6 @@ function ThreadDetailBody(
   const quietVisibleTurnItems = useQuietVisibleTurnItems(
     selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
   );
-  const scheduledTasksQuery = useEnvironmentQuery(
-    contentPresentationKind === "ready" && !props.draftMode
-      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
-      : null,
-  );
-  const pendingOneShotTimer = findEarliestPendingOneShotTimer(
-    scheduledTasksQuery.data?.tasks ?? [],
-    props.selectedThread.id,
-  );
-  const pendingTimerNextRunAt = pendingOneShotTimer?.nextRunAt ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a boundary timer so the waiting-for-timer countdown refreshes promptly at expiry
-  useEffect(() => {
-    if (pendingTimerNextRunAt === null) return;
-    const nextRunMs = Date.parse(pendingTimerNextRunAt);
-    const currentMs = Date.parse(lifecycleNow);
-    if (!Number.isFinite(nextRunMs) || !Number.isFinite(currentMs) || nextRunMs <= currentMs) {
-      return;
-    }
-    const timer = setTimeout(
-      () => setLifecycleNow(new Date().toISOString()),
-      Math.min(Math.max(0, nextRunMs - currentMs) + 50, 2_147_483_647),
-    );
-    return () => clearTimeout(timer);
-  }, [pendingTimerNextRunAt, lifecycleNow]);
   const setScheduledTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     reportFailure: false,
   });
@@ -1766,13 +1757,23 @@ function ThreadDetailBody(
   if (usageLimitsPanel !== null && usageLimitsPanel.key !== usageLimitsKey) {
     setUsageLimitsPanel(null);
   }
+  const activeUsageLimitsPanel =
+    usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey ? usageLimitsPanel : null;
+  // `props.serverConfig` ignores checkedAt; read the live config only while the usage panel is open.
+  const liveUsageLimitsConfig = useAtomValue(
+    activeUsageLimitsPanel !== null
+      ? serverEnvironment.configValueAtom(props.environmentId)
+      : EMPTY_LIVE_SERVER_CONFIG_ATOM,
+  );
   const usageLimitsReport =
-    usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey
+    activeUsageLimitsPanel !== null
       ? collectProviderUsageLimits(
           props.selectedThread.modelSelection.instanceId,
-          props.serverConfig?.providers ?? [],
-          props.serverConfig?.usageLimitSources ?? [],
-          usageLimitsPanel.now,
+          liveUsageLimitsConfig?.providers ?? props.serverConfig?.providers ?? [],
+          liveUsageLimitsConfig !== null
+            ? (liveUsageLimitsConfig.usageLimitSources ?? [])
+            : (props.serverConfig?.usageLimitSources ?? []),
+          activeUsageLimitsPanel.now,
           props.selectedThread.modelSelection.model,
         )
       : null;
@@ -1819,7 +1820,18 @@ function ThreadDetailBody(
   const lastCommittedComposerInsetRef = useRef(estimatedOverlayHeight);
   const hasMeasuredComposerOverlayRef = useRef(false);
   const composerInsetSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReportedAtEndRef = useRef<{
+    readonly threadKey: string;
+    readonly atEnd: boolean;
+  } | null>(null);
   const handleIsAtEndChange = (nextAtEnd: boolean) => {
+    if (
+      lastReportedAtEndRef.current?.threadKey === selectedThreadKey &&
+      lastReportedAtEndRef.current.atEnd === nextAtEnd
+    ) {
+      return;
+    }
+    lastReportedAtEndRef.current = { threadKey: selectedThreadKey, atEnd: nextAtEnd };
     setIsAtEnd(nextAtEnd);
     if (Platform.OS !== "android") return;
     runOnUI((atEnd: boolean) => {

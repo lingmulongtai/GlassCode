@@ -1,7 +1,14 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import { StyleSheet, View, type AccessibilityActionEvent } from "react-native";
+import {
+  Animated as NativeAnimated,
+  Easing as NativeEasing,
+  StyleSheet,
+  useAnimatedValue,
+  View,
+  type AccessibilityActionEvent,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -10,7 +17,6 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -28,6 +34,7 @@ import Svg, {
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnergyGlow } from "../../components/ui/EnergyGlow";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import {
   DEFAULT_EFFORT_COLOR_STOPS,
@@ -258,8 +265,9 @@ export function EffortStepBar(props: EffortStepBarProps) {
       ? props.currentValueLabel
       : (props.choices[safeActiveIndex]?.label ?? props.currentValueLabel);
   const activeRatio = resolveEffortRatio(safeActiveIndex, stopCount, ultrathinkPromptControlled);
+  const appActive = useAppActive();
   const isTopStop = stopCount > 1 && activeRatio >= 1;
-  const animateIdle = isTopStop && !props.reduceMotion && props.running !== false;
+  const animateIdle = isTopStop && !props.reduceMotion && props.running !== false && appActive;
   const innerTrackWidth = Math.max(0, barWidth - EFFORT_THUMB_SIZE);
   const effortColors = props.effortColors ?? DEFAULT_EFFORT_COLOR_STOPS;
   const activeColor = interpolateEffortColor(activeRatio, effortColors);
@@ -271,9 +279,10 @@ export function EffortStepBar(props: EffortStepBarProps) {
   const innerWidthSv = useSharedValue(innerTrackWidth);
   const reduceMotionSv = useSharedValue(props.reduceMotion);
   const thumbScale = useSharedValue(1);
-  const thumbBreathe = useSharedValue(0);
-  const starTwinkleA = useSharedValue(1);
-  const starTwinkleB = useSharedValue(1);
+  // Uses RN native Animated loops instead of Reanimated withRepeat, whose per-frame commits starve JS commits.
+  const thumbBreathe = useAnimatedValue(0, { useNativeDriver: true });
+  const starTwinkleA = useAnimatedValue(1, { useNativeDriver: true });
+  const starTwinkleB = useAnimatedValue(1, { useNativeDriver: true });
   const valueScale = useSharedValue(1);
   const sweepProgress = useSharedValue(0);
   const burstProgress = useSharedValue(0);
@@ -296,77 +305,89 @@ export function EffortStepBar(props: EffortStepBarProps) {
     animatedRatio.set(props.reduceMotion ? activeRatio : withSpring(activeRatio, EFFORT_SPRING));
   }, [activeRatio, animatedRatio, props.reduceMotion]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread top-stop star twinkle and thumb glow breathing while visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives native-driver top-stop star twinkle and thumb glow breathing while visible and active
   useEffect(() => {
     if (!animateIdle) {
-      cancelAnimation(starTwinkleA);
-      cancelAnimation(starTwinkleB);
-      cancelAnimation(thumbBreathe);
-      starTwinkleA.set(1);
-      starTwinkleB.set(1);
-      thumbBreathe.set(0);
+      starTwinkleA.setValue(1);
+      starTwinkleB.setValue(1);
+      thumbBreathe.setValue(0);
       return;
     }
-    starTwinkleA.set(1);
-    starTwinkleA.set(
-      withRepeat(
-        withTiming(0.35, {
+    const quadInOut = NativeEasing.inOut(NativeEasing.quad);
+    starTwinkleA.setValue(1);
+    starTwinkleB.setValue(0.38);
+    thumbBreathe.setValue(0);
+    const loopA = NativeAnimated.loop(
+      NativeAnimated.sequence([
+        NativeAnimated.timing(starTwinkleA, {
+          toValue: 0.35,
           duration: 1150,
-          easing: Easing.inOut(Easing.quad),
-          reduceMotion: ReduceMotion.System,
+          easing: quadInOut,
+          useNativeDriver: true,
         }),
-        -1,
-        true,
-      ),
+        NativeAnimated.timing(starTwinkleA, {
+          toValue: 1,
+          duration: 1150,
+          easing: quadInOut,
+          useNativeDriver: true,
+        }),
+      ]),
     );
-    starTwinkleB.set(0.38);
-    starTwinkleB.set(
-      withRepeat(
-        withTiming(1, {
+    const loopB = NativeAnimated.loop(
+      NativeAnimated.sequence([
+        NativeAnimated.timing(starTwinkleB, {
+          toValue: 1,
           duration: 1400,
-          easing: Easing.inOut(Easing.quad),
-          reduceMotion: ReduceMotion.System,
+          easing: quadInOut,
+          useNativeDriver: true,
         }),
-        -1,
-        true,
-      ),
+        NativeAnimated.timing(starTwinkleB, {
+          toValue: 0.38,
+          duration: 1400,
+          easing: quadInOut,
+          useNativeDriver: true,
+        }),
+      ]),
     );
-    thumbBreathe.set(0);
-    thumbBreathe.set(
-      withRepeat(
-        withTiming(1, {
+    const loopBreathe = NativeAnimated.loop(
+      NativeAnimated.sequence([
+        NativeAnimated.timing(thumbBreathe, {
+          toValue: 1,
           duration: 1650,
-          easing: Easing.inOut(Easing.quad),
-          reduceMotion: ReduceMotion.System,
+          easing: quadInOut,
+          useNativeDriver: true,
         }),
-        -1,
-        true,
-      ),
+        NativeAnimated.timing(thumbBreathe, {
+          toValue: 0,
+          duration: 1650,
+          easing: quadInOut,
+          useNativeDriver: true,
+        }),
+      ]),
     );
+    loopA.start();
+    loopB.start();
+    loopBreathe.start();
+    return () => {
+      loopA.stop();
+      loopB.stop();
+      loopBreathe.stop();
+      starTwinkleA.setValue(1);
+      starTwinkleB.setValue(1);
+      thumbBreathe.setValue(0);
+    };
   }, [animateIdle, starTwinkleA, starTwinkleB, thumbBreathe]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels Reanimated loops and one-shot bursts if popover unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels Reanimated one-shot transitions and bursts if popover unmounts
   useLayoutEffect(
     () => () => {
       cancelAnimation(animatedRatio);
       cancelAnimation(thumbScale);
-      cancelAnimation(thumbBreathe);
-      cancelAnimation(starTwinkleA);
-      cancelAnimation(starTwinkleB);
       cancelAnimation(valueScale);
       cancelAnimation(sweepProgress);
       cancelAnimation(burstProgress);
     },
-    [
-      animatedRatio,
-      burstProgress,
-      starTwinkleA,
-      starTwinkleB,
-      sweepProgress,
-      thumbBreathe,
-      thumbScale,
-      valueScale,
-    ],
+    [animatedRatio, burstProgress, sweepProgress, thumbScale, valueScale],
   );
 
   const commitStopIndex = useEffectEvent((nextIndex: number, forceCommit: boolean) => {
@@ -534,21 +555,21 @@ export function EffortStepBar(props: EffortStepBarProps) {
 
   const glowAnimatedStyle = useAnimatedStyle(() => {
     const t = Math.min(1, Math.max(0, animatedRatio.value));
-    const breathe = thumbBreathe.value;
-    const glowScale = ((14 + t * 16) / EFFORT_GLOW_MAX_RADIUS) * (1 + 0.16 * breathe);
+    const glowScale = (14 + t * 16) / EFFORT_GLOW_MAX_RADIUS;
     return {
-      opacity: Math.min(1, t * 0.75 * (1 + 0.28 * breathe)),
+      opacity: t >= 0.999 ? 0.96 : Math.min(1, t * 0.75),
       transform: [{ translateX: t * innerWidthSv.value }, { scale: glowScale }],
     };
   });
 
-  const starGroupAStyle = useAnimatedStyle(() => ({
-    opacity: starTwinkleA.value,
-  }));
-
-  const starGroupBStyle = useAnimatedStyle(() => ({
-    opacity: starTwinkleB.value,
-  }));
+  const thumbBreatheOpacity = thumbBreathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.75 / 0.96, 1],
+  });
+  const thumbBreatheScale = thumbBreathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.16],
+  });
 
   const thumbAnimatedStyle = useAnimatedStyle(() => {
     const t = Math.min(1, Math.max(0, animatedRatio.value));
@@ -758,18 +779,16 @@ export function EffortStepBar(props: EffortStepBarProps) {
 
           {isTopStop && innerTrackWidth > 0 ? (
             <>
-              <Animated.View
+              <NativeAnimated.View
                 pointerEvents="none"
-                style={[
-                  {
-                    position: "absolute",
-                    left: EFFORT_THUMB_RADIUS,
-                    top: 0,
-                    width: innerTrackWidth,
-                    height: EFFORT_TOUCH_HEIGHT,
-                  },
-                  starGroupAStyle,
-                ]}
+                style={{
+                  position: "absolute",
+                  left: EFFORT_THUMB_RADIUS,
+                  top: 0,
+                  width: innerTrackWidth,
+                  height: EFFORT_TOUCH_HEIGHT,
+                  opacity: starTwinkleA,
+                }}
               >
                 <Svg width={innerTrackWidth} height={EFFORT_TOUCH_HEIGHT}>
                   {EFFORT_RESTING_STARS.filter((_, index) => index % 2 === 0).map((star) => {
@@ -787,19 +806,17 @@ export function EffortStepBar(props: EffortStepBarProps) {
                     );
                   })}
                 </Svg>
-              </Animated.View>
-              <Animated.View
+              </NativeAnimated.View>
+              <NativeAnimated.View
                 pointerEvents="none"
-                style={[
-                  {
-                    position: "absolute",
-                    left: EFFORT_THUMB_RADIUS,
-                    top: 0,
-                    width: innerTrackWidth,
-                    height: EFFORT_TOUCH_HEIGHT,
-                  },
-                  starGroupBStyle,
-                ]}
+                style={{
+                  position: "absolute",
+                  left: EFFORT_THUMB_RADIUS,
+                  top: 0,
+                  width: innerTrackWidth,
+                  height: EFFORT_TOUCH_HEIGHT,
+                  opacity: starTwinkleB,
+                }}
               >
                 <Svg width={innerTrackWidth} height={EFFORT_TOUCH_HEIGHT}>
                   {EFFORT_RESTING_STARS.filter((_, index) => index % 2 === 1).map((star) => {
@@ -817,7 +834,7 @@ export function EffortStepBar(props: EffortStepBarProps) {
                     );
                   })}
                 </Svg>
-              </Animated.View>
+              </NativeAnimated.View>
             </>
           ) : null}
 
@@ -834,21 +851,33 @@ export function EffortStepBar(props: EffortStepBarProps) {
               glowAnimatedStyle,
             ]}
           >
-            <Svg width={EFFORT_GLOW_BOX} height={EFFORT_GLOW_BOX}>
-              <Defs>
-                <RadialGradient id={glowGradientId} cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor={activeColor} stopOpacity="0.95" />
-                  <Stop offset="55%" stopColor={activeColor} stopOpacity="0.38" />
-                  <Stop offset="100%" stopColor={activeColor} stopOpacity="0" />
-                </RadialGradient>
-              </Defs>
-              <Circle
-                cx={EFFORT_GLOW_BOX / 2}
-                cy={EFFORT_GLOW_BOX / 2}
-                r={EFFORT_GLOW_MAX_RADIUS}
-                fill={`url(#${glowGradientId})`}
-              />
-            </Svg>
+            <NativeAnimated.View
+              pointerEvents="none"
+              style={
+                isTopStop
+                  ? {
+                      opacity: thumbBreatheOpacity,
+                      transform: [{ scale: thumbBreatheScale }],
+                    }
+                  : undefined
+              }
+            >
+              <Svg width={EFFORT_GLOW_BOX} height={EFFORT_GLOW_BOX}>
+                <Defs>
+                  <RadialGradient id={glowGradientId} cx="50%" cy="50%" r="50%">
+                    <Stop offset="0%" stopColor={activeColor} stopOpacity="0.95" />
+                    <Stop offset="55%" stopColor={activeColor} stopOpacity="0.38" />
+                    <Stop offset="100%" stopColor={activeColor} stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Circle
+                  cx={EFFORT_GLOW_BOX / 2}
+                  cy={EFFORT_GLOW_BOX / 2}
+                  r={EFFORT_GLOW_MAX_RADIUS}
+                  fill={`url(#${glowGradientId})`}
+                />
+              </Svg>
+            </NativeAnimated.View>
           </Animated.View>
 
           <EffortSparkBurst

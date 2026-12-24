@@ -79,7 +79,11 @@ import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { toolOutputImageBlocks } from "@t3tools/shared/toolOutput";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
-import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
+import { highlightCommand, type HighlightedLines } from "../../lib/highlights";
+import {
+  coalesceHighlightedLines,
+  splitCodeHighlightBudget,
+} from "../../native/HighlightedCodeBlock";
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
@@ -128,7 +132,6 @@ import Animated, {
   Easing,
   FadeIn,
   FadeOut,
-  LinearTransition,
   ReduceMotion,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -180,9 +183,10 @@ function toolOutputImageStoredSize(
   return undefined;
 }
 export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
-const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
 const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
+const MAX_TOOL_CODE_PREVIEW_LINES = 180;
+const MAX_TOOL_CODE_PREVIEW_CHARS = 12_000;
 type WorkContentIcon =
   | AppSymbolName
   | "browser"
@@ -551,7 +555,11 @@ export function collapsedWorkLogHeight(
 
 export type RenderReasoning = (
   text: string,
-  options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
+  options?: {
+    readonly sourceId?: MessageId;
+    readonly copyThought?: boolean;
+    readonly streaming?: boolean;
+  },
 ) => ReactNode;
 
 interface ThreadWorkLogProps {
@@ -757,9 +765,17 @@ function ThreadReasoningGroupEntry(props: {
         : fetchedDetail.data
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
+  const reasoningStreaming = Boolean(
+    props.row.lifecycleStatus === "inProgress" && reasoning?.streaming,
+  );
   return (
     <View>
-      {text ? props.renderReasoning(text, { copyThought: status === null }) : null}
+      {text
+        ? props.renderReasoning(text, {
+            copyThought: status === null,
+            streaming: reasoningStreaming,
+          })
+        : null}
       {status ? (
         <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
           {status}
@@ -1000,7 +1016,7 @@ function WorkspacePreparationRetryButton(props: {
   readonly inline?: boolean;
 }) {
   const retryable = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+    environmentThreadDetails.quietThreadAtom(scopeThreadRef(props.environmentId, props.threadId)),
     (thread) => {
       const projection = thread?.projection;
       const run = projection?.runs.find((candidate) => candidate.id === props.runId);
@@ -1045,8 +1061,27 @@ function ToolCodeText({
   readonly language: "typescript" | "html" | "json";
   readonly theme: "light" | "dark";
 }) {
-  const lines = useMarkdownCodeHighlight({ code, language, theme, enabled: true });
-  return <HighlightedCodeText code={code} lines={lines} />;
+  const budget = useMemo(
+    () => splitCodeHighlightBudget(code, MAX_TOOL_CODE_PREVIEW_LINES, MAX_TOOL_CODE_PREVIEW_CHARS),
+    [code],
+  );
+  const lines = useMarkdownCodeHighlight({
+    code: budget.highlighted,
+    language,
+    theme,
+    enabled: budget.highlighted.length > 0,
+  });
+  return (
+    <HighlightedCodeText
+      code={
+        budget.highlighted.length > 0
+          ? budget.highlighted
+          : code.slice(0, MAX_TOOL_CODE_PREVIEW_CHARS)
+      }
+      lines={lines}
+      truncated={budget.remainder.length > 0}
+    />
+  );
 }
 
 export function CommandCodeText({
@@ -1058,38 +1093,62 @@ export function CommandCodeText({
   readonly theme: "light" | "dark";
 }) {
   const code = withVisibleControlCharacters(command.trim());
-  const lines = useMemo(
-    () => highlightCommand(code, commandHighlightLanguage(code), theme),
-    [code, theme],
+  const budget = useMemo(
+    () => splitCodeHighlightBudget(code, MAX_TOOL_CODE_PREVIEW_LINES, MAX_TOOL_CODE_PREVIEW_CHARS),
+    [code],
   );
-  return <HighlightedCodeText code={code} lines={lines} {...textProps} />;
+  const lines = useMemo(
+    () =>
+      budget.highlighted.length > 0
+        ? highlightCommand(budget.highlighted, commandHighlightLanguage(budget.highlighted), theme)
+        : null,
+    [budget.highlighted, theme],
+  );
+  return (
+    <HighlightedCodeText
+      code={budget.highlighted.length > 0 ? budget.highlighted : code}
+      lines={lines}
+      remainder={budget.highlighted.length > 0 ? budget.remainder : ""}
+      {...textProps}
+    />
+  );
 }
 
 function HighlightedCodeText({
   code,
   lines,
+  remainder = "",
+  truncated = false,
   ...textProps
 }: Pick<AppTextProps, "numberOfLines" | "onTextLayout"> & {
   readonly code: string;
   readonly lines: HighlightedLines | null;
+  readonly remainder?: string;
+  readonly truncated?: boolean;
 }) {
-  const highlighted = (lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    return [
-      separator,
-      ...line.map(({ token, start }) => {
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
-        );
-      }),
-    ];
-  });
+  const runs = useMemo(() => (lines ? coalesceHighlightedLines(lines) : null), [lines]);
+  const renderedEndsWithNewline =
+    remainder.length > 0
+      ? remainder.endsWith("\n")
+      : runs !== null
+        ? (runs.at(-1)?.text.endsWith("\n") ?? false)
+        : code.endsWith("\n");
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground" {...textProps}>
-      {highlighted ?? code}
+      {runs
+        ? runs.map((run) =>
+            run.color ? (
+              // Plain RN Text inherits the mono font; AppText would reset it to sans.
+              <RNText key={run.start} style={{ color: run.color }}>
+                {run.text}
+              </RNText>
+            ) : (
+              run.text
+            ),
+          )
+        : code}
+      {remainder}
+      {truncated ? (renderedEndsWithNewline ? "…" : "\n…") : null}
     </Text>
   );
 }
@@ -1455,7 +1514,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
   return (
     <Animated.View
-      layout={WORK_LOG_LAYOUT_TRANSITION}
       className="overflow-hidden"
       {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
@@ -1708,7 +1766,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         <Animated.View
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
-          layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
           {history ? (
@@ -1743,7 +1800,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           >
             {reasoningText !== null ? (
               <>
-                {reasoningText ? props.renderReasoning(reasoningText) : null}
+                {reasoningText
+                  ? props.renderReasoning(reasoningText, {
+                      streaming: Boolean(
+                        row.lifecycleStatus === "inProgress" && reasoning?.streaming,
+                      ),
+                    })
+                  : null}
                 {reasoningStatus ? (
                   <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
                     {reasoningStatus}

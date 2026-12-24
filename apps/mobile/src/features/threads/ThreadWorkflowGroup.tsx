@@ -32,7 +32,7 @@ import {
   workflowRail,
   type WorkflowRailTone,
 } from "./threadAgentsPresentation";
-import { useVisibleElapsedClock } from "./use-visible-second-clock";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 
 const RAIL_ICON = {
@@ -338,11 +338,13 @@ type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
 function useElapsedLabel(timing: ElapsedTiming): string | null {
   const running = isActiveSubagentStatus(timing.status);
-  const nowMs = useVisibleElapsedClock(
-    running && timing.startedAt ? Date.parse(timing.startedAt) : null,
-  );
+  const nowMs = useVisibleSecondClock(running && Boolean(timing.startedAt));
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  if (!running) return formatDuration(elapsedMs, messages);
+  const wholeSecondMs = Math.floor(elapsedMs / 1_000) * 1_000;
+  return wholeSecondMs < 1_000
+    ? formatLiveDuration(0, messages)
+    : formatDuration(wholeSecondMs, messages);
 }
