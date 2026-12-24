@@ -33,6 +33,9 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { Sheet } from "../../components/ui/Sheet";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
+import { AntigravityDiagnosticsCard } from "../threads/AntigravityDiagnosticsCard";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -176,6 +179,7 @@ function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
@@ -555,6 +559,31 @@ function ProviderAccount({
             })().catch(() => setError(gt`Could not open the sign-in page.`));
           }}
         />
+      ) : null}
+      {provider.driver === "antigravity" ? (
+        <>
+          <SettingsActionRow
+            icon="stethoscope"
+            label={gt`Check /browser & Auto readiness`}
+            onPress={() => setDiagnosticsOpen(true)}
+          />
+          {diagnosticsOpen ? (
+            <Sheet title={gt`Antigravity readiness`} onClose={() => setDiagnosticsOpen(false)}>
+              <SheetScrollView
+                contentContainerStyle={{
+                  paddingHorizontal: 16,
+                  paddingTop: 12,
+                  paddingBottom: 24,
+                }}
+              >
+                <AntigravityDiagnosticsCard
+                  environmentId={environmentId}
+                  instanceId={instanceId}
+                />
+              </SheetScrollView>
+            </Sheet>
+          ) : null}
+        </>
       ) : null}
     </View>
   );

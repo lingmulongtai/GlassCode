@@ -110,9 +110,11 @@ import {
   rememberComposerDraftSelection,
   setComposerDraftText,
   setFreshSessionPending,
+  updateComposerDraftSettings,
   useComposerDraft,
   useComposerDraftResetGeneration,
   useComposerDraftSelection,
+  useComposerDraftSettings,
   waitForComposerContextImport,
   type ComposerDraft,
 } from "../../state/use-composer-drafts";
@@ -218,6 +220,18 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { AntigravityQuickActionsBar } from "./AntigravityQuickActionsBar";
+import {
+  applyAntigravityQuickCommand,
+  isAntigravityProvider,
+  supportsAntigravityAutoMode,
+  type AntigravityQuickCommand,
+} from "./antigravityQuickActions";
+import {
+  compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForSupportedModes,
+  withManagedRuntimeModeLimits,
+} from "./thread-settings-options";
 import {
   COMPOSER_ENERGY_REVEAL_BURST_MS,
   resolveComposerEnergy,
@@ -1411,6 +1425,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
     null;
+  const draftRuntimeSettings = useComposerDraftSettings(composerDraftKey);
+  const antigravityActive = isAntigravityProvider(selectedProviderStatus);
+  const antigravityAutoAvailable = supportsAntigravityAutoMode(selectedProviderStatus);
+  const antigravityRuntimeChoices = antigravityActive
+    ? withManagedRuntimeModeLimits(
+        runtimeModeChoicesForSupportedModes(selectedProviderStatus?.supportedRuntimeModes),
+        [props.serverConfig?.managedPolicy],
+        messages,
+      )
+    : [];
+  const antigravityRuntimeMode = compatibleRuntimeModeForChoices(
+    draftRuntimeSettings.runtimeMode ?? props.selectedThread.runtimeMode,
+    antigravityRuntimeChoices,
+  );
+  const handleSelectAntigravityQuickCommand = (command: AntigravityQuickCommand) => {
+    if (isEditorLocked) return;
+    if (command.id === "compact" && props.compactBeforeSend && props.hasCompactableConversation) {
+      props.compactBeforeSend.toggleKeepFullHistory();
+      return;
+    }
+    const currentText = getComposerDraftSnapshot(composerDraftKey).text;
+    const nextText = applyAntigravityQuickCommand(currentText, command);
+    const cursor = { start: nextText.length, end: nextText.length };
+    setComposerDraftText(composerDraftKey, nextText);
+    rememberComposerDraftSelection(composerDraftKey, nextText, cursor);
+    latestSelectionRef.current = { ownerKey: composerDraftKey, ...cursor };
+    props.onChangeDraftMessage(nextText);
+    inputRef.current?.focus();
+  };
   const dismissComposerKeyboard = () => {
     inputRef.current?.blur();
     void KeyboardController.dismiss();
@@ -2685,6 +2728,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             onAccept={acceptSuggestion}
             onDismiss={() => setDismissedRun(suggestionKey)}
             onOpenSettings={openPromptSuggestionSettings}
+          />
+        ) : null}
+        {antigravityActive && !isVoiceInputPresented && queuedEdit === null ? (
+          <AntigravityQuickActionsBar
+            disabled={isEditorLocked}
+            autoModeAvailable={antigravityAutoAvailable}
+            runtimeMode={antigravityRuntimeMode}
+            runtimeModeChoices={antigravityRuntimeChoices}
+            onSelectRuntimeMode={(mode) =>
+              updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
+            }
+            onSelectCommand={handleSelectAntigravityQuickCommand}
           />
         ) : null}
         <ComposerSurface

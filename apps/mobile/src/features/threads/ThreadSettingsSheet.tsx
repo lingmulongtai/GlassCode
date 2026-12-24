@@ -87,6 +87,7 @@ import {
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
+import { AntigravityDiagnosticsCard } from "./AntigravityDiagnosticsCard";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -958,8 +959,15 @@ function ThreadSettingsOptionsItem(props: {
           })()}
           choices={session.runtimeModeChoices.map((choice) => ({
             id: choice.mode,
-            label: m(choice.label),
-            description: choice.disabledReason ?? m(choice.description),
+            label:
+              selectedProvider?.driver === "antigravity" && choice.mode === "auto"
+                ? gt`Auto (Recommended)`
+                : m(choice.label),
+            description:
+              choice.disabledReason ??
+              (selectedProvider?.driver === "antigravity" && choice.mode === "auto"
+                ? gt`Sandboxed auto-approval for routine actions.`
+                : m(choice.description)),
             disabled: choice.disabledReason !== undefined,
             selected: choice.mode === session.runtimeMode,
             onPress: () => session.onUpdateRuntimeMode(choice.mode),
@@ -996,6 +1004,15 @@ function ThreadSettingsOptionsItem(props: {
         ) : null}
       </View>
       <PickerGlassCard>{optionsRows}</PickerGlassCard>
+      {selectedProvider?.driver === "antigravity" && session.environmentId ? (
+        <View className="mt-3">
+          <AntigravityDiagnosticsCard
+            environmentId={session.environmentId}
+            instanceId={selectedProvider.instanceId}
+            cwd={session.workspaceScan?.cwd}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
