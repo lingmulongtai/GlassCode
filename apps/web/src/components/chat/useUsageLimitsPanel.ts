@@ -5,6 +5,7 @@ import { msg, useMessages } from "gt-react";
 import type {
   EnvironmentId,
   ProviderInstanceId,
+  ServerConfig,
   ServerProvider,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -16,7 +17,8 @@ import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
 
-const noLiveProvidersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(null);
+const noLiveConfigAtom = Atom.make<ServerConfig | null>(null);
+const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 
 /** Keep opened data live. Retain hidden panels during reconnect; clear when quota-spending work resumes. */
 export function useUsageLimitsPanel(input: {
@@ -54,21 +56,23 @@ export function useUsageLimitsPanel(input: {
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
       ? panel
       : null;
-  // `providers` ignores checkedAt; read the raw timestamps only while the panel is open.
-  const liveProvidersAtom =
+  // `providers` and `sources` ignore checkedAt; read the raw config only while the panel is open.
+  const liveConfigAtom =
     providerEnvironmentId === undefined
       ? null
-      : serverEnvironment.providersValueAtom(providerEnvironmentId);
-  const liveProviders =
-    useAtomValue(
-      activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
-    ) ?? providers;
+      : serverEnvironment.configValueAtom(providerEnvironmentId);
+  const liveConfig = useAtomValue(
+    activePanel !== null && liveConfigAtom !== null ? liveConfigAtom : noLiveConfigAtom,
+  );
+  const liveProviders = liveConfig?.providers ?? providers;
+  const liveSources =
+    liveConfig !== null ? (liveConfig.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES) : sources;
   const report =
     activePanel !== null && providerInstanceId !== null
       ? collectProviderUsageLimits(
           providerInstanceId,
           liveProviders,
-          sources,
+          liveSources,
           activePanel.now,
           model,
         )
@@ -90,11 +94,13 @@ export function useUsageLimitsPanel(input: {
 
   const open = useStableCallback(() => {
     const now = Date.now();
-    const live =
-      (liveProvidersAtom === null ? null : appAtomRegistry.get(liveProvidersAtom)) ?? providers;
+    const liveConfig = liveConfigAtom === null ? null : appAtomRegistry.get(liveConfigAtom);
+    const liveProviders = liveConfig?.providers ?? providers;
+    const liveSources =
+      liveConfig !== null ? (liveConfig.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES) : sources;
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, live, sources, now, model)
+        ? collectProviderUsageLimits(providerInstanceId, liveProviders, liveSources, now, model)
         : null;
     if (nextReport && panelKey !== null) {
       setPanel({ key: panelKey, threadKey, now });

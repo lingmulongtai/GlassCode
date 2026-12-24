@@ -18,6 +18,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
+import { recordProjectionArrayReplacement } from "../state/orchestrationV2Projection.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
@@ -775,6 +776,51 @@ describe("buildThreadFeed", () => {
     const feed = buildThreadFeed(rows, { cache });
     expect(buildThreadFeed(rows, { cache })).toBe(feed);
     expect(buildThreadFeed([...rows], { cache })).not.toBe(feed);
+  });
+
+  it("skips full-feed pre-scan on single-item replacement updates that leave thread-wide facts unchanged", () => {
+    const historyRows = Array.from({ length: 40 }, (_, index) =>
+      projected(
+        {
+          ...(index % 2 === 0 ? userMessage() : assistantMessage()),
+          id: TurnItemId.make(`hist-${index}`),
+          messageId: MessageId.make(`hist-${index}`),
+          ordinal: index,
+        },
+        index,
+      ),
+    );
+    const liveCommand = (output: string): OrchestrationV2TurnItem => ({
+      ...base("live-cmd", "2026-06-20T00:00:10.000Z", 40),
+      type: "command_execution",
+      input: "pnpm test",
+      output,
+      status: "running",
+      exitCode: undefined,
+    });
+    const initialRows = [...historyRows, projected(liveCommand("step 1"), 40)];
+    const cache = createThreadFeedCache();
+    const initialFeed = buildThreadFeed(initialRows, { cache });
+    expect(initialFeed.length).toBeGreaterThan(0);
+
+    let historicalReads = 0;
+    const updatedRowsRaw = [...historyRows, projected(liveCommand("step 1\nstep 2"), 40)];
+    const updatedRows = new Proxy(updatedRowsRaw, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string") {
+          const index = Number(prop);
+          if (Number.isInteger(index) && index < historyRows.length) {
+            historicalReads += 1;
+          }
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    recordProjectionArrayReplacement(initialRows, updatedRows, 40);
+
+    const updatedFeed = buildThreadFeed(updatedRows, { cache });
+    expect(historicalReads).toBe(0);
+    expect(updatedFeed.length).toBe(initialFeed.length);
   });
 
   it.each([false, true])(

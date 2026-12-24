@@ -618,6 +618,30 @@ const refreshOnSignalWhileRead =
     );
   };
 
+type ForegroundVisibilityListener = (foreground: boolean) => void;
+let queryPollingForeground = true;
+const queryPollingForegroundListeners = new Set<ForegroundVisibilityListener>();
+
+export function isQueryPollingForeground(): boolean {
+  return queryPollingForeground;
+}
+
+/** Pauses periodic query polling timers while mobile is backgrounded; resuming refreshes overdue queries. */
+export function setQueryPollingForeground(foreground: boolean): void {
+  if (queryPollingForeground === foreground) return;
+  queryPollingForeground = foreground;
+  for (const listener of queryPollingForegroundListeners) {
+    listener(foreground);
+  }
+}
+
+function subscribeQueryPollingForeground(listener: ForegroundVisibilityListener): () => void {
+  queryPollingForegroundListeners.add(listener);
+  return () => {
+    queryPollingForegroundListeners.delete(listener);
+  };
+}
+
 const refreshEveryUntilFinal =
   <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
@@ -626,9 +650,44 @@ const refreshEveryUntilFinal =
       (get) => {
         const value = get(self);
         if (!isFinal(value)) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
-          get.addFinalizer(() => clearTimeout(handle));
+          let handle: ReturnType<typeof setTimeout> | null = null;
+          // oxlint-disable-next-line effecttsgo/global-date -- Elapsed background time uses wall clock, matching `isStale`.
+          const scheduledAt = Date.now();
+          const clearTimer = () => {
+            if (handle !== null) {
+              clearTimeout(handle);
+              handle = null;
+            }
+          };
+          const arm = (delayMs: number) => {
+            clearTimer();
+            // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
+            handle = setTimeout(() => {
+              handle = null;
+              if (!queryPollingForeground) return;
+              get.refresh(self);
+            }, delayMs);
+          };
+          if (queryPollingForeground) {
+            arm(intervalMs);
+          }
+          const unsubscribe = subscribeQueryPollingForeground((foreground) => {
+            if (!foreground) {
+              clearTimer();
+              return;
+            }
+            // oxlint-disable-next-line effecttsgo/global-date -- Elapsed background time uses wall clock, matching `isStale`.
+            const elapsed = Date.now() - scheduledAt;
+            if (elapsed >= intervalMs) {
+              get.refresh(self);
+            } else {
+              arm(intervalMs - elapsed);
+            }
+          });
+          get.addFinalizer(() => {
+            clearTimer();
+            unsubscribe();
+          });
         }
         return value;
       },

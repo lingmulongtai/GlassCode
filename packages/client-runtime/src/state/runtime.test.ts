@@ -49,6 +49,7 @@ import {
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  setQueryPollingForeground,
   squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
@@ -2510,4 +2511,55 @@ describe("atomCommandFailureMessage", () => {
   it("falls back to the error's text when it has no message", () => {
     expect(atomCommandFailureMessage({ cause: Cause.fail(42) })).toBe("42");
   });
+});
+
+describe("query polling foreground gating", () => {
+  it.effect(
+    "pauses refreshIntervalMs timers while backgrounded and refreshes overdue queries on foreground",
+    () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setQueryPollingForeground(true);
+            vi.useRealTimers();
+          }),
+        );
+        let calls = 0;
+        const h = yield* makeEnvironmentQueryHarness(
+          Effect.sync(() => {
+            calls += 1;
+            return `v-${calls}`;
+          }),
+          { refreshIntervalMs: 5_000 },
+        );
+        const registry = AtomRegistry.make({
+          scheduleTask: (task) => {
+            let cancelled = false;
+            queueMicrotask(() => {
+              if (!cancelled) task();
+            });
+            return () => {
+              cancelled = true;
+            };
+          },
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const unmount = registry.mount(h.atom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmount));
+
+        expect(yield* readEnvironmentQuery(registry, h.atom)).toBe("v-1");
+
+        // Pause polling in background; advancing 20 s must not fire any refreshes.
+        setQueryPollingForeground(false);
+        vi.advanceTimersByTime(20_000);
+        yield* Effect.yieldNow;
+        expect(calls).toBe(1);
+
+        // Returning to foreground immediately refreshes the overdue query.
+        setQueryPollingForeground(true);
+        expect(yield* readEnvironmentQuery(registry, h.atom)).toBe("v-2");
+        expect(calls).toBe(2);
+      }),
+  );
 });

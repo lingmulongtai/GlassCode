@@ -165,6 +165,50 @@ function isWorkspaceCatalogPending(state: WorkspaceState): boolean {
 
 export type ServerConfigByEnvironmentId = ReadonlyMap<EnvironmentId, ServerConfig>;
 
+export function workspaceConnectionStatesEqual(
+  left: WorkspaceConnectionState,
+  right: WorkspaceConnectionState,
+): boolean {
+  if (left === right) return true;
+  return (
+    left.isLoadingConnections === right.isLoadingConnections &&
+    left.hasConnections === right.hasConnections &&
+    left.hasReadyEnvironment === right.hasReadyEnvironment &&
+    left.hasConnectingEnvironment === right.hasConnectingEnvironment &&
+    left.connectionState === right.connectionState &&
+    left.connectionError === right.connectionError &&
+    left.i18nConnectionError === right.i18nConnectionError &&
+    left.networkStatus === right.networkStatus &&
+    left.connectingEnvironments.length === right.connectingEnvironments.length &&
+    left.connectingEnvironments.every(
+      (environment, index) => environment === right.connectingEnvironments[index],
+    )
+  );
+}
+
+export function workspaceStatesEqual(left: WorkspaceState, right: WorkspaceState): boolean {
+  if (left === right) return true;
+  return (
+    workspaceConnectionStatesEqual(left, right) &&
+    left.hasLoadedShellSnapshot === right.hasLoadedShellSnapshot &&
+    left.hasPendingShellSnapshot === right.hasPendingShellSnapshot &&
+    left.hasSyncingConnectedEnvironment === right.hasSyncingConnectedEnvironment &&
+    left.shellSnapshotError === right.shellSnapshotError
+  );
+}
+
+function environmentIdSetsEqual(
+  left: ReadonlySet<EnvironmentId>,
+  right: ReadonlySet<EnvironmentId>,
+): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const id of left) {
+    if (!right.has(id)) return false;
+  }
+  return true;
+}
+
 export function createWorkspaceConnectionAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly networkStatusValueAtom: Atom.Atom<NetworkStatus>;
@@ -180,10 +224,13 @@ export function createWorkspaceConnectionAtoms(input: {
       networkStatus: get(input.networkStatusValueAtom),
       environments: get(environmentsAtom),
     }),
-  ).pipe(Atom.withLabel("workspace-connection-state"));
+  ).pipe(
+    Atom.withEquality(workspaceConnectionStatesEqual),
+    Atom.withLabel("workspace-connection-state"),
+  );
   const leftOutEnvironmentIdsAtom = Atom.make((get) =>
     leftOutEnvironmentIds(get(environmentsAtom)),
-  );
+  ).pipe(Atom.withEquality(environmentIdSetsEqual));
   return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
 }
 

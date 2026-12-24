@@ -98,16 +98,21 @@ export function ThreadDetailsUsage({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const providers = resolveProvidersForCwd(
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
-    cwd,
-  );
+  const liveConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const providers = resolveProvidersForCwd(liveConfig?.providers ?? EMPTY_SERVER_PROVIDERS, cwd);
+  const liveSources = liveConfig?.usageLimitSources ?? sources;
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
-  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const resolved = resolveThreadDetailsLimits(
+    providerInstanceId,
+    model,
+    providers,
+    liveSources,
+    now,
+  );
+  const quotas = resolveThreadHttpQuotas(providerInstanceId, liveSources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;

@@ -106,6 +106,34 @@ const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
+// Paused while mobile is backgrounded so periodic route preflights do not wake the cellular radio.
+let betterRouteChecksForeground = true;
+const betterRouteForegroundListeners = new Set<() => void>();
+
+export function setBetterRouteChecksForeground(foreground: boolean): void {
+  if (betterRouteChecksForeground === foreground) return;
+  betterRouteChecksForeground = foreground;
+  if (foreground) {
+    for (const listener of betterRouteForegroundListeners) {
+      listener();
+    }
+  }
+}
+
+const awaitBetterRouteForeground = Effect.callback<void>((resume) => {
+  if (betterRouteChecksForeground) {
+    resume(Effect.void);
+    return;
+  }
+  const onForeground = () => {
+    betterRouteForegroundListeners.delete(onForeground);
+    resume(Effect.void);
+  };
+  betterRouteForegroundListeners.add(onForeground);
+  return Effect.sync(() => {
+    betterRouteForegroundListeners.delete(onForeground);
+  });
+});
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
 // changes and it may answer again.
@@ -1353,13 +1381,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
       ),
     );
-    // Ticks always run: the check skips the preferred route itself, and the
+    // Ticks always run in the foreground: the check skips the preferred route itself, and the
     // route list can grow while connected (learned routes).
-    yield* Stream.tick(Duration.millis(BETTER_ROUTE_CHECK_INTERVAL_MS)).pipe(
-      Stream.drop(1),
-      Stream.runForEach(() => requestBetterRouteCheck(lease)),
-      Effect.forkScoped,
-    );
+    yield* Effect.forever(
+      Effect.gen(function* () {
+        if (!betterRouteChecksForeground) {
+          yield* awaitBetterRouteForeground;
+        }
+        yield* Effect.sleep(Duration.millis(BETTER_ROUTE_CHECK_INTERVAL_MS));
+        if (betterRouteChecksForeground) {
+          yield* requestBetterRouteCheck(lease);
+        }
+      }),
+    ).pipe(Effect.forkScoped);
     const routeKind = yield* leaseRouteKind(lease);
     // Skip idle ticks. Keep the same sampling times so a request must still
     // span two checks without an inbound frame before we probe.

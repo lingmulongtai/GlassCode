@@ -993,3 +993,99 @@ it("keeps pending requests through streamed text and follows an edit to the pend
   ]);
   registry.dispose();
 });
+
+it("does not notify settled historical message atoms while another message streams", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const historical: OrchestrationV2TurnItem = {
+    ...assistant,
+    id: TurnItemId.make("historical-assistant"),
+    ordinal: 1,
+    text: "Earlier reply",
+    status: "completed",
+    streaming: false,
+  };
+  const live: OrchestrationV2TurnItem = {
+    ...assistant,
+    id: TurnItemId.make("live-assistant"),
+    ordinal: 2,
+    text: "H",
+    status: "running",
+    streaming: true,
+  };
+  let projection: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    turnItems: [historical, live],
+    visibleTurnItems: [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: v2ThreadId,
+        sourceItemId: historical.id,
+        item: historical,
+      },
+      {
+        position: 1,
+        visibility: "local",
+        sourceThreadId: v2ThreadId,
+        sourceItemId: live.id,
+        item: live,
+      },
+    ],
+  };
+  const stateAtom = Atom.make(state(projection));
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const historicalTextAtom = details.assistantMessageTextAtom(ref, historical.id);
+  const liveTextAtom = details.assistantMessageTextAtom(ref, live.id);
+  const registry = AtomRegistry.make();
+  let historicalNotifies = 0;
+  let liveNotifies = 0;
+  const stopHistorical = registry.subscribe(historicalTextAtom, () => {
+    historicalNotifies += 1;
+  });
+  const stopLive = registry.subscribe(liveTextAtom, () => {
+    liveNotifies += 1;
+  });
+  try {
+    expect(registry.get(historicalTextAtom)).toBe("Earlier reply");
+    expect(registry.get(liveTextAtom)).toBe("H");
+
+    for (const text of ["He", "Hel", "Hello"]) {
+      projection = applyOrchestrationV2ProjectionEvent(projection, streamDelta(live, text))!;
+      registry.set(stateAtom, state(projection));
+    }
+
+    expect(registry.get(liveTextAtom)).toBe("Hello");
+    expect(liveNotifies).toBe(3);
+    expect(historicalNotifies).toBe(0);
+
+    // Completing the live message keeps its final text and stops streaming subscriptions.
+    projection = applyOrchestrationV2ProjectionEvent(projection, {
+      id: EventId.make("live-done"),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: { ...live, text: "Hello!", status: "completed", streaming: false, updatedAt: later },
+    })!;
+    registry.set(stateAtom, state(projection));
+    expect(registry.get(liveTextAtom)).toBe("Hello!");
+    expect(historicalNotifies).toBe(0);
+
+    // Post-completion edit to a settled item still propagates.
+    projection = applyOrchestrationV2ProjectionEvent(projection, {
+      id: EventId.make("historical-edit"),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: { ...historical, text: "Earlier reply (edited)", updatedAt: later },
+    })!;
+    registry.set(stateAtom, state(projection));
+    expect(registry.get(historicalTextAtom)).toBe("Earlier reply (edited)");
+    expect(historicalNotifies).toBe(1);
+  } finally {
+    stopHistorical();
+    stopLive();
+    registry.dispose();
+  }
+});

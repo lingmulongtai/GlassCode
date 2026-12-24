@@ -291,14 +291,19 @@ function sameProjectionArray<T>(
   return true;
 }
 
+function sameVisibleTurnItemMeta(before: VisibleTurnItem, after: VisibleTurnItem): boolean {
+  return (
+    before.position === after.position &&
+    before.visibility === after.visibility &&
+    before.sourceThreadId === after.sourceThreadId &&
+    before.sourceItemId === after.sourceItemId
+  );
+}
+
 function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTurnItem): boolean {
   return (
     before === after ||
-    (before.position === after.position &&
-      before.visibility === after.visibility &&
-      before.sourceThreadId === after.sourceThreadId &&
-      before.sourceItemId === after.sourceItemId &&
-      sameTurnItemStructure(before.item, after.item))
+    (sameVisibleTurnItemMeta(before, after) && sameTurnItemStructure(before.item, after.item))
   );
 }
 
@@ -307,19 +312,21 @@ function sameApartFromStreamedAssistantText(
   previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
   next: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): boolean {
-  return sameProjectionArray(
-    previous,
-    next,
-    (before, after) =>
-      before === after ||
-      (before.item.type === "assistant_message" &&
-        before.item.streaming &&
-        after.item.type === "assistant_message" &&
-        after.item.streaming &&
-        // An empty message can be absent from the feed until its first visible text.
-        isBlankText(before.item.text) === isBlankText(after.item.text) &&
-        sameVisibleTurnItemStructure(before, after)),
-  );
+  return sameProjectionArray(previous, next, (before, after) => {
+    if (before === after) return true;
+    const beforeItem = before.item;
+    const afterItem = after.item;
+    return (
+      beforeItem.type === "assistant_message" &&
+      beforeItem.streaming &&
+      afterItem.type === "assistant_message" &&
+      afterItem.streaming &&
+      // An empty message can be absent from the feed until its first visible text.
+      isBlankText(beforeItem.text) === isBlankText(afterItem.text) &&
+      sameVisibleTurnItemMeta(before, after) &&
+      sameTurnItemStructure(beforeItem, afterItem)
+    );
+  });
 }
 
 /**
@@ -330,19 +337,21 @@ function sameApartFromStreamedTurnText(
   previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
   next: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): boolean {
-  return sameProjectionArray(
-    previous,
-    next,
-    (before, after) =>
-      before === after ||
-      ((before.item.type === "assistant_message" || before.item.type === "reasoning") &&
-        before.item.streaming &&
-        after.item.type === before.item.type &&
-        after.item.streaming &&
-        // An empty item stays absent or non-expandable until its first visible text.
-        isBlankText(before.item.text) === isBlankText(after.item.text) &&
-        sameVisibleTurnItemStructure(before, after)),
-  );
+  return sameProjectionArray(previous, next, (before, after) => {
+    if (before === after) return true;
+    const beforeItem = before.item;
+    const afterItem = after.item;
+    return (
+      (beforeItem.type === "assistant_message" || beforeItem.type === "reasoning") &&
+      beforeItem.streaming &&
+      afterItem.type === beforeItem.type &&
+      afterItem.streaming &&
+      // An empty item stays absent or non-expandable until its first visible text.
+      isBlankText(beforeItem.text) === isBlankText(afterItem.text) &&
+      sameVisibleTurnItemMeta(before, after) &&
+      sameTurnItemStructure(beforeItem, afterItem)
+    );
+  });
 }
 
 /**
@@ -877,12 +886,28 @@ export function createEnvironmentThreadDetailAtoms<E>(
       const thread = key.slice(0, separator);
       const itemId = key.slice(separator + 1);
       let index = -1;
+      let lastIsolatedRows: OrchestrationV2ThreadProjection["visibleTurnItems"] | null = null;
+      let lastIsolatedItem: TurnItem | undefined = undefined;
       return Atom.make((get) => {
-        const rows = get(visibleTurnItemsAtomFamily(thread));
-        if (index < 0 || rows[index]?.item.id !== itemId) {
-          index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+        // Settled items read the isolated rows so streaming deltas only wake active items.
+        const isolatedRows = get(isolatedTimelineVisibleTurnItemsAtomFamily(thread));
+        if (isolatedRows !== lastIsolatedRows) {
+          lastIsolatedRows = isolatedRows;
+          let isolatedItem = index >= 0 ? isolatedRows[index]?.item : undefined;
+          if (isolatedItem?.id !== itemId) {
+            index = isolatedRows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+            isolatedItem = index >= 0 ? isolatedRows[index]?.item : undefined;
+          }
+          lastIsolatedItem = isolatedItem;
         }
-        const item = rows[index]?.item;
+        if (lastIsolatedItem?.type !== type) return null;
+        if (!lastIsolatedItem.streaming) return lastIsolatedItem.text;
+        const rows = get(visibleTurnItemsAtomFamily(thread));
+        let item = index >= 0 ? rows[index]?.item : undefined;
+        if (item?.id !== itemId) {
+          index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+          item = index >= 0 ? rows[index]?.item : undefined;
+        }
         return item?.type === type ? item.text : null;
       }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`${labelPrefix}:${key}`));
     });

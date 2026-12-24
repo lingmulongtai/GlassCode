@@ -687,7 +687,7 @@ const SYSTEM_MONITOR_THREAD_ID = ThreadId.make("__glasscode_system_monitor__");
 export const SYSTEM_MONITOR_INTERVAL_MS = 2_000;
 /** Three minutes of history at the sample interval. */
 export const SYSTEM_MONITOR_HISTORY = 90;
-export const SYSTEM_MONITOR_LINGER_MS = 60_000;
+export const SYSTEM_MONITOR_LINGER_MS = 8_000;
 export const SYSTEM_MONITOR_CACHE_MAX_AGE_MS = 10 * 60_000;
 export const SYSTEM_MONITOR_HISTORY_MAX_AGE_MS = 184 * 24 * 60 * 60_000;
 export const SYSTEM_MONITOR_WATCHDOG_MS = 15_000;

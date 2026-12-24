@@ -804,4 +804,71 @@ describe("EnvironmentSupervisor connection recovery optimizations", () => {
       }
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect("pauses periodic better-route preflight probes while backgrounded", () =>
+    Effect.gen(function* () {
+      const preflightCalls = yield* Ref.make(0);
+      const dependencies = Layer.mergeAll(
+        Layer.succeed(Random.Random, {
+          nextDoubleUnsafe: () => 0.5,
+          nextIntUnsafe: () => 0,
+        }),
+        Layer.succeed(
+          Connectivity.Connectivity,
+          Connectivity.Connectivity.of({
+            status: Effect.succeed("online"),
+            changes: Stream.empty,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionWakeups.ConnectionWakeups,
+          ConnectionWakeups.ConnectionWakeups.of({
+            changes: Stream.empty,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionDriver.ConnectionDriver,
+          ConnectionDriver.ConnectionDriver.of({
+            connect: Effect.fn("TestDriver.connectRelayFallback")(
+              function* (_entry, reportProgress) {
+                const prepared: PreparedConnection = {
+                  ...preparedFor(RELAY_TARGET),
+                  httpBaseUrl: "https://relay.example.test",
+                  socketUrl: "wss://relay.example.test/ws",
+                };
+                const session = yield* makeLiveSession();
+                yield* reportProgress({ stage: "opening", prepared });
+                yield* reportProgress({ stage: "synchronizing", prepared, session });
+                return { prepared, session, refusedRouteIds: [] };
+              },
+            ),
+            preflight: () =>
+              Ref.update(preflightCalls, (count) => count + 1).pipe(Effect.as("silent" as const)),
+            checkHost: () => Effect.succeed("answered"),
+          }),
+        ),
+      );
+
+      EnvironmentSupervisor.setBetterRouteChecksForeground(false);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => EnvironmentSupervisor.setBetterRouteChecksForeground(true)),
+      );
+
+      const supervisor = yield* EnvironmentSupervisor.make(MULTI_ROUTE_LAN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(dependencies));
+
+      yield* awaitState(supervisor.state, (s) => s.phase === "connected");
+      const baselinePreflights = yield* Ref.get(preflightCalls);
+
+      // Three full 60 s intervals pass while backgrounded -> zero periodic route probes.
+      yield* TestClock.adjust("180 seconds");
+      expect(yield* Ref.get(preflightCalls)).toBe(baselinePreflights);
+
+      // Returning to foreground resumes periodic route checks.
+      EnvironmentSupervisor.setBetterRouteChecksForeground(true);
+      yield* TestClock.adjust("65 seconds");
+      expect(yield* Ref.get(preflightCalls)).toBeGreaterThan(baselinePreflights);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

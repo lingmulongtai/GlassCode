@@ -84,6 +84,45 @@ function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>)
   return left.length === right.length && left.every((routeId, index) => right[index] === routeId);
 }
 
+function sameValueIgnoringCheckedAt(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameValueIgnoringCheckedAt(left[index], right[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  const beforeKeys = Object.keys(before);
+  const afterKeys = Object.keys(after);
+  if (beforeKeys.length !== afterKeys.length) {
+    return false;
+  }
+  for (const key of afterKeys) {
+    if (!Object.hasOwn(before, key)) {
+      return false;
+    }
+    if (key === "checkedAt") {
+      continue;
+    }
+    if (!sameValueIgnoringCheckedAt(before[key], after[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function withoutProviders(
   config: ServerConfig | null,
   previous: EnvironmentServerConfig | null,
@@ -91,7 +130,15 @@ function withoutProviders(
   if (config === null) {
     return null;
   }
-  const { providers: _providers, ...next } = config;
+  // Host pressure updates frequently and has dedicated subscribers; omit it from shared presentations.
+  const { providers: _providers, hostPressure: _hostPressure, ...rest } = config;
+  const usageLimitSources =
+    previous !== null &&
+    sameValueIgnoringCheckedAt(previous.usageLimitSources, rest.usageLimitSources)
+      ? previous.usageLimitSources
+      : rest.usageLimitSources;
+  const next: EnvironmentServerConfig =
+    usageLimitSources === rest.usageLimitSources ? rest : { ...rest, usageLimitSources };
   if (previous === null) {
     return next;
   }

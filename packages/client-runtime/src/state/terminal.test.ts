@@ -738,7 +738,7 @@ describe("system monitor session", () => {
     }
   });
 
-  it("keeps the terminal open during the 60 s linger window and closes it afterwards with cached samples", async () => {
+  it("keeps the terminal open during the 8 s linger window and closes it afterwards with cached samples", async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(BASE_SAMPLE_TIME);
@@ -766,14 +766,14 @@ describe("system monitor session", () => {
       expect(firstStates.at(-1)?.history).toHaveLength(1);
       const histRef = firstStates.at(-1)?.history;
 
-      // Leave and return within 60 s while samples continue -> reuses the same terminal instantly
+      // Leave and return within 8 s while samples continue -> reuses the same terminal instantly
       // without rebuilding the history array on live-only ticks.
       unsub1();
       for (let step = 1; step <= 3; step += 1) {
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(2_000);
         emitOutput(
           latestTerminalId(),
-          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 10_000)),
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 2_000)),
         );
       }
       expect(closes).toHaveLength(0);
@@ -795,19 +795,19 @@ describe("system monitor session", () => {
       expect(secondStates.at(-1)?.samples).toHaveLength(4);
       expect(secondStates.at(-1)?.history).toHaveLength(1);
 
-      // Leave and wait the full 60 s linger -> terminal closes, samples + history stay cached.
+      // Leave and wait the full 8 s linger -> terminal closes, samples + history stay cached.
       unsub2();
-      for (let step = 4; step <= 8; step += 1) {
-        await vi.advanceTimersByTimeAsync(10_000);
+      for (let step = 4; step <= 6; step += 1) {
+        await vi.advanceTimersByTimeAsync(2_000);
         emitOutput(
           latestTerminalId(),
-          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 10_000)),
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 2_000)),
         );
       }
-      await vi.advanceTimersByTimeAsync(SYSTEM_MONITOR_LINGER_MS - 50_000);
+      await vi.advanceTimersByTimeAsync(SYSTEM_MONITOR_LINGER_MS - 6_000);
       expect(closes).toHaveLength(1);
       expect(sessionRegistry.peek(environmentId)?.phase).toBe("reconnecting");
-      expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(9);
+      expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(7);
       expect(sessionRegistry.peek(environmentId)?.history).toHaveLength(1);
 
       // Return after close (still under 10 min) -> shows cached samples & history while reconnecting.
@@ -821,7 +821,7 @@ describe("system monitor session", () => {
         onState: (state) => thirdStates.push(state),
       });
       expect(thirdStates[0]?.phase).toBe("reconnecting");
-      expect(thirdStates[0]?.samples).toHaveLength(9);
+      expect(thirdStates[0]?.samples).toHaveLength(7);
       expect(thirdStates[0]?.history).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(700);
       expect(opens).toHaveLength(2);
@@ -832,7 +832,7 @@ describe("system monitor session", () => {
           encodeHistoryFrame([makeHistoryPoint(BASE_SAMPLE_TIME + 60_000)]),
       );
       expect(thirdStates.at(-1)?.phase).toBe("live");
-      expect(thirdStates.at(-1)?.samples).toHaveLength(10);
+      expect(thirdStates.at(-1)?.samples).toHaveLength(9);
       expect(thirdStates.at(-1)?.samples.at(-1)?.t).toBe(BASE_SAMPLE_TIME + 95_000);
       expect(thirdStates.at(-1)?.history).toHaveLength(2);
 

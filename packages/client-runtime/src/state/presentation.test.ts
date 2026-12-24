@@ -192,4 +192,96 @@ describe("connection subscriptions", () => {
       h.registry.dispose();
     }
   });
+
+  it("holds presentations stable across hostPressure updates and checkedAt-only usageLimitSources refreshes", () => {
+    const h = harness();
+    const baseConfig = config();
+    const baseSources = [
+      {
+        id: "src-1",
+        label: "Hub",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acct-1",
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "5h", label: "5h", usedPercent: 25 }],
+            },
+          },
+        ],
+      },
+    ];
+    h.registry.set(h.configs(FIRST), {
+      ...baseConfig,
+      usageLimitSources: baseSources,
+      hostPressure: { memory: "none", cpu: "none", io: "none", disk: "none" },
+    } as unknown as ServerConfig);
+    let notifications = 0;
+    const stop = h.registry.subscribe(h.full.presentationAtom(FIRST), () => {
+      notifications += 1;
+    });
+    try {
+      const initial = h.registry.get(h.full.presentationAtom(FIRST));
+      expect(
+        (initial?.serverConfig as { hostPressure?: unknown } | null)?.hostPressure,
+      ).toBeUndefined();
+
+      // Host pressure change does not invalidate presentationAtom.
+      h.registry.set(h.configs(FIRST), {
+        ...baseConfig,
+        usageLimitSources: baseSources,
+        hostPressure: { memory: "severe", cpu: "elevated", io: "none", disk: "none" },
+      } as unknown as ServerConfig);
+      expect(h.registry.get(h.full.presentationAtom(FIRST))).toBe(initial);
+      expect(notifications).toBe(0);
+
+      // checkedAt-only refresh on usageLimitSources does not invalidate presentationAtom.
+      h.registry.set(h.configs(FIRST), {
+        ...baseConfig,
+        usageLimitSources: [
+          {
+            ...baseSources[0]!,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            accounts: [
+              {
+                ...baseSources[0]!.accounts[0]!,
+                usageLimits: {
+                  ...baseSources[0]!.accounts[0]!.usageLimits,
+                  checkedAt: "2026-10-25T00:05:00.000Z",
+                },
+              },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig);
+      expect(h.registry.get(h.full.presentationAtom(FIRST))).toBe(initial);
+      expect(notifications).toBe(0);
+
+      // Real usageLimitSources data change still propagates.
+      h.registry.set(h.configs(FIRST), {
+        ...baseConfig,
+        usageLimitSources: [
+          {
+            ...baseSources[0]!,
+            checkedAt: "2026-10-25T00:10:00.000Z",
+            accounts: [
+              {
+                ...baseSources[0]!.accounts[0]!,
+                usageLimits: {
+                  checkedAt: "2026-10-25T00:10:00.000Z",
+                  windows: [{ id: "5h", label: "5h", usedPercent: 60 }],
+                },
+              },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig);
+      expect(h.registry.get(h.full.presentationAtom(FIRST))).not.toBe(initial);
+      expect(notifications).toBe(1);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
 });

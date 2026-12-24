@@ -3323,6 +3323,8 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly compactPromptRunIds: ReadonlySet<RunId>;
+  readonly compactedRunIds: ReadonlySet<RunId>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3365,6 +3367,52 @@ function setMapsEqual<K, V>(
     if (other === undefined || !setsEqual(values, other)) return false;
   }
   return true;
+}
+
+function affectsFeedWideFacts(item: OrchestrationV2TurnItem): boolean {
+  if (item.type === "user_input_request")
+    return item.questionAnswer !== null && item.questionAnswer !== undefined;
+  if (item.type === "subagent") return item.origin === "app_owned" && item.runId !== null;
+  if (item.type === "compaction") return item.runId !== null;
+  if (item.type === "user_message") {
+    return (
+      item.runId !== null &&
+      item.attachments.length === 0 &&
+      isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+    );
+  }
+  return false;
+}
+
+function sameFeedWideFactsForItem(
+  before: OrchestrationV2TurnItem,
+  after: OrchestrationV2TurnItem,
+): boolean {
+  if (before === after) return true;
+  if (!affectsFeedWideFacts(before) && !affectsFeedWideFacts(after)) return true;
+  if (before.type !== after.type) return false;
+  if (before.type === "subagent" && after.type === "subagent") {
+    return (
+      before.origin === after.origin &&
+      before.runId === after.runId &&
+      before.subagentId === after.subagentId
+    );
+  }
+  if (before.type === "user_input_request" && after.type === "user_input_request") {
+    return (
+      before.runId === after.runId &&
+      before.questionAnswer?.requestId === after.questionAnswer?.requestId
+    );
+  }
+  if (before.type === "compaction" && after.type === "compaction") {
+    return before.runId === after.runId;
+  }
+  if (before.type === "user_message" && after.type === "user_message") {
+    return (
+      before.runId === after.runId && affectsFeedWideFacts(before) === affectsFeedWideFacts(after)
+    );
+  }
+  return false;
 }
 
 /** Index of the first entry that differs, or the shorter length when one extends the other. */
@@ -3441,33 +3489,61 @@ export function buildThreadFeed(
     }
     return null;
   };
+  const replacedIndex =
+    previous === null
+      ? undefined
+      : getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems);
+  const canReuseFeedWideFacts =
+    previous !== null &&
+    replacedIndex !== undefined &&
+    sameFeedWideFactsForItem(
+      previous.rows[replacedIndex]!.item,
+      visibleTurnItems[replacedIndex]!.item,
+    );
+
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
   // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
-  const delegatedChildrenByRun = new Map<RunId, Set<string>>();
+  let foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
+  let delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   // A stopped compaction's own row already says it stopped. A `/compact` run stopped
   // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (let i = 0; i < visibleTurnItems.length; i += 1) {
-    const item = visibleTurnItems[i]!.item;
-    if (item.type === "user_input_request" && item.questionAnswer) {
-      foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
-    } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId);
-      if (children !== undefined) children.add(item.subagentId);
-      else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
-    } else if (
-      item.type === "user_message" &&
-      item.runId !== null &&
-      item.attachments.length === 0 &&
-      isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
-    ) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction" && item.runId !== null) {
-      compactedRunIds.add(item.runId);
+  let compactPromptRunIds: ReadonlySet<RunId>;
+  let compactedRunIds: ReadonlySet<RunId>;
+
+  if (canReuseFeedWideFacts) {
+    foldedAnswerRunIdByMessageId = previous.foldedAnswerRunIdByMessageId;
+    delegatedChildrenByRun = previous.delegatedChildrenByRun;
+    compactPromptRunIds = previous.compactPromptRunIds;
+    compactedRunIds = previous.compactedRunIds;
+  } else {
+    const nextFolded = new Map<string, RunId | null>();
+    const nextDelegated = new Map<RunId, Set<string>>();
+    const nextCompactPrompt = new Set<RunId>();
+    const nextCompacted = new Set<RunId>();
+    for (let i = 0; i < visibleTurnItems.length; i += 1) {
+      const item = visibleTurnItems[i]!.item;
+      if (item.type === "user_input_request" && item.questionAnswer) {
+        nextFolded.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+      } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
+        const children = nextDelegated.get(item.runId);
+        if (children !== undefined) children.add(item.subagentId);
+        else nextDelegated.set(item.runId, new Set([item.subagentId]));
+      } else if (
+        item.type === "user_message" &&
+        item.runId !== null &&
+        item.attachments.length === 0 &&
+        isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+      ) {
+        nextCompactPrompt.add(item.runId);
+      } else if (item.type === "compaction" && item.runId !== null) {
+        nextCompacted.add(item.runId);
+      }
     }
+    foldedAnswerRunIdByMessageId = nextFolded;
+    delegatedChildrenByRun = nextDelegated;
+    compactPromptRunIds = nextCompactPrompt;
+    compactedRunIds = nextCompacted;
   }
 
   let restartIndex = -1;
@@ -3477,12 +3553,13 @@ export function buildThreadFeed(
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
-    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    (canReuseFeedWideFacts ||
+      (mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
+        setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+        setsEqual(previous.compactPromptRunIds, compactPromptRunIds) &&
+        setsEqual(previous.compactedRunIds, compactedRunIds)))
   ) {
-    const firstChanged =
-      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
-      firstChangedIndex(previous.rows, visibleTurnItems);
+    const firstChanged = replacedIndex ?? firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3717,6 +3794,8 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            compactPromptRunIds,
+            compactedRunIds,
             feed,
             restarts,
           };
