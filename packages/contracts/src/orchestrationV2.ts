@@ -4457,6 +4457,8 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  listThreadArtifacts: "orchestration.listThreadArtifacts",
+  getThreadArtifactContent: "orchestration.getThreadArtifactContent",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -5093,11 +5095,26 @@ export const OrchestrationV2NativeChildStep = Schema.Struct({
 });
 export type OrchestrationV2NativeChildStep = typeof OrchestrationV2NativeChildStep.Type;
 
+export const OrchestrationV2NativeChildWorkStatus = Schema.Literals([
+  "working",
+  "waiting",
+  "done",
+  "error",
+]);
+export type OrchestrationV2NativeChildWorkStatus =
+  typeof OrchestrationV2NativeChildWorkStatus.Type;
+
 /** Read-only: native children cannot take messages. */
 export const OrchestrationV2NativeChildWork = Schema.Struct({
   conversationId: TrimmedNonEmptyString,
   role: Schema.String,
   prompt: Schema.String,
+  /** Live or final worker state when reported by the provider. */
+  status: Schema.optional(Schema.NullOr(OrchestrationV2NativeChildWorkStatus)),
+  /** Model label or slug reported for the worker. */
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Deduplicated workspace file paths touched by the worker's tool calls. */
+  touchedFiles: Schema.optional(Schema.Array(Schema.String)),
   /** Null when the provider has no readable transcript for this child. */
   steps: Schema.NullOr(Schema.Array(OrchestrationV2NativeChildStep)),
   /** Earlier steps were left out to keep the read bounded. */
@@ -5121,6 +5138,71 @@ export class OrchestrationV2GetNativeChildWorkError extends Schema.TaggedError<O
 ) {
   override get message(): string {
     return "Failed to read the subagent's work.";
+  }
+}
+
+export const OrchestrationV2ThreadArtifactKind = Schema.Literals([
+  "plan",
+  "walkthrough",
+  "markdown",
+  "image",
+  "other",
+]);
+export type OrchestrationV2ThreadArtifactKind = typeof OrchestrationV2ThreadArtifactKind.Type;
+
+export const OrchestrationV2ThreadArtifactSummary = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+  kind: OrchestrationV2ThreadArtifactKind,
+  mimeType: TrimmedNonEmptyString,
+  sizeBytes: NonNegativeInt,
+  updatedAt: IsoDateTime,
+  title: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(Schema.String),
+  actionable: Schema.Boolean,
+});
+export type OrchestrationV2ThreadArtifactSummary =
+  typeof OrchestrationV2ThreadArtifactSummary.Type;
+
+export const OrchestrationV2ListThreadArtifactsInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2ListThreadArtifactsInput =
+  typeof OrchestrationV2ListThreadArtifactsInput.Type;
+
+export const OrchestrationV2ListThreadArtifactsResult = Schema.Struct({
+  artifacts: Schema.Array(OrchestrationV2ThreadArtifactSummary),
+});
+export type OrchestrationV2ListThreadArtifactsResult =
+  typeof OrchestrationV2ListThreadArtifactsResult.Type;
+
+export const OrchestrationV2GetThreadArtifactContentInput = Schema.Struct({
+  threadId: ThreadId,
+  artifactId: TrimmedNonEmptyString,
+});
+export type OrchestrationV2GetThreadArtifactContentInput =
+  typeof OrchestrationV2GetThreadArtifactContentInput.Type;
+
+export const OrchestrationV2GetThreadArtifactContentResult = Schema.Struct({
+  artifact: OrchestrationV2ThreadArtifactSummary,
+  text: Schema.NullOr(Schema.String),
+  dataUrl: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean,
+  absolutePath: Schema.NullOr(Schema.String),
+});
+export type OrchestrationV2GetThreadArtifactContentResult =
+  typeof OrchestrationV2GetThreadArtifactContentResult.Type;
+
+export class OrchestrationV2ThreadArtifactsError extends Schema.TaggedError<OrchestrationV2ThreadArtifactsError>()(
+  "OrchestrationV2ThreadArtifactsError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to read thread artifacts.";
   }
 }
 
@@ -5331,6 +5413,14 @@ export const OrchestrationV2RpcSchemas = {
   getNativeChildWork: {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
+  },
+  listThreadArtifacts: {
+    input: OrchestrationV2ListThreadArtifactsInput,
+    output: OrchestrationV2ListThreadArtifactsResult,
+  },
+  getThreadArtifactContent: {
+    input: OrchestrationV2GetThreadArtifactContentInput,
+    output: OrchestrationV2GetThreadArtifactContentResult,
   },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,

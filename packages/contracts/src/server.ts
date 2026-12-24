@@ -1779,3 +1779,57 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
     return `Server update failed: ${this.reason}`;
   }
 }
+
+export const AntigravityDiagnosticCheckId = Schema.Literals([
+  "agy_cli",
+  "auto_mode",
+  "browser_helper",
+  "chrome_devtools_mcp",
+  "chrome_remote_debugging",
+]);
+export type AntigravityDiagnosticCheckId = typeof AntigravityDiagnosticCheckId.Type;
+
+export const AntigravityDiagnosticStatus = Schema.Literals(["ready", "warning", "missing"]);
+export type AntigravityDiagnosticStatus = typeof AntigravityDiagnosticStatus.Type;
+
+export const AntigravityDiagnosticCheck = Schema.Struct({
+  id: AntigravityDiagnosticCheckId,
+  status: AntigravityDiagnosticStatus,
+  detail: Schema.String,
+});
+export type AntigravityDiagnosticCheck = typeof AntigravityDiagnosticCheck.Type;
+
+export const ServerGetAntigravityDiagnosticsInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  cwd: Schema.optional(TrimmedNonEmptyString),
+});
+export type ServerGetAntigravityDiagnosticsInput =
+  typeof ServerGetAntigravityDiagnosticsInput.Type;
+
+export const ServerGetAntigravityDiagnosticsResult = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  installed: Schema.Boolean,
+  version: Schema.NullOr(TrimmedNonEmptyString),
+  versionReady: Schema.Boolean,
+  autoModeAvailable: Schema.Boolean,
+  nodeHelperReady: Schema.Boolean,
+  chromeDevToolsMcpConfigured: Schema.Boolean,
+  chromeRemoteDebuggingReady: Schema.Boolean,
+  chromeRemoteDebuggingUrl: TrimmedNonEmptyString,
+  summary: Schema.Literals(["ready", "partial", "not_ready"]),
+  checks: Schema.Array(AntigravityDiagnosticCheck),
+});
+export type ServerGetAntigravityDiagnosticsResult =
+  typeof ServerGetAntigravityDiagnosticsResult.Type;
+
+export class AntigravityDiagnosticsError extends Schema.TaggedError<AntigravityDiagnosticsError>()(
+  "AntigravityDiagnosticsError",
+  {
+    instanceId: ProviderInstanceId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to check Antigravity readiness.";
+  }
+}

@@ -314,6 +314,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
+  OrchestrationV2ThreadArtifactsError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2DispatchCommandError,
@@ -427,6 +428,9 @@ import {
   ServerProviderUpdatedPayload,
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
+  AntigravityDiagnosticsError,
+  ServerGetAntigravityDiagnosticsInput,
+  ServerGetAntigravityDiagnosticsResult,
   ServerSelfUpdateError,
   ServerNpmRelease,
   ServerNpmReleaseError,
@@ -665,6 +669,7 @@ export const WS_METHODS = {
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
+  serverGetAntigravityDiagnostics: "server.getAntigravityDiagnostics",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
@@ -914,6 +919,15 @@ const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
     payload: ProviderRuntimeModeLimitsInput,
     success: ProviderRuntimeModeLimitsResult,
     error: EnvironmentAuthorizationError,
+  },
+);
+
+const WsServerGetAntigravityDiagnosticsRpc = Rpc.make(
+  WS_METHODS.serverGetAntigravityDiagnostics,
+  {
+    payload: ServerGetAntigravityDiagnosticsInput,
+    success: ServerGetAntigravityDiagnosticsResult,
+    error: Schema.Union([AntigravityDiagnosticsError, EnvironmentAuthorizationError]),
   },
 );
 
@@ -2531,6 +2545,24 @@ const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2ListThreadArtifactsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.listThreadArtifacts,
+  {
+    payload: OrchestrationV2RpcSchemas.listThreadArtifacts.input,
+    success: OrchestrationV2RpcSchemas.listThreadArtifacts.output,
+    error: Schema.Union([OrchestrationV2ThreadArtifactsError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2GetThreadArtifactContentRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadArtifactContent,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadArtifactContent.input,
+    success: OrchestrationV2RpcSchemas.getThreadArtifactContent.output,
+    error: Schema.Union([OrchestrationV2ThreadArtifactsError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetTurnItemRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getTurnItem, {
   payload: OrchestrationV2RpcSchemas.getTurnItem.input,
   success: OrchestrationV2RpcSchemas.getTurnItem.output,
@@ -2908,6 +2940,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
+  WsServerGetAntigravityDiagnosticsRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
@@ -3101,6 +3134,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
+  WsOrchestrationV2ListThreadArtifactsRpc,
+  WsOrchestrationV2GetThreadArtifactContentRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,
