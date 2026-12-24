@@ -160,6 +160,8 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as ThreadArtifactsQuery from "./orchestration-v2/ThreadArtifactsQuery.ts";
+import * as AntigravityDiagnosticsService from "./provider/AntigravityDiagnosticsService.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -3430,6 +3432,8 @@ const layerWsRpc = (
         const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
+        const threadArtifacts = yield* ThreadArtifactsQuery.ThreadArtifactsQuery;
+        const antigravityDiagnostics = yield* AntigravityDiagnosticsService.AntigravityDiagnosticsService;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
         const review = yield* ReviewService.ReviewService;
@@ -3655,6 +3659,10 @@ const layerWsRpc = (
             readWorkflowScript({ scriptPath: input.scriptPath }),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
             nativeChildWork.getNativeChildWork(input),
+          [ORCHESTRATION_V2_WS_METHODS.listThreadArtifacts]: (input) =>
+            threadArtifacts.listThreadArtifacts(input),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadArtifactContent]: (input) =>
+            threadArtifacts.getThreadArtifactContent(input),
           [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
             threadManagement.getTurnItem(input).pipe(
               Effect.mapError(
@@ -4156,6 +4164,8 @@ const layerWsRpc = (
               }),
             };
           }),
+          [WS_METHODS.serverGetAntigravityDiagnostics]: (input) =>
+            antigravityDiagnostics.getDiagnostics(input),
           [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
           [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
           [WS_METHODS.mcpAppsUpdateModelContext]: (input) =>

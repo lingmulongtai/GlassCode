@@ -45,7 +45,61 @@ const make = Effect.gen(function* () {
         parentThreadId === null ||
         thread.forkedFrom?.type !== "node"
       ) {
-        return NO_CHILDREN;
+        // Parent Antigravity threads expose their live swarm / detached subagent roster.
+        const { runs, providerThreads } = yield* threads.getThreadRecords(input.threadId, [
+          "runs",
+          "providerThreads",
+        ]);
+        const antigravityThreads = providerThreads.filter(
+          (candidate) => candidate.driver === "antigravity",
+        );
+        if (antigravityThreads.length === 0) return NO_CHILDREN;
+        const latestRun = [...runs]
+          .reverse()
+          .find((run) =>
+            antigravityThreads.some((candidate) => candidate.id === run.providerThreadId),
+          );
+        let rootSessionId: string | undefined;
+        let providerInstanceId =
+          antigravityThreads[antigravityThreads.length - 1]!.providerInstanceId;
+        if (latestRun?.activeAttemptId) {
+          const { attempts } = yield* threads.getThreadRecords(input.threadId, ["attempts"], {
+            attemptIds: [latestRun.activeAttemptId],
+          });
+          const attempt = attempts.find((entry) => entry.id === latestRun.activeAttemptId);
+          const providerThread = antigravityThreads.find(
+            (entry) => entry.id === latestRun.providerThreadId,
+          );
+          rootSessionId =
+            attempt?.nativeThreadId ?? providerThread?.nativeThreadRef?.nativeId ?? undefined;
+          if (providerThread) providerInstanceId = providerThread.providerInstanceId;
+        }
+        if (!rootSessionId) {
+          for (let index = antigravityThreads.length - 1; index >= 0; index -= 1) {
+            const candidate = antigravityThreads[index]!;
+            if (candidate.nativeThreadRef?.nativeId) {
+              rootSessionId = candidate.nativeThreadRef.nativeId;
+              providerInstanceId = candidate.providerInstanceId;
+              break;
+            }
+          }
+        }
+        if (!rootSessionId) return NO_CHILDREN;
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          stateDir,
+          providerInstanceId,
+        ).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.provideService(Path.Path, path),
+        );
+        const { readAntigravityThreadWorkers } = yield* loadProviderModule(
+          () => import("../provider/acp/AntigravityChildWork.ts"),
+        );
+        const children = yield* readAntigravityThreadWorkers({
+          profileDirectory: directories.profile,
+          rootSessionId,
+        });
+        return { children };
       }
       const subagentId = thread.forkedFrom.nodeId;
       const { subagents } = yield* threads.getThreadRecords(parentThreadId, ["subagents"]);

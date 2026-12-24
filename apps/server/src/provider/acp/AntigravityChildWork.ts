@@ -1223,11 +1223,18 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
             launches[index]?.prompt ?? "",
             byteCap,
           ).catch(() => undefined);
+          const steps = transcript?.steps ?? null;
+          const status = inferChildStatusFromSteps(steps);
+          const touchedFiles = extractTouchedFilesFromSteps(steps);
+          const model = await readChildExecutedModel(profileRoot, child.conversationId);
           return {
             conversationId: child.conversationId,
             role: launches[index]?.role ?? "",
             prompt: launches[index]?.prompt ?? "",
-            steps: transcript?.steps ?? null,
+            ...(status !== null ? { status } : {}),
+            ...(model !== null ? { model } : {}),
+            ...(touchedFiles.length > 0 ? { touchedFiles } : {}),
+            steps,
             truncated: transcript?.truncated ?? false,
           };
         },
@@ -2400,3 +2407,207 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
 });
+
+const FILE_TOUCH_TOOL_NAMES = new Set([
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "delete_file",
+  "apply_patch",
+]);
+
+const MAX_TOUCHED_FILES = 16;
+
+function extractFilePathFromToolInput(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+  const jsonPathMatch = /"(?:Path|TargetFile|AbsolutePath|path|filePath|file_path)"\s*:\s*"([^"]+)"/.exec(
+    trimmed,
+  );
+  if (jsonPathMatch?.[1]) {
+    return jsonPathMatch[1].replace(/\\\\/g, "/").replace(/\\/g, "/");
+  }
+  const plainMatch = /(?:^|\s)((?:[A-Za-z]:[\\/]|\/)[^\s"'`]+\.[A-Za-z0-9]{1,10})(?:\s|$)/.exec(
+    trimmed,
+  );
+  if (plainMatch?.[1]) {
+    return plainMatch[1].replace(/\\/g, "/");
+  }
+  return undefined;
+}
+
+function extractTouchedFilesFromSteps(
+  steps: ReadonlyArray<OrchestrationV2NativeChildWork["steps"] extends ReadonlyArray<infer S> | null ? S : never> | null,
+): string[] {
+  if (!steps || steps.length === 0) return [];
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const step of steps) {
+    for (const call of step.toolCalls) {
+      const normalizedName = call.name.trim().toLowerCase();
+      if (!FILE_TOUCH_TOOL_NAMES.has(normalizedName)) continue;
+      const extracted = extractFilePathFromToolInput(call.input);
+      if (extracted && !seen.has(extracted)) {
+        seen.add(extracted);
+        files.push(extracted);
+        if (files.length >= MAX_TOUCHED_FILES) return files;
+      }
+    }
+  }
+  return files;
+}
+
+function inferChildStatusFromSteps(
+  steps: OrchestrationV2NativeChildWork["steps"],
+): "working" | "waiting" | "done" | "error" | null {
+  if (!steps || steps.length === 0) return null;
+  const last = steps[steps.length - 1];
+  if (!last) return null;
+  const normalizedStatus = last.status?.trim().toUpperCase() ?? "";
+  if (normalizedStatus === "ERROR" || normalizedStatus === "FAILED") return "error";
+  if (RUNNING_STEP_STATUSES.has(normalizedStatus)) return "working";
+  if (normalizedStatus === "WAITING") return "waiting";
+  return "done";
+}
+
+async function readChildExecutedModel(
+  profileRoot: string,
+  conversationId: string,
+): Promise<string | null> {
+  const transcript = await antigravityManagedPath(
+    profileRoot,
+    [
+      "antigravity-acp",
+      "brain",
+      conversationId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    ],
+    "file",
+  );
+  if (transcript === undefined) return null;
+  const handle = await NodeFSP.open(
+    transcript.path,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  ).catch(() => undefined);
+  if (handle === undefined) return null;
+  try {
+    const stat = await handle.stat().catch(() => undefined);
+    if (stat === undefined || !stat.isFile()) return null;
+    const start = Math.max(0, stat.size - 64 * 1024);
+    const buffer = Buffer.alloc(stat.size - start);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+    const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+      if (step?.type === "PLANNER_RESPONSE" && step.model?.trim()) {
+        return step.model.trim();
+      }
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Reads all Antigravity swarm workers and detached subagents launched by a parent session,
+ * including live roster state, model, and touched files for the Live Swarm Board.
+ */
+export const readAntigravityThreadWorkers = Effect.fn("readAntigravityThreadWorkers")(
+  function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+    if (!NATIVE_ID.test(input.rootSessionId)) return [];
+    return yield* Effect.tryPromise({
+      try: async (): Promise<OrchestrationV2NativeChildWork[]> => {
+        const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+        if (profileRoot === undefined) return [];
+        const swarmMembers = await readDiskSwarmMembersByConversationId(
+          profileRoot,
+          input.rootSessionId,
+        );
+        const subagentsDir = await antigravityManagedPath(
+          profileRoot,
+          ["antigravity-acp", "brain", input.rootSessionId, ".system_generated", "subagents"],
+          "directory",
+        );
+        const detachedEntries =
+          subagentsDir === undefined
+            ? []
+            : await NodeFSP.readdir(subagentsDir.path, { withFileTypes: true }).catch(() => []);
+        const workerIds = new Set<string>(swarmMembers.keys());
+        for (const entry of detachedEntries) {
+          if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+          const id = entry.name.slice(0, -".json".length);
+          if (NATIVE_ID.test(id)) workerIds.add(id);
+        }
+        const orderedIds = [...workerIds].slice(0, MAX_DETACHED_CHILDREN);
+        if (orderedIds.length === 0) return [];
+        const byteCap = Math.min(
+          TRANSCRIPT_BYTE_CAP,
+          Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, orderedIds.length)),
+        );
+        const results: OrchestrationV2NativeChildWork[] = [];
+        for (const conversationId of orderedIds) {
+          const swarmMember = swarmMembers.get(conversationId);
+          const detached = await readDetachedSubagent(
+            profileRoot,
+            input.rootSessionId,
+            conversationId,
+          );
+          const transcript = await readChildTranscript(
+            profileRoot,
+            { conversationId },
+            "",
+            byteCap,
+          ).catch(() => undefined);
+          const steps = transcript?.steps ?? null;
+          const status: "working" | "waiting" | "done" | "error" | null = swarmMember
+            ? swarmMember.killed || swarmMember.stopped
+              ? "done"
+              : swarmMember.working
+                ? "working"
+                : swarmMember.parked
+                  ? "waiting"
+                  : inferChildStatusFromSteps(steps) ?? "done"
+            : detached?.state === "SUBAGENT_STATE_RUNNING"
+              ? "working"
+              : detached?.state === "SUBAGENT_STATE_WAITING"
+                ? "waiting"
+                : detached?.state === "SUBAGENT_STATE_ERROR"
+                  ? "error"
+                  : inferChildStatusFromSteps(steps) ?? "done";
+          const role =
+            swarmMember?.name ??
+            detached?.subagentDescriptor?.role?.trim() ??
+            swarmMember?.role ??
+            "";
+          const firstPrompt =
+            steps?.find((step) => step.type === "USER_INPUT" && step.text)?.text ?? "";
+          const model = await readChildExecutedModel(profileRoot, conversationId);
+          const touchedFiles = extractTouchedFilesFromSteps(steps);
+          results.push({
+            conversationId,
+            role,
+            prompt: firstPrompt.slice(0, 600),
+            status,
+            model,
+            touchedFiles,
+            steps,
+            truncated: transcript?.truncated ?? false,
+          });
+        }
+        const statusOrder = { working: 0, waiting: 1, error: 2, done: 3 } as const;
+        results.sort((left, right) => {
+          const leftRank = left.status ? statusOrder[left.status] : 4;
+          const rightRank = right.status ? statusOrder[right.status] : 4;
+          return leftRank - rightRank;
+        });
+        return results;
+      },
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    });
+  },
+);
