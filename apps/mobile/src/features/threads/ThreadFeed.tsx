@@ -740,54 +740,164 @@ function UserMessageCopyButton(props: {
   );
 }
 
-function AssistantForkButton(props: {
+function AssistantMoreMenuView(props: {
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+  readonly text: string;
+  readonly timestampLabel: string;
+  readonly busy: boolean;
+  readonly onFork?: () => void;
+  readonly onBeforeCopy: () => void;
+}) {
+  const gt = useGT();
+  const buttonStyle = useFeedIconButtonStyle({ size: props.buttonSize });
+  const hasText = props.text.trim().length > 0;
+  const actions = [
+    ...(props.onFork
+      ? [
+          {
+            id: "fork",
+            title: gt`Branch in new chat`,
+            image: "arrow.triangle.branch",
+            attributes: { disabled: props.busy },
+          },
+        ]
+      : []),
+    ...(hasText
+      ? [
+          {
+            id: "copy",
+            title: gt`Copy message`,
+            image: "doc.on.doc",
+          },
+          {
+            id: "share",
+            title: gt`Share response`,
+            image: "square.and.arrow.up",
+          },
+        ]
+      : []),
+  ];
+
+  if (actions.length === 0) return null;
+
+  return (
+    <Menu
+      title={props.timestampLabel}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "fork" && props.onFork) {
+          void Haptics.selectionAsync();
+          props.onFork();
+        } else if (nativeEvent.event === "copy" && hasText) {
+          props.onBeforeCopy();
+          void tryCopyTextWithHaptic(props.text);
+        } else if (nativeEvent.event === "share" && hasText) {
+          void Haptics.selectionAsync();
+          Share.share({ message: props.text }).catch((cause: unknown) =>
+            console.error("Failed to share response.", cause),
+          );
+        }
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`More response actions`}
+        hitSlop={6}
+        style={buttonStyle}
+      >
+        {props.busy ? (
+          <AppActivityIndicator size="small" />
+        ) : (
+          <SymbolView
+            name={{ ios: "ellipsis", android: "more_vert" }}
+            size={props.iconSize}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+        )}
+      </Pressable>
+    </Menu>
+  );
+}
+
+function AssistantMoreMenuWithProjectedItem(props: {
   readonly environmentId: EnvironmentId;
   readonly iconColor: ColorValue;
   readonly buttonSize: number;
   readonly iconSize: number;
+  readonly text: string;
+  readonly timestampLabel: string;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly sourceTitle: string;
+  readonly onBeforeCopy: () => void;
 }) {
   const support = useV2ItemSupport({
     environmentId: props.environmentId,
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const gt = useGT();
   const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
-  const buttonStyle = useFeedIconButtonStyle({
-    size: Platform.OS === "android" ? props.buttonSize : 28,
-  });
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
   });
   const runId = props.projectedItem.item.runId;
-
-  if (!canFork || runId === null) return null;
-
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`Fork from this response`}
-      disabled={busy}
-      onPress={() => {
-        fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
-      }}
-      className="disabled:opacity-40"
-      style={buttonStyle}
-    >
-      {busy ? (
-        <AppActivityIndicator size="small" />
-      ) : (
-        <SymbolView
-          name="arrow.triangle.branch"
-          size={props.iconSize}
-          tintColor={props.iconColor}
-          type="monochrome"
-        />
-      )}
-    </Pressable>
+    <AssistantMoreMenuView
+      iconColor={props.iconColor}
+      buttonSize={props.buttonSize}
+      iconSize={props.iconSize}
+      text={props.text}
+      timestampLabel={props.timestampLabel}
+      busy={busy}
+      onFork={
+        canFork && runId !== null
+          ? () => fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId })
+          : undefined
+      }
+      onBeforeCopy={props.onBeforeCopy}
+    />
+  );
+}
+
+function AssistantMoreMenuButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+  readonly text: string;
+  readonly timestampLabel: string;
+  readonly projectedItem?: OrchestrationV2ProjectedTurnItem | undefined;
+  readonly sourceTitle: string;
+  readonly onBeforeCopy: () => void;
+}) {
+  if (props.projectedItem) {
+    return (
+      <AssistantMoreMenuWithProjectedItem
+        environmentId={props.environmentId}
+        iconColor={props.iconColor}
+        buttonSize={props.buttonSize}
+        iconSize={props.iconSize}
+        text={props.text}
+        timestampLabel={props.timestampLabel}
+        projectedItem={props.projectedItem}
+        sourceTitle={props.sourceTitle}
+        onBeforeCopy={props.onBeforeCopy}
+      />
+    );
+  }
+  return (
+    <AssistantMoreMenuView
+      iconColor={props.iconColor}
+      buttonSize={props.buttonSize}
+      iconSize={props.iconSize}
+      text={props.text}
+      timestampLabel={props.timestampLabel}
+      busy={false}
+      onBeforeCopy={props.onBeforeCopy}
+    />
   );
 }
 
@@ -892,15 +1002,14 @@ function AssistantShareButton(props: {
   readonly iconSize: number;
 }) {
   const gt = useGT();
-  const buttonStyle = useFeedIconButtonStyle({
-    size: Platform.OS === "android" ? props.buttonSize : 28,
-  });
+  const buttonStyle = useFeedIconButtonStyle({ size: props.buttonSize });
   if (props.text.trim().length === 0) return null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`Share response`}
+      hitSlop={6}
       onPress={() => {
         void Haptics.selectionAsync();
         Share.share({ message: props.text }).catch((cause: unknown) =>
@@ -2703,7 +2812,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1.5 flex-row items-center gap-1.5">
+        <View className="-ml-2 mt-2 flex-row items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg`Copy message`)}
             text={renderedText}
@@ -2718,25 +2827,24 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
-          {message.projectedItem ? (
-            <AssistantForkButton
-              environmentId={props.environmentId}
-              iconColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-              projectedItem={message.projectedItem}
-              sourceTitle={props.threadTitle}
-            />
-          ) : null}
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}
+            tintColor={iconSubtleColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(message.updatedAt)}
-          </Text>
+          <AssistantMoreMenuButton
+            environmentId={props.environmentId}
+            iconColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+            text={renderedText}
+            timestampLabel={props.formatMessageTime(message.updatedAt)}
+            projectedItem={message.projectedItem}
+            sourceTitle={props.threadTitle}
+            onBeforeCopy={props.onCancelPendingWorkRowCopy}
+          />
         </View>
       ) : null}
     </Animated.View>
@@ -5863,8 +5971,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const replyActionSize = useMemo(
     () =>
       Platform.OS === "android"
-        ? { button: androidButtonSize, icon: androidIconSize }
-        : { button: 28, icon: 13 },
+        ? { button: Math.max(36, androidButtonSize), icon: Math.max(18, androidIconSize) }
+        : { button: 34, icon: 17 },
     [androidButtonSize, androidIconSize],
   );
   const screenColor = theme["--color-screen"];

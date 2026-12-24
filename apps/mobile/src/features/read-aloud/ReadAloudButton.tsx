@@ -1,9 +1,10 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
-import { Pressable } from "react-native";
+import { Pressable, type ColorValue } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { readAloudButtonAction, type ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import { useFeedIconButtonStyle } from "../threads/CopyTextButton";
 import { readAloudController, warmReadAloud } from "./playback";
 import { useReadAloudSettings } from "./useReadAloudSettings";
 
@@ -29,17 +30,20 @@ export function ReadAloudButton({
   text,
   buttonSize,
   iconSize,
+  tintColor,
 }: {
   id: string;
   text: string;
   buttonSize: number;
   iconSize: number;
+  tintColor?: ColorValue;
 }) {
   const settings = useReadAloudSettings();
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
+  const buttonStyle = useFeedIconButtonStyle({ size: buttonSize });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
@@ -59,8 +63,8 @@ export function ReadAloudButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: reading }}
-      className="items-center justify-center"
-      style={{ width: buttonSize, height: buttonSize }}
+      hitSlop={6}
+      style={buttonStyle}
       onPress={async () => {
         await readAloudController.toggle(id, text, settings);
         alertReadAloudError(id, gt`Could not read aloud`);
@@ -70,7 +74,11 @@ export function ReadAloudButton({
       <SymbolView
         name="speaker.wave.2"
         size={iconSize}
-        tintColorClassName={reading ? "accent-foreground" : "accent-foreground-secondary"}
+        tintColor={reading ? undefined : tintColor}
+        tintColorClassName={
+          reading ? "accent-primary" : tintColor ? undefined : "accent-foreground-secondary"
+        }
+        type="monochrome"
       />
     </Pressable>
   );

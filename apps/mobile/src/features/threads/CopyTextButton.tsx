@@ -17,15 +17,15 @@ export function feedIconButtonSurface(themeAppearance: "light" | "dark"): {
 } {
   if (themeAppearance === "dark") {
     return {
-      backgroundColor: "rgba(255, 255, 255, 0.08)",
-      pressedBackgroundColor: "rgba(255, 255, 255, 0.16)",
-      borderColor: "rgba(255, 255, 255, 0.14)",
+      backgroundColor: "transparent",
+      pressedBackgroundColor: "rgba(255, 255, 255, 0.11)",
+      borderColor: "transparent",
     };
   }
   return {
-    backgroundColor: "rgba(15, 23, 42, 0.06)",
-    pressedBackgroundColor: "rgba(15, 23, 42, 0.12)",
-    borderColor: "rgba(15, 23, 42, 0.10)",
+    backgroundColor: "transparent",
+    pressedBackgroundColor: "rgba(15, 23, 42, 0.08)",
+    borderColor: "transparent",
   };
 }
 
@@ -36,21 +36,21 @@ export function useFeedIconButtonStyle(options?: {
 }): (state: { readonly pressed: boolean }) => ViewStyle {
   const { themeAppearance } = useAppearancePreferences();
   const surface = feedIconButtonSurface(themeAppearance);
-  const size = options?.size ?? 30;
+  const size = options?.size ?? 34;
   const customBackgroundColor = options?.backgroundColor;
   const borderColor = options?.borderColor ?? surface.borderColor;
+  const hasBorder = options?.borderColor !== undefined;
   return ({ pressed }) => ({
     width: size,
     height: size,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 9,
-    borderCurve: "continuous",
-    borderWidth: 1,
+    borderRadius: size / 2,
+    borderWidth: hasBorder ? 1 : 0,
     borderColor,
     backgroundColor:
       customBackgroundColor ?? (pressed ? surface.pressedBackgroundColor : surface.backgroundColor),
-    opacity: customBackgroundColor !== undefined ? (pressed ? 0.52 : 1) : pressed ? 0.78 : 1,
+    opacity: customBackgroundColor !== undefined ? (pressed ? 0.56 : 1) : pressed ? 0.8 : 1,
   });
 }
 
@@ -75,7 +75,7 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
   );
   const copied = copiedAtMs !== null && !feedbackEnded;
   const buttonStyle = useFeedIconButtonStyle({
-    size: props.buttonSize ?? 30,
+    size: props.buttonSize ?? 34,
     backgroundColor: props.backgroundColor,
     borderColor: props.borderColor,
   });
@@ -85,7 +85,7 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
       accessibilityRole="button"
       accessibilityLabel={copied ? gt`Copied` : props.accessibilityLabel}
       disabled={props.text.length === 0}
-      hitSlop={8}
+      hitSlop={6}
       onLongPress={props.onLongPress}
       onPress={async () => {
         props.onBeforeCopy?.();
@@ -109,9 +109,9 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
             ? { ios: "checkmark", android: "check" }
             : { ios: "doc.on.doc", android: "content_copy" }
         }
-        size={props.iconSize ?? 13}
+        size={props.iconSize ?? 17}
         tintColor={copied ? (props.copiedTintColor ?? props.tintColor) : props.tintColor}
-        tintColorClassName={props.tintColor ? undefined : "accent-foreground"}
+        tintColorClassName={props.tintColor ? undefined : "accent-foreground-secondary"}
         type="monochrome"
       />
     </Pressable>
