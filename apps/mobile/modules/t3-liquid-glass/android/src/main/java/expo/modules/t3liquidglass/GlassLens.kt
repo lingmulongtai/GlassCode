@@ -205,13 +205,18 @@ class GlassLens {
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
           float2 shift = -normal * edge * edge * band * bend;
           half4 middle = backdrop.eval(bounded(coord + shift));
-          half red = backdrop.eval(bounded(coord + shift * (1.0 + 0.1 * dispersion))).r;
-          half blue = backdrop.eval(bounded(coord + shift * (1.0 - 0.1 * dispersion))).b;
-          half3 colour = half3(red, middle.g, blue);
+          half3 colour;
+          if (edge <= 0.0005 || dispersion <= 0.001) {
+              colour = middle.rgb;
+          } else {
+              half red = backdrop.eval(bounded(coord + shift * (1.0 + 0.1 * dispersion))).r;
+              half blue = backdrop.eval(bounded(coord + shift * (1.0 - 0.1 * dispersion))).b;
+              colour = half3(red, middle.g, blue);
+          }
           half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
           colour = mix(half3(luminance), colour, half(saturation));
-          float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance)))
-              * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 2.0);
+          float nd = dot(normal, float2(-0.70710678, -0.70710678));
+          float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance))) * (nd * nd);
           colour = mix(colour, half3(middle.a), half(gleam * rimShine));
           return half4(clamp(colour, half3(0.0), half3(middle.a)), middle.a);
       }

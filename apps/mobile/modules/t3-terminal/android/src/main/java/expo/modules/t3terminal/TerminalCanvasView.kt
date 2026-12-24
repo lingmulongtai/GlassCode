@@ -58,6 +58,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     private const val MENU_COPY = 1
     private const val MENU_SELECT_ALL = 2
     private const val HANDLE_COLOR = 0xFF7AA2F7.toInt()
+    private const val CURSOR_BLINK_INTERVAL_MS = 500L
   }
 
   private val density = resources.displayMetrics.density
@@ -87,13 +88,17 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     }
   }
   private var cursorOn = true
+  private var cursorBlinkScheduled = false
+  private var windowVisible = false
+  private var aggregatedVisible = true
   private val cursorBlink = object : Runnable {
     override fun run() {
-      val currentFrame = frame ?: return
-      if (!currentFrame.cursorBlinking || !currentFrame.cursorVisible) return
+      cursorBlinkScheduled = false
+      if (!canBlinkCursor()) return
       cursorOn = !cursorOn
       invalidate()
-      postDelayed(this, 500)
+      cursorBlinkScheduled = true
+      postDelayed(this, CURSOR_BLINK_INTERVAL_MS)
     }
   }
 
@@ -162,9 +167,44 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     frame = value
     cursorOn = true
     updateSelectionEndpoints()
-    removeCallbacks(cursorBlink)
-    if (value.cursorBlinking && value.cursorVisible) postDelayed(cursorBlink, 500)
+    syncCursorBlink(restart = true)
     invalidate()
+  }
+
+  private fun canBlinkCursor(currentFrame: TerminalFrame? = frame): Boolean =
+    currentFrame != null &&
+      currentFrame.cursorBlinking &&
+      currentFrame.cursorVisible &&
+      isAttachedToWindow &&
+      windowVisible &&
+      aggregatedVisible &&
+      isShown &&
+      hasWindowFocus()
+
+  private fun syncCursorBlink(restart: Boolean = false, resetCursorOn: Boolean = false) {
+    if (!canBlinkCursor()) {
+      if (cursorBlinkScheduled) {
+        removeCallbacks(cursorBlink)
+        cursorBlinkScheduled = false
+      }
+      if (resetCursorOn && !cursorOn) {
+        cursorOn = true
+        invalidate()
+      }
+      return
+    }
+    if (resetCursorOn && !cursorOn) {
+      cursorOn = true
+      invalidate()
+    }
+    if (restart && cursorBlinkScheduled) {
+      removeCallbacks(cursorBlink)
+      cursorBlinkScheduled = false
+    }
+    if (!cursorBlinkScheduled) {
+      cursorBlinkScheduled = true
+      postDelayed(cursorBlink, CURSOR_BLINK_INTERVAL_MS)
+    }
   }
 
   fun resetSelectionState() {
@@ -264,8 +304,35 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     }
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    windowVisible = windowVisibility == View.VISIBLE
+    aggregatedVisible = isShown
+    syncCursorBlink()
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    windowVisible = visibility == View.VISIBLE
+    syncCursorBlink(resetCursorOn = windowVisible && isShown)
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    syncCursorBlink(resetCursorOn = windowVisible && isShown)
+  }
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    aggregatedVisible = isVisible
+    syncCursorBlink(resetCursorOn = isVisible && windowVisible)
+  }
+
   override fun onDetachedFromWindow() {
+    windowVisible = false
+    aggregatedVisible = false
     removeCallbacks(cursorBlink)
+    cursorBlinkScheduled = false
     removeCallbacks(flingRunnable)
     actionMode?.finish()
     super.onDetachedFromWindow()

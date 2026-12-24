@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
 internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
 internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
-internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 160L
+internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 450L
 internal const val OUTPUT_LAYER_BURST_WINDOW_MS = 120L
 
 internal fun canCacheGlassOutputLayer(
@@ -375,6 +375,36 @@ internal class GlassCornerRadiusTracker(initialUniformDp: Float = 24f) {
   private companion object {
     const val RADIUS_EPSILON_DP = 0.01f
   }
+}
+
+internal fun isGlassSurfaceInViewport(
+  windowBounds: GlassIntRect,
+  viewportWidth: Int,
+  viewportHeight: Int,
+  bleedPx: Int = 0,
+): Boolean {
+  if (windowBounds.isEmpty) return false
+  if (viewportWidth <= 0 || viewportHeight <= 0) return true
+  val safeBleed = bleedPx.coerceAtLeast(0)
+  return windowBounds.overlaps(
+    ox = -safeBleed,
+    oy = -safeBleed,
+    ow = viewportWidth + safeBleed * 2,
+    oh = viewportHeight + safeBleed * 2,
+  )
+}
+
+internal fun shouldTrackGlassPreDraw(
+  isAttachedToWindow: Boolean,
+  nested: Boolean,
+  backdropChannel: GlassBackdropChannel,
+  hasWallpaper: Boolean,
+  followStyleBorderRadius: Boolean,
+): Boolean {
+  if (!isAttachedToWindow || nested || backdropChannel == GlassBackdropChannel.NONE) {
+    return false
+  }
+  return backdropChannel.samplesContent || hasWallpaper || followStyleBorderRadius
 }
 
 internal fun shouldUseAgslLens(material: GlassMaterial): Boolean =
@@ -848,6 +878,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var lastSyncedConsumerVisible: Boolean = false
+  private var lastInViewport: Boolean = true
   private var cachedHasHeaderSurfaceAncestor: Boolean = false
   private var hasHeaderSurfaceAncestorCached: Boolean = false
   private var needsPostTransitionSettle: Boolean = false
@@ -932,12 +963,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val visible = isConsumerVisible(winVisibility)
     val becameVisible = !lastSyncedConsumerVisible && visible
     lastSyncedConsumerVisible = visible
+    val effectiveVisible = visible && (!backdropChannel.samplesContent || lastInViewport)
     if (becameVisible && backdropChannel.samplesContent) {
       cachedLensValid = false
       cachedOutputValid = false
     }
-    wallpaperConsumer?.setVisible(visible)
-    contentConsumer?.setVisible(visible)
+    wallpaperConsumer?.setVisible(effectiveVisible)
+    contentConsumer?.setVisible(effectiveVisible)
   }
 
   override fun setAlpha(alpha: Float) {
@@ -1147,25 +1179,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val becameVisible = !lastSyncedConsumerVisible
     if (becameVisible) {
       lastSyncedConsumerVisible = true
-      wallpaperConsumer?.setVisible(true)
-      contentConsumer?.setVisible(true)
-      if (backdropChannel.samplesContent) {
+      if (!backdropChannel.samplesContent) {
+        wallpaperConsumer?.setVisible(true)
+      } else {
         cachedLensValid = false
         cachedOutputValid = false
       }
     }
     val density = resources.displayMetrics.density
     val nextCorners = resolveCurrentCornerRadiiPx(width.toFloat(), height.toFloat(), density)
-    if (nested || backdropChannel == GlassBackdropChannel.NONE) {
-      if (
-        width != lastDrawnWidth ||
-        height != lastDrawnHeight ||
-        nextCorners != lastDrawnCorners
-      ) {
-        invalidate()
-      }
-      return@OnPreDrawListener true
-    }
 
     val accumulatedAlpha = computeViewToWindowMatrix(
       this,
@@ -1180,6 +1202,49 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       width.toFloat(),
       height.toFloat(),
     )
+
+    var viewportChanged = false
+    if (backdropChannel.samplesContent) {
+      val root = rootView
+      val viewportW = if (isAttachedToWindow) root?.width ?: 0 else 0
+      val viewportH = if (isAttachedToWindow) root?.height ?: 0 else 0
+      val oldInViewport = lastInViewport
+      val newInViewport = isGlassSurfaceInViewport(
+        windowBounds = nextBounds,
+        viewportWidth = viewportW,
+        viewportHeight = viewportH,
+        bleedPx = lastConsumerBleedPx,
+      )
+      viewportChanged = newInViewport != oldInViewport
+      if (!newInViewport) {
+        lastInViewport = false
+        if (oldInViewport || becameVisible) {
+          wallpaperConsumer?.setVisible(false)
+          contentConsumer?.updateBounds(
+            windowX = nextBounds.left,
+            windowY = nextBounds.top,
+            width = nextBounds.width,
+            height = nextBounds.height,
+            bleedPx = lastConsumerBleedPx,
+            visible = false,
+            windowToken = windowToken,
+          )
+        }
+        if (nextTransformKey != lastDrawnTransformKey) {
+          lastDrawnTransformKey = nextTransformKey
+          lastDrawnWindowBounds = nextBounds
+        }
+        return@OnPreDrawListener true
+      }
+      lastInViewport = true
+      if (becameVisible || viewportChanged) {
+        wallpaperConsumer?.setVisible(true)
+        if (viewportChanged) {
+          cachedLensValid = false
+          cachedOutputValid = false
+        }
+      }
+    }
 
     val wp = T3GlassBackdropRegistry.wallpaper
     resolveConsumerScreenOriginFor(wp)
@@ -1203,7 +1268,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         nextCorners != lastDrawnCorners ||
         wallpaperPositionChanged
 
-    if (becameVisible || transformChanged || geometryOrAlphaChanged) {
+    if (becameVisible || viewportChanged || transformChanged || geometryOrAlphaChanged) {
       if (backdropChannel.samplesContent) {
         contentConsumer?.updateBounds(
           windowX = nextBounds.left,
@@ -1369,6 +1434,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     lastDrawnWallpaperPositionVersion = -1L
     lastDrawnWallpaperOriginDeltaX = 0
     lastDrawnWallpaperOriginDeltaY = 0
+    lastInViewport = true
     cachedLensValid = false
     disableAncestorStretchOverscroll()
     removeStyleListener = T3GlassRuntimeState.addListener { postInvalidate() }
@@ -1426,16 +1492,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     contentConsumer?.dispose()
     contentConsumer = null
     lastSyncedConsumerVisible = false
+    lastInViewport = true
   }
 
   private fun updatePreDrawTracking() {
     val hasWallpaper = T3GlassBackdropRegistry.wallpaper.renderNode != null
-    val shouldTrack =
-      isAttachedToWindow &&
-        (
-          (!nested && (backdropChannel.samplesContent || (backdropChannel != GlassBackdropChannel.NONE && hasWallpaper))) ||
-            followStyleBorderRadius
-          )
+    val shouldTrack = shouldTrackGlassPreDraw(
+      isAttachedToWindow = isAttachedToWindow,
+      nested = nested,
+      backdropChannel = backdropChannel,
+      hasWallpaper = hasWallpaper,
+      followStyleBorderRadius = followStyleBorderRadius,
+    )
     if (shouldTrack && !preDrawRegistered) {
       val observer = viewTreeObserver
       if (observer.isAlive) {
@@ -1688,6 +1756,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val frostPx = (material.frost * density).coerceAtLeast(0f)
     val consumerBleedPx = (frostPx * 2.5f).toInt().coerceAtLeast(32)
     lastConsumerBleedPx = consumerBleedPx
+    val drawRoot = if (isAttachedToWindow) rootView else null
+    val inViewport =
+      !sampleContent ||
+        isGlassSurfaceInViewport(
+          windowBounds = windowBounds,
+          viewportWidth = drawRoot?.width ?: 0,
+          viewportHeight = drawRoot?.height ?: 0,
+          bleedPx = consumerBleedPx,
+        )
+    lastInViewport = inViewport
     contentConsumer?.setSamplingRoles(
       needsScopeSnapshot = sampleContent,
       needsInScopeUpdates = outermostScope != null && hasPriorSiblings,
@@ -1699,9 +1777,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       width = windowBounds.width,
       height = windowBounds.height,
       bleedPx = consumerBleedPx,
-      visible = isConsumerVisible(),
+      visible = isConsumerVisible() && inViewport,
       windowToken = windowToken,
     )
+    if (sampleContent && !inViewport) {
+      return LiveBackdropDrawResult.NONE
+    }
 
     if (!hasWallpaper && !hasContent) {
       return LiveBackdropDrawResult.NONE

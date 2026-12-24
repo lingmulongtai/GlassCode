@@ -876,6 +876,57 @@ internal inline fun <TScope : Any> sampleableContentScopes(
   }
 }
 
+internal class TwoScopeList<T>(
+  private val first: T,
+  private val second: T,
+) : AbstractList<T>(), RandomAccess {
+  override val size: Int
+    get() = 2
+
+  override fun get(index: Int): T = when (index) {
+    0 -> first
+    1 -> second
+    else -> throw IndexOutOfBoundsException("Index $index out of bounds for length 2")
+  }
+}
+
+/** Allocation-light 2-scope fast path equivalent to [sampleableContentScopes]. */
+internal inline fun <TScope : Any> selectTwoSampleableContentScopes(
+  first: TScope,
+  second: TScope,
+  canSampleFirst: Boolean,
+  canSampleSecond: Boolean,
+  isAncestorScope: (ancestor: TScope, scope: TScope) -> Boolean,
+  preferCoveringNestedScope: Boolean,
+  coversConsumerInAncestor: (ancestor: TScope, child: TScope) -> Boolean,
+  compareDrawOrder: (TScope, TScope) -> Int,
+  singletonOf: (TScope) -> List<TScope> = { Collections.singletonList(it) },
+  pairOf: (TScope, TScope) -> List<TScope> = { a, b -> TwoScopeList(a, b) },
+): List<TScope> {
+  if (!canSampleFirst && !canSampleSecond) return emptyList()
+  if (canSampleFirst && !canSampleSecond) return singletonOf(first)
+  if (!canSampleFirst && canSampleSecond) return singletonOf(second)
+  if (isAncestorScope(first, second)) {
+    return if (preferCoveringNestedScope && coversConsumerInAncestor(first, second)) {
+      singletonOf(second)
+    } else {
+      singletonOf(first)
+    }
+  }
+  if (isAncestorScope(second, first)) {
+    return if (preferCoveringNestedScope && coversConsumerInAncestor(second, first)) {
+      singletonOf(first)
+    } else {
+      singletonOf(second)
+    }
+  }
+  return if (compareDrawOrder(first, second) <= 0) {
+    pairOf(first, second)
+  } else {
+    pairOf(second, first)
+  }
+}
+
 /**
  * Computes a deterministic version token for the scopes a consumer actually samples.
  * Returns -1L when no external scopes are sampled so unrelated scope publishes never cause
@@ -2033,41 +2084,74 @@ object T3GlassBackdropRegistry {
   fun hasVisibleInScopeListeners(scope: T3GlassBackdropScopeView): Boolean =
     content.hasVisibleInScopeListenersForScope(scope)
 
+  private fun canSampleScope(
+    scope: T3GlassBackdropScopeView,
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+    consumerView: View?,
+  ): Boolean {
+    if (
+      !scope.canDrawIntoBackdrop(
+        consumerWindowX = consumerBounds.left,
+        consumerWindowY = consumerBounds.top,
+        consumerWidth = consumerBounds.width,
+        consumerHeight = consumerBounds.height,
+        consumerWindowToken = consumerWindowToken,
+      )
+    ) {
+      return false
+    }
+    if (
+      consumerView != null &&
+      (
+        isDescendantOf(consumerView, scope) ||
+          isDescendantOf(scope, consumerView) ||
+          compareViewDrawOrder(scope, consumerView) > 0
+        )
+    ) {
+      return false
+    }
+    return true
+  }
+
   internal fun findSampleableScopes(
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View?,
     preferCoveringNestedScope: Boolean = true,
   ): List<T3GlassBackdropScopeView> {
-    val count = activeContentScopes.size
+    if (activeContentScopes.isEmpty()) return emptyList()
+    val snapshot = activeContentScopes.toTypedArray()
+    val count = snapshot.size
     if (count == 0) return emptyList()
     if (count == 1) {
-      val single = activeContentScopes[0]
-      if (
-        !single.canDrawIntoBackdrop(
-          consumerWindowX = consumerBounds.left,
-          consumerWindowY = consumerBounds.top,
-          consumerWidth = consumerBounds.width,
-          consumerHeight = consumerBounds.height,
-          consumerWindowToken = consumerWindowToken,
-        )
-      ) {
-        return emptyList()
+      val single = snapshot[0]
+      return if (canSampleScope(single, consumerBounds, consumerWindowToken, consumerView)) {
+        single.singletonList
+      } else {
+        emptyList()
       }
-      if (
-        consumerView != null &&
-        (
-          isDescendantOf(consumerView, single) ||
-            isDescendantOf(single, consumerView) ||
-            compareViewDrawOrder(single, consumerView) > 0
-          )
-      ) {
-        return emptyList()
-      }
-      return Collections.singletonList(single)
+    }
+    if (count == 2) {
+      val s0 = snapshot[0]
+      val s1 = snapshot[1]
+      return selectTwoSampleableContentScopes(
+        first = s0,
+        second = s1,
+        canSampleFirst = canSampleScope(s0, consumerBounds, consumerWindowToken, consumerView),
+        canSampleSecond = canSampleScope(s1, consumerBounds, consumerWindowToken, consumerView),
+        isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
+        preferCoveringNestedScope = preferCoveringNestedScope,
+        coversConsumerInAncestor = { ancestor, child ->
+          val effectiveBounds = clampConsumerBoundsToScope(consumerBounds, ancestor.publishedWindowBounds)
+          !effectiveBounds.isEmpty && child.coversConsumerBounds(effectiveBounds, consumerWindowToken)
+        },
+        compareDrawOrder = { a, b -> compareViewDrawOrder(a, b) },
+        singletonOf = { it.singletonList },
+      )
     }
     return sampleableContentScopes(
-      scopes = activeContentScopes,
+      scopes = snapshot.asList(),
       containsConsumer = { scope -> consumerView != null && isDescendantOf(consumerView, scope) },
       isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
       canDraw = { scope ->

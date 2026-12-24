@@ -486,6 +486,40 @@ export function resolveEffortAuraColors(
   ];
 }
 
+export const COMPOSER_ENERGY_REVEAL_BURST_MS = 2800;
+
+export function resolveComposerEnergyMotionActive(input: {
+  readonly visible: boolean;
+  readonly reducedMotion: boolean;
+  readonly editorFocused: boolean;
+  readonly voiceRecording: boolean;
+  readonly activeTurn: boolean;
+  readonly revealBurstActive: boolean;
+}): boolean {
+  if (!input.visible || input.reducedMotion) return false;
+  return input.editorFocused || input.voiceRecording || input.activeTurn || input.revealBurstActive;
+}
+
+export function resolveComposerEnergyBurstKey(input: {
+  readonly effortRatio: number;
+  readonly hasEffort: boolean;
+  readonly isTopStop: boolean;
+  readonly ultracode: boolean;
+  readonly fast: boolean;
+  readonly provider?: string | null;
+  readonly model?: string | null;
+}): string {
+  return [
+    input.provider ?? "",
+    input.model ?? "",
+    input.ultracode ? "1" : "0",
+    input.fast ? "1" : "0",
+    input.isTopStop ? "1" : "0",
+    input.hasEffort ? "1" : "0",
+    Math.round(clamp01(input.effortRatio) * 100),
+  ].join(":");
+}
+
 export function resolveComposerEnergy(input: {
   readonly effortRatio: number;
   readonly hasEffort: boolean;

@@ -824,8 +824,15 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
   private var powerSaveMode = false
   private var observersRegistered = false
   private var clockPosted = false
+  private var wakePosted = false
   private var lastInvalidatedMs = 0L
   private var initialized = false
+
+  private val frameWakeRunnable = Runnable {
+    wakePosted = false
+    if (!shouldAnimate()) return@Runnable
+    postChoreographerFrame()
+  }
 
   private val animatorScaleObserver = object : ContentObserver(mainHandler) {
     override fun onChange(selfChange: Boolean) {
@@ -846,7 +853,9 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     if (!shouldAnimate()) return@FrameCallback
     val nowMs = SystemClock.uptimeMillis()
     val targetIntervalMs = if (visualState.isTransitioning) TRANSITION_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS
-    if (lastInvalidatedMs == 0L || nowMs - lastInvalidatedMs >= targetIntervalMs) {
+    val elapsedMs =
+      if (lastInvalidatedMs == 0L) targetIntervalMs else (nowMs - lastInvalidatedMs).coerceAtLeast(0L)
+    if (elapsedMs >= targetIntervalMs) {
       val dtMs = if (lastAnimClockMs == 0L) 0L else (nowMs - lastAnimClockMs).coerceIn(0L, 100L)
       lastAnimClockMs = nowMs
       val dtSec = dtMs / 1000f
@@ -868,8 +877,16 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
 
       lastInvalidatedMs = nowMs
       invalidate()
+      if (visualState.isTransitioning) {
+        postChoreographerFrame()
+      } else {
+        postNextFrame(STEADY_FRAME_INTERVAL_MS)
+      }
+    } else if (visualState.isTransitioning) {
+      postChoreographerFrame()
+    } else {
+      postNextFrame(targetIntervalMs - elapsedMs)
     }
-    postNextFrame()
   }
 
   init {
@@ -911,6 +928,10 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     if (animateTransition) {
       lastAnimClockMs = SystemClock.uptimeMillis()
       lastInvalidatedMs = 0L
+      if (wakePosted) {
+        mainHandler.removeCallbacks(frameWakeRunnable)
+        wakePosted = false
+      }
     }
     fallbackDirty = true
     updateClock(invalidateStillFrame = true)
@@ -1155,13 +1176,27 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     }
   }
 
-  private fun postNextFrame() {
+  private fun postNextFrame(remainingMs: Long = 0L) {
+    if (clockPosted || wakePosted) return
+    if (!visualState.isTransitioning && remainingMs > WAKE_THRESHOLD_MS) {
+      wakePosted = true
+      mainHandler.postDelayed(frameWakeRunnable, remainingMs - WAKE_LEAD_MS)
+    } else {
+      postChoreographerFrame()
+    }
+  }
+
+  private fun postChoreographerFrame() {
     if (clockPosted) return
     clockPosted = true
     Choreographer.getInstance().postFrameCallback(frameCallback)
   }
 
   private fun stopClock() {
+    if (wakePosted) {
+      mainHandler.removeCallbacks(frameWakeRunnable)
+      wakePosted = false
+    }
     if (clockPosted) {
       Choreographer.getInstance().removeFrameCallback(frameCallback)
       clockPosted = false
@@ -1174,6 +1209,8 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     // 60fps while morphing colors between phases, stepping back to 30fps at steady state.
     const val TRANSITION_FRAME_INTERVAL_MS = 16L
     const val STEADY_FRAME_INTERVAL_MS = 33L
+    const val WAKE_THRESHOLD_MS = 4L
+    const val WAKE_LEAD_MS = 2L
     const val GRAIN_INTERVAL_MS = 140L
     const val STATIC_TIME_SEC = 1.6f
     const val MAX_TIME_SEC = 10_000f

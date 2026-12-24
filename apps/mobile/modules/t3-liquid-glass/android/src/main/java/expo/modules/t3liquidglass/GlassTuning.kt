@@ -61,6 +61,16 @@ data class GlassTuning(
   val tint: Float? = null,
   val reach: Float? = null,
 ) {
+  private val isAlreadyNormalized: Boolean =
+    isParamNormalized(frost, GlassParameter.FROST) &&
+      isParamNormalized(bend, GlassParameter.BEND) &&
+      isParamNormalized(dispersion, GlassParameter.DISPERSION) &&
+      isParamNormalized(rim, GlassParameter.RIM) &&
+      isParamNormalized(shine, GlassParameter.SHINE) &&
+      isParamNormalized(saturation, GlassParameter.SATURATION) &&
+      isParamNormalized(tint, GlassParameter.TINT) &&
+      isParamNormalized(reach, GlassParameter.REACH)
+
   fun value(parameter: GlassParameter): Float? = when (parameter) {
     GlassParameter.FROST -> frost
     GlassParameter.BEND -> bend
@@ -73,7 +83,7 @@ data class GlassTuning(
   }
 
   fun withValue(parameter: GlassParameter, value: Float?): GlassTuning {
-    val safe = value?.takeIf { it.isFinite() }?.coerceIn(parameter.min, parameter.max)
+    val safe = sanitizeParam(value, parameter)
     return when (parameter) {
       GlassParameter.FROST -> copy(frost = safe)
       GlassParameter.BEND -> copy(bend = safe)
@@ -86,25 +96,49 @@ data class GlassTuning(
     }
   }
 
-  fun normalized(): GlassTuning =
-    GlassParameter.entries.fold(this) { acc, param -> acc.withValue(param, value(param)) }
+  fun normalized(): GlassTuning {
+    if (isAlreadyNormalized) return this
+    return GlassTuning(
+      frost = sanitizeParam(frost, GlassParameter.FROST),
+      bend = sanitizeParam(bend, GlassParameter.BEND),
+      dispersion = sanitizeParam(dispersion, GlassParameter.DISPERSION),
+      rim = sanitizeParam(rim, GlassParameter.RIM),
+      shine = sanitizeParam(shine, GlassParameter.SHINE),
+      saturation = sanitizeParam(saturation, GlassParameter.SATURATION),
+      tint = sanitizeParam(tint, GlassParameter.TINT),
+      reach = sanitizeParam(reach, GlassParameter.REACH),
+    )
+  }
 
   fun resolve(base: GlassMaterial): GlassMaterial {
-    val safe = normalized()
-    val effectiveBaseBend = if (safe.bend != null && base.bend <= 0.02f) 0.24f else base.bend
+    val safeFrost = if (isAlreadyNormalized) frost else sanitizeParam(frost, GlassParameter.FROST)
+    val safeBend = if (isAlreadyNormalized) bend else sanitizeParam(bend, GlassParameter.BEND)
+    val safeDispersion = if (isAlreadyNormalized) dispersion else sanitizeParam(dispersion, GlassParameter.DISPERSION)
+    val safeRim = if (isAlreadyNormalized) rim else sanitizeParam(rim, GlassParameter.RIM)
+    val safeShine = if (isAlreadyNormalized) shine else sanitizeParam(shine, GlassParameter.SHINE)
+    val safeSaturation = if (isAlreadyNormalized) saturation else sanitizeParam(saturation, GlassParameter.SATURATION)
+    val safeTint = if (isAlreadyNormalized) tint else sanitizeParam(tint, GlassParameter.TINT)
+    val safeReach = if (isAlreadyNormalized) reach else sanitizeParam(reach, GlassParameter.REACH)
+    val effectiveBaseBend = if (safeBend != null && base.bend <= 0.02f) 0.24f else base.bend
     return GlassMaterial(
-      frost = safe.frost ?: base.frost,
-      bend = effectiveBaseBend * (safe.bend ?: 1f),
-      dispersion = safe.dispersion ?: base.dispersion,
-      rim = safe.rim ?: base.rim,
-      shine = safe.shine ?: base.shine,
-      saturation = safe.saturation ?: base.saturation,
-      tint = safe.tint ?: base.tint,
-      reach = base.reach * (safe.reach ?: 1f),
+      frost = safeFrost ?: base.frost,
+      bend = effectiveBaseBend * (safeBend ?: 1f),
+      dispersion = safeDispersion ?: base.dispersion,
+      rim = safeRim ?: base.rim,
+      shine = safeShine ?: base.shine,
+      saturation = safeSaturation ?: base.saturation,
+      tint = safeTint ?: base.tint,
+      reach = base.reach * (safeReach ?: 1f),
     )
   }
 
   companion object {
+    private fun isParamNormalized(value: Float?, parameter: GlassParameter): Boolean =
+      value == null || (value.isFinite() && value >= parameter.min && value <= parameter.max)
+
+    private fun sanitizeParam(value: Float?, parameter: GlassParameter): Float? =
+      value?.takeIf { it.isFinite() }?.coerceIn(parameter.min, parameter.max)
+
     fun fromJson(obj: JSONObject?): GlassTuning {
       if (obj == null) return GlassTuning()
       fun optFloat(key: String): Float? =

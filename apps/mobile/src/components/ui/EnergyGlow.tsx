@@ -17,6 +17,7 @@ import Animated, {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { useActivityPillVisible } from "./ActivityPillFill";
 
 export type EnergyGlowVariant = "ring" | "fill" | "ring-fill" | "halftone-aura" | "voice-glow";
 export type EnergyGlowFlowMode = "perimeter" | "horizontal";
@@ -247,9 +248,10 @@ function FallbackStillEnergyGlow(props: EnergyGlowProps) {
 
 export function EnergyGlow(props: EnergyGlowProps) {
   const reducedMotion = Boolean(useReducedMotion());
+  const visible = useActivityPillVisible();
   if (props.colors.length === 0) return null;
 
-  const running = (props.running ?? true) && !reducedMotion;
+  const running = (props.running ?? true) && visible && !reducedMotion;
   if (Platform.OS === "android") {
     const nativeProps: NativeEnergyGlowProps = {
       pointerEvents: "none",

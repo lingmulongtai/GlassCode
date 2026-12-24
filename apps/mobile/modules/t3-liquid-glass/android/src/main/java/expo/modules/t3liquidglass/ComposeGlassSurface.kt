@@ -204,6 +204,23 @@ internal fun shouldUsePreBlurredWallpaper(
 ): Boolean =
   hasWallpaper && !hasContent && !hasLocalBackdrop && !hasVeil && !isMoving && blurRadiusPx > 0f
 
+internal fun shouldApplyAsyncComposeBackdropInvalidation(
+  hasEverDrawn: Boolean,
+  wallpaperVersion: Long,
+  lastWallpaperVersion: Long,
+  wallpaperPositionVersion: Long,
+  lastWallpaperPositionVersion: Long,
+  wantsContentBackdrop: Boolean,
+  sampledContentVersion: Long,
+  lastContentVersion: Long,
+): Boolean {
+  if (!hasEverDrawn) return true
+  if (wallpaperVersion != lastWallpaperVersion) return true
+  if (wallpaperPositionVersion != lastWallpaperPositionVersion) return true
+  if (wantsContentBackdrop && sampledContentVersion != lastContentVersion) return true
+  return false
+}
+
 /** Smoothly scales optical material strength in [0, 1] so lenses materialize/dematerialize without pops. */
 internal fun scaleGlassMaterialByStrength(
   material: GlassMaterial,
@@ -430,11 +447,36 @@ fun ComposeGlassSurface(
       priorSiblingBackdrop.clear()
       onDispose {}
     } else {
-      val notifyBackdropChanged = {
+      val notifyBackdropChanged = { force: Boolean ->
         val apply: () -> Unit = {
           if (isViewEffectivelyVisible(hostView)) {
-            backdropTick++
-            enclosingLocalBackdrop?.bumpExternalInvalidation()
+            val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
+            val sampledContentVersion =
+              if (!force && wantsContentBackdrop && !windowTracker.lastConsumedBounds.isEmpty) {
+                T3GlassBackdropRegistry.sampledScopesVersionFor(
+                  consumerBounds = windowTracker.lastConsumedBounds,
+                  consumerWindowToken = hostView.windowToken,
+                  consumerView = hostView,
+                )
+              } else {
+                windowTracker.lastContentVersion
+              }
+            if (
+              force ||
+              shouldApplyAsyncComposeBackdropInvalidation(
+                hasEverDrawn = windowTracker.lastWallpaperVersion != Long.MIN_VALUE,
+                wallpaperVersion = wallpaperSlot.version,
+                lastWallpaperVersion = windowTracker.lastWallpaperVersion,
+                wallpaperPositionVersion = wallpaperSlot.positionVersion,
+                lastWallpaperPositionVersion = windowTracker.lastWallpaperPositionVersion,
+                wantsContentBackdrop = wantsContentBackdrop,
+                sampledContentVersion = sampledContentVersion,
+                lastContentVersion = windowTracker.lastContentVersion,
+              )
+            ) {
+              backdropTick++
+              enclosingLocalBackdrop?.bumpExternalInvalidation()
+            }
           }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -483,7 +525,7 @@ fun ComposeGlassSurface(
         needsInScopeUpdates = false,
         beforeDrawCallback = notifyWallpaperBeforeDraw,
       ) {
-        notifyBackdropChanged()
+        notifyBackdropChanged(false)
       }
       // Register on CONTENT even inside an ancestor scope: findSampleableScopes excludes the
       // consumer's own/later scopes, while prior-sibling sampling + scoped notifications avoid loops.
@@ -496,7 +538,7 @@ fun ComposeGlassSurface(
             needsInScopeUpdates = false,
             beforeDrawCallback = notifyContentBeforeDraw,
           ) {
-            notifyBackdropChanged()
+            notifyBackdropChanged(false)
           }
         } else {
           null
@@ -504,7 +546,7 @@ fun ComposeGlassSurface(
       contentConsumerHolder.wallpaperRegistration = wallpaperReg
       contentConsumerHolder.registration = contentReg
       if (initialVisible) {
-        notifyBackdropChanged()
+        notifyBackdropChanged(true)
       }
       onDispose {
         contentConsumerHolder.wallpaperRegistration = null

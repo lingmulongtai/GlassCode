@@ -440,8 +440,15 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
   private var powerSaveMode = false
   private var observersRegistered = false
   private var clockPosted = false
+  private var wakePosted = false
   private var lastInvalidatedMs = 0L
   private var initialized = false
+
+  private val frameWakeRunnable = Runnable {
+    wakePosted = false
+    if (!shouldAnimate()) return@Runnable
+    postChoreographerFrame()
+  }
 
   private val animatorScaleObserver = object : ContentObserver(mainHandler) {
     override fun onChange(selfChange: Boolean) {
@@ -461,11 +468,15 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
     clockPosted = false
     if (!shouldAnimate()) return@FrameCallback
     val nowMs = SystemClock.uptimeMillis()
-    if (lastInvalidatedMs == 0L || nowMs - lastInvalidatedMs >= FRAME_INTERVAL_MS) {
+    val elapsedMs =
+      if (lastInvalidatedMs == 0L) FRAME_INTERVAL_MS else (nowMs - lastInvalidatedMs).coerceAtLeast(0L)
+    if (elapsedMs >= FRAME_INTERVAL_MS) {
       lastInvalidatedMs = nowMs
       invalidate()
+      postNextFrame(FRAME_INTERVAL_MS)
+    } else {
+      postNextFrame(FRAME_INTERVAL_MS - elapsedMs)
     }
-    postNextFrame()
   }
 
   init {
@@ -646,6 +657,7 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
     super.onSizeChanged(w, h, oldw, oldh)
     if (w != oldw || h != oldh) {
       shadersDirty = true
+      updateClock(invalidateStillFrame = false)
       invalidate()
     }
   }
@@ -945,6 +957,8 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
       windowVisible &&
       aggregatedVisible &&
       isShown &&
+      width > 0 &&
+      height > 0 &&
       running &&
       alpha > 0f &&
       intensity > 0f &&
@@ -964,13 +978,27 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
     }
   }
 
-  private fun postNextFrame() {
+  private fun postNextFrame(remainingMs: Long = 0L) {
+    if (clockPosted || wakePosted) return
+    if (remainingMs > WAKE_THRESHOLD_MS) {
+      wakePosted = true
+      mainHandler.postDelayed(frameWakeRunnable, remainingMs - WAKE_LEAD_MS)
+    } else {
+      postChoreographerFrame()
+    }
+  }
+
+  private fun postChoreographerFrame() {
     if (clockPosted) return
     clockPosted = true
     Choreographer.getInstance().postFrameCallback(frameCallback)
   }
 
   private fun stopClock() {
+    if (wakePosted) {
+      mainHandler.removeCallbacks(frameWakeRunnable)
+      wakePosted = false
+    }
     if (clockPosted) {
       Choreographer.getInstance().removeFrameCallback(frameCallback)
       clockPosted = false
@@ -987,6 +1015,8 @@ class T3EnergyGlowView(context: Context, appContext: AppContext) : ExpoView(cont
     const val FLOW_HORIZONTAL = "horizontal"
 
     const val FRAME_INTERVAL_MS = 32L
+    const val WAKE_THRESHOLD_MS = 4L
+    const val WAKE_LEAD_MS = 2L
     const val MIN_PERIOD_MS = 200
     const val GLOW_PASS_COUNT = 4
     val GLOW_FRACTIONS = floatArrayOf(1f, 0.72f, 0.45f, 0.22f)

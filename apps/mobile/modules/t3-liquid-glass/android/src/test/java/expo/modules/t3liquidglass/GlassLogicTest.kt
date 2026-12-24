@@ -1989,4 +1989,324 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun glassSurfaceViewportCullingRespectsBleedAndEmptyBounds() {
+    // Fully inside viewport.
+    assertTrue(
+      isGlassSurfaceInViewport(
+        windowBounds = GlassIntRect(32, 2180, 1048, 2328),
+        viewportWidth = 1080,
+        viewportHeight = 2400,
+        bleedPx = 32,
+      ),
+    )
+    // Completely offscreen in an adjacent horizontal pager tab (beyond bleed).
+    assertFalse(
+      isGlassSurfaceInViewport(
+        windowBounds = GlassIntRect(1120, 200, 2100, 400),
+        viewportWidth = 1080,
+        viewportHeight = 2400,
+        bleedPx = 32,
+      ),
+    )
+    assertFalse(
+      isGlassSurfaceInViewport(
+        windowBounds = GlassIntRect(-1120, 200, -40, 400),
+        viewportWidth = 1080,
+        viewportHeight = 2400,
+        bleedPx = 32,
+      ),
+    )
+    // Within bleed margin of viewport edge stays active so blur pre-warms cleanly before entering.
+    assertTrue(
+      isGlassSurfaceInViewport(
+        windowBounds = GlassIntRect(1100, 200, 1500, 400),
+        viewportWidth = 1080,
+        viewportHeight = 2400,
+        bleedPx = 32,
+      ),
+    )
+    // Empty bounds are always culled; unlaid-out viewport conservatively remains visible.
+    assertFalse(isGlassSurfaceInViewport(GlassIntRect(), 1080, 2400, 32))
+    assertTrue(isGlassSurfaceInViewport(GlassIntRect(0, 0, 100, 100), 0, 0, 32))
+  }
+
+  @Test
+  fun glassSurfacePreDrawTrackingPrunesNestedAndNoneChannelViews() {
+    // Nested glass and channel=NONE never register window-wide OnPreDrawListeners even when
+    // followStyleBorderRadius is true.
+    assertFalse(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = true,
+        backdropChannel = GlassBackdropChannel.CONTENT,
+        hasWallpaper = true,
+        followStyleBorderRadius = true,
+      ),
+    )
+    assertFalse(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.NONE,
+        hasWallpaper = true,
+        followStyleBorderRadius = true,
+      ),
+    )
+    assertFalse(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = false,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.CONTENT,
+        hasWallpaper = true,
+        followStyleBorderRadius = true,
+      ),
+    )
+    // Live non-nested glass views still track OnPreDraw for content, wallpaper, or style radius.
+    assertTrue(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.CONTENT,
+        hasWallpaper = false,
+        followStyleBorderRadius = false,
+      ),
+    )
+    assertTrue(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.WALLPAPER,
+        hasWallpaper = true,
+        followStyleBorderRadius = false,
+      ),
+    )
+    assertTrue(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.WALLPAPER,
+        hasWallpaper = false,
+        followStyleBorderRadius = true,
+      ),
+    )
+    assertEquals(450L, OUTPUT_LAYER_SETTLE_DELAY_MS)
+  }
+
+  @Test
+  fun glassTuningFastPathSkipsAllocationsWhenAlreadyNormalizedAndClampsOutOfRange() {
+    val alreadyNormalized = GlassTuning(frost = 12f, bend = 0.8f, dispersion = 0.3f, reach = 1.2f)
+    assertTrue(alreadyNormalized.normalized() === alreadyNormalized)
+
+    val outOfRange = GlassTuning(frost = 99f, bend = Float.NaN, dispersion = -1f, reach = 5f)
+    val base = GlassMaterial(16f, 0.2f, 0.4f, 0.2f, 0.14f, 1.1f, 0.5f, 1f)
+    val resolvedFromRaw = outOfRange.resolve(base)
+    val resolvedFromNorm = outOfRange.normalized().resolve(base)
+    assertEquals(resolvedFromNorm, resolvedFromRaw)
+    assertEquals(40f, resolvedFromRaw.frost, 0.001f)
+    assertEquals(0.2f, resolvedFromRaw.bend, 0.001f)
+    assertEquals(0f, resolvedFromRaw.dispersion, 0.001f)
+    assertEquals(2f, resolvedFromRaw.reach, 0.001f)
+  }
+
+  @Test
+  fun composeAsyncBackdropInvalidationSkipsRedundantFrameAfterSynchronousBeforeDraw() {
+    // Before first draw, always invalidate.
+    assertTrue(
+      shouldApplyAsyncComposeBackdropInvalidation(
+        hasEverDrawn = false,
+        wallpaperVersion = 1L,
+        lastWallpaperVersion = 1L,
+        wallpaperPositionVersion = 1L,
+        lastWallpaperPositionVersion = 1L,
+        wantsContentBackdrop = true,
+        sampledContentVersion = 5L,
+        lastContentVersion = 5L,
+      ),
+    )
+    // Matching versions after synchronous beforeDraw skip redundant Frame N+1 redraw.
+    assertFalse(
+      shouldApplyAsyncComposeBackdropInvalidation(
+        hasEverDrawn = true,
+        wallpaperVersion = 2L,
+        lastWallpaperVersion = 2L,
+        wallpaperPositionVersion = 3L,
+        lastWallpaperPositionVersion = 3L,
+        wantsContentBackdrop = true,
+        sampledContentVersion = 11L,
+        lastContentVersion = 11L,
+      ),
+    )
+    // Any wallpaper, position, or sampled content version delta invalidates cleanly.
+    assertTrue(
+      shouldApplyAsyncComposeBackdropInvalidation(
+        hasEverDrawn = true,
+        wallpaperVersion = 3L,
+        lastWallpaperVersion = 2L,
+        wallpaperPositionVersion = 3L,
+        lastWallpaperPositionVersion = 3L,
+        wantsContentBackdrop = false,
+        sampledContentVersion = -1L,
+        lastContentVersion = -1L,
+      ),
+    )
+    assertTrue(
+      shouldApplyAsyncComposeBackdropInvalidation(
+        hasEverDrawn = true,
+        wallpaperVersion = 2L,
+        lastWallpaperVersion = 2L,
+        wallpaperPositionVersion = 4L,
+        lastWallpaperPositionVersion = 3L,
+        wantsContentBackdrop = false,
+        sampledContentVersion = -1L,
+        lastContentVersion = -1L,
+      ),
+    )
+    assertTrue(
+      shouldApplyAsyncComposeBackdropInvalidation(
+        hasEverDrawn = true,
+        wallpaperVersion = 2L,
+        lastWallpaperVersion = 2L,
+        wallpaperPositionVersion = 3L,
+        lastWallpaperPositionVersion = 3L,
+        wantsContentBackdrop = true,
+        sampledContentVersion = 12L,
+        lastContentVersion = 11L,
+      ),
+    )
+  }
+
+  @Test
+  fun descendantRecordThrottleAllowsFirstAndSettledUpdatesWhileThrottlingBurstFrames() {
+    assertEquals(0L, computeDescendantRecordThrottleDelayMs(nowUptimeMs = 1000L, lastRecordUptimeMs = Long.MIN_VALUE))
+    assertEquals(25L, computeDescendantRecordThrottleDelayMs(nowUptimeMs = 1008L, lastRecordUptimeMs = 1000L))
+    assertEquals(17L, computeDescendantRecordThrottleDelayMs(nowUptimeMs = 1016L, lastRecordUptimeMs = 1000L))
+    assertEquals(0L, computeDescendantRecordThrottleDelayMs(nowUptimeMs = 1033L, lastRecordUptimeMs = 1000L))
+    assertEquals(0L, computeDescendantRecordThrottleDelayMs(nowUptimeMs = 1200L, lastRecordUptimeMs = 1000L))
+  }
+
+  @Test
+  fun twoScopeFastPathMatchesGeneralSampleableContentScopes() {
+    class FakeScope(val name: String, val order: Int, val parent: FakeScope? = null)
+
+    val root = FakeScope("root", 0)
+    val pane = FakeScope("pane", 1, parent = root)
+    val feed = FakeScope("feed", 2, parent = pane)
+    val left = FakeScope("left", 1, parent = root)
+    val right = FakeScope("right", 2, parent = root)
+
+    // Nested pane + feed: prefers covering feed when preferCoveringNestedScope=true.
+    assertEquals(
+      listOf(feed),
+      selectTwoSampleableContentScopes(
+        first = pane,
+        second = feed,
+        canSampleFirst = true,
+        canSampleSecond = true,
+        isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { it.parent } },
+        preferCoveringNestedScope = true,
+        coversConsumerInAncestor = { anc, ch -> anc === pane && ch === feed },
+        compareDrawOrder = { a, b -> a.order.compareTo(b.order) },
+      ),
+    )
+    // Nested pane + feed: keeps outer pane when preferCoveringNestedScope=false (e.g. sheet).
+    assertEquals(
+      listOf(pane),
+      selectTwoSampleableContentScopes(
+        first = feed,
+        second = pane,
+        canSampleFirst = true,
+        canSampleSecond = true,
+        isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { it.parent } },
+        preferCoveringNestedScope = false,
+        coversConsumerInAncestor = { _, _ -> true },
+        compareDrawOrder = { a, b -> a.order.compareTo(b.order) },
+      ),
+    )
+    // Tablet split-view siblings: preserves draw order even if registered reversed.
+    assertEquals(
+      listOf(left, right),
+      selectTwoSampleableContentScopes(
+        first = right,
+        second = left,
+        canSampleFirst = true,
+        canSampleSecond = true,
+        isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { it.parent } },
+        preferCoveringNestedScope = true,
+        coversConsumerInAncestor = { _, _ -> false },
+        compareDrawOrder = { a, b -> a.order.compareTo(b.order) },
+      ),
+    )
+    // Only one sampleable or neither sampleable.
+    assertEquals(
+      listOf(right),
+      selectTwoSampleableContentScopes(
+        first = left,
+        second = right,
+        canSampleFirst = false,
+        canSampleSecond = true,
+        isAncestorScope = { _, _ -> false },
+        preferCoveringNestedScope = true,
+        coversConsumerInAncestor = { _, _ -> false },
+        compareDrawOrder = { a, b -> a.order.compareTo(b.order) },
+      ),
+    )
+    assertTrue(
+      selectTwoSampleableContentScopes(
+        first = left,
+        second = right,
+        canSampleFirst = false,
+        canSampleSecond = false,
+        isAncestorScope = { _, _ -> false },
+        preferCoveringNestedScope = true,
+        coversConsumerInAncestor = { _, _ -> false },
+        compareDrawOrder = { a, b -> a.order.compareTo(b.order) },
+      ).isEmpty(),
+    )
+  }
+
+  @Test
+  fun deferredDescendantDirtyRetainsUnrecordedStateWhenDroppedWithRecordedSnapshot() {
+    assertTrue(
+      shouldRetainDeferredDescendantDirtyAsUnrecorded(
+        isAttachedToWindow = true,
+        active = true,
+        hostsWebView = false,
+        hasRecordedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldRetainDeferredDescendantDirtyAsUnrecorded(
+        isAttachedToWindow = false,
+        active = true,
+        hostsWebView = false,
+        hasRecordedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldRetainDeferredDescendantDirtyAsUnrecorded(
+        isAttachedToWindow = true,
+        active = false,
+        hostsWebView = false,
+        hasRecordedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldRetainDeferredDescendantDirtyAsUnrecorded(
+        isAttachedToWindow = true,
+        active = true,
+        hostsWebView = true,
+        hasRecordedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldRetainDeferredDescendantDirtyAsUnrecorded(
+        isAttachedToWindow = true,
+        active = true,
+        hostsWebView = false,
+        hasRecordedDisplayList = false,
+      ),
+    )
+  }
 }

@@ -3,6 +3,7 @@ import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 
 import {
   classifyOptionPillEffect,
+  COMPOSER_ENERGY_REVEAL_BURST_MS,
   computeVoiceGlowLevel,
   DEFAULT_EFFORT_COLOR_STOPS,
   EFFORT_COLOR_PRESETS,
@@ -14,6 +15,8 @@ import {
   interpolateEffortColor,
   normalizeEffortColorStops,
   resolveComposerEnergy,
+  resolveComposerEnergyBurstKey,
+  resolveComposerEnergyMotionActive,
   resolveComposerEnergyState,
   resolveEffortAuraColors,
   resolveEffortBurstConfig,
@@ -491,5 +494,86 @@ describe("effortEnergy", () => {
     expect(speech).toBeGreaterThan(0.35);
     expect(speech).toBeLessThan(0.8);
     expect(computeVoiceGlowLevel([2, 2, 2])).toBe(1);
+  });
+
+  it("settles composer energy to static at rest and animates only when actively engaged", () => {
+    expect(COMPOSER_ENERGY_REVEAL_BURST_MS).toBe(2800);
+
+    const idle = {
+      visible: true,
+      reducedMotion: false,
+      editorFocused: false,
+      voiceRecording: false,
+      activeTurn: false,
+      revealBurstActive: false,
+    } as const;
+    expect(resolveComposerEnergyMotionActive(idle)).toBe(false);
+    expect(resolveComposerEnergyMotionActive({ ...idle, editorFocused: true })).toBe(true);
+    expect(resolveComposerEnergyMotionActive({ ...idle, voiceRecording: true })).toBe(true);
+    expect(resolveComposerEnergyMotionActive({ ...idle, activeTurn: true })).toBe(true);
+    expect(resolveComposerEnergyMotionActive({ ...idle, revealBurstActive: true })).toBe(true);
+    expect(
+      resolveComposerEnergyMotionActive({
+        ...idle,
+        visible: false,
+        editorFocused: true,
+        activeTurn: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveComposerEnergyMotionActive({
+        ...idle,
+        reducedMotion: true,
+        editorFocused: true,
+        revealBurstActive: true,
+      }),
+    ).toBe(false);
+
+    const restingTopEffort = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: false,
+      isDark: true,
+      active: resolveComposerEnergyMotionActive(idle),
+    });
+    expect(restingTopEffort).toMatchObject({
+      kind: "top-effort",
+      variant: "ring",
+      running: false,
+    });
+
+    const baseKey = resolveComposerEnergyBurstKey({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: false,
+      provider: "claude",
+      model: "claude-opus-4-6",
+    });
+    expect(
+      resolveComposerEnergyBurstKey({
+        effortRatio: 1,
+        hasEffort: true,
+        isTopStop: true,
+        ultracode: true,
+        fast: false,
+        provider: "claude",
+        model: "claude-opus-4-6",
+      }),
+    ).not.toBe(baseKey);
+    expect(
+      resolveComposerEnergyBurstKey({
+        effortRatio: 1,
+        hasEffort: true,
+        isTopStop: true,
+        ultracode: false,
+        fast: false,
+        provider: "codex",
+        model: "gpt-5.4",
+      }),
+    ).not.toBe(baseKey);
   });
 });

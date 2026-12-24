@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { use, useLayoutEffect } from "react";
 import { Pressable } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -15,8 +15,12 @@ import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
+import { BottomSheetContext } from "./BottomSheetContext";
 import type { ButtonProps } from "./Button";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
+import { useGlassPanelDepth } from "./GlassPanelDepthContext";
 import { GlassSurface } from "./GlassSurface";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
 
@@ -32,6 +36,10 @@ export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const { themeAppearance } = useAppearancePreferences();
   const { mediumIconSize } = useAndroidControlSizing();
+  const glassPanelDepth = useGlassPanelDepth();
+  const inBottomSheet = use(BottomSheetContext);
+  const inNativeFormSheet = use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
+  const isNestedInGlass = glassPanelDepth > 0 || inBottomSheet || inNativeFormSheet;
   const reduceMotion = useReducedMotion();
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press spring on unmount
@@ -62,13 +70,17 @@ export function Button(props: ButtonProps) {
             ? "rgba(0, 0, 0, 0)"
             : isDark
               ? "rgba(34, 42, 62, 0.44)"
-              : "rgba(255, 255, 255, 0.66)";
+              : isNestedInGlass
+                ? "rgba(15, 23, 42, 0.08)"
+                : "rgba(255, 255, 255, 0.66)";
 
   const fallbackColor =
     tone === "secondary"
       ? isDark
         ? "rgba(32, 38, 56, 0.72)"
-        : "rgba(255, 255, 255, 0.86)"
+        : isNestedInGlass
+          ? "rgba(15, 23, 42, 0.08)"
+          : "rgba(255, 255, 255, 0.86)"
       : containerColor;
 
   const rimColor =
@@ -115,8 +127,8 @@ export function Button(props: ButtonProps) {
       <Animated.View collapsable={false} style={pressStyle}>
         <GlassSurface
           tuningGroup="controls"
-          backdropChannel={tone === "text" ? "none" : "content"}
-          forceNested={false}
+          backdropChannel={tone === "text" || isNestedInGlass ? "none" : "content"}
+          forceNested={isNestedInGlass}
           cornerRadius={24}
           tintColor={tone === "text" ? null : containerColor}
           fallbackColor={fallbackColor}

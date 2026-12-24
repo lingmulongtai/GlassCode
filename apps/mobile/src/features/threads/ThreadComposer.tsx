@@ -218,7 +218,13 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
-import { resolveComposerEnergy, resolveComposerEnergyState } from "./effortEnergy";
+import {
+  COMPOSER_ENERGY_REVEAL_BURST_MS,
+  resolveComposerEnergy,
+  resolveComposerEnergyBurstKey,
+  resolveComposerEnergyMotionActive,
+  resolveComposerEnergyState,
+} from "./effortEnergy";
 import { watchShownPage } from "./threadForkNavigation";
 import { resolveComposerMenuSelection, useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
@@ -2444,17 +2450,63 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     capabilities: currentModelOption?.capabilities,
     selections: currentModelSelection.options,
   });
+  const composerEnergyState = resolveComposerEnergyState({
+    descriptors: currentModelDescriptors,
+    prompt: shellDraft.ultrathinkPrompt,
+    selection: currentModelSelection,
+    reportedSelection: props.reportedModelSelection,
+  });
+  const composerEnergyCanAnimate =
+    !props.hidden && isFocusedScreen && !reducedMotion && composerEffortColorsEnabled;
+  const composerEnergySupportsMotion =
+    composerEnergyState.ultracode || composerEnergyState.fast || composerEnergyState.isTopStop;
+  const composerEnergyBurstKey = resolveComposerEnergyBurstKey({
+    ...composerEnergyState,
+    provider: currentModelSelection.instanceId,
+    model: currentModelSelection.model,
+  });
+  const [settledComposerEnergyBurstKey, setSettledComposerEnergyBurstKey] =
+    useState(composerEnergyBurstKey);
+  const composerEnergyRevealActive =
+    composerEnergyCanAnimate &&
+    composerEnergySupportsMotion &&
+    settledComposerEnergyBurstKey !== composerEnergyBurstKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a timer to settle the brief energy reveal burst back to static rest after effort/model/mode changes
+  useEffect(() => {
+    if (settledComposerEnergyBurstKey === composerEnergyBurstKey) {
+      return;
+    }
+    const delayMs =
+      composerEnergyCanAnimate && composerEnergySupportsMotion
+        ? COMPOSER_ENERGY_REVEAL_BURST_MS
+        : 0;
+    const timeout = setTimeout(() => {
+      setSettledComposerEnergyBurstKey(composerEnergyBurstKey);
+    }, delayMs);
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [
+    composerEnergyBurstKey,
+    composerEnergyCanAnimate,
+    composerEnergySupportsMotion,
+    settledComposerEnergyBurstKey,
+  ]);
+
   const composerEnergy = resolveComposerEnergy({
-    ...resolveComposerEnergyState({
-      descriptors: currentModelDescriptors,
-      prompt: shellDraft.ultrathinkPrompt,
-      selection: currentModelSelection,
-      reportedSelection: props.reportedModelSelection,
-    }),
+    ...composerEnergyState,
     enabled: composerEffortColorsEnabled,
     effortColors,
     isDark: themeAppearance === "dark",
-    active: !props.hidden && isFocusedScreen && !reducedMotion,
+    active: resolveComposerEnergyMotionActive({
+      visible: !props.hidden && isFocusedScreen,
+      reducedMotion: Boolean(reducedMotion),
+      editorFocused: isFocused,
+      voiceRecording: isRecordingDictation,
+      activeTurn: props.activeThreadBusy,
+      revealBurstActive: composerEnergyRevealActive,
+    }),
   });
 
   const compactBeforeSend =
