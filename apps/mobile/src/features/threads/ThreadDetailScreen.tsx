@@ -294,6 +294,8 @@ import {
   type FloatingWorkingStatus,
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
+import { ThreadGoalBanner } from "./ThreadGoalBanner";
+import { sendThreadComposerDraft } from "../../state/send-thread-composer-draft";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -1294,6 +1296,37 @@ function ThreadDetailBody(
   const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
   const canClearGoal = goalControls?.canClear ?? false;
   const canResumeGoal = goalControls?.canResume ?? false;
+  const stopPursuingGoal = async () => {
+    if (goalCommandPending || !props.canOperateThread) return;
+    setGoalCommandPending(true);
+    try {
+      if (props.canStopThread) {
+        props.onStopThread();
+      }
+      const result = await sendThreadComposerDraft({
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        detachedDraft: {
+          text: "Stop pursuing the current goal and summarize where you left off.",
+          attachments: [],
+        },
+        resolve: messages,
+      });
+      if (!result.ok) {
+        Dialog.alert(gt`Could not stop goal`, result.reason);
+      }
+    } catch (error) {
+      Dialog.alert(
+        gt`Could not stop goal`,
+        errorDisplayMessage(error, messages) ?? gt`Try again.`,
+      );
+    }
+    setGoalCommandPending(false);
+  };
+  const hasActiveGoal =
+    !props.draftMode &&
+    goalPresentation !== null &&
+    props.selectedThread.goal?.status === "active";
   if (
     goalSheetThreadKey !== null &&
     (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)
@@ -3418,6 +3451,28 @@ function ThreadDetailBody(
         </View>
       ) : null}
 
+      {showContent && preSendUpdateStage === null && hasActiveGoal && goalPresentation !== null ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute inset-x-3 z-[85]"
+          style={{ top: navigationHeaderHeight + 8 }}
+        >
+          <ThreadGoalBanner
+            presentation={goalPresentation}
+            stopping={goalCommandPending}
+            canOperate={props.canOperateThread}
+            onPressDetails={() => setGoalSheetThreadKey(selectedThreadKey)}
+            onStopGoal={() => {
+              if (canClearGoal) {
+                void runGoalCommand("/goal clear");
+              } else {
+                void stopPursuingGoal();
+              }
+            }}
+          />
+        </View>
+      ) : null}
+
       {showContent ? (
         <ThreadFloatOverlays
           selectedThreadKey={selectedThreadKey}
@@ -3473,6 +3528,7 @@ function ThreadDetailBody(
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+          {...(!canClearGoal ? { onStopPursuingGoal: () => void stopPursuingGoal() } : {})}
         />
       ) : null}
     </View>

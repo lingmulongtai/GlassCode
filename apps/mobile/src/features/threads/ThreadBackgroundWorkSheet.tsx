@@ -17,6 +17,8 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type OrchestrationV2GetNativeChildWorkResult,
+  type OrchestrationV2NativeChildWork,
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -40,7 +42,10 @@ import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
+import { fileRoutePathSegments } from "../files/filePath";
 import { useEnvironmentScope } from "../../state/session";
 import {
   environmentThreadDetails,
@@ -114,6 +119,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   };
   const openPr = useOpenPullRequest({ replace: true, context: thread ?? undefined });
   const links = useReconciledThreadPullRequests(target.environmentId, thread?.pullRequests ?? []);
+  const nativeWorkersQuery = useEnvironmentQuery<OrchestrationV2GetNativeChildWorkResult, unknown>(
+    orchestrationEnvironment.nativeChildWork({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    }),
+  );
+  const nativeWorkers = nativeWorkersQuery.data?.children ?? [];
+  const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const byTask = new Map(pendingTasks.map((task) => [task.taskId, task]));
   const byWatch = new Map(links.map((link) => [pullRequestWatchTaskId(link), link]));
@@ -199,10 +212,59 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           contentContainerClassName="px-4 pt-2"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
         >
-          {presentation === null ? (
+          {presentation === null && nativeWorkers.length === 0 ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
               <T>Nothing running in the background.</T>
             </Text>
+          ) : null}
+          {nativeWorkers.length > 0 ? (
+            <View className="gap-2 pb-3">
+              <View className="flex-row items-center justify-between py-1">
+                <Text accessibilityRole="header" className="font-t3-bold text-sm">
+                  {gt`Swarm & workers`}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Refresh workers`}
+                  disabled={nativeWorkersQuery.isPending}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    nativeWorkersQuery.refresh();
+                  }}
+                  className="rounded-full p-1 active:opacity-60"
+                >
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={13}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </View>
+              {nativeWorkers.map((worker) => (
+                <SwarmWorkerCard
+                  key={worker.conversationId}
+                  worker={worker}
+                  expanded={expandedWorkerId === worker.conversationId}
+                  onToggleExpand={() => {
+                    void Haptics.selectionAsync();
+                    setExpandedWorkerId((current) =>
+                      current === worker.conversationId ? null : worker.conversationId,
+                    );
+                  }}
+                  onOpenFile={(filePath) => {
+                    void Haptics.selectionAsync();
+                    navigation.dispatch(
+                      StackActions.push("ThreadFile", {
+                        environmentId: String(target.environmentId),
+                        threadId: String(target.threadId),
+                        path: fileRoutePathSegments(filePath),
+                      }),
+                    );
+                  }}
+                />
+              ))}
+            </View>
           ) : null}
           {agents.length > 0 ? (
             <View className="pb-2">
@@ -487,5 +549,134 @@ function WatchRow({
       </View>
       {checks ? <SymbolView name={checks.icon} size={15} tintColorClassName={checks.tint} /> : null}
     </Pressable>
+  );
+}
+
+function SwarmWorkerCard(props: {
+  readonly worker: OrchestrationV2NativeChildWork;
+  readonly expanded: boolean;
+  readonly onToggleExpand: () => void;
+  readonly onOpenFile: (filePath: string) => void;
+}) {
+  const gt = useGT();
+  const { worker } = props;
+  const statusInfo = (() => {
+    switch (worker.status) {
+      case "working":
+        return {
+          label: gt`Working`,
+          badgeClassName: "bg-primary/16",
+          textClassName: "text-primary",
+          dotClassName: "bg-primary",
+        };
+      case "waiting":
+        return {
+          label: gt`Waiting`,
+          badgeClassName: "bg-warning/16",
+          textClassName: "text-warning-foreground",
+          dotClassName: "bg-warning-foreground",
+        };
+      case "error":
+        return {
+          label: gt`Error`,
+          badgeClassName: "bg-danger/16",
+          textClassName: "text-danger-foreground",
+          dotClassName: "bg-danger-foreground",
+        };
+      case "done":
+      default:
+        return {
+          label: gt`Done`,
+          badgeClassName: "bg-card-alt",
+          textClassName: "text-foreground-muted",
+          dotClassName: "bg-foreground-muted",
+        };
+    }
+  })();
+
+  const recentSteps = worker.steps ? worker.steps.slice(-4) : [];
+
+  return (
+    <View className="gap-2 rounded-2xl border border-border-subtle bg-card/55 p-3">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        onPress={props.onToggleExpand}
+        className="gap-1 active:opacity-70"
+      >
+        <View className="flex-row items-center gap-2">
+          <View className={cn("size-2 rounded-full", statusInfo.dotClassName)} />
+          <Text className="min-w-0 flex-1 font-t3-semibold text-sm text-foreground" numberOfLines={1}>
+            {worker.role || gt`Worker`}
+          </Text>
+          <View className={cn("rounded-full px-2 py-0.5", statusInfo.badgeClassName)}>
+            <Text className={cn("font-t3-semibold text-2xs", statusInfo.textClassName)}>
+              {statusInfo.label}
+            </Text>
+          </View>
+          <SymbolView
+            name={props.expanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        </View>
+        {worker.model ? (
+          <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+            {worker.model}
+          </Text>
+        ) : null}
+        {worker.prompt ? (
+          <Text className="text-xs text-foreground-secondary" numberOfLines={props.expanded ? 6 : 2}>
+            {worker.prompt}
+          </Text>
+        ) : null}
+      </Pressable>
+
+      {worker.touchedFiles && worker.touchedFiles.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {worker.touchedFiles.map((filePath) => (
+            <Pressable
+              key={filePath}
+              accessibilityRole="button"
+              onPress={() => props.onOpenFile(filePath)}
+              className="flex-row items-center gap-1 rounded-lg border border-border-subtle bg-card-alt px-2 py-1 active:opacity-70"
+            >
+              <SymbolView
+                name="doc.text"
+                size={11}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+              <Text className="font-mono text-2xs text-foreground" numberOfLines={1}>
+                {filePath.split("/").pop() ?? filePath}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {props.expanded && recentSteps.length > 0 ? (
+        <View className="gap-1.5 border-t border-border-subtle pt-2">
+          {recentSteps.map((step) => (
+            <View key={step.index} className="gap-0.5">
+              <Text className="font-t3-medium text-2xs text-foreground-muted">
+                {step.type.toLowerCase().replaceAll("_", " ")}
+              </Text>
+              {step.toolCalls.length > 0 ? (
+                <Text className="font-mono text-2xs text-foreground" numberOfLines={2}>
+                  {step.toolCalls.map((call) => call.name).join(", ")}
+                </Text>
+              ) : null}
+              {step.text ? (
+                <Text className="text-xs text-foreground-secondary" numberOfLines={3}>
+                  {step.text}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }

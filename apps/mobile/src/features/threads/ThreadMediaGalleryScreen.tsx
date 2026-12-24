@@ -80,6 +80,7 @@ import { refreshAssetUrl, useImageAssetUrlState } from "../../state/assets";
 import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useThreadServerBrowserTabs } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { fileRoutePathSegments } from "../files/filePath";
@@ -105,6 +106,7 @@ import {
   type GallerySelectionState,
 } from "./galleryBatchDownload";
 import { ThreadMarkdownVideo } from "./ThreadMarkdownVideo";
+import { BeforeAfterImageCompareModal } from "./BeforeAfterImageCompareModal";
 import {
   countThreadGallerySources,
   extractThreadGallery,
@@ -1629,6 +1631,12 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
   const [nowMs] = useState(() => Date.now());
   const [measuredGridWidth, setMeasuredGridWidth] = useState(0);
   const [previewImage, setPreviewImage] = useState<FilePreviewSource | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const { tabs: serverBrowserTabs } = useThreadServerBrowserTabs({
+    environmentId,
+    threadId,
+    enabled: true,
+  });
   const [activeVideo, setActiveVideo] = useState<ThreadGalleryMediaItem | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   const [loadEarlierError, setLoadEarlierError] = useState<string | null>(null);
@@ -2223,8 +2231,45 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
       : gt`Select items`
     : gt`Media, links & docs`;
 
+  const comparableImages = useMemo(() => {
+    const source = selectionMode
+      ? selectedMedia.filter((item) => item.mediaKind === "image")
+      : filteredMedia.filter((item) => item.mediaKind === "image");
+    return source;
+  }, [filteredMedia, selectedMedia, selectionMode]);
+  const comparePair =
+    comparableImages.length >= 2
+      ? {
+          before: comparableImages[comparableImages.length - 1] ?? null,
+          after: comparableImages[0] ?? null,
+        }
+      : { before: null, after: null };
+  const canCompareCaptures = activeTab === "media" && comparableImages.length >= 2;
+  const openLiveBrowserPreview =
+    serverBrowserTabs.length > 0
+      ? () => {
+          navigation.navigate("ThreadBrowserPreview", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+            tabId: serverBrowserTabs[0]?.tabId,
+          });
+        }
+      : undefined;
+
   const headerActions: ReadonlyArray<AppBarAction> | undefined = selectionMode
     ? [
+        ...(canCompareCaptures
+          ? [
+              {
+                id: "compare-selected",
+                accessibilityLabel: gt`Compare before and after`,
+                label: gt`Compare`,
+                icon: "square.split.2x1" as AppSymbolName,
+                trailingIcon: null,
+                onPress: () => setCompareOpen(true),
+              },
+            ]
+          : []),
         {
           id: "cancel-selection",
           accessibilityLabel: gt`Cancel`,
@@ -2234,16 +2279,42 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
           onPress: handleExitSelection,
         },
       ]
-    : activeFilteredCount > 0
+    : activeFilteredCount > 0 || openLiveBrowserPreview
       ? [
-          {
-            id: "select",
-            accessibilityLabel: gt({ context: "verb, enters multi-select mode" })`Select`,
-            label: gt({ context: "verb, enters multi-select mode" })`Select`,
-            icon: "checkmark.circle",
-            trailingIcon: null,
-            onPress: () => handleEnterSelection(),
-          },
+          ...(openLiveBrowserPreview
+            ? [
+                {
+                  id: "open-live-preview",
+                  accessibilityLabel: gt`Open live preview`,
+                  icon: "globe" as AppSymbolName,
+                  trailingIcon: null,
+                  onPress: openLiveBrowserPreview,
+                },
+              ]
+            : []),
+          ...(canCompareCaptures
+            ? [
+                {
+                  id: "compare-captures",
+                  accessibilityLabel: gt`Compare before and after`,
+                  icon: "square.split.2x1" as AppSymbolName,
+                  trailingIcon: null,
+                  onPress: () => setCompareOpen(true),
+                },
+              ]
+            : []),
+          ...(activeFilteredCount > 0
+            ? [
+                {
+                  id: "select",
+                  accessibilityLabel: gt({ context: "verb, enters multi-select mode" })`Select`,
+                  label: gt({ context: "verb, enters multi-select mode" })`Select`,
+                  icon: "checkmark.circle" as AppSymbolName,
+                  trailingIcon: null,
+                  onPress: () => handleEnterSelection(),
+                },
+              ]
+            : []),
         ]
       : undefined;
 
@@ -2911,6 +2982,13 @@ export function ThreadMediaGalleryScreen(props: StaticScreenProps<ThreadMediaGal
       ) : null}
 
       <FilePreviewModal source={previewImage} onRequestClose={() => setPreviewImage(null)} />
+      <BeforeAfterImageCompareModal
+        visible={compareOpen}
+        beforeItem={comparePair.before}
+        afterItem={comparePair.after}
+        onClose={() => setCompareOpen(false)}
+        onOpenLivePreview={openLiveBrowserPreview}
+      />
       <VideoPreviewOverlayModal
         item={activeVideo}
         onClose={() => setActiveVideo(null)}

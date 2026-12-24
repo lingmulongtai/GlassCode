@@ -15,6 +15,7 @@ export function ThreadGoalSheet(props: {
   readonly onClose: () => void;
   readonly onResume?: () => void;
   readonly onClear?: () => void;
+  readonly onStopPursuingGoal?: () => void;
   readonly actionsDisabled: boolean;
 }) {
   const gt = useGT();
@@ -78,6 +79,18 @@ export function ThreadGoalSheet(props: {
               onPress={() => {
                 props.onClose();
                 props.onClear?.();
+              }}
+            />
+          ) : null}
+          {props.onStopPursuingGoal ? (
+            <ListActionRow
+              icon="stop.fill"
+              label={gt`Interrupt & stop pursuing goal`}
+              tone="danger"
+              disabled={props.actionsDisabled}
+              onPress={() => {
+                props.onClose();
+                props.onStopPursuingGoal?.();
               }}
             />
           ) : null}

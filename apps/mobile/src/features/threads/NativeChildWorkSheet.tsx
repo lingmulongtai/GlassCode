@@ -79,12 +79,54 @@ export function NativeChildWorkSheet(props: {
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
   const gt = useGT();
   const { child } = props;
+  const statusLabel =
+    child.status === "working"
+      ? gt`Working`
+      : child.status === "waiting"
+        ? gt`Waiting`
+        : child.status === "error"
+          ? gt`Error`
+          : child.status === "done"
+            ? gt`Done`
+            : null;
   return (
-    <View className="gap-2">
-      <Text className="font-t3-bold text-sm text-foreground">{child.role || gt`Subagent`}</Text>
-      <Text selectable className="font-sans text-sm text-foreground-secondary">
-        {child.prompt}
-      </Text>
+    <View className="gap-2 rounded-2xl border border-border-subtle bg-card/50 p-3">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="min-w-0 flex-1 font-t3-bold text-sm text-foreground" numberOfLines={1}>
+          {child.role || gt`Subagent`}
+        </Text>
+        {statusLabel ? (
+          <View className="rounded-full bg-card-alt px-2 py-0.5">
+            <Text className="font-t3-semibold text-2xs text-foreground-secondary">
+              {statusLabel}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      {child.model ? (
+        <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+          {child.model}
+        </Text>
+      ) : null}
+      {child.prompt ? (
+        <Text selectable className="font-sans text-sm text-foreground-secondary">
+          {child.prompt}
+        </Text>
+      ) : null}
+      {child.touchedFiles && child.touchedFiles.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {child.touchedFiles.map((filePath) => (
+            <View
+              key={filePath}
+              className="rounded-lg border border-border-subtle bg-card-alt px-2 py-0.5"
+            >
+              <Text className="font-mono text-2xs text-foreground-secondary" numberOfLines={1}>
+                {filePath.split("/").pop() ?? filePath}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       {child.truncated ? (
         <Text className="font-sans text-xs text-foreground-secondary">
           <T>Earlier steps are not shown.</T>
