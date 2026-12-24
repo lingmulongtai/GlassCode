@@ -15,14 +15,18 @@ import {
 } from "./antigravityQuickActions";
 import type { RuntimeModeChoice } from "./thread-settings-options";
 
-function shortRuntimeLabel(mode: RuntimeMode, fallback: string): string {
+function shortRuntimeLabel(
+  mode: RuntimeMode,
+  fallback: string,
+  gt: ReturnType<typeof useGT>,
+): string {
   switch (mode) {
     case "auto":
-      return "Auto";
+      return gt`Auto`;
     case "auto-accept-edits":
-      return "Edits";
+      return gt`Edits`;
     case "full-access":
-      return "Full";
+      return gt`Full`;
     case "approval-required":
       return fallback;
   }
@@ -45,6 +49,7 @@ export function AntigravityQuickActionsBar(props: {
   const modeLabel = shortRuntimeLabel(
     props.runtimeMode,
     currentChoice ? messages(currentChoice.label) : gt`Supervised`,
+    gt,
   );
 
   // Place Auto first in the quick menu when supported so it stays one tap away.
@@ -68,10 +73,7 @@ export function AntigravityQuickActionsBar(props: {
           title={gt`Antigravity permissions`}
           actions={orderedChoices.map((choice) => ({
             id: choice.mode,
-            title:
-              choice.mode === "auto"
-                ? gt`Auto (Recommended)`
-                : messages(choice.label),
+            title: choice.mode === "auto" ? gt`Auto (Recommended)` : messages(choice.label),
             subtitle:
               choice.disabledReason ??
               (choice.mode === "auto"
@@ -105,7 +107,7 @@ export function AntigravityQuickActionsBar(props: {
               <SymbolView
                 name={
                   tone === "auto"
-                    ? "sparkles"
+                    ? "checkmark.circle"
                     : tone === "elevated"
                       ? "exclamationmark.shield"
                       : "slider.horizontal.3"
@@ -136,9 +138,7 @@ export function AntigravityQuickActionsBar(props: {
               <SymbolView
                 name="chevron.down"
                 size={9}
-                tintColorClassName={
-                  tone === "auto" ? "accent-primary" : "accent-foreground-muted"
-                }
+                tintColorClassName={tone === "auto" ? "accent-primary" : "accent-foreground-muted"}
                 type="monochrome"
               />
             </View>

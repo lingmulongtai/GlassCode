@@ -19,6 +19,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
@@ -29,6 +30,7 @@ import {
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const NATIVE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const isThreadArtifactsError = Schema.is(OrchestrationV2ThreadArtifactsError);
 const IGNORED_DIRECTORIES = new Set([".system_generated", "scratch"]);
 const MAX_ARTIFACTS = 64;
 const MAX_SCAN_DEPTH = 2;
@@ -256,7 +258,10 @@ export class ThreadArtifactsQuery extends Context.Service<
   {
     readonly listThreadArtifacts: (
       input: OrchestrationV2ListThreadArtifactsInput,
-    ) => Effect.Effect<OrchestrationV2ListThreadArtifactsResult, OrchestrationV2ThreadArtifactsError>;
+    ) => Effect.Effect<
+      OrchestrationV2ListThreadArtifactsResult,
+      OrchestrationV2ThreadArtifactsError
+    >;
     readonly getThreadArtifactContent: (
       input: OrchestrationV2GetThreadArtifactContentInput,
     ) => Effect.Effect<
@@ -289,7 +294,8 @@ const make = Effect.gen(function* () {
           antigravityThreads.some((candidate) => candidate.id === run.providerThreadId),
         );
       let sessionId: string | undefined;
-      let providerInstanceId = antigravityThreads[antigravityThreads.length - 1]!.providerInstanceId;
+      let providerInstanceId =
+        antigravityThreads[antigravityThreads.length - 1]!.providerInstanceId;
 
       if (latestRun?.activeAttemptId) {
         const { attempts } = yield* threads.getThreadRecords(threadId, ["attempts"], {
@@ -341,7 +347,7 @@ const make = Effect.gen(function* () {
     (effect, input) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          cause instanceof OrchestrationV2ThreadArtifactsError
+          isThreadArtifactsError(cause)
             ? cause
             : new OrchestrationV2ThreadArtifactsError({ threadId: input.threadId, cause }),
         ),
@@ -417,7 +423,7 @@ const make = Effect.gen(function* () {
     (effect, input) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          cause instanceof OrchestrationV2ThreadArtifactsError
+          isThreadArtifactsError(cause)
             ? cause
             : new OrchestrationV2ThreadArtifactsError({ threadId: input.threadId, cause }),
         ),

@@ -2423,9 +2423,8 @@ const MAX_TOUCHED_FILES = 16;
 function extractFilePathFromToolInput(input: string): string | undefined {
   const trimmed = input.trim();
   if (!trimmed) return undefined;
-  const jsonPathMatch = /"(?:Path|TargetFile|AbsolutePath|path|filePath|file_path)"\s*:\s*"([^"]+)"/.exec(
-    trimmed,
-  );
+  const jsonPathMatch =
+    /"(?:Path|TargetFile|AbsolutePath|path|filePath|file_path)"\s*:\s*"([^"]+)"/.exec(trimmed);
   if (jsonPathMatch?.[1]) {
     return jsonPathMatch[1].replace(/\\\\/g, "/").replace(/\\/g, "/");
   }
@@ -2439,7 +2438,9 @@ function extractFilePathFromToolInput(input: string): string | undefined {
 }
 
 function extractTouchedFilesFromSteps(
-  steps: ReadonlyArray<OrchestrationV2NativeChildWork["steps"] extends ReadonlyArray<infer S> | null ? S : never> | null,
+  steps: ReadonlyArray<
+    OrchestrationV2NativeChildWork["steps"] extends ReadonlyArray<infer S> | null ? S : never
+  > | null,
 ): string[] {
   if (!steps || steps.length === 0) return [];
   const files: string[] = [];
@@ -2478,14 +2479,7 @@ async function readChildExecutedModel(
 ): Promise<string | null> {
   const transcript = await antigravityManagedPath(
     profileRoot,
-    [
-      "antigravity-acp",
-      "brain",
-      conversationId,
-      ".system_generated",
-      "logs",
-      "transcript.jsonl",
-    ],
+    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   if (transcript === undefined) return null;
@@ -2571,14 +2565,14 @@ export const readAntigravityThreadWorkers = Effect.fn("readAntigravityThreadWork
                 ? "working"
                 : swarmMember.parked
                   ? "waiting"
-                  : inferChildStatusFromSteps(steps) ?? "done"
+                  : (inferChildStatusFromSteps(steps) ?? "done")
             : detached?.state === "SUBAGENT_STATE_RUNNING"
               ? "working"
               : detached?.state === "SUBAGENT_STATE_WAITING"
                 ? "waiting"
                 : detached?.state === "SUBAGENT_STATE_ERROR"
                   ? "error"
-                  : inferChildStatusFromSteps(steps) ?? "done";
+                  : (inferChildStatusFromSteps(steps) ?? "done");
           const role =
             swarmMember?.name ??
             detached?.subagentDescriptor?.role?.trim() ??

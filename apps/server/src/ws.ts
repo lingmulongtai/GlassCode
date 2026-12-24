@@ -3433,7 +3433,8 @@ const layerWsRpc = (
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const threadArtifacts = yield* ThreadArtifactsQuery.ThreadArtifactsQuery;
-        const antigravityDiagnostics = yield* AntigravityDiagnosticsService.AntigravityDiagnosticsService;
+        const antigravityDiagnostics =
+          yield* AntigravityDiagnosticsService.AntigravityDiagnosticsService;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
         const review = yield* ReviewService.ReviewService;

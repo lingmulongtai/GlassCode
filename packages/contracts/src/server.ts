@@ -1803,8 +1803,7 @@ export const ServerGetAntigravityDiagnosticsInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   cwd: Schema.optional(TrimmedNonEmptyString),
 });
-export type ServerGetAntigravityDiagnosticsInput =
-  typeof ServerGetAntigravityDiagnosticsInput.Type;
+export type ServerGetAntigravityDiagnosticsInput = typeof ServerGetAntigravityDiagnosticsInput.Type;
 
 export const ServerGetAntigravityDiagnosticsResult = Schema.Struct({
   instanceId: ProviderInstanceId,

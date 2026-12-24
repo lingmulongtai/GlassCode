@@ -78,8 +78,7 @@ export function ThreadArtifactsSheet({ route }: StaticScreenProps<ThreadArtifact
   );
   const artifacts = listQuery.data?.artifacts ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(initialArtifactId ?? null);
-  const activeArtifact =
-    artifacts.find((entry) => entry.id === selectedId) ?? artifacts[0] ?? null;
+  const activeArtifact = artifacts.find((entry) => entry.id === selectedId) ?? artifacts[0] ?? null;
 
   const contentQuery = useEnvironmentQuery<OrchestrationV2GetThreadArtifactContentResult, unknown>(
     activeArtifact
@@ -268,9 +267,7 @@ export function ThreadArtifactsSheet({ route }: StaticScreenProps<ThreadArtifact
                   <AppActivityIndicator />
                 </View>
               ) : contentQuery.error !== null ? (
-                <Text className="text-sm text-danger-foreground">
-                  {String(contentQuery.error)}
-                </Text>
+                <Text className="text-sm text-danger-foreground">{String(contentQuery.error)}</Text>
               ) : content?.dataUrl ? (
                 <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card/40">
                   <Image

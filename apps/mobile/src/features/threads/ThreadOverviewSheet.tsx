@@ -29,6 +29,7 @@ import { useReconciledThreadPullRequests } from "../../state/pull-request-observ
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { browserTabTitle, browserTabUrl } from "../browser/browserTabs";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 
 const LOCAL_PREVIEW_URL_RE =
   /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)(?:\/[^\s)"'`<>]*)?/gi;
@@ -54,20 +55,23 @@ function extractLocalPreviewUrls(texts: ReadonlyArray<string>): string[] {
   return urls;
 }
 
-function workerStatusBadge(status: "working" | "waiting" | "done" | "error" | null | undefined): {
+function workerStatusBadge(
+  status: "working" | "waiting" | "done" | "error" | null | undefined,
+  gt: ReturnType<typeof useGT>,
+): {
   readonly label: string;
   readonly className: string;
 } {
   switch (status) {
     case "working":
-      return { label: "Working", className: "text-primary" };
+      return { label: gt`Working`, className: "text-primary" };
     case "waiting":
-      return { label: "Waiting", className: "text-warning-foreground" };
+      return { label: gt`Waiting`, className: "text-warning-foreground" };
     case "error":
-      return { label: "Error", className: "text-danger-foreground" };
+      return { label: gt`Error`, className: "text-danger-foreground" };
     case "done":
     default:
-      return { label: "Done", className: "text-foreground-muted" };
+      return { label: gt`Done`, className: "text-foreground-muted" };
   }
 }
 
@@ -262,7 +266,7 @@ export function ThreadOverviewSheet({ route }: StaticScreenProps<ThreadOverviewR
           {/* Active Subagents / Swarm */}
           <ListSection title={gt`Subagents & Swarm`}>
             {workers.slice(0, 4).map((worker) => {
-              const badge = workerStatusBadge(worker.status);
+              const badge = workerStatusBadge(worker.status, gt);
               return (
                 <Pressable
                   key={worker.conversationId}
@@ -316,7 +320,7 @@ export function ThreadOverviewSheet({ route }: StaticScreenProps<ThreadOverviewR
             {pullRequests.slice(0, 3).map((link) => (
               <ListActionRow
                 key={`${link.repository}#${link.number}`}
-                icon="arrow.triangle.pull"
+                icon={PullRequestGlyph.pullRequest}
                 label={`#${link.number} ${link.snapshot?.title ?? link.repository}`}
                 onPress={() => openPullRequest(link.url)}
               />

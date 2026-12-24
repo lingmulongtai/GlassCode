@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -22,7 +23,6 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const CHROME_REMOTE_DEBUGGING_URL = "chrome://inspect/#remote-debugging";
 const CHROME_DEBUG_PROBE_URL = "http://127.0.0.1:9222/json/version";
-const CHROME_DEBUG_PROBE_TIMEOUT_MS = 500;
 
 const McpConfigFile = Schema.Struct({
   mcpServers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -46,18 +46,6 @@ function hasChromeDevToolsMcpEntry(raw: string): boolean {
   return false;
 }
 
-async function probeChromeRemoteDebugging(): Promise<boolean> {
-  try {
-    const response = await fetch(CHROME_DEBUG_PROBE_URL, {
-      method: "GET",
-      signal: AbortSignal.timeout(CHROME_DEBUG_PROBE_TIMEOUT_MS),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
 /** Passive readiness checks for Antigravity CLI, Auto mode, and /browser DevTools setup. */
 export class AntigravityDiagnosticsService extends Context.Service<
   AntigravityDiagnosticsService,
@@ -74,12 +62,19 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
+  const httpClient = yield* HttpClient.HttpClient;
 
   const checkMcpConfigFile = (filePath: string) =>
     fs.readFileString(filePath).pipe(
       Effect.map(hasChromeDevToolsMcpEntry),
       Effect.orElseSucceed(() => false),
     );
+
+  const probeChromeRemoteDebugging = httpClient.get(CHROME_DEBUG_PROBE_URL).pipe(
+    Effect.timeout("500 millis"),
+    Effect.map((response) => response.status >= 200 && response.status < 300),
+    Effect.orElseSucceed(() => false),
+  );
 
   const getDiagnostics = Effect.fn("AntigravityDiagnosticsService.getDiagnostics")(
     function* (input: ServerGetAntigravityDiagnosticsInput) {
@@ -117,11 +112,7 @@ const make = Effect.gen(function* () {
         concurrency: "unbounded",
       });
       const chromeDevToolsMcpConfigured = mcpResults.some(Boolean);
-
-      const chromeRemoteDebuggingReady = yield* Effect.tryPromise({
-        try: probeChromeRemoteDebugging,
-        catch: () => false,
-      }).pipe(Effect.orElseSucceed(() => false));
+      const chromeRemoteDebuggingReady = yield* probeChromeRemoteDebugging;
 
       const checks: AntigravityDiagnosticCheck[] = [
         {

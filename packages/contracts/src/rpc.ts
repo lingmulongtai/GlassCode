@@ -922,14 +922,11 @@ const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
   },
 );
 
-const WsServerGetAntigravityDiagnosticsRpc = Rpc.make(
-  WS_METHODS.serverGetAntigravityDiagnostics,
-  {
-    payload: ServerGetAntigravityDiagnosticsInput,
-    success: ServerGetAntigravityDiagnosticsResult,
-    error: Schema.Union([AntigravityDiagnosticsError, EnvironmentAuthorizationError]),
-  },
-);
+const WsServerGetAntigravityDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetAntigravityDiagnostics, {
+  payload: ServerGetAntigravityDiagnosticsInput,
+  success: ServerGetAntigravityDiagnosticsResult,
+  error: Schema.Union([AntigravityDiagnosticsError, EnvironmentAuthorizationError]),
+});
 
 const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,

@@ -576,10 +576,7 @@ function ProviderAccount({
                   paddingBottom: 24,
                 }}
               >
-                <AntigravityDiagnosticsCard
-                  environmentId={environmentId}
-                  instanceId={instanceId}
-                />
+                <AntigravityDiagnosticsCard environmentId={environmentId} instanceId={instanceId} />
               </SheetScrollView>
             </Sheet>
           ) : null}

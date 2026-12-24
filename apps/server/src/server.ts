@@ -732,7 +732,7 @@ const layerOrchestrationApplication = Layer.mergeAll(
   CheckpointDiffQuery.layer,
   NativeChildWorkQuery.layer,
   ThreadArtifactsQuery.layer,
-  AntigravityDiagnosticsService.layer,
+  AntigravityDiagnosticsService.layer.pipe(Layer.provide(FetchHttpClient.layer)),
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
 const layerThreadSettlementWorker = Layer.effectDiscard(

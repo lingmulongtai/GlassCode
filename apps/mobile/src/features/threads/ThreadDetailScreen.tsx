@@ -1307,6 +1307,7 @@ function ThreadDetailBody(
         environmentId: props.environmentId,
         threadId: props.selectedThread.id,
         detachedDraft: {
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- Agent prompt stays English.
           text: "Stop pursuing the current goal and summarize where you left off.",
           attachments: [],
         },
@@ -1316,17 +1317,12 @@ function ThreadDetailBody(
         Dialog.alert(gt`Could not stop goal`, result.reason);
       }
     } catch (error) {
-      Dialog.alert(
-        gt`Could not stop goal`,
-        errorDisplayMessage(error, messages) ?? gt`Try again.`,
-      );
+      Dialog.alert(gt`Could not stop goal`, errorDisplayMessage(error, messages) ?? gt`Try again.`);
     }
     setGoalCommandPending(false);
   };
   const hasActiveGoal =
-    !props.draftMode &&
-    goalPresentation !== null &&
-    props.selectedThread.goal?.status === "active";
+    !props.draftMode && goalPresentation !== null && props.selectedThread.goal?.status === "active";
   if (
     goalSheetThreadKey !== null &&
     (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)

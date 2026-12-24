@@ -1,8 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
-import { useRef, useState } from "react";
-import { Modal, PanResponder, Pressable, View, type LayoutChangeEvent } from "react-native";
+import { useState } from "react";
+import {
+  Modal,
+  Pressable,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -50,22 +56,11 @@ export function BeforeAfterImageCompareModal(props: {
   const [swapped, setSwapped] = useState(false);
   const [ratio, setRatio] = useState(0.5);
   const [stageSize, setStageSize] = useState({ width: 320, height: 420 });
-  const stageWidthRef = useRef(320);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (event) => {
-        const next = event.nativeEvent.locationX / Math.max(1, stageWidthRef.current);
-        setRatio(Math.min(0.95, Math.max(0.05, next)));
-      },
-      onPanResponderMove: (event) => {
-        const next = event.nativeEvent.locationX / Math.max(1, stageWidthRef.current);
-        setRatio(Math.min(0.95, Math.max(0.05, next)));
-      },
-    }),
-  ).current;
+  const updateRatioFromEvent = (event: GestureResponderEvent) => {
+    const next = event.nativeEvent.locationX / Math.max(1, stageSize.width);
+    setRatio(Math.min(0.95, Math.max(0.05, next)));
+  };
 
   const before = swapped ? props.afterItem : props.beforeItem;
   const after = swapped ? props.beforeItem : props.afterItem;
@@ -75,7 +70,6 @@ export function BeforeAfterImageCompareModal(props: {
   const handleStageLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     if (width > 0 && height > 0) {
-      stageWidthRef.current = width;
       setStageSize({ width, height });
     }
   };
@@ -151,7 +145,10 @@ export function BeforeAfterImageCompareModal(props: {
         <View
           className="relative mx-3 flex-1 overflow-hidden rounded-2xl bg-black"
           onLayout={handleStageLayout}
-          {...panResponder.panHandlers}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={updateRatioFromEvent}
+          onResponderMove={updateRatioFromEvent}
         >
           <ResolvedCompareImage item={after} width={stageSize.width} height={stageSize.height} />
           <View
@@ -165,11 +162,7 @@ export function BeforeAfterImageCompareModal(props: {
               overflow: "hidden",
             }}
           >
-            <ResolvedCompareImage
-              item={before}
-              width={stageSize.width}
-              height={stageSize.height}
-            />
+            <ResolvedCompareImage item={before} width={stageSize.width} height={stageSize.height} />
           </View>
 
           <View

@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { TextInput, View } from "react-native";
 

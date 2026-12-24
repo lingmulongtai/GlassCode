@@ -5101,8 +5101,7 @@ export const OrchestrationV2NativeChildWorkStatus = Schema.Literals([
   "done",
   "error",
 ]);
-export type OrchestrationV2NativeChildWorkStatus =
-  typeof OrchestrationV2NativeChildWorkStatus.Type;
+export type OrchestrationV2NativeChildWorkStatus = typeof OrchestrationV2NativeChildWorkStatus.Type;
 
 /** Read-only: native children cannot take messages. */
 export const OrchestrationV2NativeChildWork = Schema.Struct({
@@ -5162,8 +5161,7 @@ export const OrchestrationV2ThreadArtifactSummary = Schema.Struct({
   summary: Schema.NullOr(Schema.String),
   actionable: Schema.Boolean,
 });
-export type OrchestrationV2ThreadArtifactSummary =
-  typeof OrchestrationV2ThreadArtifactSummary.Type;
+export type OrchestrationV2ThreadArtifactSummary = typeof OrchestrationV2ThreadArtifactSummary.Type;
 
 export const OrchestrationV2ListThreadArtifactsInput = Schema.Struct({
   threadId: ThreadId,

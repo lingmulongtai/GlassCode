@@ -606,7 +606,10 @@ function SwarmWorkerCard(props: {
       >
         <View className="flex-row items-center gap-2">
           <View className={cn("size-2 rounded-full", statusInfo.dotClassName)} />
-          <Text className="min-w-0 flex-1 font-t3-semibold text-sm text-foreground" numberOfLines={1}>
+          <Text
+            className="min-w-0 flex-1 font-t3-semibold text-sm text-foreground"
+            numberOfLines={1}
+          >
             {worker.role || gt`Worker`}
           </Text>
           <View className={cn("rounded-full px-2 py-0.5", statusInfo.badgeClassName)}>
@@ -627,7 +630,10 @@ function SwarmWorkerCard(props: {
           </Text>
         ) : null}
         {worker.prompt ? (
-          <Text className="text-xs text-foreground-secondary" numberOfLines={props.expanded ? 6 : 2}>
+          <Text
+            className="text-xs text-foreground-secondary"
+            numberOfLines={props.expanded ? 6 : 2}
+          >
             {worker.prompt}
           </Text>
         ) : null}
