@@ -4,7 +4,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useMessages, useGT } from "gt-react-native";
 
@@ -15,11 +19,15 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
+import { sendThreadComposerDraft } from "../../state/send-thread-composer-draft";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
+import { PlanReviewActionBar } from "./PlanReviewActionBar";
 
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
   readonly workspaceRoot: string | null | undefined;
   readonly markdown: string;
   readonly renderMarkdown: (text: string) => ReactNode;
@@ -27,11 +35,27 @@ export function ProposedPlanCard(props: {
   const m = useMessages();
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [sendingPlanAction, setSendingPlanAction] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+
+  const sendPlanResponse = async (text: string) => {
+    if (!props.threadId || !canOperate || sendingPlanAction) return;
+    setSendingPlanAction(true);
+    const result = await sendThreadComposerDraft({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      detachedDraft: { text, attachments: [] },
+      resolve: m,
+    }).finally(() => setSendingPlanAction(false));
+    if (!result.ok) {
+      Dialog.alert(gt`Could not send message`, result.reason);
+    }
+  };
 
   const save = async (path: string) => {
     const relativePath = path.trim();
@@ -84,6 +108,18 @@ export function ProposedPlanCard(props: {
           }
         />
       </View>
+      {props.threadId && canOperate ? (
+        <View className="border-t border-border-subtle pt-2">
+          <PlanReviewActionBar
+            busy={sendingPlanAction}
+            disabled={!canOperate}
+            onProceed={() => sendPlanResponse("Proceed with the proposed plan.")}
+            onRequestChanges={(notes) =>
+              sendPlanResponse(`Please revise the proposed plan:\n${notes}`)
+            }
+          />
+        </View>
+      ) : null}
     </>
   );
   return (

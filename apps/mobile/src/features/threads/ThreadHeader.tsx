@@ -13,6 +13,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ThreadId,
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -193,17 +194,41 @@ export function ThreadHeader(props: {
     ? String(props.thread.id)
     : String(props.gitControls.threadId);
   if (!props.draft && galleryEnvironmentId.length > 0 && galleryThreadId.length > 0) {
-    titleMenu.push({
-      id: "media-links-docs",
-      title: gt`Media, links & docs`,
-      icon: "photo",
-      onPress: () => {
-        navigation.navigate("ThreadMediaGallery", {
-          environmentId: galleryEnvironmentId,
-          threadId: galleryThreadId,
-        });
+    titleMenu.push(
+      {
+        id: "thread-overview",
+        title: gt`Overview`,
+        icon: "square.grid.2x2",
+        onPress: () => {
+          navigation.navigate("ThreadOverview", {
+            environmentId: EnvironmentId.make(galleryEnvironmentId),
+            threadId: ThreadId.make(galleryThreadId),
+          });
+        },
       },
-    });
+      {
+        id: "thread-artifacts",
+        title: gt`Artifacts`,
+        icon: "doc.text",
+        onPress: () => {
+          navigation.navigate("ThreadArtifacts", {
+            environmentId: EnvironmentId.make(galleryEnvironmentId),
+            threadId: ThreadId.make(galleryThreadId),
+          });
+        },
+      },
+      {
+        id: "media-links-docs",
+        title: gt`Media, links & docs`,
+        icon: "photo",
+        onPress: () => {
+          navigation.navigate("ThreadMediaGallery", {
+            environmentId: galleryEnvironmentId,
+            threadId: galleryThreadId,
+          });
+        },
+      },
+    );
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
