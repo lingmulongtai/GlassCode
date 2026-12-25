@@ -235,6 +235,10 @@ export function useVoiceInputController(input: {
     input.ownerKey !== null && global.jobs.length > 0
       ? global.jobs.filter((job) => job.ownerKey === input.ownerKey)
       : EMPTY_BACKGROUND_JOBS;
+  const hasActiveBackgroundJobs = backgroundJobs.some(
+    (job) =>
+      job.detached !== true && (job.phase === "transcribing" || job.phase === "post-processing"),
+  );
   const errorMessage =
     (state.phase === "error" ? state.error : null) ??
     (input.ownerKey !== null && global.focusedSendError?.ownerKey === input.ownerKey
@@ -259,6 +263,7 @@ export function useVoiceInputController(input: {
       session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     blocksSubmission: isBusy || sendPending,
     backgroundJobs,
+    hasActiveBackgroundJobs,
     start,
     stop: global.stop,
     stopAndSend: global.stopAndSend,
@@ -273,5 +278,8 @@ export function useVoiceInputController(input: {
     /** Finishes dictation and calls `send` once the transcript is in the draft. */
     queueSend: (send: () => void) =>
       input.ownerKey !== null && session.queueSend(input.ownerKey, send),
+    /** Promotes an in-flight background job for this draft to auto-send with current attachments. */
+    promoteActiveJobsToSend: () =>
+      input.ownerKey !== null && session.promoteActiveJobsToSend(input.ownerKey),
   };
 }

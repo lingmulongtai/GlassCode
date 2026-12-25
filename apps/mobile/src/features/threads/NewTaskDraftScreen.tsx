@@ -859,8 +859,9 @@ export function NewTaskDraftScreen(props: {
       return { ok: false, reason: gt`Could not send the message.` };
     }
     if (
-      input.draft.project?.environmentId !== selectedProject.environmentId ||
-      input.draft.project?.projectId !== selectedProject.id ||
+      (input.draft.project !== undefined &&
+        (input.draft.project.environmentId !== selectedProject.environmentId ||
+          input.draft.project.projectId !== selectedProject.id)) ||
       flow.switchingToEnvironmentId !== null ||
       flow.togglingTemporaryChat
     ) {

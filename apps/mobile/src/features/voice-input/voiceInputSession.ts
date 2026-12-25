@@ -58,6 +58,7 @@ export type VoiceProcessingJobSnapshot = {
   readonly label: string | null;
   readonly phase: VoiceProcessingJobPhase;
   readonly finishAction: VoiceFinishAction;
+  readonly detached?: boolean;
   readonly error: string | null;
   readonly errorCode?: VoiceInputErrorCode;
   readonly errorAction: VoiceInputState["errorAction"];
@@ -227,12 +228,12 @@ type BackgroundJobRecord = {
   readonly ownerKey: string;
   readonly label: string | null;
   readonly target: VoiceInputTarget;
-  readonly finishAction: VoiceFinishAction;
+  finishAction: VoiceFinishAction;
   readonly recording: CapturedVoiceRecording | null;
   readonly postProcess: VoiceInputControllerDependencies["postProcess"];
   readonly autoStopMinutes: number | null;
   readonly draftTextAtStop: string | null;
-  readonly detachedSnapshot: VoiceDetachedSendSnapshot | null;
+  detachedSnapshot: VoiceDetachedSendSnapshot | null;
   readonly startResetGeneration: number | undefined;
   previousTurn: Promise<void>;
   releaseTurn: () => void;
@@ -904,12 +905,11 @@ export class VoiceInputSession {
     const phase = this.controller.currentState.phase;
     const ownsCapture =
       this.ownerKey === ownerKey &&
-      (phase === "recording" || phase === "transcribing" || phase === "post-processing");
-    const hasActiveJob = [...this.jobsById.values()].some(
-      (job) =>
-        job.ownerKey === ownerKey &&
-        (job.snapshot.phase === "transcribing" || job.snapshot.phase === "post-processing"),
-    );
+      (phase === "recording" ||
+        phase === "transcribing" ||
+        phase === "post-processing" ||
+        this.pendingDetaches > 0);
+    const hasActiveJob = this.hasActiveJobsForOwner(ownerKey);
     if (!ownsCapture && !hasActiveJob) return false;
     const isControllerDriven = ownsCapture && Boolean(this.target?.recordingHandler);
     this.pendingSend = {
@@ -926,6 +926,50 @@ export class VoiceInputSession {
         void this.detachActiveRecording("done");
       }
     }
+    return true;
+  }
+
+  /**
+   * Promotes a single in-flight background transcription/cleanup job for `ownerKey` into a
+   * detached auto-send carrying the current live draft (including any newly attached images/files).
+   */
+  promoteActiveJobsToSend(ownerKey: string): boolean {
+    if (this.pendingSend !== null || this.pendingDetaches > 0) return false;
+    const phase = this.controller.currentState.phase;
+    if (
+      this.ownerKey === ownerKey &&
+      (phase === "preparing" ||
+        phase === "recording" ||
+        phase === "transcribing" ||
+        phase === "post-processing")
+    ) {
+      return false;
+    }
+    const activeJobs = [...this.jobsById.values()].filter(
+      (job) =>
+        job.ownerKey === ownerKey &&
+        job.detachedSnapshot === null &&
+        (job.snapshot.phase === "transcribing" || job.snapshot.phase === "post-processing"),
+    );
+    if (activeJobs.length !== 1) return false;
+    const job = activeJobs[0]!;
+    if (
+      job.disposed ||
+      job.cancelled ||
+      job.finishAction !== "done" ||
+      job.recording === null ||
+      !job.target.captureSendSnapshot ||
+      !job.target.sendDetachedDraft
+    ) {
+      return false;
+    }
+    const snapshot = job.target.captureSendSnapshot(job.recording.capturedDraft);
+    if (snapshot === null) return false;
+    job.finishAction = "send";
+    job.detachedSnapshot = snapshot;
+    job.snapshot = { ...job.snapshot, finishAction: "send", detached: true };
+    this.jobsDirty = true;
+    this.publishWithDerived(this.snapshot);
     return true;
   }
 
@@ -1284,14 +1328,22 @@ export class VoiceInputSession {
     target.commitDraft(text, selection, rebase);
   }
 
+  private hasActiveJobsForOwner(ownerKey: string): boolean {
+    for (const job of this.jobsById.values()) {
+      if (
+        job.ownerKey === ownerKey &&
+        job.detachedSnapshot === null &&
+        (job.snapshot.phase === "transcribing" || job.snapshot.phase === "post-processing")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private clearPendingJobSendIfIdle(ownerKey: string): void {
     if (this.pendingSend?.mode !== "job" || this.pendingSend.ownerKey !== ownerKey) return;
-    const hasActiveJob = [...this.jobsById.values()].some(
-      (job) =>
-        job.ownerKey === ownerKey &&
-        (job.snapshot.phase === "transcribing" || job.snapshot.phase === "post-processing"),
-    );
-    if (!hasActiveJob) {
+    if (!this.hasActiveJobsForOwner(ownerKey)) {
       this.pendingSend = null;
     }
   }
@@ -1371,6 +1423,7 @@ export class VoiceInputSession {
       label,
       phase: "transcribing",
       finishAction: input.finishAction,
+      ...(input.detachedSnapshot !== null ? { detached: true } : {}),
       error: null,
       errorAction: null,
       canRetryAudio: false,
@@ -1908,8 +1961,18 @@ export class VoiceInputSession {
     this.jobsById.delete(job.id);
     this.jobsDirty = true;
 
+    const controllerPhase = this.controller.currentState.phase;
+    const hasRemainingVoiceWork =
+      this.hasActiveJobsForOwner(job.ownerKey) ||
+      (this.ownerKey === job.ownerKey &&
+        (isVoiceInputCapturing(this.controller.currentState) ||
+          controllerPhase === "transcribing" ||
+          controllerPhase === "post-processing" ||
+          this.pendingDetaches > 0));
     const pendingJobSend =
-      this.pendingSend?.mode === "job" && this.pendingSend.ownerKey === job.ownerKey
+      !hasRemainingVoiceWork &&
+      this.pendingSend?.mode === "job" &&
+      this.pendingSend.ownerKey === job.ownerKey
         ? this.pendingSend
         : null;
     if (pendingJobSend) {

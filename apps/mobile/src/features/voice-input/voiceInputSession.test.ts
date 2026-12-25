@@ -1695,4 +1695,215 @@ describe("global voice input", () => {
     expect(openB).toHaveBeenCalledTimes(1);
     session.dispose();
   });
+
+  it("promotes an in-flight background transcription+cleanup job to detached auto-send with newly attached images and restores attachments on failure", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const cleanup1 = Promise.withResolvers<string>();
+    const cleanup1Entered = Promise.withResolvers<void>();
+    const { session, recorder, prepare } = createSession({
+      postProcess: (raw) => {
+        if (raw === "raw voice") {
+          cleanup1Entered.resolve();
+          return cleanup1.promise;
+        }
+        return null;
+      },
+    });
+    prepare
+      .mockResolvedValueOnce({
+        locale: "ja-JP",
+        transcribe: () => {
+          t1Entered.resolve();
+          return t1.promise;
+        },
+      })
+      .mockResolvedValueOnce({
+        locale: "ja-JP",
+        transcribe: async () => {
+          throw new Error("Network lost");
+        },
+      });
+
+    let liveText = "";
+    let liveAttachments: string[] = [];
+    const sentPayloads: Array<{ text: string; attachments: string[] }> = [];
+    const makeTarget = () => ({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => liveText,
+        (next) => {
+          liveText = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      captureSendSnapshot: (capturedDraft: {
+        text: string;
+        selection: { start: number; end: number };
+      }) => {
+        const snapText = liveText;
+        const snapAttachments = [...liveAttachments];
+        liveText = "";
+        liveAttachments = [];
+        return {
+          text: snapText,
+          selection:
+            snapText === capturedDraft.text
+              ? { ...capturedDraft.selection }
+              : { start: snapText.length, end: snapText.length },
+          hasAttachmentsOrContext: snapAttachments.length > 0,
+          payload: { attachments: snapAttachments },
+          restore: () => {
+            liveText = snapText;
+            liveAttachments = [...snapAttachments];
+          },
+        };
+      },
+      sendDetachedDraft: async (snapshot: { payload: unknown }, text: string) => {
+        const payload = snapshot.payload as { attachments: string[] };
+        sentPayloads.push({ text, attachments: payload.attachments });
+        return { ok: true as const };
+      },
+    });
+
+    session.setOwnerFocused("thread-1", true);
+    recorder.uri = "file:///clip-1.m4a";
+    await session.start(makeTarget());
+    const stopPromise = session.stop();
+    await t1Entered.promise;
+
+    // User attaches 3 screenshots while transcription is still running, then taps Send.
+    liveAttachments = ["img-1.jpg", "img-2.jpg", "img-3.jpg"];
+    expect(session.promoteActiveJobsToSend("thread-1")).toBe(true);
+    // Live composer is cleared and job is now detached + marked for auto-send.
+    expect(liveAttachments).toEqual([]);
+    expect(session.getSnapshot().jobs[0]).toMatchObject({
+      ownerKey: "thread-1",
+      phase: "transcribing",
+      finishAction: "send",
+      detached: true,
+    });
+    // Sending again cannot double-promote an already detached job.
+    expect(session.promoteActiveJobsToSend("thread-1")).toBe(false);
+
+    t1.resolve("raw voice");
+    await cleanup1Entered.promise;
+    expect(session.getSnapshot().jobs[0]).toMatchObject({
+      phase: "post-processing",
+      finishAction: "send",
+      detached: true,
+    });
+    expect(sentPayloads).toEqual([]);
+
+    cleanup1.resolve("cleaned voice with attachments");
+    await stopPromise;
+    expect(sentPayloads).toEqual([
+      {
+        text: "cleaned voice with attachments",
+        attachments: ["img-1.jpg", "img-2.jpg", "img-3.jpg"],
+      },
+    ]);
+    expect(session.getSnapshot().jobs).toEqual([]);
+
+    // Failure path: if transcription fails after promotion, restore attached images cleanly!
+    recorder.uri = "file:///clip-2.m4a";
+    const t2Entered = Promise.withResolvers<void>();
+    const t2 = Promise.withResolvers<string>();
+    prepare.mockReset();
+    prepare.mockResolvedValueOnce({
+      locale: "ja-JP",
+      transcribe: () => {
+        t2Entered.resolve();
+        return t2.promise;
+      },
+    });
+    await session.start(makeTarget());
+    const stop2 = session.stop();
+    await t2Entered.promise;
+    liveAttachments = ["keep-1.jpg", "keep-2.jpg"];
+    expect(session.promoteActiveJobsToSend("thread-1")).toBe(true);
+    expect(liveAttachments).toEqual([]);
+    t2.reject(new Error("Service unavailable"));
+    await stop2;
+    const failedJob = session.getSnapshot().jobs[0]!;
+    expect(failedJob.phase).toBe("error");
+    expect(failedJob.canRetryAudio).toBe(true);
+    // Cancelling/dismissing the failed job restores the attached images instead of dropping them.
+    session.dismissJob(failedJob.id);
+    expect(liveAttachments).toEqual(["keep-1.jpg", "keep-2.jpg"]);
+    session.dispose();
+  });
+
+  it("waits for ALL active background voice jobs on an owner before firing queueSend", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const t2 = Promise.withResolvers<string>();
+    const t2Entered = Promise.withResolvers<void>();
+    const { session, recorder, prepare } = createSession();
+    prepare
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t1Entered.resolve();
+          return t1.promise;
+        },
+      })
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t2Entered.resolve();
+          return t2.promise;
+        },
+      });
+
+    let draft = "";
+    const sent: string[] = [];
+    session.setOwnerFocused("multi-owner", true);
+    recorder.uri = "file:///clip-a.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "multi-owner",
+        () => draft,
+        (next) => {
+          draft = next;
+        },
+        () => ({ start: draft.length, end: draft.length }),
+      ),
+    );
+    const stop1 = session.stop();
+    await t1Entered.promise;
+
+    recorder.uri = "file:///clip-b.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "multi-owner",
+        () => draft,
+        (next) => {
+          draft = next;
+        },
+        () => ({ start: draft.length, end: draft.length }),
+      ),
+    );
+    const stop2 = session.stop();
+    await t2Entered.promise;
+
+    // Two active jobs -> promote returns false, queueSend queues behind BOTH!
+    expect(session.promoteActiveJobsToSend("multi-owner")).toBe(false);
+    expect(session.queueSend("multi-owner", () => sent.push(draft))).toBe(true);
+    expect(session.getSnapshot().pendingSendOwnerKey).toBe("multi-owner");
+
+    t1.resolve("First part.");
+    await stop1;
+    // Must NOT send yet while the second job is still transcribing!
+    expect(sent).toEqual([]);
+    expect(draft).toBe("First part.");
+    expect(session.getSnapshot().pendingSendOwnerKey).toBe("multi-owner");
+
+    t2.resolve("Second part.");
+    await stop2;
+    expect(draft).toBe("First part. Second part.");
+    expect(sent).toEqual(["First part. Second part."]);
+    expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    session.dispose();
+  });
 });

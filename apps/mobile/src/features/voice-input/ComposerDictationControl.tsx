@@ -641,6 +641,7 @@ export function ComposerDictationLiveDraft(props: {
 
 export function ComposerBackgroundVoiceStrip(props: {
   readonly jobs: ReadonlyArray<VoiceProcessingJobSnapshot>;
+  readonly sendQueued?: boolean;
   readonly onSkipCleanup: (jobId: string) => void;
   readonly onRetry: (jobId: string) => void;
   readonly onCancel: (jobId: string) => void;
@@ -675,13 +676,18 @@ export function ComposerBackgroundVoiceStrip(props: {
   const heardNothing = isError && job.errorCode === "no-speech";
   const isCleaningUp = job.phase === "post-processing";
   const isSending = job.phase === "sending";
+  const willAutoSend = job.finishAction === "send" || props.sendQueued === true;
   const statusLabel = isError
     ? (job.error ?? gt`Could not transcribe this recording.`)
     : isCleaningUp
-      ? gt`Cleaning up…`
+      ? willAutoSend
+        ? gt`Cleaning up · Will send…`
+        : gt`Cleaning up…`
       : isSending
         ? gt`Sending…`
-        : gt`Transcribing…`;
+        : willAutoSend
+          ? gt`Transcribing · Will send…`
+          : gt`Transcribing…`;
 
   return (
     <View className="px-3.5 pb-1 pt-2">
