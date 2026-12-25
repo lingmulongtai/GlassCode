@@ -2,7 +2,7 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
-  "2.4.67": [
+  "2.4.68": [
     "- **Responsive Keyboard Typing on Android (Zero Glow/Glass Storms & Chip Span Reuse)**: Pauses the 31 fps effort composer glow while typing so Android Liquid Glass backdrops stop redrawing every frame on top-effort, Fast, and Ultracode models; preserves inline `ComposerChipSpan` spans across edits instead of rebuilding `DynamicLayout` on every keystroke; guards unchanged native prop setters that reset Android IME state; and reuses unchanged native-echo payloads to skip per-keystroke Fabric commits.",
     "- **Lag-Free New Chat & Existing Chat Composition (Android & iOS)**: Isolates `NewTaskFlowProvider` from live prompt text via `useComposerDraftMeta`, pauses hidden drawer sidebar draft subscriptions while typing, keeps unsent draft lists stable past the 72-character title cap, separates thread model reconciliation from plain-text edits, canonicalizes `/goal`, `/plan`, `/side`, and `ultrathink` shell states, and defers workspace refreshes and `remark-math` parses until actually needed.",
     "- **Smoother iOS IME Composition & Layout Stability**: Protects active iOS IME composition (`markedTextRange`) from controlled selection overrides, extends native-echo payload reuse to iOS to avoid per-keystroke ShadowTree lock contention, and deduplicates redundant TextKit `sizeThatFits` measurements within the same frame.",
