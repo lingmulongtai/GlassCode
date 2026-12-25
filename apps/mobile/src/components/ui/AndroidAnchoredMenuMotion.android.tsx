@@ -109,7 +109,11 @@ export function useAndroidAnchoredMenuHighlightedActionKey(): string | null {
   return use(MenuMotionContext)?.highlightedActionKey ?? null;
 }
 
-export type AndroidAnchoredMenuGlassProps = Omit<ComponentProps<typeof GlassSurface>, "style"> & {
+export type AndroidAnchoredMenuGlassProps = Omit<
+  ComponentProps<typeof GlassSurface>,
+  "style" | "shadeColor"
+> & {
+  readonly shadeColor?: ComponentProps<typeof GlassSurface>["shadeColor"] | null;
   readonly style?: StyleProp<ViewStyle>;
   readonly selectionWashColor?: string;
   readonly animateCornerRadius?: boolean;
@@ -164,12 +168,16 @@ export function AndroidAnchoredMenuGlass({
 
   const resolvedCornerRadius =
     cornerRadius ?? motion?.cornerRadius ?? GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
+  const resolvedShadeColor =
+    shadeColor === null
+      ? undefined
+      : (shadeColor ?? (isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined));
 
   return (
     <AnimatedGlassSurface
       {...glassProps}
       cornerRadius={resolvedCornerRadius}
-      shadeColor={shadeColor ?? (isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined)}
+      shadeColor={resolvedShadeColor}
       animatedProps={
         Platform.OS === "android" && animateCornerRadius ? glassAnimatedProps : undefined
       }

@@ -1188,3 +1188,18 @@ it("defaults AndroidAnchoredMenuGlass shadeColor in dark mode and omits it in li
       ?.getAttribute("data-shade-color"),
   ).toBeNull();
 });
+
+it("omits the dark floating shade when AndroidAnchoredMenu uses glassVariant='composer'", () => {
+  harness.themeAppearance = "dark";
+  const composerMenu = mountMenu(
+    <AndroidAnchoredMenu glassVariant="composer" actions={[{ id: "photos", title: "Photos" }]}>
+      <span>Attach</span>
+    </AndroidAnchoredMenu>,
+  );
+  act(() => (composerMenu.container.firstElementChild as HTMLButtonElement).click());
+  expect(
+    composerMenu.container
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-shade-color"),
+  ).toBeNull();
+});

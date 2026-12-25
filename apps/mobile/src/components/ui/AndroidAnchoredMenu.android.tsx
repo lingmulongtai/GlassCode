@@ -79,6 +79,7 @@ export type AndroidAnchoredMenuProps = {
   readonly title?: string;
   readonly onPressAction?: MenuComponentProps["onPressAction"];
   readonly onOpenChange?: (open: boolean) => void;
+  readonly glassVariant?: "default" | "composer";
   readonly accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
   readonly accessibilityHint?: AccessibilityProps["accessibilityHint"];
   readonly accessibilityState?: AccessibilityProps["accessibilityState"];
@@ -479,17 +480,43 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
               >
                 <AndroidAnchoredMenuGlass
                   tuningGroup="containers"
-                  backdropChannel="content"
+                  backdropChannel={props.glassVariant === "composer" ? "beneath" : "content"}
                   forceNested={false}
+                  glassEffectStyle={props.glassVariant === "composer" ? "clear" : "regular"}
                   cornerRadius={MENU_CORNER_RADIUS}
-                  tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
-                  fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-                  rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
+                  tintColor={
+                    props.glassVariant === "composer"
+                      ? isDark
+                        ? "rgba(18, 24, 38, 0.36)"
+                        : "rgba(255, 255, 255, 0.62)"
+                      : isDark
+                        ? "rgba(22, 26, 38, 0.56)"
+                        : "rgba(255, 255, 255, 0.76)"
+                  }
+                  fallbackColor={
+                    props.glassVariant === "composer"
+                      ? isDark
+                        ? "rgba(18, 24, 38, 0.86)"
+                        : "rgba(255, 255, 255, 0.92)"
+                      : isDark
+                        ? "rgba(18, 22, 34, 0.90)"
+                        : "rgba(255, 255, 255, 0.94)"
+                  }
+                  rimColor={
+                    props.glassVariant === "composer"
+                      ? isDark
+                        ? "rgba(255, 255, 255, 0.14)"
+                        : "rgba(255, 255, 255, 0.44)"
+                      : isDark
+                        ? "rgba(255, 255, 255, 0.11)"
+                        : "rgba(0, 0, 0, 0.08)"
+                  }
+                  shadeColor={props.glassVariant === "composer" ? null : undefined}
                   selectionWashColor={
                     isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
                   }
                   blurRadius={20}
-                  refraction={0.26}
+                  refraction={props.glassVariant === "composer" ? 0.18 : 0.26}
                 >
                   <AndroidAnchoredMenuContent>
                     <MenuPopup

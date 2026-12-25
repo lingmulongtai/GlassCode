@@ -50,6 +50,8 @@ export function Menu(props: MenuProps) {
         title={props.title}
         style={props.style}
         onPressAction={props.onPressAction}
+        onOpenChange={props.onOpenChange}
+        glassVariant={props.glassVariant}
       >
         {(open) => {
           const handleLongPress = () => {
@@ -72,6 +74,8 @@ export function Menu(props: MenuProps) {
       title={props.title}
       style={props.style}
       onPressAction={props.onPressAction}
+      onOpenChange={props.onOpenChange}
+      glassVariant={props.glassVariant}
     >
       {props.children}
     </AndroidAnchoredMenu>

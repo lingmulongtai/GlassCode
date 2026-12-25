@@ -19,6 +19,7 @@ export function ComposerAttachmentButton(props: {
   readonly onInsertBrowser?: () => void;
   readonly onOpenMentions?: () => void;
   readonly onOpenActions?: () => void;
+  readonly onOpenChange?: (open: boolean) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -87,6 +88,8 @@ export function ComposerAttachmentButton(props: {
           accessibilityLabel={label}
           accessibilityRole="button"
           actions={actions}
+          glassVariant="composer"
+          onOpenChange={props.onOpenChange}
           onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "camera") {
               void props.onPickMedia({ captureMedia });

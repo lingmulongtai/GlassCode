@@ -57,6 +57,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ChatPaneVeil } from "../../components/ui/ChatPaneVeil";
 import { AppBar } from "../../components/ui/AppBar";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import {
@@ -1390,6 +1391,7 @@ function ThreadSettingsGlassFrame(props: {
           >
             {null}
           </GlassSurface>
+          <ChatPaneVeil veil={isDark ? "rgba(8, 13, 24, 0.72)" : "rgba(244, 247, 252, 0.82)"} />
           {props.children}
         </View>
       </>
@@ -1426,6 +1428,7 @@ function ThreadSettingsGlassFrame(props: {
           >
             {null}
           </GlassSurface>
+          <ChatPaneVeil veil={isDark ? "rgba(8, 13, 24, 0.74)" : "rgba(244, 247, 252, 0.84)"} />
           {props.children}
           <View
             pointerEvents="box-none"

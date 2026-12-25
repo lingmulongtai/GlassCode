@@ -1,6 +1,12 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { StyleSheet, View, type LayoutChangeEvent, type ViewInstance } from "react-native";
+import {
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type ViewInstance,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -25,6 +31,7 @@ import {
 } from "../../components/ui/glassMorph";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { useHardwareBack } from "../../lib/backHandler";
 import { ComposerCommandPopoverHostedGlassContext } from "./ComposerCommandPopover";
 import { useComposerPopoverHost } from "./ComposerPopoverHost";
 import {
@@ -548,6 +555,10 @@ export function ComposerPopoverAnchor(props: {
   readonly children: ReactNode;
   /** For content that is not interactive: touches around and on it reach what is underneath. */
   readonly passthrough?: boolean;
+  /** Called when tapping outside the popover and composer or pressing system back. */
+  readonly onDismiss?: () => void;
+  /** Closes without the reverse-morph delay when switching directly into another composer popup. */
+  readonly immediateClose?: boolean;
 }) {
   const visible = props.visible !== false;
   const host = useComposerPopoverHost();
@@ -555,6 +566,7 @@ export function ComposerPopoverAnchor(props: {
   const anchorRef = useRef<ViewInstance>(null);
   const [frame, setFrame] = useState<AnchorFrame | null>(null);
   const popoverHeight = host?.popoverHeight;
+  const onDismiss = props.onDismiss;
 
   const [session, setSession] = useState<PopoverSession>(() => ({
     phase: visible && props.children != null ? "open" : "closed",
@@ -572,11 +584,18 @@ export function ComposerPopoverAnchor(props: {
   } else if (session.phase === "open") {
     const nextSessionId = allocatePopoverSessionId();
     setSession(
-      host === null || frame === null
+      host === null || frame === null || props.immediateClose === true
         ? { phase: "closed", sessionId: nextSessionId }
         : { phase: "closing", sessionId: nextSessionId },
     );
+  } else if (session.phase === "closing" && props.immediateClose === true) {
+    setSession({ phase: "closed", sessionId: allocatePopoverSessionId() });
   }
+
+  useHardwareBack(session.phase === "open" && onDismiss !== undefined && !props.passthrough, () => {
+    onDismiss?.();
+    return true;
+  });
 
   const finishClose = useCallback((closingSessionId: number) => {
     setSession((current) =>
@@ -663,15 +682,37 @@ export function ComposerPopoverAnchor(props: {
     reduceMotion,
   ]);
 
+  const setHostBackdrop = host?.setBackdrop;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts a tap-outside dismiss scrim behind the composer while the popover is open
+  useEffect(() => {
+    if (!setHostBackdrop) return;
+    if (activePhase !== "open" || props.passthrough || !onDismiss) {
+      setHostBackdrop(null);
+      return;
+    }
+    setHostBackdrop(
+      <Pressable
+        accessible={false}
+        // Gesture Handler looks through transparent views without a background color.
+        style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0, 0, 0, 0.01)" }]}
+        onPress={onDismiss}
+      />,
+    );
+    return () => {
+      setHostBackdrop(null);
+    };
+  }, [activePhase, onDismiss, props.passthrough, setHostBackdrop]);
+
   const setHostContent = host?.setContent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the popover host's content and shared height value when the anchor unmounts
   useEffect(
     () => () => {
       lastOpenChildrenRef.current = null;
       setHostContent?.(null);
+      setHostBackdrop?.(null);
       popoverHeight?.set(0);
     },
-    [setHostContent, popoverHeight],
+    [setHostBackdrop, setHostContent, popoverHeight],
   );
 
   if (host === null) {

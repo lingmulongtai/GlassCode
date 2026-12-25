@@ -48,7 +48,7 @@ export function Menu(props: MenuProps) {
   const menuPress = useRef({ isPreparing: false, isOpen: false, suppressPress: false });
   const pendingPress = useRef<(() => void) | null>(null);
 
-  const { className: _className, ...menuProps } = props;
+  const { className: _className, onOpenChange, glassVariant: _glassVariant, ...menuProps } = props;
   let children = menuProps.children;
   if (props.shouldOpenOnLongPress && isValidElement(children)) {
     const child = children as ReactElement<Pick<PressableProps, "onTouchStart" | "onPress">>;
@@ -86,6 +86,7 @@ export function Menu(props: MenuProps) {
       menuPress.current.isOpen = true;
       menuPress.current.suppressPress = true;
       pendingPress.current = null;
+      onOpenChange?.(true);
       props.onOpenMenu?.();
     };
     menuProps.onCloseMenu = () => {
@@ -94,10 +95,20 @@ export function Menu(props: MenuProps) {
       // Keep cancellation through finger-up even if the menu dismisses first.
       const press = pendingPress.current;
       pendingPress.current = null;
+      onOpenChange?.(false);
       props.onCloseMenu?.();
       if (!menuPress.current.suppressPress) {
         press?.();
       }
+    };
+  } else if (onOpenChange) {
+    menuProps.onOpenMenu = () => {
+      onOpenChange(true);
+      props.onOpenMenu?.();
+    };
+    menuProps.onCloseMenu = () => {
+      onOpenChange(false);
+      props.onCloseMenu?.();
     };
   }
   const { onPressAction } = props;

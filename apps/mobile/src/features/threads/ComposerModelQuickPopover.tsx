@@ -1405,17 +1405,19 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               >
                 <AndroidAnchoredMenuGlass
                   tuningGroup="containers"
-                  backdropChannel="content"
+                  backdropChannel="beneath"
                   forceNested={false}
+                  glassEffectStyle="clear"
                   cornerRadius={POPOVER_CORNER_RADIUS}
-                  tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
-                  fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-                  rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
+                  tintColor={isDark ? "rgba(18, 24, 38, 0.36)" : "rgba(255, 255, 255, 0.62)"}
+                  fallbackColor={isDark ? "rgba(18, 24, 38, 0.86)" : "rgba(255, 255, 255, 0.92)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.44)"}
+                  shadeColor={null}
                   selectionWashColor={
                     isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
                   }
                   blurRadius={20}
-                  refraction={0.26}
+                  refraction={0.18}
                 >
                   {energyWashOverlay}
                   <AndroidAnchoredMenuContent>{popoverBody}</AndroidAnchoredMenuContent>

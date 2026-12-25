@@ -6,6 +6,7 @@ import type { SharedValue } from "react-native-reanimated";
 type ComposerPopoverHostValue = {
   readonly hostRef: RefObject<ViewInstance | null>;
   readonly setContent: (content: ReactNode) => void;
+  readonly setBackdrop: (backdrop: ReactNode) => void;
   readonly layoutVersion: number;
   readonly popoverHeight: SharedValue<number>;
 };
@@ -25,9 +26,10 @@ export function ComposerPopoverHost(props: {
 }) {
   const hostRef = useRef<ViewInstance>(null);
   const [content, setContent] = useState<ReactNode>(null);
+  const [backdrop, setBackdrop] = useState<ReactNode>(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const value = useMemo(
-    () => ({ hostRef, setContent, layoutVersion, popoverHeight: props.popoverHeight }),
+    () => ({ hostRef, setContent, setBackdrop, layoutVersion, popoverHeight: props.popoverHeight }),
     [layoutVersion, props.popoverHeight],
   );
 
@@ -40,6 +42,7 @@ export function ComposerPopoverHost(props: {
         className={props.inFlow ? undefined : "absolute inset-0"}
         onLayout={props.hidden ? undefined : () => setLayoutVersion((version) => version + 1)}
       >
+        {props.hidden ? null : backdrop}
         {props.children}
         {props.hidden ? null : content}
       </View>
