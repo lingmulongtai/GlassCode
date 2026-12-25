@@ -26,6 +26,7 @@ import {
   splashLift,
 } from "@t3tools/client-runtime/welcome-motion";
 
+import { GLASSCODE_BRAND_MARK_SOURCE } from "../brandAssets";
 import { useLaunchSplashHidden } from "../../lib/launch-splash";
 import { useControlTheme } from "./useControlTheme";
 
@@ -35,7 +36,7 @@ const sources = {
   dark: {
     horizon: require("../../../assets/welcome-motion/horizon.jpg"),
     orbits: require("../../../assets/welcome-motion/orbits.png"),
-    mark: require("../../../assets/welcome-motion/mark.png"),
+    mark: GLASSCODE_BRAND_MARK_SOURCE,
     light: require("../../../assets/welcome-motion/light.png"),
     trail: require("../../../assets/welcome-motion/trail.png"),
     spark: require("../../../assets/welcome-motion/spark.png"),
@@ -43,7 +44,7 @@ const sources = {
   light: {
     horizon: require("../../../assets/welcome-motion/light/horizon.jpg"),
     orbits: require("../../../assets/welcome-motion/light/orbits.png"),
-    mark: require("../../../assets/welcome-motion/light/mark.png"),
+    mark: GLASSCODE_BRAND_MARK_SOURCE,
     light: require("../../../assets/welcome-motion/light/light.png"),
     trail: require("../../../assets/welcome-motion/light/trail.png"),
     spark: require("../../../assets/welcome-motion/light/spark.png"),
@@ -94,11 +95,15 @@ function LayerImage({
       ],
     };
   });
+  const isMark = layer.name === "mark";
+  const boxWidth = isMark ? layer.height * unit : layer.width * unit;
+  const boxHeight = layer.height * unit;
+  const markOffsetX = isMark ? ((layer.width - layer.height) * unit) / 2 : 0;
   return (
     <AnimatedImage
       accessible={false}
       source={decoded[scheme]?.[layer.name] ?? sources[scheme][layer.name]}
-      contentFit="fill"
+      contentFit={isMark ? "cover" : "fill"}
       // Frame 0 scales the art up to the splash; a source decoded at slot size would blur.
       allowDownscaling={false}
       transition={null}
@@ -106,10 +111,11 @@ function LayerImage({
       style={[
         {
           position: "absolute",
-          left: 0,
+          left: markOffsetX,
           top: 0,
-          width: layer.width * unit,
-          height: layer.height * unit,
+          width: boxWidth,
+          height: boxHeight,
+          ...(isMark ? { borderRadius: Math.round(boxHeight * 0.24) } : undefined),
         },
         style,
       ]}

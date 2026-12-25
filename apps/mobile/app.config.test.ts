@@ -137,7 +137,7 @@ it("registers the expanded UI and monospace font lineup on iOS and Android with 
   }
 });
 
-it("avoids duplicate light/dark Android splash cache writes on cold prebuild", async () => {
+it("uses seamless #060a14 native splash with transparent assets so the static app icon never flashes", async () => {
   const config = await loadConfig("production");
   const splashPlugin = config.plugins?.find(
     (
@@ -145,12 +145,36 @@ it("avoids duplicate light/dark Android splash cache writes on cold prebuild", a
     ): entry is [
       string,
       {
-        dark?: { backgroundColor?: string };
-        android?: { image?: string; dark?: { image?: string } };
+        image?: string;
+        backgroundColor?: string;
+        dark?: { image?: string; backgroundColor?: string };
+        android?: {
+          drawable?: { icon?: string };
+          image?: string;
+          backgroundColor?: string;
+          dark?: { image?: string; backgroundColor?: string };
+        };
       },
     ] => Array.isArray(entry) && entry[0] === "expo-splash-screen",
   );
+  expect(splashPlugin?.[1]?.backgroundColor).toBe("#060a14");
+  expect(splashPlugin?.[1]?.image).toBe("./assets/splash/splash-transparent.png");
   expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe("#060a14");
-  expect(splashPlugin?.[1]?.android?.image).toBe("./assets/android-splash-icon-prod.png");
+  expect(splashPlugin?.[1]?.dark?.image).toBe("./assets/splash/splash-transparent.png");
+  expect(splashPlugin?.[1]?.android?.backgroundColor).toBe("#060a14");
+  expect(splashPlugin?.[1]?.android?.drawable?.icon).toBe(
+    "./assets/splash/android-splash-transparent.xml",
+  );
+  expect(splashPlugin?.[1]?.android?.image).toBeUndefined();
   expect(splashPlugin?.[1]?.android?.dark?.image).toBeUndefined();
+  expect(
+    NodeFS.existsSync(
+      NodePath.resolve(import.meta.dirname, "./assets/splash/splash-transparent.png"),
+    ),
+  ).toBe(true);
+  expect(
+    NodeFS.existsSync(
+      NodePath.resolve(import.meta.dirname, "./assets/splash/android-splash-transparent.xml"),
+    ),
+  ).toBe(true);
 });

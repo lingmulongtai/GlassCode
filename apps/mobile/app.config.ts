@@ -42,11 +42,11 @@ if (
 
 const DEVELOPMENT_ASSETS = {
   appIcon: "./assets/glasscode-icon-dev.png",
-  splashIcon: "./assets/splash/ios-splash-dev.png",
+  splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#143B8A",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
-  androidSplashIcon: "./assets/android-splash-icon-dev.png",
+  androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#2F6BFF",
@@ -54,11 +54,11 @@ const DEVELOPMENT_ASSETS = {
 
 const PREVIEW_ASSETS = {
   appIcon: "./assets/glasscode-icon-nightly.png",
-  splashIcon: "./assets/splash/ios-splash-nightly.png",
+  splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#111533",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
-  androidSplashIcon: "./assets/android-splash-icon-nightly.png",
+  androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#7565C7",
@@ -66,11 +66,11 @@ const PREVIEW_ASSETS = {
 
 const RELEASE_ASSETS = {
   appIcon: "./assets/glasscode-icon-prod.png",
-  splashIcon: "./assets/splash/ios-splash-prod.png",
+  splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#080D18",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-prod.png",
-  androidSplashIcon: "./assets/android-splash-icon-prod.png",
+  androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#6E9BFF",
@@ -629,22 +629,28 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
+        // LaunchRevealOverlay owns the animated GlassCode emblem; keep native splash solid #060a14
+        // with a transparent icon so the static app icon never flashes before or instead of reveal.
         image: variant.assets.splashIcon,
         resizeMode: "contain",
         backgroundColor: "#060a14",
-        imageWidth: 340,
+        imageWidth: 16,
         dark: {
           image: variant.assets.splashIcon,
           backgroundColor: "#060a14",
         },
         android: {
-          // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          // Omit duplicate dark.image: light and dark share androidSplashIcon, and expo-splash-screen's
-          // parallel light/dark cache writes race on cold .expo caches while values-night still applies #060a14.
-          image: variant.assets.androidSplashIcon,
+          // Explicit 1dp transparent shape prevents Android 12+ OEM launchers from falling back
+          // to the static launcher icon when windowSplashScreenAnimatedIcon has no intrinsic size.
+          drawable: {
+            icon: variant.assets.androidSplashDrawable,
+          },
+          image: undefined,
           backgroundColor: "#060a14",
-          imageWidth: 288,
-          dark: { image: undefined },
+          dark: {
+            image: undefined,
+            backgroundColor: "#060a14",
+          },
         },
       },
     ],
