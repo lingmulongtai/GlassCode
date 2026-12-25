@@ -386,9 +386,15 @@ export function SystemMonitorSection(props: {
             palette={palette}
             isClientDevice={viewingClientDevice}
             deviceExtra={viewingClientDevice ? deviceMonitor.extra : null}
+            clientTempSamples={viewingClientDevice ? deviceMonitor.tempSamples : undefined}
             freeingMemory={viewingClientDevice ? deviceMonitor.freeingMemory : false}
             lastMemoryTrim={viewingClientDevice ? deviceMonitor.lastMemoryTrim : null}
             onFreeMemory={viewingClientDevice ? () => void deviceMonitor.freeMemory() : undefined}
+            onOpenSystemSettings={
+              viewingClientDevice && Platform.OS === "android"
+                ? () => void deviceMonitor.openSystemSettings()
+                : undefined
+            }
             onScrubActiveChange={handleScrubActiveChange}
             onRevealDetail={props.onRevealDetail}
           />
@@ -406,6 +412,7 @@ export function SystemMonitorSection(props: {
             samples={displayedSamples}
             wide={props.wide}
             palette={palette}
+            isClientDevice={viewingClientDevice}
           />
         )}
       </View>

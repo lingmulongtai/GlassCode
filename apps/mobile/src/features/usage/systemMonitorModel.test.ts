@@ -20,8 +20,10 @@ import {
   filterAndSortProcesses,
   filterHistoryByRange,
   formatHistoryTimestamp,
+  getHistoryDisplayBucketMs,
   getHistoryPointResolutionMs,
   getSystemMonitorPalette,
+  isClientDeviceHistoryPairGap,
   isHistoryPairGap,
   LIVE_CLOCK_MAX_SPEED,
   LIVE_CLOCK_MIN_SPEED,
@@ -580,6 +582,13 @@ describe("core grid layout & device list", () => {
       "gpu:0",
       "battery",
     ]);
+
+    // Thermal device appears when CPU temp is present or includeThermal is explicitly enabled.
+    const withCpuTemp = makeV5Sample(3_000, { cpu: { ...v5.cpu, temp: 54 } });
+    expect(buildSystemMonitorDevices(withCpuTemp).map((d) => d.id)).toContain("temp");
+    expect(buildSystemMonitorDevices(v5, { includeThermal: true }).map((d) => d.id)).toContain(
+      "temp",
+    );
   });
 });
 
@@ -911,5 +920,29 @@ describe("history range filtering, mixed-bucket gap detection, and cursor lookup
     expect(Number(match![2])).toBeCloseTo(Number(match![4]), 2);
     // The 2-point run is identical to liveDefault.
     expect(withDashes[1]).toEqual(liveDefault[0]);
+  });
+
+  it("supports 15 m range filtering, second-precision readouts, and 15-min Android background history cadence", () => {
+    const now = Date.UTC(2026, 6, 15, 12, 30, 45);
+    const pts: SystemMonitorHistoryPoint[] = [
+      { ...makePoint(0, 20), t: now - 25 * 60_000 },
+      { ...makePoint(0, 30), t: now - 10 * 60_000 },
+      { ...makePoint(0, 40), t: now - 30_000 },
+      { ...makePoint(0, 50), t: now },
+    ];
+
+    expect(getHistoryDisplayBucketMs(0.25)).toBeNull();
+    const last15m = filterHistoryByRange(pts, 0.25, now);
+    expect(last15m).toHaveLength(3);
+    expect(last15m[0]!.t).toBe(now - 10 * 60_000);
+
+    // Readout for < 1 h includes seconds so 15-second phone samples remain distinguishable.
+    const readout = formatHistoryTimestamp(now, 0.25, "en-US", "readout");
+    expect(readout).toContain("45");
+
+    // 15-min JobScheduler cadence stays connected; > 35-min outage breaks cleanly.
+    expect(isClientDeviceHistoryPairGap(now - 15 * 60_000, now)).toBe(false);
+    expect(isClientDeviceHistoryPairGap(now - 30 * 60_000, now)).toBe(false);
+    expect(isClientDeviceHistoryPairGap(now - 40 * 60_000, now)).toBe(true);
   });
 });

@@ -20,6 +20,7 @@ import {
   formatDurationShort,
   formatHistoryTimestamp,
   getHistoryDisplayBucketMs,
+  isClientDeviceHistoryPairGap,
   isHistoryPairGap,
   lookupNearestHistoryPoint,
   nextNiceRateStep,
@@ -44,23 +45,46 @@ export function SystemMonitorHistory(props: {
   readonly samples: readonly SystemMonitorSample[];
   readonly wide: boolean;
   readonly palette: SystemMonitorPalette;
+  readonly isClientDevice?: boolean;
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const [rangeHours, setRangeHours] = useState<HistoryRangeHours>(1);
-  const deferredRangeHours = useDeferredValue(rangeHours);
+  const [rangeHours, setRangeHours] = useState<HistoryRangeHours>(() => {
+    if (!props.isClientDevice) return 1;
+    const spanMs =
+      props.history.length >= 2
+        ? props.history[props.history.length - 1]!.t - props.history[0]!.t
+        : 0;
+    return spanMs < 45 * 60_000 ? 0.25 : 1;
+  });
+  const effectiveRangeHours: HistoryRangeHours =
+    props.isClientDevice && rangeHours === 4416
+      ? 720
+      : !props.isClientDevice && rangeHours === 0.25
+        ? 1
+        : rangeHours;
+  const deferredRangeHours = useDeferredValue(effectiveRangeHours);
   const [metric, setMetric] = useState<HistoryMetricKey>("cpu");
   const [overlayTemp, setOverlayTemp] = useState(false);
   const [cursorTimeMs, setCursorTimeMs] = useState<number | null>(null);
 
-  const rangeOptions = [
-    { value: 1 as const, label: gt`1 h` },
-    { value: 6 as const, label: gt`6 h` },
-    { value: 24 as const, label: gt`24 h` },
-    { value: 168 as const, label: gt`7 d` },
-    { value: 720 as const, label: gt`30 d` },
-    { value: 4416 as const, label: gt`6 mo` },
-  ];
+  const rangeOptions = props.isClientDevice
+    ? [
+        { value: 0.25 as const, label: gt`15 m` },
+        { value: 1 as const, label: gt`1 h` },
+        { value: 6 as const, label: gt`6 h` },
+        { value: 24 as const, label: gt`24 h` },
+        { value: 168 as const, label: gt`7 d` },
+        { value: 720 as const, label: gt`30 d` },
+      ]
+    : [
+        { value: 1 as const, label: gt`1 h` },
+        { value: 6 as const, label: gt`6 h` },
+        { value: 24 as const, label: gt`24 h` },
+        { value: 168 as const, label: gt`7 d` },
+        { value: 720 as const, label: gt`30 d` },
+        { value: 4416 as const, label: gt`6 mo` },
+      ];
 
   const historyNewestMs = props.history.at(-1)?.t ?? 0;
   const rawPoints = useMemo(
@@ -109,8 +133,10 @@ export function SystemMonitorHistory(props: {
     (prevT: number, currT: number) =>
       displayBucketMs !== null
         ? currT - prevT > 2.5 * displayBucketMs
-        : isHistoryPairGap(prevT, currT, gapRefMs),
-    [displayBucketMs, gapRefMs],
+        : props.isClientDevice
+          ? isClientDeviceHistoryPairGap(prevT, currT)
+          : isHistoryPairGap(prevT, currT, gapRefMs),
+    [displayBucketMs, gapRefMs, props.isClientDevice],
   );
   const windowMs = deferredRangeHours * 3_600_000;
   const startMs = endMs - windowMs;
@@ -360,7 +386,9 @@ export function SystemMonitorHistory(props: {
       <MonitorCard className="items-start gap-2.5 py-5">
         <Text className="text-base font-t3-medium text-foreground">{gt`Recording history`}</Text>
         <Text className="text-sm text-foreground-muted">
-          {gt`History recording starts now and fills in over time as the computer stays monitored.`}
+          {props.isClientDevice
+            ? gt`History records automatically while GlassCode is open and periodically in the background.`
+            : gt`History recording starts now and fills in over time as the computer stays monitored.`}
         </Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
           {recordedSpanSec > 0
@@ -385,7 +413,7 @@ export function SystemMonitorHistory(props: {
         <View className={cn(props.wide ? "w-[360px]" : "w-full")}>
           <SegmentedControl
             options={rangeOptions}
-            selected={rangeHours}
+            selected={effectiveRangeHours}
             onSelect={(next) => {
               setRangeHours(next);
               setCursorTimeMs(null);

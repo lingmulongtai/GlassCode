@@ -745,10 +745,12 @@ export type SystemMonitorDevice =
       readonly gpuIndex: number;
       readonly gpu: SystemMonitorGpu;
     }
-  | { readonly id: "battery"; readonly kind: "battery"; readonly colorKey: "battery" };
+  | { readonly id: "battery"; readonly kind: "battery"; readonly colorKey: "battery" }
+  | { readonly id: "temp"; readonly kind: "temp"; readonly colorKey: "temp" };
 
 export function buildSystemMonitorDevices(
   sample: SystemMonitorSample,
+  options?: { readonly includeThermal?: boolean },
 ): readonly SystemMonitorDevice[] {
   const devices: SystemMonitorDevice[] = [
     { id: "cpu", kind: "cpu", colorKey: "cpu" },
@@ -810,6 +812,11 @@ export function buildSystemMonitorDevices(
 
   if (sample.battery !== null) {
     devices.push({ id: "battery", kind: "battery", colorKey: "battery" });
+  }
+
+  const hasCpuTemp = sample.cpu.temp !== null && sample.cpu.temp !== undefined;
+  if (options?.includeThermal ?? hasCpuTemp) {
+    devices.push({ id: "temp", kind: "temp", colorKey: "temp" });
   }
 
   return devices;
@@ -1020,7 +1027,7 @@ export function extractProcessTrend(
   });
 }
 
-export type HistoryRangeHours = 1 | 6 | 24 | 168 | 720 | 4416;
+export type HistoryRangeHours = 0.25 | 1 | 6 | 24 | 168 | 720 | 4416;
 export type HistoryMetricKey = "cpu" | "mem" | "gpu" | "temp" | "disk" | "net";
 
 export function filterHistoryByRange(
@@ -1037,6 +1044,8 @@ export function filterHistoryByRange(
 export const HISTORY_RECENT_WINDOW_MS = 60 * 60_000;
 export const HISTORY_RECENT_MAX_GAP_MS = 2.5 * 60_000;
 export const HISTORY_OLDER_MAX_GAP_MS = 12.5 * 60_000;
+/** Android JobScheduler runs every ~15 min in background; allow 35 min before breaking the curve. */
+export const CLIENT_DEVICE_HISTORY_MAX_GAP_MS = 35 * 60_000;
 const HISTORY_HOUR_MS = 3_600_000;
 const HISTORY_SIX_HOUR_MS = 6 * HISTORY_HOUR_MS;
 const HISTORY_DAY_MS = 24 * HISTORY_HOUR_MS;
@@ -1054,6 +1063,10 @@ export function getHistoryPointResolutionMs(pointT: number, newestMs: number): n
 
 export function isHistoryPairGap(prevT: number, currT: number, newestMs: number): boolean {
   return currT - prevT > 2.5 * getHistoryPointResolutionMs(prevT, newestMs);
+}
+
+export function isClientDeviceHistoryPairGap(prevT: number, currT: number): boolean {
+  return currT - prevT > CLIENT_DEVICE_HISTORY_MAX_GAP_MS;
 }
 
 export function getHistoryDisplayBucketMs(rangeHours: HistoryRangeHours): number | null {
@@ -1185,6 +1198,17 @@ export function formatHistoryTimestamp(
   // Bucket timestamps mark the bucket end, so stepping back 1 ms labels daily/period buckets by the day they cover.
   const displayMs = rangeHours > 24 ? timestampMs - 1 : timestampMs;
   const date = new Date(displayMs);
+  if (rangeHours < 1 && purpose === "readout") {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(date);
+    } catch {
+      return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
+    }
+  }
   if (rangeHours <= 24) {
     try {
       return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date);

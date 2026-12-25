@@ -19,11 +19,13 @@ const mockState = vi.hoisted(() => ({
   deviceMonitor: {
     supported: false,
     samples: [] as SystemMonitorSample[],
+    tempSamples: [] as import("./useDeviceSystemMonitor").ClientThermalSample[],
     history: [] as SystemMonitorHistoryPoint[],
     extra: null as import("../../native/deviceMonitor").ClientDeviceExtraStats | null,
     freeingMemory: false,
     lastMemoryTrim: null as import("../../native/deviceMonitor").ClientMemoryTrimResult | null,
     freeMemory: vi.fn(() => Promise.resolve()),
+    openSystemSettings: vi.fn(() => Promise.resolve()),
   },
   appActive: true,
   useSystemMonitorCalls: [] as Array<{ readonly environmentId: unknown; readonly active: boolean }>,
@@ -416,6 +418,7 @@ import { RollingText, splitRollingContainerLayout } from "../../components/ui/Ro
 import { DEVICE_RAIL_LONG_PRESS_MS } from "./systemMonitorRailMath";
 import { SystemMonitorHistory } from "./SystemMonitorHistory";
 import { getSystemMonitorPalette } from "./systemMonitorModel";
+import { SystemMonitorPerformance } from "./SystemMonitorPerformance";
 import { AnimatedCompositionBar, AnimatedMeterBar } from "./SystemMonitorPrimitives";
 import { ProcessRow, SystemMonitorProcesses } from "./SystemMonitorProcesses";
 import { SystemMonitorSection } from "./SystemMonitorSection";
@@ -614,11 +617,13 @@ afterEach(() => {
   mockState.deviceMonitor = {
     supported: false,
     samples: [],
+    tempSamples: [],
     history: [],
     extra: null,
     freeingMemory: false,
     lastMemoryTrim: null,
     freeMemory: vi.fn(() => Promise.resolve()),
+    openSystemSettings: vi.fn(() => Promise.resolve()),
   };
   mockState.appActive = true;
   mockState.useSystemMonitorCalls.length = 0;
@@ -1463,7 +1468,7 @@ describe("SystemMonitorSection component rendering", () => {
       },
       uptime: 7200,
       processes: 1,
-      cpu: { total: 28, cores: [20, 24, 28, 30, 25, 29, 32, 36], mhz: 2400 },
+      cpu: { total: 28, cores: [20, 24, 28, 30, 25, 29, 32, 36], mhz: 2400, temp: 44.5 },
       mem: {
         used: 9.2 * 1024 ** 3,
         total: 16 * 1024 ** 3,
@@ -1494,25 +1499,102 @@ describe("SystemMonitorSection component rendering", () => {
           },
         ],
       },
-      gpu: null,
-      battery: { percent: 76, charging: false, watts: -2.4 },
+      gpu: {
+        name: "Adreno 750",
+        util: 18,
+        memUtil: null,
+        memUsed: null,
+        memTotal: null,
+        temp: 40.2,
+        power: null,
+        clockMhz: 587,
+      },
+      battery: { percent: 76, charging: false, watts: -2.4, cycles: 42 },
       top: [],
       sampleMs: 12,
     };
     const freeMemory = vi.fn(() => Promise.resolve());
+    const openSystemSettings = vi.fn(() => Promise.resolve());
     mockState.deviceMonitor = {
       supported: true,
       samples: [clientSample],
-      history: [],
+      tempSamples: [
+        {
+          t: clientSample.t - 2_000,
+          cpuTempC: 43.2,
+          batteryTempC: 35.1,
+          gpuTempC: 39.8,
+        },
+        {
+          t: clientSample.t,
+          cpuTempC: 44.5,
+          batteryTempC: 35.4,
+          gpuTempC: 40.2,
+        },
+      ],
+      history: [
+        {
+          t: clientSample.t - 60_000,
+          cpu: 24,
+          mem: 55,
+          gpu: 15,
+          cpuTemp: 43.0,
+          gpuTemp: 39.5,
+          read: 0,
+          write: 0,
+          down: 200_000,
+          up: 40_000,
+          top: [],
+        },
+        {
+          t: clientSample.t,
+          cpu: 28,
+          mem: 57.5,
+          gpu: 18,
+          cpuTemp: 44.5,
+          gpuTemp: 40.2,
+          read: 0,
+          write: 0,
+          down: 420_000,
+          up: 85_000,
+          top: [],
+        },
+      ],
       extra: {
         appMemoryBytes: 240 * 1024 ** 2,
         appNativeHeapBytes: 110 * 1024 ** 2,
         appManagedHeapBytes: 60 * 1024 ** 2,
+        appCacheBytes: 42 * 1024 ** 2,
+        lowMemoryThresholdBytes: 512 * 1024 ** 2,
         thermalStatus: "fair",
+        thermalHeadroom: 72,
+        cpuTempC: 44.5,
+        cpuTempSource: "sensor",
+        gpuTempC: 40.2,
+        skinTempC: 36.8,
         batteryTempC: 35.4,
+        thermalSensors: [
+          { name: "cpu-0-0-usr", category: "cpu", tempC: 44.5 },
+          { name: "gpuss-0-usr", category: "gpu", tempC: 40.2 },
+          { name: "Battery", category: "battery", tempC: 35.4 },
+        ],
         lowMemory: false,
         lowPowerMode: false,
         cpuLoadSource: "frequency",
+        cpuGovernor: "schedutil",
+        cpuAbi: "arm64-v8a",
+        loadAvg1m: 1.42,
+        loadAvg5m: 1.18,
+        loadAvg15m: 0.95,
+        batteryVoltageMv: 4120,
+        batteryCurrentMa: -580,
+        batteryChargeCounterMah: 3840,
+        batteryHealth: "good",
+        batteryPluggedSource: "usb",
+        batteryTechnology: "Li-poly",
+        wifiRssiDbm: -54,
+        wifiFrequencyMhz: 5180,
+        wifiLinkSpeedMbps: 866,
       },
       freeingMemory: false,
       lastMemoryTrim: {
@@ -1522,10 +1604,14 @@ describe("SystemMonitorSection component rendering", () => {
         beforeAppBytes: 240 * 1024 ** 2,
         afterAppBytes: 190 * 1024 ** 2,
         reclaimedAppBytes: 50 * 1024 ** 2,
-        clearedCaches: ["imageCache", "glassCache", "jsHeap"],
+        killedBackgroundPackages: 4,
+        clearedCacheBytes: 12 * 1024 ** 2,
+        androidSystemKillRestricted: false,
+        clearedCaches: ["imageCache", "glassCache", "jsHeap", "backgroundProcesses", "diskCache"],
         latestSnapshot: null,
       },
       freeMemory,
+      openSystemSettings,
     };
 
     const container = document.createElement("div");
@@ -1541,9 +1627,51 @@ describe("SystemMonitorSection component rendering", () => {
     expect(container.textContent).toContain("Android 15 (API 35)");
     expect(container.textContent).toContain("Thermal: Warm");
     expect(container.textContent).toContain("Storage");
+    expect(container.textContent).toContain("schedutil");
+    expect(container.textContent).toContain("1.42 · 1.18 · 0.95");
     expect(container.textContent).not.toContain("Processes");
 
-    // Select the Memory tile to inspect app memory and invoke Free memory.
+    // Toggle real-time CPU temp overlay on the CPU Performance chart.
+    const cpuTempToggle = [...container.querySelectorAll("button")].find((btn) =>
+      btn.textContent?.includes("CPU temp"),
+    );
+    expect(cpuTempToggle).not.toBeUndefined();
+    act(() => {
+      cpuTempToggle!.click();
+    });
+    expect(container.textContent).toContain("Right axis:");
+
+    // Select the Thermal tile to verify real-time temperature chart, headroom, and sensors.
+    const thermalTile = container.querySelector('button[aria-label^="Thermal:"]');
+    expect(thermalTile).not.toBeNull();
+    act(() => {
+      (thermalTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain("Thermal headroom");
+    expect(container.textContent).toContain("72%");
+    expect(container.textContent).toContain("cpu-0-0-usr");
+    expect(container.textContent).toContain("44.5 °C");
+
+    // Select the Battery tile to verify richer battery specs.
+    const batteryTile = container.querySelector('button[aria-label^="Battery:"]');
+    expect(batteryTile).not.toBeNull();
+    act(() => {
+      (batteryTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain("4.12");
+    expect(container.textContent).toContain("3,840");
+    expect(container.textContent).toContain("Li-poly");
+
+    // Select the Wi-Fi tile to verify RSSI and band specs.
+    const wifiTile = container.querySelector('button[aria-label^="Wi-Fi:"]');
+    expect(wifiTile).not.toBeNull();
+    act(() => {
+      (wifiTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain("-54 dBm");
+    expect(container.textContent).toContain("5 GHz · 5180 MHz");
+
+    // Select the Memory tile to inspect app memory, cache, and invoke Free memory.
     const memoryTile = container.querySelector('button[aria-label^="Memory:"]');
     expect(memoryTile).not.toBeNull();
     act(() => {
@@ -1551,7 +1679,10 @@ describe("SystemMonitorSection component rendering", () => {
     });
 
     expect(container.textContent).toContain("GlassCode app");
+    expect(container.textContent).toContain("App cache");
+    expect(container.textContent).toContain("Low-memory threshold");
     expect(container.textContent).toContain("Memory cleanup");
+    expect(container.textContent).toContain("4 background apps trimmed");
     const freeButton = [...container.querySelectorAll("button")].find((btn) =>
       btn.textContent?.includes("Free memory"),
     );
@@ -1560,5 +1691,121 @@ describe("SystemMonitorSection component rendering", () => {
       freeButton!.click();
     });
     expect(freeMemory).toHaveBeenCalledTimes(1);
+
+    // Switch to History tab: client device defaults to 15 m (0.25) for fresh history.
+    const historyTab = container.querySelector('button[data-option="history"]');
+    expect(historyTab).not.toBeNull();
+    act(() => {
+      (historyTab as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('button[data-option="0.25"]')).not.toBeNull();
+    expect(container.textContent).toContain("15 m");
+  });
+
+  it("shows Android 14+ OS cleanup notice and System settings action on Android client device", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const openSystemSettings = vi.fn(() => Promise.resolve());
+    const clientSample: SystemMonitorSample = {
+      v: 7,
+      t: 1_700_000_040_000,
+      static: {
+        host: "Pixel 9 Pro",
+        os: "Android 15 (API 35)",
+        cpuName: "Tensor G4",
+        cores: 8,
+        threads: 8,
+        memTotal: 16 * 1024 ** 3,
+      },
+      uptime: 7200,
+      processes: 1,
+      cpu: { total: 28, cores: [20, 24, 28, 30, 25, 29, 32, 36], mhz: 2400, temp: 44.5 },
+      mem: {
+        used: 9.2 * 1024 ** 3,
+        total: 16 * 1024 ** 3,
+        available: 6.8 * 1024 ** 3,
+      },
+      disk: {
+        read: 0,
+        write: 0,
+        active: 0,
+        volumes: [
+          { name: "Internal", label: "Storage", size: 256 * 1024 ** 3, free: 120 * 1024 ** 3 },
+        ],
+      },
+      net: { down: 0, up: 0 },
+      gpu: null,
+      battery: { percent: 76, charging: false },
+      top: [],
+      sampleMs: 12,
+    };
+    const palette = getSystemMonitorPalette("dark");
+    const mockClock = {
+      displayOffsetMs: {
+        interpolate: () => 0,
+      } as unknown as import("react-native").Animated.Value,
+      anchorEpochMs: clientSample.t,
+      flowing: false,
+      getDisplayTimeMs: () => clientSample.t,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <SystemMonitorPerformance
+          samples={[clientSample]}
+          latest={clientSample}
+          clock={mockClock}
+          wide={false}
+          palette={palette}
+          isClientDevice
+          deviceExtra={{
+            appMemoryBytes: 240 * 1024 ** 2,
+            appNativeHeapBytes: 110 * 1024 ** 2,
+            appManagedHeapBytes: 60 * 1024 ** 2,
+            thermalStatus: "nominal",
+            batteryTempC: 34.0,
+            lowMemory: false,
+            lowPowerMode: false,
+            cpuLoadSource: "frequency",
+          }}
+          lastMemoryTrim={{
+            beforeAvailableBytes: 6.8 * 1024 ** 3,
+            afterAvailableBytes: 6.9 * 1024 ** 3,
+            availableDeltaBytes: 100 * 1024 ** 2,
+            beforeAppBytes: 240 * 1024 ** 2,
+            afterAppBytes: 190 * 1024 ** 2,
+            reclaimedAppBytes: 50 * 1024 ** 2,
+            killedBackgroundPackages: 0,
+            clearedCacheBytes: 12 * 1024 ** 2,
+            androidSystemKillRestricted: true,
+            clearedCaches: ["imageCache", "diskCache", "nativeTrim"],
+            latestSnapshot: null,
+          }}
+          onFreeMemory={() => undefined}
+          onOpenSystemSettings={() => void openSystemSettings()}
+          onScrubActiveChange={() => undefined}
+        />,
+      );
+    });
+
+    const memoryTile = container.querySelector('button[aria-label^="Memory:"]');
+    expect(memoryTile).not.toBeNull();
+    act(() => {
+      (memoryTile as HTMLButtonElement).click();
+    });
+
+    expect(container.textContent).toContain("Android 14+ restricts stopping other apps");
+    const settingsBtn = [...container.querySelectorAll("button")].find((btn) =>
+      btn.textContent?.includes("System settings"),
+    );
+    expect(settingsBtn).not.toBeUndefined();
+    act(() => {
+      settingsBtn!.click();
+    });
+    expect(openSystemSettings).toHaveBeenCalledTimes(1);
   });
 });

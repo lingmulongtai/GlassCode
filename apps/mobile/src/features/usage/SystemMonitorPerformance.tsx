@@ -17,10 +17,13 @@ import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { cn } from "../../lib/cn";
 import type {
+  ClientBatteryHealth,
+  ClientBatteryPluggedSource,
   ClientDeviceExtraStats,
   ClientMemoryTrimResult,
   ClientThermalStatus,
 } from "../../native/deviceMonitor";
+import type { ClientThermalSample } from "./useDeviceSystemMonitor";
 import {
   formatSystemBytes,
   formatSystemRate,
@@ -173,6 +176,43 @@ function seriesForDevice(
         ],
         maxValue: 100,
       };
+    case "temp": {
+      const cpuSamples = samples.map((s) => ({ t: s.t, value: s.cpu.temp ?? null }));
+      const gpuSamples = samples.map((s) => ({
+        t: s.t,
+        value: s.gpu?.temp ?? s.gpus?.[0]?.temp ?? null,
+      }));
+      const hasGpu = gpuSamples.some((p) => p.value !== null);
+      let peak = 60;
+      for (const p of cpuSamples) {
+        if (p.value !== null && p.value > peak) peak = p.value;
+      }
+      for (const p of gpuSamples) {
+        if (p.value !== null && p.value > peak) peak = p.value;
+      }
+      const out: SystemMonitorChartSeries[] = [
+        {
+          id: "temp-cpu",
+          color: colors.line,
+          fillOpacity: colors.fillTopOpacity,
+          samples: cpuSamples,
+        },
+      ];
+      if (hasGpu) {
+        out.push({
+          id: "temp-gpu",
+          color: palette.devices.gpu.line,
+          dashed: true,
+          fillOpacity: 0,
+          strokeWidth: 1.3,
+          samples: gpuSamples,
+        });
+      }
+      return {
+        series: out,
+        maxValue: Math.ceil(peak / 10) * 10,
+      };
+    }
   }
 }
 
@@ -220,11 +260,74 @@ function thermalStatusCopy(status: ClientThermalStatus, gt: ReturnType<typeof us
   }
 }
 
+function batteryHealthCopy(health: ClientBatteryHealth, gt: ReturnType<typeof useGT>): string {
+  switch (health) {
+    case "good":
+      return gt`Good`;
+    case "overheat":
+      return gt`Overheat`;
+    case "dead":
+      return gt`Dead`;
+    case "over_voltage":
+      return gt`Over-voltage`;
+    case "cold":
+      return gt`Cold`;
+    case "failure":
+      return gt`Failure`;
+  }
+}
+
+function batteryPluggedCopy(
+  source: ClientBatteryPluggedSource,
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (source) {
+    case "ac":
+      return gt`AC adapter`;
+    case "usb":
+      return gt`USB`;
+    case "wireless":
+      return gt`Wireless`;
+    case "dock":
+      return gt`Dock`;
+  }
+}
+
+function wifiSignalQualityCopy(rssiDbm: number, gt: ReturnType<typeof useGT>): string {
+  if (rssiDbm >= -55) return gt`Excellent`;
+  if (rssiDbm >= -67) return gt`Good`;
+  if (rssiDbm >= -77) return gt`Fair`;
+  return gt`Weak`;
+}
+
+function wifiBandLabel(freqMhz: number): string {
+  if (freqMhz >= 5925) return "6 GHz";
+  if (freqMhz >= 4900) return "5 GHz";
+  return "2.4 GHz";
+}
+
+function computeTempOverlayBounds(values: readonly (number | null | undefined)[]): {
+  readonly min: number;
+  readonly max: number;
+} {
+  let minT = 30;
+  let maxT = 80;
+  for (const val of values) {
+    if (val !== null && val !== undefined && Number.isFinite(val)) {
+      if (val < minT) minT = Math.floor(val / 10) * 10;
+      if (val > maxT) maxT = Math.ceil(val / 10) * 10;
+    }
+  }
+  if (maxT <= minT) maxT = minT + 10;
+  return { min: minT, max: maxT };
+}
+
 function deviceSummaryCopy(
   device: SystemMonitorDevice,
   latest: SystemMonitorSample,
   gt: ReturnType<typeof useGT>,
   isClientDevice = false,
+  deviceExtra?: ClientDeviceExtraStats | null,
 ): {
   readonly title: string;
   readonly primary: string;
@@ -351,6 +454,48 @@ function deviceSummaryCopy(
         accessibilityLabel: `${title}: ${pct} ${detail}`,
       };
     }
+    case "temp": {
+      const title = gt`Thermal`;
+      const primaryTemp =
+        latest.cpu.temp ??
+        (isClientDevice
+          ? (deviceExtra?.cpuTempC ?? deviceExtra?.batteryTempC ?? deviceExtra?.gpuTempC ?? null)
+          : null) ??
+        latest.gpu?.temp ??
+        latest.gpus?.[0]?.temp ??
+        null;
+      const statusText =
+        isClientDevice && deviceExtra?.thermalStatus
+          ? thermalStatusCopy(deviceExtra.thermalStatus, gt)
+          : null;
+      const primary =
+        primaryTemp !== null
+          ? `${Math.round(primaryTemp)} °C`
+          : (statusText ??
+            (isClientDevice &&
+            deviceExtra?.thermalHeadroom !== null &&
+            deviceExtra?.thermalHeadroom !== undefined
+              ? `${Math.round(deviceExtra.thermalHeadroom)}%`
+              : ""));
+      const summary =
+        primaryTemp !== null
+          ? (statusText ??
+            (latest.gpu?.temp != null && latest.cpu.temp != null
+              ? gt`GPU ${{ temp: Math.round(latest.gpu.temp) }} °C`
+              : ""))
+          : isClientDevice &&
+              deviceExtra?.thermalHeadroom !== null &&
+              deviceExtra?.thermalHeadroom !== undefined
+            ? gt`${{ percent: Math.round(deviceExtra.thermalHeadroom) }}% headroom`
+            : "";
+      return {
+        title,
+        primary,
+        numericPrimary: primaryTemp,
+        summary,
+        accessibilityLabel: `${title}: ${[primary, summary].filter(Boolean).join(" ")}`,
+      };
+    }
   }
 }
 
@@ -362,11 +507,18 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
   readonly selected: boolean;
   readonly fullWidth: boolean;
   readonly isClientDevice?: boolean;
+  readonly deviceExtra?: ClientDeviceExtraStats | null;
   readonly palette: SystemMonitorPalette;
   readonly onSelect: (id: string) => void;
 }) {
   const gt = useGT();
-  const copy = deviceSummaryCopy(props.device, props.latest, gt, props.isClientDevice);
+  const copy = deviceSummaryCopy(
+    props.device,
+    props.latest,
+    gt,
+    props.isClientDevice,
+    props.deviceExtra,
+  );
   const colors = props.palette.devices[props.device.colorKey];
   const { series, maxValue } = useMemo(
     () => seriesForDevice(props.device, props.samples, props.palette),
@@ -589,9 +741,11 @@ export function SystemMonitorPerformance(props: {
   readonly palette: SystemMonitorPalette;
   readonly isClientDevice?: boolean;
   readonly deviceExtra?: ClientDeviceExtraStats | null;
+  readonly clientTempSamples?: readonly ClientThermalSample[];
   readonly freeingMemory?: boolean;
   readonly lastMemoryTrim?: ClientMemoryTrimResult | null;
   readonly onFreeMemory?: () => void;
+  readonly onOpenSystemSettings?: () => void;
   readonly onScrubActiveChange: (active: boolean) => void;
   /** Phone layout only: the detail card sits below the tiles, so a tap scrolls to it. */
   readonly onRevealDetail?: ((detail: ViewInstance) => void) | undefined;
@@ -599,12 +753,30 @@ export function SystemMonitorPerformance(props: {
   const gt = useGT();
   const reduceMotion = useReduceMotionEnabled();
   const animationSpeed = useAppAnimationSpeed();
-  const devices = useMemo(() => buildSystemMonitorDevices(props.latest), [props.latest]);
+  const hasThermalTelemetry =
+    props.latest.cpu.temp != null ||
+    props.latest.gpu?.temp != null ||
+    (props.latest.gpus?.some((g) => g.temp != null) ?? false) ||
+    Boolean(
+      props.isClientDevice &&
+      (props.deviceExtra?.cpuTempC != null ||
+        props.deviceExtra?.batteryTempC != null ||
+        props.deviceExtra?.gpuTempC != null ||
+        props.deviceExtra?.skinTempC != null ||
+        props.deviceExtra?.thermalStatus != null ||
+        props.deviceExtra?.thermalHeadroom != null ||
+        (props.deviceExtra?.thermalSensors?.length ?? 0) > 0),
+    );
+  const devices = useMemo(
+    () => buildSystemMonitorDevices(props.latest, { includeThermal: hasThermalTelemetry }),
+    [hasThermalTelemetry, props.latest],
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedDevice = resolveSelectedDevice(devices, selectedId);
 
   const [windowSec, setWindowSec] = useState<60 | 180>(60);
   const [cpuView, setCpuView] = useState<"overview" | "cores">("overview");
+  const [showCpuTempOverlay, setShowCpuTempOverlay] = useState(false);
   const [scrub, setScrub] = useState<{
     readonly timeMs: number;
     readonly agoSeconds: number;
@@ -705,7 +877,13 @@ export function SystemMonitorPerformance(props: {
   const railEntries = useMemo<readonly SystemMonitorDeviceRailEntry[]>(() => {
     if (!props.wide) return [];
     return devices.map((device) => {
-      const copy = deviceSummaryCopy(device, props.latest, gt, props.isClientDevice);
+      const copy = deviceSummaryCopy(
+        device,
+        props.latest,
+        gt,
+        props.isClientDevice,
+        props.deviceExtra,
+      );
       const { series, maxValue } = seriesForDevice(device, props.samples, props.palette);
       let peak: number;
       if (maxValue !== null) {
@@ -731,7 +909,16 @@ export function SystemMonitorPerformance(props: {
         maxValue: peak,
       };
     });
-  }, [devices, gt, props.isClientDevice, props.latest, props.palette, props.samples, props.wide]);
+  }, [
+    devices,
+    gt,
+    props.deviceExtra,
+    props.isClientDevice,
+    props.latest,
+    props.palette,
+    props.samples,
+    props.wide,
+  ]);
 
   const [detailCardWidth, setDetailCardWidth] = useState(0);
   const handleDetailCardLayout = useCallback(
@@ -821,6 +1008,12 @@ export function SystemMonitorPerformance(props: {
     switch (selectedDevice.kind) {
       case "cpu": {
         const hasKernel = samples.some((s) => s.cpu.kernel !== null && s.cpu.kernel !== undefined);
+        const hasCpuTemp = samples.some((s) => s.cpu.temp !== null && s.cpu.temp !== undefined);
+        const cpuTempOverlayActive = hasCpuTemp && showCpuTempOverlay;
+        const cpuTempBounds = cpuTempOverlayActive
+          ? computeTempOverlayBounds(samples.map((s) => s.cpu.temp ?? null))
+          : null;
+
         const cpuSeries: SystemMonitorChartSeries[] = [
           {
             id: "cpu-total",
@@ -837,6 +1030,17 @@ export function SystemMonitorPerformance(props: {
             fillOpacity: 0,
             strokeWidth: 1.4,
             samples: samples.map((s) => ({ t: s.t, value: s.cpu.kernel ?? null })),
+          });
+        }
+        if (cpuTempBounds) {
+          cpuSeries.push({
+            id: "cpu-temp-overlay",
+            color: palette.devices.temp.line,
+            fillOpacity: 0,
+            strokeWidth: 1.5,
+            minValue: cpuTempBounds.min,
+            maxValue: cpuTempBounds.max,
+            samples: samples.map((s) => ({ t: s.t, value: s.cpu.temp ?? null })),
           });
         }
 
@@ -927,6 +1131,26 @@ export function SystemMonitorPerformance(props: {
         if (latest.static.l3 !== null && latest.static.l3 !== undefined && latest.static.l3 > 0) {
           cpuSpecs.push({ label: gt`L3 cache`, value: formatCacheSize(latest.static.l3) });
         }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.loadAvg1m !== null &&
+          props.deviceExtra?.loadAvg1m !== undefined &&
+          props.deviceExtra?.loadAvg5m !== null &&
+          props.deviceExtra?.loadAvg5m !== undefined &&
+          props.deviceExtra?.loadAvg15m !== null &&
+          props.deviceExtra?.loadAvg15m !== undefined
+        ) {
+          cpuSpecs.push({
+            label: gt`Load average`,
+            value: `${props.deviceExtra.loadAvg1m.toFixed(2)} · ${props.deviceExtra.loadAvg5m.toFixed(2)} · ${props.deviceExtra.loadAvg15m.toFixed(2)}`,
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.cpuGovernor) {
+          cpuSpecs.push({ label: gt`Governor`, value: props.deviceExtra.cpuGovernor });
+        }
+        if (props.isClientDevice && props.deviceExtra?.cpuAbi) {
+          cpuSpecs.push({ label: gt`Architecture`, value: props.deviceExtra.cpuAbi });
+        }
         if (props.isClientDevice && props.deviceExtra?.thermalStatus) {
           cpuSpecs.push({
             label: gt`Thermal`,
@@ -946,10 +1170,32 @@ export function SystemMonitorPerformance(props: {
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
-            ? scrubbedSample.cpu.kernel !== null && scrubbedSample.cpu.kernel !== undefined
-              ? gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}% · Kernel ${{ kernel: Math.round(scrubbedSample.cpu.kernel) }}%`
-              : gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}%`
+            ? (() => {
+                const base =
+                  scrubbedSample.cpu.kernel !== null && scrubbedSample.cpu.kernel !== undefined
+                    ? gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}% · Kernel ${{ kernel: Math.round(scrubbedSample.cpu.kernel) }}%`
+                    : gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}%`;
+                return cpuTempOverlayActive &&
+                  scrubbedSample.cpu.temp !== null &&
+                  scrubbedSample.cpu.temp !== undefined
+                  ? `${base} · ${Math.round(scrubbedSample.cpu.temp)} °C`
+                  : base;
+              })()
             : null;
+
+        const cpuLegendItems: { label: string; color: string; dashed?: boolean }[] = [
+          { label: gt`Total`, color: deviceColors.line },
+        ];
+        if (hasKernel) {
+          cpuLegendItems.push({
+            label: gt`Kernel time`,
+            color: deviceColors.secondaryLine,
+            dashed: true,
+          });
+        }
+        if (cpuTempOverlayActive) {
+          cpuLegendItems.push({ label: gt`Temperature`, color: palette.devices.temp.line });
+        }
 
         return (
           <View className="gap-3">
@@ -983,7 +1229,36 @@ export function SystemMonitorPerformance(props: {
               ) : (
                 <View />
               )}
-              {windowToggle}
+              <View className="flex-row flex-wrap items-center gap-2">
+                {cpuView === "overview" && hasCpuTemp ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: cpuTempOverlayActive }}
+                    onPress={() => setShowCpuTempOverlay((prev) => !prev)}
+                    className={cn(
+                      "min-h-[34px] flex-row items-center gap-1.5 rounded-full px-3 py-1.5",
+                      cpuTempOverlayActive ? "bg-subtle-strong" : "bg-subtle/50",
+                    )}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: cpuTempOverlayActive
+                        ? palette.devices.temp.line
+                        : palette.frameBorder,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 10,
+                        height: 2,
+                        borderRadius: 1,
+                        backgroundColor: palette.devices.temp.line,
+                      }}
+                    />
+                    <Text className="text-xs text-foreground">{gt`CPU temp`}</Text>
+                  </Pressable>
+                ) : null}
+                {windowToggle}
+              </View>
             </View>
 
             {cpuView === "cores" && latest.cpu.cores.length > 1 ? (
@@ -996,9 +1271,19 @@ export function SystemMonitorPerformance(props: {
               />
             ) : (
               <View className="gap-1.5">
-                <View className="flex-row items-center justify-between">
+                <View className="flex-row items-center justify-between gap-2">
                   {chartCaption(cpuChartLabel, scrubText)}
-                  <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
+                    {cpuTempBounds ? (
+                      <Text
+                        className="text-xs tabular-nums"
+                        style={{ color: palette.devices.temp.text }}
+                      >
+                        {`${cpuTempBounds.max} °C`}
+                      </Text>
+                    ) : null}
+                  </View>
                 </View>
                 <SystemMonitorChart
                   series={cpuSeries}
@@ -1016,14 +1301,17 @@ export function SystemMonitorPerformance(props: {
                   accessibilityLabel={gt`CPU utilization chart, currently ${{ percent: Math.round(latest.cpu.total) }}%`}
                 />
                 {timeAxisRow}
-                {hasKernel ? (
-                  <ChartLegend
-                    items={[
-                      { label: gt`Total`, color: deviceColors.line },
-                      { label: gt`Kernel time`, color: deviceColors.secondaryLine, dashed: true },
-                    ]}
-                  />
+                {cpuTempBounds ? (
+                  <View className="flex-row items-center justify-end">
+                    <Text
+                      className="text-[11px] tabular-nums"
+                      style={{ color: palette.devices.temp.text }}
+                    >
+                      {gt`Right axis: ${{ min: cpuTempBounds.min }}–${{ max: cpuTempBounds.max }} °C`}
+                    </Text>
+                  </View>
                 ) : null}
+                <ChartLegend items={cpuLegendItems} />
               </View>
             )}
 
@@ -1226,6 +1514,31 @@ export function SystemMonitorPerformance(props: {
             value: formatSystemBytes(props.deviceExtra.appManagedHeapBytes),
           });
         }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.appCacheBytes !== null &&
+          props.deviceExtra?.appCacheBytes !== undefined &&
+          props.deviceExtra.appCacheBytes > 0
+        ) {
+          memSpecs.push({
+            label: gt`App cache`,
+            value: formatSystemBytes(props.deviceExtra.appCacheBytes),
+          });
+        }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.lowMemoryThresholdBytes !== null &&
+          props.deviceExtra?.lowMemoryThresholdBytes !== undefined &&
+          props.deviceExtra.lowMemoryThresholdBytes > 0
+        ) {
+          memSpecs.push({
+            label: gt`Low-memory threshold`,
+            value: formatSystemBytes(props.deviceExtra.lowMemoryThresholdBytes),
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.lowMemory) {
+          memSpecs.push({ label: gt`Memory pressure`, value: gt`Low` });
+        }
 
         const trimResult = props.lastMemoryTrim ?? null;
         const trimSummary = (() => {
@@ -1236,6 +1549,16 @@ export function SystemMonitorPerformance(props: {
           }
           if (trimResult.availableDeltaBytes > 1024 * 128) {
             parts.push(gt`Free +${{ bytes: formatSystemBytes(trimResult.availableDeltaBytes) }}`);
+          }
+          if ((trimResult.clearedCacheBytes ?? 0) > 1024 * 64) {
+            parts.push(
+              gt`Cache -${{ bytes: formatSystemBytes(trimResult.clearedCacheBytes ?? 0) }}`,
+            );
+          }
+          if ((trimResult.killedBackgroundPackages ?? 0) > 0) {
+            parts.push(
+              gt`${{ count: trimResult.killedBackgroundPackages ?? 0 }} background apps trimmed`,
+            );
           }
           return parts.length > 0 ? parts.join(" · ") : gt`Caches cleared · memory already tidy`;
         })();
@@ -1293,26 +1616,38 @@ export function SystemMonitorPerformance(props: {
             {renderMetricsAndSpecs(memMetrics, memSpecs)}
 
             {props.isClientDevice && props.onFreeMemory ? (
-              <View className="gap-2 border-t border-separator pt-3">
-                <View className="flex-row flex-wrap items-center justify-between gap-2">
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-sm font-t3-medium text-foreground">
-                      {gt`Memory cleanup`}
-                    </Text>
-                    <Text className="text-xs text-foreground-muted">
-                      {Platform.OS === "android"
-                        ? gt`Clears GlassCode image, glass, and runtime caches and triggers garbage collection. Android does not allow apps to force-stop other apps.`
+              <View className="gap-2.5 border-t border-separator pt-3">
+                <View className="gap-0.5">
+                  <Text className="text-sm font-t3-medium text-foreground">
+                    {gt`Memory cleanup`}
+                  </Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {trimResult?.androidSystemKillRestricted
+                      ? gt`Cleared GlassCode caches, temp files, and runtime memory. Android 14+ restricts stopping other apps without ADB/Shizuku/root. Use System settings for OS-level cleanup.`
+                      : Platform.OS === "android"
+                        ? gt`Clears GlassCode image, glass, and temp caches, triggers GC, and trims eligible background apps. Android 14+ restricts stopping other apps without ADB/Shizuku/root.`
                         : gt`Clears GlassCode image and runtime memory caches to reduce app footprint.`}
-                    </Text>
-                  </View>
+                  </Text>
+                </View>
+                <View className="flex-row flex-wrap items-center gap-2">
                   <Button
                     tone="primary"
+                    size="compact"
                     icon="trash"
                     label={props.freeingMemory ? gt`Freeing…` : gt`Free memory`}
                     loading={props.freeingMemory}
                     disabled={props.freeingMemory}
                     onPress={props.onFreeMemory}
                   />
+                  {props.onOpenSystemSettings ? (
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      icon="gearshape"
+                      label={gt`System settings`}
+                      onPress={props.onOpenSystemSettings}
+                    />
+                  ) : null}
                 </View>
                 {trimSummary ? (
                   <Text
@@ -1644,6 +1979,26 @@ export function SystemMonitorPerformance(props: {
           if (adapter.ipv4) {
             netSpecs.push({ label: gt`IPv4 address`, value: adapter.ipv4 });
           }
+          if (props.isClientDevice && adapter.kind === "wifi") {
+            if (
+              props.deviceExtra?.wifiRssiDbm !== null &&
+              props.deviceExtra?.wifiRssiDbm !== undefined
+            ) {
+              netSpecs.push({
+                label: gt`Signal strength`,
+                value: `${props.deviceExtra.wifiRssiDbm} dBm (${wifiSignalQualityCopy(props.deviceExtra.wifiRssiDbm, gt)})`,
+              });
+            }
+            if (
+              props.deviceExtra?.wifiFrequencyMhz !== null &&
+              props.deviceExtra?.wifiFrequencyMhz !== undefined
+            ) {
+              netSpecs.push({
+                label: gt`Wi-Fi band`,
+                value: `${wifiBandLabel(props.deviceExtra.wifiFrequencyMhz)} · ${props.deviceExtra.wifiFrequencyMhz} MHz`,
+              });
+            }
+          }
         }
 
         const scrubText =
@@ -1931,13 +2286,68 @@ export function SystemMonitorPerformance(props: {
             numericValue: bat.remainingSec,
           });
         }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.batteryVoltageMv !== null &&
+          props.deviceExtra?.batteryVoltageMv !== undefined
+        ) {
+          batMetrics.push({
+            label: gt`Voltage`,
+            value: (props.deviceExtra.batteryVoltageMv / 1000).toFixed(2),
+            numericValue: props.deviceExtra.batteryVoltageMv,
+            unit: "V",
+          });
+        }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.batteryCurrentMa !== null &&
+          props.deviceExtra?.batteryCurrentMa !== undefined
+        ) {
+          const ma = props.deviceExtra.batteryCurrentMa;
+          batMetrics.push({
+            label: gt`Current`,
+            value: `${ma >= 0 ? "+" : ""}${Math.round(ma)}`,
+            numericValue: ma,
+            unit: "mA",
+          });
+        }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.batteryChargeCounterMah !== null &&
+          props.deviceExtra?.batteryChargeCounterMah !== undefined
+        ) {
+          batMetrics.push({
+            label: gt`Remaining charge`,
+            value: Math.round(props.deviceExtra.batteryChargeCounterMah).toLocaleString(),
+            numericValue: props.deviceExtra.batteryChargeCounterMah,
+            unit: "mAh",
+          });
+        }
 
         const batSpecs: SpecRowItem[] = [];
         if (bat.health !== null && bat.health !== undefined) {
           batSpecs.push({ label: gt`Battery health`, value: `${Math.round(bat.health)}%` });
         }
+        if (props.isClientDevice && props.deviceExtra?.batteryHealth) {
+          batSpecs.push({
+            label: gt`Condition`,
+            value: batteryHealthCopy(props.deviceExtra.batteryHealth, gt),
+          });
+        }
         if (bat.cycles !== null && bat.cycles !== undefined) {
           batSpecs.push({ label: gt`Cycle count`, value: bat.cycles.toLocaleString() });
+        }
+        if (props.isClientDevice && props.deviceExtra?.batteryPluggedSource) {
+          batSpecs.push({
+            label: gt`Charge source`,
+            value: batteryPluggedCopy(props.deviceExtra.batteryPluggedSource, gt),
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.batteryTechnology) {
+          batSpecs.push({
+            label: gt`Technology`,
+            value: props.deviceExtra.batteryTechnology,
+          });
         }
         if (
           props.isClientDevice &&
@@ -1996,6 +2406,276 @@ export function SystemMonitorPerformance(props: {
           </View>
         );
       }
+
+      case "temp": {
+        const extra = props.isClientDevice ? props.deviceExtra : null;
+        const clientTemps = props.isClientDevice ? (props.clientTempSamples ?? []) : [];
+        const hasDistinctCpuSensor =
+          props.isClientDevice && extra?.cpuTempSource === "sensor" && extra.cpuTempC != null;
+
+        const cpuTempSeries: ChartDataSample[] =
+          clientTemps.length > 0
+            ? clientTemps.map((entry) => ({
+                t: entry.t,
+                value: entry.cpuTempC ?? entry.batteryTempC,
+              }))
+            : samples.map((s) => ({ t: s.t, value: s.cpu.temp ?? null }));
+        const batteryTempSeries: ChartDataSample[] = hasDistinctCpuSensor
+          ? clientTemps.map((entry) => ({ t: entry.t, value: entry.batteryTempC }))
+          : [];
+        const gpuTempSeries: ChartDataSample[] =
+          clientTemps.length > 0
+            ? clientTemps.map((entry) => ({ t: entry.t, value: entry.gpuTempC }))
+            : samples.map((s) => ({ t: s.t, value: s.gpu?.temp ?? s.gpus?.[0]?.temp ?? null }));
+
+        const hasCpuLine = cpuTempSeries.some((p) => p.value !== null);
+        const hasBatteryLine = batteryTempSeries.some((p) => p.value !== null);
+        const hasGpuLine = gpuTempSeries.some((p) => p.value !== null);
+        const hasAnyChartTemp = hasCpuLine || hasBatteryLine || hasGpuLine;
+
+        let peakTemp = 60;
+        for (const p of cpuTempSeries) {
+          if (p.value !== null && p.value > peakTemp) peakTemp = p.value;
+        }
+        for (const p of batteryTempSeries) {
+          if (p.value !== null && p.value > peakTemp) peakTemp = p.value;
+        }
+        for (const p of gpuTempSeries) {
+          if (p.value !== null && p.value > peakTemp) peakTemp = p.value;
+        }
+        const tempMax = Math.ceil(peakTemp / 10) * 10;
+
+        const thermalSeries: SystemMonitorChartSeries[] = [];
+        const thermalLegend: { label: string; color: string; dashed?: boolean }[] = [];
+        if (hasCpuLine) {
+          thermalSeries.push({
+            id: "thermal-cpu",
+            color: deviceColors.line,
+            fillOpacity: deviceColors.fillTopOpacity,
+            samples: cpuTempSeries,
+          });
+          thermalLegend.push({
+            label:
+              props.isClientDevice && extra?.cpuTempSource === "battery"
+                ? gt`Battery`
+                : gt`CPU / SoC`,
+            color: deviceColors.line,
+          });
+        }
+        if (hasBatteryLine) {
+          thermalSeries.push({
+            id: "thermal-battery",
+            color: palette.devices.battery.line,
+            dashed: true,
+            fillOpacity: 0,
+            strokeWidth: 1.4,
+            samples: batteryTempSeries,
+          });
+          thermalLegend.push({
+            label: gt`Battery`,
+            color: palette.devices.battery.line,
+            dashed: true,
+          });
+        }
+        if (hasGpuLine) {
+          thermalSeries.push({
+            id: "thermal-gpu",
+            color: palette.devices.gpu.line,
+            dashed: true,
+            fillOpacity: 0,
+            strokeWidth: 1.4,
+            samples: gpuTempSeries,
+          });
+          thermalLegend.push({
+            label: gt`GPU`,
+            color: palette.devices.gpu.line,
+            dashed: true,
+          });
+        }
+
+        const currentCpuTemp = extra?.cpuTempC ?? latest.cpu.temp ?? null;
+        const currentBatteryTemp = extra?.batteryTempC ?? null;
+        const currentGpuTemp =
+          extra?.gpuTempC ?? latest.gpu?.temp ?? latest.gpus?.[0]?.temp ?? null;
+        const currentSkinTemp = extra?.skinTempC ?? null;
+        const currentHeadroom = extra?.thermalHeadroom ?? null;
+
+        const tempMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+        }[] = [];
+        if (currentCpuTemp !== null) {
+          tempMetrics.push({
+            label:
+              props.isClientDevice && extra?.cpuTempSource === "battery"
+                ? gt`Device temp`
+                : gt`CPU / SoC`,
+            value: currentCpuTemp.toFixed(1),
+            numericValue: currentCpuTemp,
+            unit: "°C",
+          });
+        }
+        if (
+          currentBatteryTemp !== null &&
+          (extra?.cpuTempSource !== "battery" || currentCpuTemp === null)
+        ) {
+          tempMetrics.push({
+            label: gt`Battery`,
+            value: currentBatteryTemp.toFixed(1),
+            numericValue: currentBatteryTemp,
+            unit: "°C",
+          });
+        }
+        if (currentGpuTemp !== null) {
+          tempMetrics.push({
+            label: gt`GPU`,
+            value: currentGpuTemp.toFixed(1),
+            numericValue: currentGpuTemp,
+            unit: "°C",
+          });
+        }
+        if (currentSkinTemp !== null) {
+          tempMetrics.push({
+            label: gt`Chassis`,
+            value: currentSkinTemp.toFixed(1),
+            numericValue: currentSkinTemp,
+            unit: "°C",
+          });
+        }
+        if (extra?.thermalStatus) {
+          tempMetrics.push({
+            label: gt`Status`,
+            value: thermalStatusCopy(extra.thermalStatus, gt),
+            numericValue: null,
+          });
+        }
+        if (currentHeadroom !== null) {
+          tempMetrics.push({
+            label: gt`Headroom`,
+            value: String(Math.round(currentHeadroom)),
+            numericValue: currentHeadroom,
+            unit: "%",
+          });
+        }
+
+        const tempSpecs: SpecRowItem[] = [];
+        const seenLabels = new Set<string>();
+        const pushSpec = (label: string, value: string) => {
+          if (seenLabels.has(label)) return;
+          seenLabels.add(label);
+          tempSpecs.push({ label, value });
+        };
+        if (extra?.cpuTempSource) {
+          pushSpec(
+            gt`Primary sensor`,
+            extra.cpuTempSource === "sensor" ? gt`Thermal zone` : gt`Battery sensor`,
+          );
+        }
+        if (extra?.lowPowerMode) {
+          pushSpec(gt`Power saver`, gt`On`);
+        }
+        if (extra?.thermalSensors && extra.thermalSensors.length > 0) {
+          for (const sensor of extra.thermalSensors) {
+            pushSpec(sensor.name, `${sensor.tempC.toFixed(1)} °C`);
+          }
+        }
+
+        const scrubText =
+          scrubbedSample && scrubAgoSeconds !== null
+            ? (() => {
+                const parts: string[] = [];
+                if (scrubbedSample.cpu.temp != null) {
+                  parts.push(`${Math.round(scrubbedSample.cpu.temp)} °C`);
+                }
+                const sGpuTemp = scrubbedSample.gpu?.temp ?? scrubbedSample.gpus?.[0]?.temp ?? null;
+                if (sGpuTemp != null) {
+                  parts.push(gt`GPU ${{ temp: Math.round(sGpuTemp) }} °C`);
+                }
+                return parts.length > 0
+                  ? gt`${{ seconds: scrubAgoSeconds }} s ago · ${{ detail: parts.join(" · ") }}`
+                  : null;
+              })()
+            : null;
+
+        const headroomColor =
+          currentHeadroom !== null
+            ? currentHeadroom >= 50
+              ? palette.devices.net.line
+              : currentHeadroom >= 20
+                ? deviceColors.line
+                : "#ef4444"
+            : deviceColors.line;
+
+        return (
+          <View className="gap-3">
+            <View className="flex-row flex-wrap items-baseline justify-between gap-2">
+              <Text className="text-xl font-t3-semibold text-foreground">{gt`Thermal`}</Text>
+              {extra?.thermalStatus ? (
+                <Text className="text-xs text-foreground-muted">
+                  {thermalStatusCopy(extra.thermalStatus, gt)}
+                </Text>
+              ) : null}
+            </View>
+            {hasAnyChartTemp ? (
+              <View className="flex-row items-center justify-end">{windowToggle}</View>
+            ) : null}
+
+            {hasAnyChartTemp ? (
+              <View className="gap-1.5">
+                <View className="flex-row items-center justify-between">
+                  {chartCaption(gt`Temperature`, scrubText)}
+                  <Text className="text-xs tabular-nums text-foreground-muted">
+                    {`${tempMax} °C`}
+                  </Text>
+                </View>
+                <SystemMonitorChart
+                  series={thermalSeries}
+                  height={chartHeight}
+                  maxValue={tempMax}
+                  windowMs={windowMs}
+                  clock={props.clock}
+                  framed
+                  frameBorderColor={palette.frameBorder}
+                  gridColor={palette.gridLine}
+                  scrubMode="hold"
+                  cursorTimeMs={scrubTimeMs}
+                  cursorColor={palette.cursorLine}
+                  onScrubTimeChange={handleScrubChange}
+                  accessibilityLabel={
+                    currentCpuTemp !== null
+                      ? gt`Temperature chart, currently ${{ temp: Math.round(currentCpuTemp) }} °C`
+                      : gt`Temperature chart`
+                  }
+                />
+                {timeAxisRow}
+                <ChartLegend items={thermalLegend} />
+              </View>
+            ) : null}
+
+            {currentHeadroom !== null ? (
+              <View className="gap-1.5">
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {gt`Thermal headroom`}
+                  </Text>
+                  <Text className="text-xs tabular-nums text-foreground">
+                    {`${Math.round(currentHeadroom)}%`}
+                  </Text>
+                </View>
+                <AnimatedMeterBar
+                  fraction={currentHeadroom / 100}
+                  color={headroomColor}
+                  accessibilityLabel={gt`Thermal headroom: ${{ percent: Math.round(currentHeadroom) }}%`}
+                />
+              </View>
+            ) : null}
+
+            {renderMetricsAndSpecs(tempMetrics, tempSpecs)}
+          </View>
+        );
+      }
     }
   };
 
@@ -2047,6 +2727,7 @@ export function SystemMonitorPerformance(props: {
                 selected={device.id === selectedDevice.id}
                 fullWidth={row.length === 1}
                 isClientDevice={props.isClientDevice}
+                deviceExtra={props.deviceExtra}
                 palette={props.palette}
                 onSelect={selectTile}
               />
