@@ -39,8 +39,16 @@ export function preserveReadingPosition(
   let width: number | null = null;
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
+  let captureFrame: number | null = null;
+
+  const cancelPendingCapture = () => {
+    if (captureFrame === null) return;
+    cancelAnimationFrame(captureFrame);
+    captureFrame = null;
+  };
 
   const capture = () => {
+    cancelPendingCapture();
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
@@ -104,6 +112,7 @@ export function preserveReadingPosition(
       capture();
       return;
     }
+    cancelPendingCapture();
     width = nextWidth;
     restore();
     if (frame !== null) cancelAnimationFrame(frame);
@@ -114,13 +123,22 @@ export function preserveReadingPosition(
       capture();
     });
   });
+  // Coalesce typing/caret events into one frame to avoid forcing synchronous reflow mid-keystroke.
+  const scheduleCapture = () => {
+    if (frame !== null || captureFrame !== null) return;
+    captureFrame = requestAnimationFrame(() => {
+      captureFrame = null;
+      capture();
+    });
+  };
   scroller.addEventListener("scroll", capture, { passive: true });
-  scroller.addEventListener("input", capture);
+  scroller.addEventListener("input", scheduleCapture);
   const captureSelection = () => {
-    if (document.activeElement === scroller) capture();
+    if (document.activeElement === scroller) scheduleCapture();
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
+    cancelPendingCapture();
     if (frame !== null) cancelAnimationFrame(frame);
     anchor = null;
     // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
@@ -134,9 +152,10 @@ export function preserveReadingPosition(
   scroller.addEventListener("touchmove", interrupt, { passive: true });
   return () => {
     stop();
+    cancelPendingCapture();
     if (frame !== null) cancelAnimationFrame(frame);
     scroller.removeEventListener("scroll", capture);
-    scroller.removeEventListener("input", capture);
+    scroller.removeEventListener("input", scheduleCapture);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
     scroller.removeEventListener("touchmove", interrupt);

@@ -139,7 +139,7 @@ export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 export const DraftId = Schema.String.pipe(Schema.brand("DraftId"));
 export type DraftId = typeof DraftId.Type;
 
-const COMPOSER_PERSIST_DEBOUNCE_MS = 300;
+const COMPOSER_PERSIST_DEBOUNCE_MS = 1_000;
 
 type ComposerPersistState =
   | { capturedState: ComposerDraftStoreState }
@@ -313,8 +313,15 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
 };
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
+  const flushDraftStorage = () => {
     composerDebouncedStorage.flush();
+  };
+  window.addEventListener("beforeunload", flushDraftStorage);
+  window.addEventListener("pagehide", flushDraftStorage);
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") composerDebouncedStorage.flush();
   });
 }
 
@@ -4934,6 +4941,40 @@ composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.
 
 export const useComposerDraftStore = composerDraftStore;
 
+type DraftModelPickEntry = readonly [
+  key: string,
+  activeProvider: ProviderInstanceId,
+  pick: ModelSelection,
+];
+
+function collectDraftModelPicks(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+): ReadonlyArray<DraftModelPickEntry> {
+  const picks: DraftModelPickEntry[] = [];
+  for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
+    // Local drafts can materialize a shell before their first turn is submitted.
+    if (state.draftThreadsByThreadKey[key] || draft.activeProvider === null) continue;
+    const pick = draft.modelSelectionByProvider[draft.activeProvider];
+    if (!pick) continue;
+    picks.push([key, draft.activeProvider, pick]);
+  }
+  return picks;
+}
+
+function sameDraftModelPicks(
+  left: ReadonlyArray<DraftModelPickEntry>,
+  right: ReadonlyArray<DraftModelPickEntry>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a[0] !== b[0] || a[1] !== b[1]) return false;
+    if (a[2] !== b[2] && !Equal.equals(a[2], b[2])) return false;
+  }
+  return true;
+}
+
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
@@ -4943,21 +4984,29 @@ export function subscribeComposerDraftModelReconciliation(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, unknown>>;
   readonly pendingThreadIdsAtom: (environmentId: EnvironmentId) => Atom.Atom<ReadonlySet<ThreadId>>;
 }): () => void {
-  const draftsAtom = Atom.make(composerDraftStore.getState());
-  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
-    input.registry.set(draftsAtom, state),
-  );
+  let previousPicks = collectDraftModelPicks(composerDraftStore.getState());
+  const draftPicksAtom = Atom.make<ReadonlyArray<DraftModelPickEntry>>(previousPicks);
+  const unsubscribeDrafts = composerDraftStore.subscribe((state, previous) => {
+    if (
+      state.draftsByThreadKey === previous.draftsByThreadKey &&
+      state.draftThreadsByThreadKey === previous.draftThreadsByThreadKey
+    ) {
+      return;
+    }
+    const nextPicks = collectDraftModelPicks(state);
+    if (sameDraftModelPicks(previousPicks, nextPicks)) return;
+    previousPicks = nextPicks;
+    input.registry.set(draftPicksAtom, nextPicks);
+  });
   const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
   const matchesAtom = Atom.make((get) => {
-    const state = get(draftsAtom);
+    const picks = get(draftPicksAtom);
     const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerThreadDraftState]> = [];
-    for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
-      // Local drafts can materialize a shell before their first turn is submitted.
-      if (state.draftThreadsByThreadKey[key] || draft.activeProvider === null) continue;
+    const matches: Array<DraftModelPickEntry> = [];
+    for (const entry of picks) {
+      const [key, , pick] = entry;
       const ref = parseScopedThreadKey(key);
-      const pick = draft.modelSelectionByProvider[draft.activeProvider];
-      if (!ref || !pick || !threadKeys.has(key)) continue;
+      if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
       if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
@@ -4972,7 +5021,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
         authoritativeThread &&
         draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
       ) {
-        matches.push([key, draft]);
+        matches.push(entry);
       }
     }
     return matches;
@@ -4982,15 +5031,20 @@ export function subscribeComposerDraftModelReconciliation(input: {
     (matches) => {
       if (matches.length === 0) return;
       composerDraftStore.setState((state) => {
-        const drafts = { ...state.draftsByThreadKey };
-        for (const [key, matchedDraft] of matches) {
-          if (drafts[key] !== matchedDraft) continue;
-          const { modelSelectionExplicit: _explicit, ...retained } = matchedDraft;
+        let drafts: Record<string, ComposerThreadDraftState> | undefined;
+        for (const [key, matchedProvider, matchedPick] of matches) {
+          if (state.draftThreadsByThreadKey[key]) continue;
+          const currentDraft = state.draftsByThreadKey[key];
+          if (!currentDraft || currentDraft.activeProvider !== matchedProvider) continue;
+          const currentPick = currentDraft.modelSelectionByProvider[matchedProvider];
+          if (currentPick !== matchedPick && !Equal.equals(currentPick, matchedPick)) continue;
+          drafts ??= { ...state.draftsByThreadKey };
+          const { modelSelectionExplicit: _explicit, ...retained } = currentDraft;
           const draft = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
           if (shouldRemoveDraft(draft)) delete drafts[key];
           else drafts[key] = draft;
         }
-        return { draftsByThreadKey: drafts };
+        return drafts ? { draftsByThreadKey: drafts } : state;
       });
     },
     { immediate: true },
@@ -5009,10 +5063,20 @@ export function subscribeMovedComposerDrafts(
     Object.entries(drafts).flatMap(([key, draft]) =>
       composerDraftHasUserContent(draft) ? [key] : [],
     );
-  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
-  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
-    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
-  );
+  let previousKeys = draftKeysOf(composerDraftStore.getState().draftsByThreadKey);
+  const draftKeysAtom = Atom.make<ReadonlyArray<string>>(previousKeys);
+  const unsubscribeDrafts = composerDraftStore.subscribe((state, previous) => {
+    if (state.draftsByThreadKey === previous.draftsByThreadKey) return;
+    const nextKeys = draftKeysOf(state.draftsByThreadKey);
+    if (
+      nextKeys.length === previousKeys.length &&
+      nextKeys.every((key, index) => key === previousKeys[index])
+    ) {
+      return;
+    }
+    previousKeys = nextKeys;
+    input.registry.set(draftKeysAtom, nextKeys);
+  });
   const unsubscribeMoves = subscribeMovedThreadDrafts({
     ...input,
     draftKeysAtom,

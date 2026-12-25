@@ -1179,3 +1179,29 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("suppresses composer triggers during IME composition and re-enables them on compositionend", async () => {
+  const changes: Array<{ value: string; suppressTrigger: boolean; textChanged: boolean }> = [];
+  await using screen = await mountEditor(
+    "·",
+    true,
+    [],
+    (value, _cursor, _expanded, suppress, _ctx, textChanged) => {
+      changes.push({ value, suppressTrigger: suppress, textChanged });
+    },
+  );
+  const { editor } = screen;
+  await act(async () => {
+    editor.view.focus();
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  await replaceDomText(editor, "@src", true);
+  expect(changes.at(-1)).toEqual({ value: "@src", suppressTrigger: true, textChanged: true });
+
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "@src" }));
+  });
+  await vi.waitFor(() =>
+    expect(changes.at(-1)).toEqual({ value: "@src", suppressTrigger: false, textChanged: true }),
+  );
+});

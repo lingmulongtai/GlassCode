@@ -1,6 +1,6 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
   markdownMathRanges,
@@ -619,6 +619,26 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+  it("skips WASM parsing in markdownMathRanges when no math delimiters are present", () => {
+    using decodeSpy = vi.spyOn(TextDecoder.prototype, "decode");
+    for (const sample of [
+      "Run $skill on this repo",
+      "Budget is $100 total",
+      String.raw`Open C:\foo\bar.ts`,
+      String.raw`Line break escape \n here`,
+      "Price $5\nNext line $10",
+    ]) {
+      expect(markdownMathRanges(sample)).toEqual([]);
+    }
+    expect(decodeSpy).not.toHaveBeenCalled();
+
+    expect(markdownMathRanges("Energy $x^2$")).toEqual([{ start: 7, end: 12 }]);
+    expect(markdownMathRanges("$$\nx^2\n$$")).toEqual([{ start: 0, end: 9 }]);
+    expect(markdownMathRanges(String.raw`Inline \(a+b\)`)).toEqual([{ start: 7, end: 14 }]);
+    expect(markdownMathRanges(String.raw`Block \[a+b\]`)).toEqual([{ start: 6, end: 13 }]);
+    expect(markdownMathRanges("```math\nx^2\n```")).toEqual([{ start: 0, end: 15 }]);
+    expect(decodeSpy).toHaveBeenCalledTimes(5);
   });
 });
 

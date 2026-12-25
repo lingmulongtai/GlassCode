@@ -396,4 +396,37 @@ describe("assistant citation cursor offsets", () => {
     }
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
   });
+
+  it("handles plain text fast paths and keeps model, secret, currency skill, and file-link tokens collapsed", () => {
+    const plain = "Just ordinary prose with numbers 12345 and punctuation.";
+    expect(collapseExpandedComposerCursor(plain, 12)).toBe(12);
+    expect(expandCollapsedComposerCursor(plain, 12)).toBe(12);
+    expect(clampCollapsedComposerCursor(plain, 999)).toBe(plain.length);
+    expect(clampCollapsedComposerCursor(plain, Number.POSITIVE_INFINITY)).toBe(plain.length);
+
+    const modelText = "Use model:codex/gpt-5 now";
+    expect(collapseExpandedComposerCursor(modelText, modelText.length)).toBe(
+      "Use ".length + 1 + " now".length,
+    );
+    expect(expandCollapsedComposerCursor(modelText, "Use ".length + 1)).toBe(
+      "Use model:codex/gpt-5".length,
+    );
+
+    const secretRef =
+      "API_KEY (saved in `/tmp/secrets/files/0123456789abcdef0123456789abcdef`; read it inside commands and never print it)";
+    const secretText = `Check ${secretRef} please`;
+    expect(collapseExpandedComposerCursor(secretText, secretText.length)).toBe(
+      "Check ".length + 1 + " please".length,
+    );
+
+    const currencySkillText = "Run €review please";
+    expect(collapseExpandedComposerCursor(currencySkillText, currencySkillText.length)).toBe(
+      "Run ".length + 1 + " please".length,
+    );
+
+    const fileLinkText = "See [a.ts](src/a.ts) now";
+    expect(collapseExpandedComposerCursor(fileLinkText, fileLinkText.length)).toBe(
+      "See ".length + 1 + " now".length,
+    );
+  });
 });

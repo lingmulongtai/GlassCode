@@ -164,6 +164,19 @@ export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> 
   return useAtomValue(paletteThreadShellsAtom);
 }
 
+// Only the composer @-menu reads this while open, so it reseeds from live rows on each open.
+const composerMenuThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while the composer @-menu is open. */
+export function useComposerMenuThreadShells(
+  enabled: boolean,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? composerMenuThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }

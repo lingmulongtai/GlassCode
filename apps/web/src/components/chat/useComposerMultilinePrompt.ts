@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 
 function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
@@ -19,15 +19,25 @@ function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
   return bounds.height > lineHeight + 1 || bounds.width > expandedWidth + 1;
 }
 
-/** Whether the prompt wraps, and the ref callback that measures it on the composer body. */
-export function useComposerMultilinePrompt(): readonly [
-  boolean,
-  (body: HTMLElement | null) => (() => void) | undefined,
-] {
+/** Whether the prompt wraps, the body ref setter, and an imperative pre-blur check. */
+export function useComposerMultilinePrompt(
+  enabled: boolean,
+): readonly [boolean, (body: HTMLElement | null) => void, () => void] {
+  const [body, setBody] = useState<HTMLElement | null>(null);
   const [isMultiline, setIsMultiline] = useState(false);
   const measuredMultiline = useRef(false);
-  const observeBody = (body: HTMLElement | null) => {
+
+  const measureNow = () => {
     if (!body) return;
+    const next = measureComposerMultilinePrompt(body);
+    if (next === null || next === measuredMultiline.current) return;
+    measuredMultiline.current = next;
+    setIsMultiline(next);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer body layout and DOM mutations only when mobile collapse depends on wrapping
+  useEffect(() => {
+    if (!enabled || !body) return;
     // Measuring reads layout, so one measurement per frame runs after all of the frame's DOM
     // writes instead of forcing a layout after each mutation.
     let frame: number | null = null;
@@ -51,6 +61,7 @@ export function useComposerMultilinePrompt(): readonly [
       stopObserving();
       mutationObserver.disconnect();
     };
-  };
-  return [isMultiline, observeBody] as const;
+  }, [body, enabled]);
+
+  return [isMultiline, setBody, measureNow] as const;
 }

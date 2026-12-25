@@ -1430,6 +1430,7 @@ function ComposerPromptEditorTiptapInner(
     expandedCursor: initialExpandedCursor,
     contextIds: literalText ? [] : collectInlineContextIds(value),
   });
+  const suppressedTriggerDuringCompositionRef = useRef(false);
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
@@ -1501,8 +1502,10 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.contextIds.length === contextIds.length &&
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
     );
+    const composing = updated.view.composing;
+    const compositionCommit = !composing && suppressedTriggerDuringCompositionRef.current;
     if (isApplyingControlledUpdateRef.current || transaction.getMeta(SILENT_SELECTION_META)) return;
-    if (!snapshotChanged) {
+    if (!snapshotChanged && !compositionCommit) {
       if (didComposerSelectionChangeVisibly(previousSelectionRange, nextSelectionRange)) {
         readCallbacks().onVisibleSelectionChange?.();
       }
@@ -1515,6 +1518,7 @@ function ComposerPromptEditorTiptapInner(
     }
     // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
     const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
+    const textChanged = previousSnapshot.value !== nextValue;
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1523,20 +1527,27 @@ function ComposerPromptEditorTiptapInner(
     };
     const suppressTrigger =
       literalText ||
+      composing ||
       isInCode(updated.view) ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
       );
+    if (composing && !literalText && textChanged) {
+      suppressedTriggerDuringCompositionRef.current = true;
+    } else if (!composing) {
+      suppressedTriggerDuringCompositionRef.current = false;
+    }
     readCallbacks().onChange(
       nextValue,
       nextCursor,
       nextExpandedCursor,
       suppressTrigger,
       contextIds,
-      previousSnapshot.value !== nextValue,
+      textChanged || compositionCommit,
       isHistoryTransaction(transaction),
     );
   };
+  const handleEditorChangeStable = useStableCallback(handleEditorChange);
 
   const editorAttributes = {
     // Two relaxed lines are a fractional height; rounded up so the composer, and the banners
@@ -2155,6 +2166,21 @@ function ComposerPromptEditorTiptapInner(
   useEffect(() => {
     if (editor) return installSteadyIdleCaret(editor);
   }, [editor]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-runs trigger detection after IME composition commits when preedit text was already flushed
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onCompositionEnd = () => {
+      queueMicrotask(() => {
+        if (editor.isDestroyed || editor.view.composing) return;
+        if (!suppressedTriggerDuringCompositionRef.current) return;
+        handleEditorChangeStable(editor, editor.state.tr);
+      });
+    };
+    dom.addEventListener("compositionend", onCompositionEnd);
+    return () => dom.removeEventListener("compositionend", onCompositionEnd);
+  }, [editor, handleEditorChangeStable]);
 
   const resumeEditingFocusRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves native selection focus across temporarily making the editor read-only for dictation

@@ -1410,7 +1410,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
-  const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
+  const [hasWrappedPrompt, observeWrappedPrompt, measureWrappedPrompt] = useComposerMultilinePrompt(
+    isMobileViewport && !isComposerFocused && !prompt.includes("\n"),
+  );
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
@@ -2044,7 +2046,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     textChanged: boolean,
     fromHistory = false,
   ) => {
-    refreshWorkspaceSnapshotOnTyping();
+    if (textChanged) refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
       : detectComposerTrigger(nextPrompt, expandedCursor);
@@ -2074,7 +2076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
-    if (contextIds.length === 0 && composerContextRecords.size === 0) return;
+    if (!textChanged || (contextIds.length === 0 && composerContextRecords.size === 0)) return;
     const referenced = new Set(contextIds);
     const retained = retainedContextPayloads;
 
@@ -2519,6 +2521,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => void speechInput.setup.cancelDownload(),
   );
   const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
+  const setSpeechSetupOpen = useStableCallback((open: boolean) => speechInput.setup.setOpen(open));
+  const startSpeechInput = useStableCallback(() => void speechInput.start());
+  const stopSpeechInput = useStableCallback(() => void speechInput.stop());
+  const cancelSpeechInput = useStableCallback(() => speechInput.cancel());
+  const skipSpeechPostProcessing = useStableCallback(() => speechInput.skipPostProcessing());
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
@@ -2531,10 +2538,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             dictationDisabled ||
             (!speechInput.available && speechInput.state.errorAction !== "settings")
           }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          onStart={startSpeechInput}
+          onCancel={cancelSpeechInput}
+          onCancelDownload={cancelSpeechModelDownload}
+          onSkipPostProcessing={skipSpeechPostProcessing}
         />
         {showMic ? (
           <ComposerSpeechControls
@@ -2544,11 +2551,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
-            onStart={() => void speechInput.start()}
+            onStart={startSpeechInput}
             onPrewarm={speechInput.prewarm}
-            onStop={() => void speechInput.stop()}
-            onCancel={() => speechInput.cancel()}
-            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+            onStop={stopSpeechInput}
+            onCancel={cancelSpeechInput}
+            onSkipPostProcessing={skipSpeechPostProcessing}
           />
         ) : null}
       </>
@@ -2871,6 +2878,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (activeElement instanceof HTMLElement) {
       activeElement.blur();
     }
+    if (isMobileViewport && !promptRef.current.includes("\n")) measureWrappedPrompt();
     setIsComposerFocused(false);
   };
 
@@ -4378,6 +4386,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ) {
         return;
       }
+      if (!promptRef.current.includes("\n")) measureWrappedPrompt();
       setIsComposerFocused(false);
     });
   };
@@ -5071,10 +5080,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <div
               ref={(node) => {
                 setComposerMenuAnchor(node);
-                const stopObserving = observeWrappedPrompt(node);
+                observeWrappedPrompt(node);
                 return () => {
                   setComposerMenuAnchor(null);
-                  stopObserving?.();
+                  observeWrappedPrompt(null);
                 };
               }}
               data-chat-composer-body="true"
@@ -5377,22 +5386,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechControls}
-                    <VoiceInputSetup
-                      environmentId={speechInput.transcriptionEnvironmentId}
-                      open={speechInput.setup.open}
-                      step={speechInput.setup.step}
-                      status={speechInput.status}
-                      model={speechInput.setup.model}
-                      language={speechInput.setup.language}
-                      downloading={speechInput.setup.downloading}
-                      error={speechInput.setup.error}
-                      onOpenChange={speechInput.setup.setOpen}
-                      onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={downloadSpeechModel}
-                      onCancelDownload={cancelSpeechModelDownload}
-                      onStartRecording={startSetupRecording}
-                    />
                   </ComposerFooterPrimaryActions>
+                  <VoiceInputSetup
+                    environmentId={speechInput.transcriptionEnvironmentId}
+                    open={speechInput.setup.open}
+                    step={speechInput.setup.step}
+                    status={speechInput.status}
+                    model={speechInput.setup.model}
+                    language={speechInput.setup.language}
+                    downloading={speechInput.setup.downloading}
+                    error={speechInput.setup.error}
+                    onOpenChange={setSpeechSetupOpen}
+                    onRetryCatalog={speechInput.setup.retryCatalog}
+                    onDownload={downloadSpeechModel}
+                    onCancelDownload={cancelSpeechModelDownload}
+                    onStartRecording={startSetupRecording}
+                  />
                 </div>
               </div>
             )}

@@ -114,6 +114,19 @@ export function composerSubmissionIntentForKey(input: {
   return "foreground";
 }
 
+const CURRENCY_SYMBOL_REGEX = /\p{Sc}/u;
+
+// Every non-text token splitPromptIntoComposerSegments emits contains one of these markers.
+function mayContainComposerTokens(text: string): boolean {
+  return (
+    text.includes("@") ||
+    text.includes("](") ||
+    text.includes("model:") ||
+    text.includes("never print it)") ||
+    CURRENCY_SYMBOL_REGEX.test(text)
+  );
+}
+
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
@@ -124,7 +137,7 @@ export function expandCollapsedComposerCursor(
   cursorInput: number,
   literalText = false,
 ): number {
-  if (literalText) return clampCursor(text, cursorInput);
+  if (literalText || !mayContainComposerTokens(text)) return clampCursor(text, cursorInput);
   const collapsedCursor = clampCursor(text, cursorInput);
   const segments = splitPromptIntoComposerSegments(text);
   if (segments.length === 0) {
@@ -182,7 +195,7 @@ export function clampCollapsedComposerCursor(
   cursorInput: number,
   literalText = false,
 ): number {
-  if (literalText) return clampCursor(text, cursorInput);
+  if (literalText || !mayContainComposerTokens(text)) return clampCursor(text, cursorInput);
   return clampCollapsedComposerCursorForSegments(
     splitPromptIntoComposerSegments(text),
     cursorInput,
@@ -194,7 +207,7 @@ export function collapseExpandedComposerCursor(
   cursorInput: number,
   literalText = false,
 ): number {
-  if (literalText) return clampCursor(text, cursorInput);
+  if (literalText || !mayContainComposerTokens(text)) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
   const segments = splitPromptIntoComposerSegments(text);
   if (segments.length === 0) {

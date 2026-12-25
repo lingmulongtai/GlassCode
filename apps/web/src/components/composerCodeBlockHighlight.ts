@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
@@ -19,8 +19,9 @@ const composerCodeBlockHighlightKey = new PluginKey<DecorationSet>("composerCode
 // Tokenizing larger fences can stall the main thread.
 const MAX_HIGHLIGHTED_CODE_BLOCK_LENGTH = 20_000;
 
-// Keep mapped colors while typing in long fences, then refresh after a pause.
+// Keep mapped colors while typing in fences, then refresh after a pause.
 const DEFERRED_HIGHLIGHT_CODE_BLOCK_LENGTH = 2_000;
+const SHORT_HIGHLIGHT_DELAY_MS = 120;
 const DEFERRED_HIGHLIGHT_DELAY_MS = 300;
 
 function shouldHighlightCodeBlock(code: string): boolean {
@@ -37,6 +38,32 @@ function collectCodeBlocks(state: EditorState): Array<{ node: ProseMirrorNode; p
     if (node.type.name === "codeBlock") blocks.push({ node, pos });
   });
   return blocks;
+}
+
+function codeBlocksUnchangedByTransaction(
+  transaction: Transaction,
+  oldState: EditorState,
+  newState: EditorState,
+): boolean {
+  const oldBlocks = collectCodeBlocks(oldState);
+  const newBlocks = collectCodeBlocks(newState);
+  if (oldBlocks.length !== newBlocks.length) return false;
+  for (let index = 0; index < oldBlocks.length; index += 1) {
+    const oldBlock = oldBlocks[index]!;
+    const newBlock = newBlocks[index]!;
+    if (oldBlock.node !== newBlock.node) return false;
+    const startMap = transaction.mapping.mapResult(oldBlock.pos + 1);
+    const endMap = transaction.mapping.mapResult(oldBlock.pos + 1 + oldBlock.node.content.size, -1);
+    if (
+      startMap.deleted ||
+      endMap.deleted ||
+      startMap.pos !== newBlock.pos + 1 ||
+      endMap.pos !== newBlock.pos + 1 + newBlock.node.content.size
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function composerCodeBlockHighlight(options: {
@@ -60,9 +87,15 @@ export function composerCodeBlockHighlight(options: {
             // A swapped-in draft may hold fences already cached, which no tokenization repaints.
             init: (_config, state) =>
               buildDecorations(state, cache, options.resolveTheme(), DecorationSet.empty),
-            apply(transaction, value, _oldState, newState) {
+            apply(transaction, value, oldState, newState) {
               const mapped = value.map(transaction.mapping, transaction.doc);
-              if (!transaction.docChanged && !transaction.getMeta(composerCodeBlockHighlightKey)) {
+              if (transaction.getMeta(composerCodeBlockHighlightKey)) {
+                return buildDecorations(newState, cache, options.resolveTheme(), mapped);
+              }
+              if (
+                !transaction.docChanged ||
+                codeBlocksUnchangedByTransaction(transaction, oldState, newState)
+              ) {
                 return mapped;
               }
               return buildDecorations(newState, cache, options.resolveTheme(), mapped);
@@ -101,19 +134,19 @@ export function composerCodeBlockHighlight(options: {
                   shouldHighlightCodeBlock(node.textContent) &&
                   !cache.has(blockSignature(node, theme)),
               );
-              const pending =
-                deferLong && !themeChanged
-                  ? missing.filter(
-                      ({ node }) => node.textContent.length <= DEFERRED_HIGHLIGHT_CODE_BLOCK_LENGTH,
-                    )
-                  : missing;
-              if (pending.length < missing.length) {
+              if (deferLong && !themeChanged && missing.length > 0) {
+                const delayMs = missing.some(
+                  ({ node }) => node.textContent.length > DEFERRED_HIGHLIGHT_CODE_BLOCK_LENGTH,
+                )
+                  ? DEFERRED_HIGHLIGHT_DELAY_MS
+                  : SHORT_HIGHLIGHT_DELAY_MS;
                 deferredRefresh = setTimeout(() => {
                   scannedDoc = null;
                   refresh(false);
-                }, DEFERRED_HIGHLIGHT_DELAY_MS);
+                }, delayMs);
+                return;
               }
-              if (pending.length === 0) {
+              if (missing.length === 0) {
                 if (themeChanged) {
                   view.dispatch(view.state.tr.setMeta(composerCodeBlockHighlightKey, true));
                 }
@@ -121,7 +154,7 @@ export function composerCodeBlockHighlight(options: {
               }
 
               void Promise.allSettled(
-                pending.map(async ({ node }) => {
+                missing.map(async ({ node }) => {
                   // Stored info includes metadata after the language; Shiki needs only the name.
                   const language = highlighterLanguageOf(
                     languageOfInfoString(String(node.attrs.language ?? "")) || "text",

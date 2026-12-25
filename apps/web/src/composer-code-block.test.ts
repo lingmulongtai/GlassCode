@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { Editor, Node } from "@tiptap/core";
 import { newlineInCode } from "@tiptap/pm/commands";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { Decoration } from "@tiptap/pm/view";
+
+import { composerCodeBlockHighlight } from "./components/composerCodeBlockHighlight";
+import { getSyntaxHighlighterPromise } from "./lib/syntaxHighlighting";
 
 import {
   indentCodeBlock,
@@ -169,5 +173,139 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+});
+
+describe("composerCodeBlockHighlight", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function mountHighlightedEditor(content: {
+    type: "doc";
+    content: Array<Record<string, unknown>>;
+  }) {
+    const editor = new Editor({
+      extensions: [
+        ...extensions,
+        composerCodeBlockHighlight({ resolveTheme: () => "pierre-dark" }),
+      ],
+      content,
+    });
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const plugin = editor.extensionManager.plugins.find((candidate) =>
+      String((candidate as { key?: string }).key).startsWith("composerCodeBlockHighlight"),
+    )!;
+    let state = EditorState.create({ doc: editor.state.doc, plugins: [plugin] });
+    let pluginView: ReturnType<NonNullable<typeof plugin.spec.view>> | undefined;
+    const fakeView = {
+      get state() {
+        return state;
+      },
+      dispatch(transaction: Transaction) {
+        const previous = state;
+        state = state.apply(transaction);
+        pluginView?.update?.(fakeView as never, previous);
+      },
+    };
+    pluginView = plugin.spec.view!(fakeView as never);
+    return {
+      get state() {
+        return state;
+      },
+      dispatch: fakeView.dispatch,
+      decorations: () =>
+        (plugin.getState(state) as { find: () => Array<{ from: number; to: number }> }).find(),
+      destroy() {
+        pluginView?.destroy?.();
+        editor.destroy();
+      },
+    };
+  }
+
+  it("keeps mapped decorations on prose edits outside code blocks without rebuilding", async () => {
+    const highlighter = await getSyntaxHighlighterPromise("typescript");
+    const tokenizeSpy = vi.spyOn(highlighter, "codeToTokens");
+    const mounted = mountHighlightedEditor({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "hi" }] },
+        {
+          type: "codeBlock",
+          attrs: { language: "ts" },
+          content: [{ type: "text", text: "const x = 1;" }],
+        },
+      ],
+    });
+    try {
+      await vi.waitFor(() => expect(mounted.decorations().length).toBeGreaterThan(0));
+      const initialSpans = mounted.decorations().map(({ from, to }) => ({ from, to }));
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+
+      const inlineSpy = vi.spyOn(Decoration, "inline");
+      mounted.dispatch(mounted.state.tr.insertText(" there", 3));
+
+      expect(inlineSpy).not.toHaveBeenCalled();
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+      const shiftedSpans = mounted.decorations().map(({ from, to }) => ({ from, to }));
+      expect(shiftedSpans).toEqual(
+        initialSpans.map(({ from, to }) => ({
+          from: from + " there".length,
+          to: to + " there".length,
+        })),
+      );
+    } finally {
+      mounted.destroy();
+    }
+  });
+
+  it("debounces short code block edits by 120ms and long edits by 300ms", async () => {
+    const highlighter = await getSyntaxHighlighterPromise("typescript");
+    const tokenizeSpy = vi.spyOn(highlighter, "codeToTokens");
+    vi.useFakeTimers();
+    const mounted = mountHighlightedEditor({
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { language: "ts" },
+          content: [{ type: "text", text: "const a = 1;" }],
+        },
+      ],
+    });
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+      tokenizeSpy.mockClear();
+
+      mounted.dispatch(mounted.state.tr.insertText("2", 12));
+      mounted.dispatch(mounted.state.tr.insertText("3", 13));
+      await vi.advanceTimersByTimeAsync(119);
+      expect(tokenizeSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+      tokenizeSpy.mockClear();
+
+      const longCode = "x".repeat(2_050);
+      mounted.dispatch(mounted.state.tr.insertText(longCode, 1));
+      await vi.advanceTimersByTimeAsync(299);
+      expect(tokenizeSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      mounted.destroy();
+    }
   });
 });
