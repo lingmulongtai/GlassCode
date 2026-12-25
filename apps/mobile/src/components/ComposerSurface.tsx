@@ -82,6 +82,7 @@ export function useCompactComposerEditor(
   value: string | boolean,
   animate: boolean,
   overrideRowHeight?: number | null,
+  options?: { readonly alwaysExpanded?: boolean },
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
@@ -91,6 +92,7 @@ export function useCompactComposerEditor(
   const editorWidth = useSharedValue(0);
   const reducedMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
+  const alwaysExpanded = options?.alwaysExpanded === true;
   const hasValue = typeof value === "boolean" ? value : value.length > 0;
   const inset = isAndroid ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const metrics = computeCompactEditorMetrics({
@@ -101,7 +103,8 @@ export function useCompactComposerEditor(
     contentWidth: contentSize.width,
     valueLength: hasValue ? 1 : 0,
     compactWidth,
-    expandedEditorBottom: EXPANDED_EDITOR_BOTTOM,
+    expandedEditorBottom: alwaysExpanded ? 48 : EXPANDED_EDITOR_BOTTOM,
+    alwaysExpanded,
   });
   const {
     minimumEditorHeight: minimum,
@@ -173,7 +176,7 @@ export function useCompactComposerEditor(
         currentRowHeight: animatedRowHeight.value,
         targetEditorHeight: height,
         minimumEditorHeight: minimum,
-        expandedEditorBottom: EXPANDED_EDITOR_BOTTOM,
+        expandedEditorBottom: alwaysExpanded ? 48 : EXPANDED_EDITOR_BOTTOM,
       });
       return {
         position: "absolute",

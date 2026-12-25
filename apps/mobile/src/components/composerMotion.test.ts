@@ -154,6 +154,21 @@ describe("composerMotion", () => {
     expect(fourLineClamped.maxEditorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.editorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.expandedRowHeight).toBe(22 * 4 + 12 + 52);
+
+    const alwaysTwoRowEmpty = computeCompactEditorMetrics({
+      lineHeight: 22,
+      inlineEditorMinHeight: 36,
+      inset: 6,
+      contentHeight: 0,
+      contentWidth: 0,
+      valueLength: 0,
+      compactWidth: 150,
+      expandedEditorBottom: 48,
+      alwaysExpanded: true,
+    });
+    expect(alwaysTwoRowEmpty.isExpanded).toBe(true);
+    expect(alwaysTwoRowEmpty.editorHeight).toBe(36);
+    expect(alwaysTwoRowEmpty.targetRowHeight).toBe(36 + 48);
   });
 
   it("centers compact Android single-line text via top inset and uses base inset when expanded", () => {

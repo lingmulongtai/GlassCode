@@ -163,6 +163,7 @@ export function computeCompactEditorMetrics(input: {
   readonly compactWidth: number;
   readonly expandedEditorBottom: number;
   readonly minRowHeight?: number;
+  readonly alwaysExpanded?: boolean;
 }): {
   readonly minimumEditorHeight: number;
   readonly maxEditorHeight: number;
@@ -186,9 +187,10 @@ export function computeCompactEditorMetrics(input: {
     Math.min(maxEditorHeight, effectiveContentHeight + 2 * input.inset),
   );
   const isExpanded =
-    input.valueLength > 0 &&
-    (effectiveContentHeight > input.lineHeight * 1.5 ||
-      (input.compactWidth > 0 && effectiveContentWidth > input.compactWidth));
+    input.alwaysExpanded === true ||
+    (input.valueLength > 0 &&
+      (effectiveContentHeight > input.lineHeight * 1.5 ||
+        (input.compactWidth > 0 && effectiveContentWidth > input.compactWidth)));
   const editorHeight = isExpanded ? expandedContentEditorHeight : minimumEditorHeight;
   const compactRowHeight = Math.max(minRowHeight, minimumEditorHeight);
   const compactBottom = (compactRowHeight - minimumEditorHeight) / 2;

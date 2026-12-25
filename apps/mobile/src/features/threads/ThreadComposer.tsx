@@ -75,6 +75,7 @@ import {
 } from "../../state/composer-attachment-uploads";
 import {
   cancelPreparingComposerAttachment,
+  hasPreparingComposerAttachments,
   usePreparingComposerAttachments,
 } from "../../state/composer-preparing-attachments";
 import Animated, {
@@ -222,7 +223,7 @@ import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import {
   AntigravityPermissionsButton,
-  AntigravityPermissionsSheet,
+  AntigravityPermissionsPopover,
   ComposerCommandsButton,
 } from "./AntigravityPermissionsSheet";
 import {
@@ -385,10 +386,15 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
     options: ReadonlyArray<ProviderOptionSelection> | undefined,
   ) => void;
   readonly onOpenFullSettings: () => void;
+  readonly onPopoverOpenChange?: (open: boolean) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const liveDraft = useComposerDraft(popoverOpen ? props.draftKey : null);
   const popoverPrompt = popoverOpen ? liveDraft.text : props.ultrathinkPrompt;
+  const handleOpenChange = (open: boolean) => {
+    setPopoverOpen(open);
+    props.onPopoverOpenChange?.(open);
+  };
 
   return (
     // Only controls showing a label can truncate; shrinking an icon-only control clips the icon.
@@ -405,7 +411,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
       onSelectModel={props.onSelectModel}
       onUpdateModelOptions={props.onUpdateModelOptions}
       onOpenFullSettings={props.onOpenFullSettings}
-      onOpenChange={setPopoverOpen}
+      onOpenChange={handleOpenChange}
     >
       {(openQuickPopover) => (
         <ComposerModelControl
@@ -424,7 +430,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
           maxWidth={props.maxWidth}
           revealProgress={props.revealProgress}
           onPress={() => {
-            setPopoverOpen(true);
+            handleOpenChange(true);
             openQuickPopover();
           }}
         />
@@ -439,6 +445,10 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   hasPotentialCommandTrigger,
   manualTriggerKind,
   onDismissManualTrigger,
+  permissionsPopover,
+  onDismissPermissions,
+  suppressedByExternalOverlay,
+  immediateClose,
   isEditorLocked,
   environmentId,
   serverConfig,
@@ -470,6 +480,10 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   readonly hasPotentialCommandTrigger: boolean;
   readonly manualTriggerKind: "slash-command" | null;
   readonly onDismissManualTrigger: () => void;
+  readonly permissionsPopover: ReactNode | null;
+  readonly onDismissPermissions: () => void;
+  readonly suppressedByExternalOverlay: boolean;
+  readonly immediateClose: boolean;
   readonly isEditorLocked: boolean;
   readonly environmentId: EnvironmentId;
   readonly serverConfig: ThreadComposerProps["serverConfig"];
@@ -497,6 +511,7 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   readonly commandMenuStyle: ThreadComposerProps["commandMenuStyle"];
 }) {
   const [keepLiveAfterSelect, setKeepLiveAfterSelect] = useState(false);
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const applyingSelectRef = useRef(false);
   const subscribeLive =
     hasPotentialCommandTrigger || manualTriggerKind !== null || keepLiveAfterSelect;
@@ -572,11 +587,45 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
     setKeepLiveAfterSelect(false);
   }, [appliedSelectionEnd, appliedSelectionStart, draftKey, keepLiveAfterSelect]);
 
-  const popoverVisible = Boolean(
+  const triggerKey = composerMenu.trigger
+    ? `${composerMenu.trigger.kind}:${composerMenu.trigger.query}:${draftMessage.length}`
+    : null;
+  if (
+    dismissedTriggerKey !== null &&
+    (manualTriggerKind !== null || triggerKey !== dismissedTriggerKey)
+  ) {
+    setDismissedTriggerKey(null);
+  }
+  const permissionsVisible = Boolean(
+    !suppressedByExternalOverlay && !isEditorLocked && permissionsPopover !== null,
+  );
+  const commandPopoverVisible = Boolean(
+    !permissionsVisible &&
+    !suppressedByExternalOverlay &&
     !isEditorLocked &&
     composerMenu.trigger &&
+    (manualTriggerKind !== null || triggerKey !== dismissedTriggerKey) &&
     (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
   );
+  const popoverVisible = permissionsVisible || commandPopoverVisible;
+  const handleDismiss = useCallback(() => {
+    if (permissionsVisible) {
+      onDismissPermissions();
+      return;
+    }
+    if (manualTriggerKind !== null) {
+      onDismissManualTrigger();
+    }
+    if (triggerKey !== null) {
+      setDismissedTriggerKey(triggerKey);
+    }
+  }, [
+    manualTriggerKind,
+    onDismissManualTrigger,
+    onDismissPermissions,
+    permissionsVisible,
+    triggerKey,
+  ]);
   const [hasMountedPopover, setHasMountedPopover] = useState(false);
   if (popoverVisible && !hasMountedPopover) {
     setHasMountedPopover(true);
@@ -584,9 +633,15 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   if (!hasMountedPopover && !popoverVisible) return null;
 
   return (
-    <ComposerPopoverAnchor visible={popoverVisible}>
+    <ComposerPopoverAnchor
+      visible={popoverVisible}
+      onDismiss={handleDismiss}
+      immediateClose={immediateClose}
+    >
       <Animated.View style={commandMenuStyle}>
-        {popoverVisible && composerMenu.trigger ? (
+        {permissionsVisible ? (
+          permissionsPopover
+        ) : commandPopoverVisible && composerMenu.trigger ? (
           <ComposerCommandPopover
             items={composerMenu.items}
             triggerKind={composerMenu.trigger.kind}
@@ -1443,8 +1498,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftRuntimeSettings.runtimeMode ?? props.selectedThread.runtimeMode,
     antigravityRuntimeChoices,
   );
-  const [permissionsSheetOpen, setPermissionsSheetOpen] = useState(false);
-  const [manualCommandTrigger, setManualCommandTrigger] = useState<"slash-command" | null>(null);
+  const [activeComposerPopover, setActiveComposerPopover] = useState<
+    "actions" | "permissions" | null
+  >(null);
+  const [immediatePopoverClose, setImmediatePopoverClose] = useState(false);
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const externalOverlayOpen = modelPopoverOpen || attachmentMenuOpen;
   const browserCommandAvailable = supportsBrowserSlashCommand(selectedProviderStatus);
   const dismissComposerKeyboard = () => {
     inputRef.current?.blur();
@@ -1624,7 +1684,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 captureSendSnapshot: (capturedDraft): VoiceDetachedSendSnapshot | null => {
                   if (
                     voiceSendContextRef.current.isPastePending() ||
-                    contextImports[composerDraftKey]
+                    contextImports[composerDraftKey] ||
+                    hasPreparingComposerAttachments(composerDraftKey)
                   ) {
                     return null;
                   }
@@ -1846,8 +1907,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ? voicePresentation
     : (lastActiveVoiceToolbar?.presentation ?? voicePresentation);
   const isRecordingDictation = voiceInput.state.phase === "recording";
-  // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
-  const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
+  const hasActiveVoiceJobs = voiceInput.hasActiveBackgroundJobs;
+  const hasPendingVoiceWork =
+    isRecordingDictation ||
+    voiceInput.state.phase === "transcribing" ||
+    voiceInput.state.phase === "post-processing" ||
+    hasActiveVoiceJobs;
+  // Spoken audio or an in-flight transcription owns Send so attachments are never sent without the transcript.
+  const dictationOwnsSend = hasPendingVoiceWork || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const [dismissedRun, setDismissedRun] = useState<string | null>(null);
   const rawSuggestions =
@@ -1917,6 +1984,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     shellDraft.hasText,
     isAndroid ? androidAnimate : isFocused,
     showsCompactDictation ? 44 : null,
+    { alwaysExpanded: true },
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -2119,7 +2187,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason === null &&
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
-  const canTapSend = isRecordingDictation
+  const canTapSend = hasPendingVoiceWork
     ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
     : canSend;
 
@@ -2305,6 +2373,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     previewKeyboard.cancelPendingRestore();
     setIsFocused(true);
     setHasInteracted(true);
+    if (activeComposerPopover === "permissions") {
+      setImmediatePopoverClose(false);
+      setActiveComposerPopover(null);
+    }
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };
@@ -2315,28 +2387,51 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
+  const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
+    // Native paste events can precede the render that disables Send.
+    if (!canTapSend || nativePasteSubmit.isPending()) return;
+    if (isRecordingDictation) {
+      if (
+        queuedEdit === null &&
+        followUp === undefined &&
+        !voiceInput.rawAudio &&
+        supportsDetachedVoiceSend &&
+        !hasActiveVoiceJobs &&
+        !hasPreparingComposerAttachments(composerDraftKey)
+      ) {
+        void voiceInput.stopAndSend();
+        return;
+      }
+      voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+      return;
+    }
+    if (hasActiveVoiceJobs) {
+      if (
+        queuedEdit === null &&
+        followUp === undefined &&
+        !voiceInput.rawAudio &&
+        supportsDetachedVoiceSend &&
+        !hasPreparingComposerAttachments(composerDraftKey) &&
+        voiceInput.promoteActiveJobsToSend()
+      ) {
+        return;
+      }
+      voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+      return;
+    }
+    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+  };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+    if (hasPendingVoiceWork) {
+      handleDictationSend(followUp);
+      return;
+    }
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
     await dispatchMountedSend(followUp);
   };
-
-  const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
-    // Native paste events can precede the render that disables Send.
-    if (!canTapSend || nativePasteSubmit.isPending()) return;
-    if (
-      queuedEdit === null &&
-      followUp === undefined &&
-      !voiceInput.rawAudio &&
-      supportsDetachedVoiceSend
-    ) {
-      void voiceInput.stopAndSend();
-      return;
-    }
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
-  };
-  const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const submitDraft = hasPendingVoiceWork ? handleDictationSend : handleSend;
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -2577,16 +2672,41 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
 
   const effectiveManualCommandTrigger =
-    isEditorLocked || isVoiceInputPresented || queuedEdit !== null ? null : manualCommandTrigger;
+    isEditorLocked || isVoiceInputPresented || queuedEdit !== null
+      ? null
+      : activeComposerPopover === "actions"
+        ? "slash-command"
+        : null;
   const showPermissionsButton =
     antigravityActive &&
     antigravityRuntimeChoices.length > 0 &&
     !isVoiceInputPresented &&
     queuedEdit === null;
   const showCommandsButton = !isVoiceInputPresented && queuedEdit === null;
+  const permissionsPopoverActive =
+    showPermissionsButton && activeComposerPopover === "permissions" && !isEditorLocked;
+  const handleDismissActivePopover = () => {
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover(null);
+  };
+  const handleModelPopoverOpenChange = (open: boolean) => {
+    setModelPopoverOpen(open);
+    if (open) {
+      setImmediatePopoverClose(true);
+      setActiveComposerPopover(null);
+    }
+  };
+  const handleAttachmentMenuOpenChange = (open: boolean) => {
+    setAttachmentMenuOpen(open);
+    if (open) {
+      setImmediatePopoverClose(true);
+      setActiveComposerPopover(null);
+    }
+  };
   const handleInsertBrowserCommand = () => {
     if (isEditorLocked) return;
-    setManualCommandTrigger(null);
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover(null);
     const currentText = getComposerDraftSnapshot(composerDraftKey).text;
     const nextText = applyQuickSlashCommand(currentText, "browser");
     const cursor = { start: nextText.length, end: nextText.length };
@@ -2598,7 +2718,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleOpenMentionsTrigger = () => {
     if (isEditorLocked) return;
-    setManualCommandTrigger(null);
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover(null);
     const currentText = getComposerDraftSnapshot(composerDraftKey).text;
     const needsSpace = currentText.length > 0 && !/\s$/u.test(currentText);
     const nextText = `${currentText}${needsSpace ? " " : ""}@`;
@@ -2611,11 +2732,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleToggleActionsPopover = () => {
     if (isEditorLocked) return;
-    setManualCommandTrigger((current) => (current === "slash-command" ? null : "slash-command"));
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover((current) => (current === "actions" ? null : "actions"));
+  };
+  const handleTogglePermissionsPopover = () => {
+    if (isEditorLocked) return;
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover((current) => (current === "permissions" ? null : "permissions"));
   };
   const handleOpenActionsFromMenu = () => {
     if (isEditorLocked) return;
-    setManualCommandTrigger("slash-command");
+    setImmediatePopoverClose(false);
+    setAttachmentMenuOpen(false);
+    setActiveComposerPopover("actions");
   };
   const extraToolbarControlsWidth =
     (showPermissionsButton ? (usesLargeControls ? 40 : 36) : 0) +
@@ -2637,7 +2766,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ultrathinkPrompt={shellDraft.ultrathinkPrompt}
       iconOnly={modelControlLayout.iconOnly}
       showSuffix={modelControlLayout.showSuffix}
-      revealLabel={modelControlLayout.revealLabel}
+      revealLabel={false}
       showChevron={modelControlLayout.showChevron}
       maxWidth={modelControlLayout.maxWidth}
       labelColor={composerEnergy?.labelColor}
@@ -2651,13 +2780,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       provider={selectedProviderStatus?.driver}
       surfaceColor={composerPanel}
       usesLargeControls={usesLargeControls}
-      revealProgress={isAndroid ? compactEditor.expansion : undefined}
+      revealProgress={undefined}
       onChangePrompt={props.onChangeDraftMessage}
       onSelectModel={handleQuickSelectModel}
       onUpdateModelOptions={handleQuickUpdateModelOptions}
       onOpenFullSettings={openSettings}
+      onPopoverOpenChange={handleModelPopoverOpenChange}
     />
   );
+
+  const permissionsPopoverNode = permissionsPopoverActive ? (
+    <AntigravityPermissionsPopover
+      runtimeMode={antigravityRuntimeMode}
+      defaultRuntimeMode={props.serverConfig?.settings?.defaultRuntimeMode ?? null}
+      runtimeModeChoices={antigravityRuntimeChoices}
+      disabled={isEditorLocked}
+      onSelectRuntimeMode={(mode) =>
+        updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
+      }
+      onClose={handleDismissActivePopover}
+    />
+  ) : null;
 
   return (
     <Animated.View
@@ -2694,7 +2837,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           ownerKey={composerOwnerKey}
           hasPotentialCommandTrigger={shellDraft.hasPotentialCommandTrigger}
           manualTriggerKind={effectiveManualCommandTrigger}
-          onDismissManualTrigger={() => setManualCommandTrigger(null)}
+          onDismissManualTrigger={handleDismissActivePopover}
+          permissionsPopover={permissionsPopoverNode}
+          onDismissPermissions={handleDismissActivePopover}
+          suppressedByExternalOverlay={externalOverlayOpen}
+          immediateClose={immediatePopoverClose}
           isEditorLocked={isEditorLocked || isVoiceInputPresented}
           environmentId={props.environmentId}
           serverConfig={props.serverConfig}
@@ -2777,7 +2924,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           compactHeight={isAndroid ? compactSurfaceHeight : undefined}
           expandedBorderRadius={isAndroid ? expandedBorderRadius : undefined}
           style={{
-            borderRadius: pillBorderRadius,
+            borderRadius: compactEditor.isExpanded ? expandedBorderRadius : pillBorderRadius,
             borderCurve: "circular",
             overflow: "hidden",
             paddingVertical: surfacePaddingVertical,
@@ -2818,6 +2965,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   <ComposerBackgroundVoiceStrip
                     jobs={voiceInput.backgroundJobs}
+                    sendQueued={voiceInput.sendPending}
                     onSkipCleanup={voiceInput.skipJobPostProcessing}
                     onRetry={voiceInput.retryJob}
                     onCancel={voiceInput.cancelJob}
@@ -2855,6 +3003,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <>
               <ComposerBackgroundVoiceStrip
                 jobs={voiceInput.backgroundJobs}
+                sendQueued={voiceInput.sendPending}
                 onSkipCleanup={voiceInput.skipJobPostProcessing}
                 onRetry={voiceInput.retryJob}
                 onCancel={voiceInput.cancelJob}
@@ -2905,24 +3054,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               compact
               hidden={showsCompactDictation}
             >
-              <ComposerAttachmentButton
-                size={usesLargeControls ? "large" : "regular"}
-                disabled={isEditorLocked || isVoiceInputPresented}
-                supportsFiles={
-                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
-                }
-                onPickMedia={(source) => {
-                  setHasInteracted(true);
-                  return props.onPickDraftMedia(source);
-                }}
-                onPickFiles={() => {
-                  setHasInteracted(true);
-                  return props.onPickDraftFiles();
-                }}
-                onInsertBrowser={browserCommandAvailable ? handleInsertBrowserCommand : undefined}
-                onOpenMentions={handleOpenMentionsTrigger}
-                onOpenActions={handleOpenActionsFromMenu}
-              />
               <Animated.View
                 ref={rowRef}
                 className="min-w-0 flex-1"
@@ -2975,8 +3106,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   skills={editorSkills}
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeDraftMessage={(nextText) => {
-                    if (manualCommandTrigger !== null) {
-                      setManualCommandTrigger(null);
+                    if (activeComposerPopover !== null) {
+                      setImmediatePopoverClose(false);
+                      setActiveComposerPopover(null);
                     }
                     props.onChangeDraftMessage(nextText);
                   }}
@@ -3015,74 +3147,91 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               </Animated.View>
-              <View
-                className="min-w-0 shrink flex-row items-center"
-                style={
-                  compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
-                }
-              >
-                <Animated.View
-                  key={
-                    isAndroid || compactControl === null
-                      ? "toolbar-controls"
-                      : compactEditor.isExpanded
-                        ? "expanded"
-                        : "compact"
-                  }
-                  className="min-w-0 shrink flex-row items-center"
-                  entering={
-                    compactControl === null ? undefined : compactEditor.toolbarControlsEntering
-                  }
-                >
-                  {compactControl}
-                  {modelControl}
-                  {showPermissionsButton || showCommandsButton ? (
-                    <View className="ml-1 flex-row items-center gap-1">
-                      {showPermissionsButton ? (
-                        <AntigravityPermissionsButton
-                          runtimeMode={antigravityRuntimeMode}
-                          disabled={isEditorLocked}
-                          size={usesLargeControls ? "large" : "regular"}
-                          onPress={() => {
-                            setManualCommandTrigger(null);
-                            dismissComposerKeyboard();
-                            setPermissionsSheetOpen(true);
-                          }}
-                        />
-                      ) : null}
-                      {showCommandsButton ? (
-                        <ComposerCommandsButton
-                          active={effectiveManualCommandTrigger === "slash-command"}
-                          disabled={isEditorLocked}
-                          size={usesLargeControls ? "large" : "regular"}
-                          onPress={handleToggleActionsPopover}
-                        />
-                      ) : null}
-                    </View>
-                  ) : null}
-                </Animated.View>
-                <ComposerDictationStartAction
-                  size={usesLargeControls ? "large" : "regular"}
-                  state={voiceInput.state}
-                  rawAudio={acceptsAudio && rawAudioEnabled === true}
-                  isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
-                  onCancel={voiceInput.cancel}
-                />
-                <PrimaryComposerAction
-                  size={usesLargeControls ? "large" : "regular"}
-                  showStopAction={showStopAction && !dictationOwnsSend}
-                  showResumeAction={showResumeAction && !dictationOwnsSend}
-                  stopDisabled={!props.canOperateThread}
-                  resumeDisabled={!props.canOperateThread || resumingQueue}
-                  sendDisabled={!canTapSend}
-                  sendAccessibilityLabel={sendBlockedReason ?? sendLabel}
-                  presentation={sendPresentation}
-                  onStop={props.onStopThread}
-                  onResume={() => void handleResumeQueue()}
-                  onSend={submitDraft}
-                />
+              <View className="min-w-0 flex-1 flex-row items-center justify-between">
+                <View className="min-w-0 flex-1 flex-row items-center">
+                  <ComposerAttachmentButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    disabled={isEditorLocked || isVoiceInputPresented}
+                    supportsFiles={
+                      props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                    }
+                    onPickMedia={(source) => {
+                      setHasInteracted(true);
+                      return props.onPickDraftMedia(source);
+                    }}
+                    onPickFiles={() => {
+                      setHasInteracted(true);
+                      return props.onPickDraftFiles();
+                    }}
+                    onInsertBrowser={
+                      browserCommandAvailable ? handleInsertBrowserCommand : undefined
+                    }
+                    onOpenMentions={handleOpenMentionsTrigger}
+                    onOpenActions={handleOpenActionsFromMenu}
+                    onOpenChange={handleAttachmentMenuOpenChange}
+                  />
+                  <Animated.View
+                    key={
+                      isAndroid || compactControl === null
+                        ? "toolbar-controls"
+                        : compactEditor.isExpanded
+                          ? "expanded"
+                          : "compact"
+                    }
+                    className="min-w-0 flex-1 flex-row items-center"
+                    entering={
+                      compactControl === null ? undefined : compactEditor.toolbarControlsEntering
+                    }
+                  >
+                    {compactControl}
+                    {modelControl}
+                    {showPermissionsButton || showCommandsButton ? (
+                      <View className="ml-1 shrink-0 flex-row items-center gap-1.5">
+                        {showPermissionsButton ? (
+                          <AntigravityPermissionsButton
+                            runtimeMode={antigravityRuntimeMode}
+                            active={permissionsPopoverActive}
+                            disabled={isEditorLocked}
+                            size={usesLargeControls ? "large" : "regular"}
+                            onPress={handleTogglePermissionsPopover}
+                          />
+                        ) : null}
+                        {showCommandsButton ? (
+                          <ComposerCommandsButton
+                            active={effectiveManualCommandTrigger === "slash-command"}
+                            disabled={isEditorLocked}
+                            size={usesLargeControls ? "large" : "regular"}
+                            onPress={handleToggleActionsPopover}
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </Animated.View>
+                </View>
+                <View className="shrink-0 flex-row items-center">
+                  <ComposerDictationStartAction
+                    size={usesLargeControls ? "large" : "regular"}
+                    state={voiceInput.state}
+                    rawAudio={acceptsAudio && rawAudioEnabled === true}
+                    isAvailable={voiceInput.isAvailable}
+                    disabled={isSubmissionLocked}
+                    onStart={startVoiceInput}
+                    onCancel={voiceInput.cancel}
+                  />
+                  <PrimaryComposerAction
+                    size={usesLargeControls ? "large" : "regular"}
+                    showStopAction={showStopAction && !dictationOwnsSend}
+                    showResumeAction={showResumeAction && !dictationOwnsSend}
+                    stopDisabled={!props.canOperateThread}
+                    resumeDisabled={!props.canOperateThread || resumingQueue}
+                    sendDisabled={!canTapSend}
+                    sendAccessibilityLabel={sendBlockedReason ?? sendLabel}
+                    presentation={sendPresentation}
+                    onStop={props.onStopThread}
+                    onResume={() => void handleResumeQueue()}
+                    onSend={submitDraft}
+                  />
+                </View>
               </View>
             </ComposerDictationDraftContent>
           </View>
@@ -3152,18 +3301,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
-      {permissionsSheetOpen && showPermissionsButton ? (
-        <AntigravityPermissionsSheet
-          runtimeMode={antigravityRuntimeMode}
-          defaultRuntimeMode={props.serverConfig?.settings?.defaultRuntimeMode ?? null}
-          runtimeModeChoices={antigravityRuntimeChoices}
-          disabled={isEditorLocked}
-          onSelectRuntimeMode={(mode) =>
-            updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
-          }
-          onClose={() => setPermissionsSheetOpen(false)}
-        />
-      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>
