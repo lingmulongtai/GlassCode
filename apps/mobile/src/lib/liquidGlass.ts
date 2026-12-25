@@ -51,6 +51,7 @@ export const APP_ANIMATION_SPEED = {
 } as const;
 
 export function normalizeAppAnimationSpeed(value: unknown): number {
+  "worklet";
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return APP_ANIMATION_SPEED.default;
   }
@@ -58,8 +59,39 @@ export function normalizeAppAnimationSpeed(value: unknown): number {
 }
 
 export function scaleAnimationDuration(baseMs: number, speed: number): number {
+  "worklet";
   const normalized = normalizeAppAnimationSpeed(speed);
   return Math.max(16, Math.round(baseMs / normalized));
+}
+
+export interface SpringMotionConfigLike {
+  readonly stiffness?: number;
+  readonly damping?: number;
+  readonly mass?: number;
+  readonly dampingRatio?: number;
+  readonly duration?: number;
+}
+
+/**
+ * Time-scales a spring configuration by `speed` while preserving damping ratio and overshoot shape:
+ * stiffness scales as s^2, damping scales as s, and duration-based springs scale as 1/s.
+ */
+export function scaleSpringConfig<T extends SpringMotionConfigLike>(config: T, speed: number): T {
+  "worklet";
+  const normalized = normalizeAppAnimationSpeed(speed);
+  if (Math.abs(normalized - 1) < 0.001) return config;
+  const overrides: { duration?: number; stiffness?: number; damping?: number } = {};
+  if (typeof config.duration === "number" && Number.isFinite(config.duration)) {
+    overrides.duration = Math.max(50, Math.round(config.duration / normalized));
+  } else {
+    if (typeof config.stiffness === "number" && Number.isFinite(config.stiffness)) {
+      overrides.stiffness = config.stiffness * normalized * normalized;
+    }
+    if (typeof config.damping === "number" && Number.isFinite(config.damping)) {
+      overrides.damping = config.damping * normalized;
+    }
+  }
+  return { ...config, ...overrides };
 }
 
 export interface GlassTuning {

@@ -226,6 +226,25 @@ class GlassLogicTest {
   }
 
   @Test
+  fun appAnimationSpeedCompensatesAndroidDeveloperDurationScale() {
+    // OS scale 0.5x doubles Compose clock speed; compensating halves effective speed so real wall-clock duration stays 1.0x.
+    assertEquals(0.5f, AppAnimationSpeed.compensateSystemScale(1.0f, 0.5f), 0.0001f)
+    assertEquals(600L, AppAnimationSpeed.compensatedDurationMillis(300L, 1.0f, 0.5f))
+    // 600ms * 0.5x OS scale = 300ms wall clock.
+    assertEquals(250f, AppAnimationSpeed.compensatedStiffness(1000f, 1.0f, 0.5f), 0.01f)
+    assertEquals(2.5f, AppAnimationSpeed.compensatedVelocity(5f, 0.5f), 0.0001f)
+
+    // Slow app setting (0.25x) with fast OS (0.5x) must not clamp prematurely at MIN=0.25f.
+    assertEquals(0.125f, AppAnimationSpeed.compensateSystemScale(0.25f, 0.5f), 0.0001f)
+    assertEquals(2400L, AppAnimationSpeed.compensatedDurationMillis(300L, 0.25f, 0.5f))
+
+    // Normal OS scale (1.0x) matches app speed directly; disabled/NaN OS scale falls back safely.
+    assertEquals(1.5f, AppAnimationSpeed.compensateSystemScale(1.5f, 1.0f), 0.0001f)
+    assertEquals(1.0f, AppAnimationSpeed.compensateSystemScale(1.0f, 0f), 0.0001f)
+    assertEquals(1.0f, AppAnimationSpeed.compensateSystemScale(Float.NaN, Float.NaN), 0.0001f)
+  }
+
+  @Test
   fun hapticGateCoalescesWithin80MsAndRespectsEnabled() {
     var now = 1000L
     var enabled = true

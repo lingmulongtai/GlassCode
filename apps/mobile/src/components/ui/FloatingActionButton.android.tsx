@@ -18,6 +18,8 @@ import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 
@@ -51,6 +53,9 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize: standardIconSize, fabSize, largeFabSize } = useAndroidControlSizing();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(FAB_PRESS_SPRING, animationSpeed);
+  const morphSpring = scaleSpringConfig(FAB_MORPH_SPRING, animationSpeed);
 
   const buttonSize = props.variant === "large" ? largeFabSize : fabSize;
   const primary = props.tone === "primary";
@@ -91,27 +96,34 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       (measuredLabelWidth > 0 || !isExtended) && Math.abs(pillWidthSv.get() - targetWidth) >= 1;
     const needsProgressChange = Math.abs(expandProgress.get() - targetProgress) >= 0.005;
     if (!needsWidthChange && !needsProgressChange) return;
-    pulseNativeGlassBackdrop(340);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(340, animationSpeed));
     if (reduceMotion) {
-      expandProgress.set(withTiming(targetProgress, FAB_REDUCED_TIMING));
+      expandProgress.set(
+        withTiming(targetProgress, {
+          ...FAB_REDUCED_TIMING,
+          duration: scaleAnimationDuration(FAB_REDUCED_TIMING.duration, animationSpeed),
+        }),
+      );
       if (needsWidthChange) pillWidthSv.set(targetWidth);
       return;
     }
-    expandProgress.set(withSpring(targetProgress, FAB_MORPH_SPRING));
+    expandProgress.set(withSpring(targetProgress, morphSpring));
     if (needsWidthChange) {
       pillWidthSv.set(
         withSpring(targetWidth, {
-          ...FAB_MORPH_SPRING,
+          ...morphSpring,
           overshootClamping: !isExtended,
         }),
       );
     }
   }, [
+    animationSpeed,
     buttonSize,
     expandProgress,
     expandedPillWidth,
     isExtended,
     measuredLabelWidth,
+    morphSpring,
     pillWidthSv,
     reduceMotion,
     supportsExtended,
@@ -155,11 +167,11 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       accessibilityActions={[{ name: "activate" }]}
       onAccessibilityAction={props.onPress}
       onPressIn={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1.04, FAB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1.04, pressSpring));
         triggerGlassSegmentTick();
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, FAB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       className={props.className}

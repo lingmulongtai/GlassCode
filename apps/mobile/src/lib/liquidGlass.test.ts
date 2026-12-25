@@ -12,8 +12,14 @@ import {
   normalizeGlassDeveloperSettings,
   resetGlassGroup,
   scaleAnimationDuration,
+  scaleSpringConfig,
   withGlassParameter,
 } from "./liquidGlass";
+import {
+  getAppAnimationSpeed,
+  resetAppAnimationSpeedForTests,
+  setGlobalAppAnimationSpeed,
+} from "./appAnimationSpeed";
 import {
   buildUnsplashAttributionUrl,
   buildUnsplashWallpaperApiUrl,
@@ -39,12 +45,29 @@ import {
 } from "./mobileTheme";
 
 describe("liquidGlass tuning", () => {
-  it("normalizes animation speed and scales durations cleanly", () => {
+  it("normalizes animation speed and scales durations and springs cleanly", () => {
     expect(normalizeAppAnimationSpeed(Number.NaN)).toBe(1);
     expect(normalizeAppAnimationSpeed(0.05)).toBe(0.25);
     expect(normalizeAppAnimationSpeed(9)).toBe(3);
     expect(scaleAnimationDuration(200, 2)).toBe(100);
     expect(scaleAnimationDuration(200, 0.5)).toBe(400);
+
+    const baseSpring = { stiffness: 400, damping: 20, mass: 1 };
+    const halfSpeed = scaleSpringConfig(baseSpring, 0.5);
+    expect(halfSpeed.stiffness).toBe(100);
+    expect(halfSpeed.damping).toBe(10);
+    expect(halfSpeed.mass).toBe(1);
+    const doubleSpeed = scaleSpringConfig(baseSpring, 2);
+    expect(doubleSpeed.stiffness).toBe(1600);
+    expect(doubleSpeed.damping).toBe(40);
+
+    const durationSpring = { duration: 300, dampingRatio: 0.8 };
+    expect(scaleSpringConfig(durationSpring, 0.5)).toEqual({ duration: 600, dampingRatio: 0.8 });
+
+    setGlobalAppAnimationSpeed(0.75);
+    expect(getAppAnimationSpeed()).toBe(0.75);
+    resetAppAnimationSpeedForTests();
+    expect(getAppAnimationSpeed()).toBe(1);
   });
 
   it("clamps glass tuning parameters and resets groups to CodexBar defaults", () => {

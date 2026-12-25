@@ -34,18 +34,36 @@ import expo.modules.kotlin.views.ExpoView
 
 internal val LocalGlassHostVisible = compositionLocalOf { true }
 internal val LocalGlassReduceMotion = compositionLocalOf { false }
+internal val LocalGlassSystemDurationScale = compositionLocalOf { 1f }
 
-internal fun isSystemReduceMotionEnabled(context: Context): Boolean {
-  val scale = runCatching {
-    Settings.Global.getFloat(
-      context.contentResolver,
-      Settings.Global.ANIMATOR_DURATION_SCALE,
-      1f,
-    )
-  }.getOrDefault(1f)
-  if (scale <= 0f) return true
-  return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()
+internal fun readSystemAnimatorDurationScale(context: Context): Float {
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) {
+    return 0f
+  }
+  val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    runCatching { ValueAnimator.getDurationScale() }.getOrElse {
+      runCatching {
+        Settings.Global.getFloat(
+          context.contentResolver,
+          Settings.Global.ANIMATOR_DURATION_SCALE,
+          1f,
+        )
+      }.getOrDefault(1f)
+    }
+  } else {
+    runCatching {
+      Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+      )
+    }.getOrDefault(1f)
+  }
+  return if (raw.isFinite() && raw > 0f) raw else 0f
 }
+
+internal fun isSystemReduceMotionEnabled(context: Context): Boolean =
+  readSystemAnimatorDurationScale(context) <= 0f
 
 /**
  * Fabric-safe ExpoView host for Jetpack Compose Liquid Glass views.
@@ -68,7 +86,8 @@ abstract class BaseGlassComposeView(
   private var composeHostView: ComposeView? = null
   private var boundLifecycleOwner: LifecycleOwner? = null
   private var hostBackdropVisible by mutableStateOf(false)
-  private var hostReduceMotion by mutableStateOf(isSystemReduceMotionEnabled(context))
+  private var hostSystemDurationScale by mutableStateOf(readSystemAnimatorDurationScale(context))
+  private var hostReduceMotion by mutableStateOf(hostSystemDurationScale <= 0f)
   private var reduceMotionObserverRegistered = false
   private var needsLayoutOnAttach = false
   private var postSyncScheduled = false
@@ -89,9 +108,13 @@ abstract class BaseGlassComposeView(
     }
 
   private fun updateHostReduceMotion() {
-    val next = isSystemReduceMotionEnabled(context)
-    if (hostReduceMotion != next) {
-      hostReduceMotion = next
+    val nextScale = readSystemAnimatorDurationScale(context)
+    if (hostSystemDurationScale != nextScale) {
+      hostSystemDurationScale = nextScale
+    }
+    val nextReduce = nextScale <= 0f
+    if (hostReduceMotion != nextReduce) {
+      hostReduceMotion = nextReduce
     }
   }
 
@@ -355,6 +378,7 @@ abstract class BaseGlassComposeView(
           CompositionLocalProvider(
             LocalGlassHostVisible provides hostBackdropVisible,
             LocalGlassReduceMotion provides hostReduceMotion,
+            LocalGlassSystemDurationScale provides hostSystemDurationScale,
           ) {
             MaterialTheme(colorScheme = if (isDarkProvider()) darkColorScheme() else lightColorScheme()) {
               content()

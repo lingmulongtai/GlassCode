@@ -33,6 +33,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import type { MenuTransformOrigin, MenuVerticalPlacement } from "../../lib/menu-placement";
 import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./GlassSurface";
 import {
@@ -367,6 +369,7 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
 
   const prevTransitionRef = useRef<TransitionSnapshot | null>(null);
   const hasOpenedRef = useRef(false);
+  const animationSpeed = useAppAnimationSpeed();
 
   const finalRect =
     measuredContentHeight === null
@@ -460,6 +463,10 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       finalFrame,
     };
 
+    const scaledOpenSpring = scaleSpringConfig(ANDROID_MENU_MOTION.openSpring, animationSpeed);
+    const scaledCloseSpring = scaleSpringConfig(ANDROID_MENU_MOTION.closeSpring, animationSpeed);
+    const scaledResizeSpring = scaleSpringConfig(ANDROID_MENU_MOTION.resizeSpring, animationSpeed);
+
     if (phase === "closing") {
       const closingSessionId = sessionId;
       cancelAnimation(panelOpacity);
@@ -483,9 +490,13 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
         morphProgress.set(0);
         contentOffsetX.set(0);
         contentOffsetY.set(0);
+        const reducedFadeMs = scaleAnimationDuration(
+          ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+          animationSpeed,
+        );
         contentOpacity.set(
           withTiming(0, {
-            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            duration: reducedFadeMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -494,7 +505,7 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
           withTiming(
             0,
             {
-              duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+              duration: reducedFadeMs,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
@@ -507,18 +518,26 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       }
 
       const isSelectionClose = closeReason === "select";
-      const holdMs = isSelectionClose ? ANDROID_MENU_MOTION.selectionHighlightHoldMs : 0;
+      const holdMs = isSelectionClose
+        ? scaleAnimationDuration(ANDROID_MENU_MOTION.selectionHighlightHoldMs, animationSpeed)
+        : 0;
 
       if (isSelectionClose) {
         selectionWash.set(
           withSequence(
             withTiming(1, {
-              duration: ANDROID_MENU_MOTION.selectionFlashInDurationMs,
+              duration: scaleAnimationDuration(
+                ANDROID_MENU_MOTION.selectionFlashInDurationMs,
+                animationSpeed,
+              ),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
             withTiming(0, {
-              duration: ANDROID_MENU_MOTION.selectionFlashOutDurationMs,
+              duration: scaleAnimationDuration(
+                ANDROID_MENU_MOTION.selectionFlashOutDurationMs,
+                animationSpeed,
+              ),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
@@ -529,7 +548,10 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       }
 
       const fadeTimingConfig = {
-        duration: ANDROID_MENU_MOTION.closeContentFadeDurationMs,
+        duration: scaleAnimationDuration(
+          ANDROID_MENU_MOTION.closeContentFadeDurationMs,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       };
@@ -541,9 +563,13 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       contentOffsetY.set(delayIfHeld(withTiming(revealOffset.y * 0.5, fadeTimingConfig)));
       panelOpacity.set(
         withDelay(
-          holdMs + ANDROID_MENU_MOTION.closeDematerializeDelayMs,
+          holdMs +
+            scaleAnimationDuration(ANDROID_MENU_MOTION.closeDematerializeDelayMs, animationSpeed),
           withTiming(0, {
-            duration: ANDROID_MENU_MOTION.closeDematerializeDurationMs,
+            duration: scaleAnimationDuration(
+              ANDROID_MENU_MOTION.closeDematerializeDurationMs,
+              animationSpeed,
+            ),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -576,8 +602,8 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       };
       const springClose = (target: number, attachCallback: boolean) => {
         const anim = attachCallback
-          ? withSpring(target, ANDROID_MENU_MOTION.closeSpring, handleCloseSettled)
-          : withSpring(target, ANDROID_MENU_MOTION.closeSpring);
+          ? withSpring(target, scaledCloseSpring, handleCloseSettled)
+          : withSpring(target, scaledCloseSpring);
         return holdMs > 0 ? withDelay(holdMs, anim) : anim;
       };
 
@@ -628,13 +654,17 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       contentOffsetX.set(0);
       contentOffsetY.set(0);
       hasOpenedRef.current = true;
+      const reducedFadeMs = scaleAnimationDuration(
+        ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+        animationSpeed,
+      );
 
       if (isSubmenuTransition) {
         panelOpacity.set(1);
         contentOpacity.set(0);
         contentOpacity.set(
           withTiming(1, {
-            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            duration: reducedFadeMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -645,14 +675,14 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       } else {
         panelOpacity.set(
           withTiming(1, {
-            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            duration: reducedFadeMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         );
         contentOpacity.set(
           withTiming(1, {
-            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            duration: reducedFadeMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -671,23 +701,29 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
       contentOffsetY.set(0);
       contentOffsetX.set(direction * GLASS_MORPH_CONSTANTS.submenuSlideOffsetDp);
 
-      frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.resizeSpring));
-      frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.resizeSpring));
-      frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.resizeSpring));
-      frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.resizeSpring));
-      frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.resizeSpring));
+      frameLeft.set(withSpring(finalFrame.left, scaledResizeSpring));
+      frameTop.set(withSpring(finalFrame.top, scaledResizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, scaledResizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, scaledResizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, scaledResizeSpring));
       morphProgress.set(1);
 
       contentOpacity.set(
         withTiming(1, {
-          duration: ANDROID_MENU_MOTION.submenuContentFadeDurationMs,
+          duration: scaleAnimationDuration(
+            ANDROID_MENU_MOTION.submenuContentFadeDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
       );
       contentOffsetX.set(
         withTiming(0, {
-          duration: ANDROID_MENU_MOTION.submenuContentSlideDurationMs,
+          duration: scaleAnimationDuration(
+            ANDROID_MENU_MOTION.submenuContentSlideDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -696,11 +732,11 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
     }
 
     if (isDynamicResize) {
-      frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.resizeSpring));
-      frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.resizeSpring));
-      frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.resizeSpring));
-      frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.resizeSpring));
-      frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.resizeSpring));
+      frameLeft.set(withSpring(finalFrame.left, scaledResizeSpring));
+      frameTop.set(withSpring(finalFrame.top, scaledResizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, scaledResizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, scaledResizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, scaledResizeSpring));
       return;
     }
 
@@ -724,28 +760,36 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
     }
 
     // Omit cancelAnimation on frame SharedValues so mid-close reopens keep live velocity continuous.
-    frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.openSpring));
-    frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.openSpring));
-    frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.openSpring));
-    frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.openSpring));
-    frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.openSpring));
-    morphProgress.set(withSpring(1, ANDROID_MENU_MOTION.openSpring));
+    frameLeft.set(withSpring(finalFrame.left, scaledOpenSpring));
+    frameTop.set(withSpring(finalFrame.top, scaledOpenSpring));
+    frameWidth.set(withSpring(finalFrame.width, scaledOpenSpring));
+    frameHeight.set(withSpring(finalFrame.height, scaledOpenSpring));
+    frameRadius.set(withSpring(finalFrame.cornerRadius, scaledOpenSpring));
+    morphProgress.set(withSpring(1, scaledOpenSpring));
 
     panelOpacity.set(
       withTiming(1, {
-        duration: ANDROID_MENU_MOTION.openMaterializeDurationMs,
+        duration: scaleAnimationDuration(
+          ANDROID_MENU_MOTION.openMaterializeDurationMs,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
     );
 
-    const revealDelayMs = isFirstOpen
+    const rawRevealDelayMs = isFirstOpen
       ? ANDROID_MENU_MOTION.openContentDelayMs
       : deriveOpenContentDelayMs(morphProgress.get());
+    const revealDelayMs =
+      rawRevealDelayMs > 0 ? scaleAnimationDuration(rawRevealDelayMs, animationSpeed) : 0;
     const delayReveal = (animation: number) =>
       revealDelayMs > 0 ? withDelay(revealDelayMs, animation) : animation;
     const offsetTimingConfig = {
-      duration: ANDROID_MENU_MOTION.openContentOffsetDurationMs,
+      duration: scaleAnimationDuration(
+        ANDROID_MENU_MOTION.openContentOffsetDurationMs,
+        animationSpeed,
+      ),
       easing: Easing.out(Easing.cubic),
       reduceMotion: ReduceMotion.Never,
     };
@@ -753,7 +797,10 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
     contentOpacity.set(
       delayReveal(
         withTiming(1, {
-          duration: ANDROID_MENU_MOTION.openContentFadeDurationMs,
+          duration: scaleAnimationDuration(
+            ANDROID_MENU_MOTION.openContentFadeDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -764,6 +811,7 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
   }, [
     anchorPin.pinX,
     anchorPin.pinY,
+    animationSpeed,
     closeReason,
     contentOffsetX,
     contentOffsetY,

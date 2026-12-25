@@ -12,6 +12,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import type { MenuVerticalPlacement } from "../../lib/menu-placement";
 import type { AndroidAnchoredMenuPhase } from "./AndroidAnchoredMenuMotion.android";
 import { resolveMenuFinalRect, type GlassMorphAnchorRect } from "./glassMorph";
@@ -119,6 +121,8 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
     }
   }, [finalRect, onCloseComplete, phase, sessionId]);
 
+  const animationSpeed = useAppAnimationSpeed();
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread GPU spring open/close anchored to the trigger pill
   useLayoutEffect(() => {
     if (finalRect === null) return;
@@ -143,17 +147,17 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
         progress.set(1);
         opacity.set(
           withTiming(1, {
-            duration: 120,
+            duration: scaleAnimationDuration(120, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         );
         return;
       }
-      progress.set(withSpring(1, IOS_POPOVER_OPEN_SPRING));
+      progress.set(withSpring(1, scaleSpringConfig(IOS_POPOVER_OPEN_SPRING, animationSpeed)));
       opacity.set(
         withTiming(1, {
-          duration: 90,
+          duration: scaleAnimationDuration(90, animationSpeed),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -167,7 +171,7 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
         withTiming(
           0,
           {
-            duration: 110,
+            duration: scaleAnimationDuration(110, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           },
@@ -180,13 +184,13 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
     }
 
     progress.set(
-      withSpring(0, IOS_POPOVER_CLOSE_SPRING, (finished) => {
+      withSpring(0, scaleSpringConfig(IOS_POPOVER_CLOSE_SPRING, animationSpeed), (finished) => {
         if (finished) runOnJS(onCloseComplete)(closingSessionId);
       }),
     );
     opacity.set(
       withTiming(0, {
-        duration: 130,
+        duration: scaleAnimationDuration(130, animationSpeed),
         easing: Easing.in(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
@@ -198,6 +202,7 @@ export function IosAnchoredPopoverSurface(props: IosAnchoredPopoverSurfaceProps)
     anchor.y,
     anchorOffsetX,
     anchorOffsetY,
+    animationSpeed,
     finalRect,
     onCloseComplete,
     opacity,

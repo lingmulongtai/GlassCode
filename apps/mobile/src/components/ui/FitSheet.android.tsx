@@ -24,6 +24,8 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { AndroidInWindowSheetScrollContext } from "./AndroidInWindowSheetScrollContext";
 import { BottomSheetContext } from "./BottomSheetContext";
@@ -85,6 +87,8 @@ export function FitSheet({
   const inRoutedFormSheet = use(RoutedFormSheetContext);
   const hostSheetScroll = use(AndroidInWindowSheetScrollContext);
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSV = useSharedValue(animationSpeed);
 
   const [phase, setPhase] = useState<FitSheetPhase>("fit");
   const [measuredFitHeight, setMeasuredFitHeight] = useState(0);
@@ -108,26 +112,41 @@ export function FitSheet({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling behind the entering glass sheet
   useEffect(() => {
-    pulseNativeGlassBackdrop(420);
-  }, []);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(420, animationSpeed));
+  }, [animationSpeed]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion flag and in-window sheet expand state synced for UI-thread gesture worklets
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion, animation speed, and in-window sheet expand state synced for UI-thread gesture worklets
   useLayoutEffect(() => {
     reduceMotionSV.set(reduceMotion);
+    animationSpeedSV.set(animationSpeed);
     hostSheetScroll?.fitExpandedSv.set(effectivePhase !== "fit");
-  }, [effectivePhase, hostSheetScroll, reduceMotion, reduceMotionSV]);
+  }, [
+    animationSpeed,
+    animationSpeedSV,
+    effectivePhase,
+    hostSheetScroll,
+    reduceMotion,
+    reduceMotionSV,
+  ]);
+
+  const scaledMorphSpring = scaleSpringConfig(
+    {
+      ...FIT_SHEET_MORPH_SPRING,
+      reduceMotion: ReduceMotion.Never,
+    },
+    animationSpeed,
+  );
+  const scaledReducedTiming = {
+    ...REDUCED_MOTION_TIMING,
+    duration: scaleAnimationDuration(REDUCED_MOTION_TIMING.duration, animationSpeed),
+  };
 
   const animateHeightTo = (targetHeight: number) => {
-    pulseNativeGlassBackdrop(360);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
     if (reduceMotion) {
-      sheetHeight.set(withTiming(targetHeight, REDUCED_MOTION_TIMING));
+      sheetHeight.set(withTiming(targetHeight, scaledReducedTiming));
     } else {
-      sheetHeight.set(
-        withSpring(targetHeight, {
-          ...FIT_SHEET_MORPH_SPRING,
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
+      sheetHeight.set(withSpring(targetHeight, scaledMorphSpring));
     }
   };
 
@@ -137,16 +156,11 @@ export function FitSheet({
     if (!hasHeightSV.get()) return;
     if (effectivePhase === "expanded") {
       if (Math.abs(sheetHeight.get() - maxHeight) >= FIT_SHEET_MORPH_EPSILON) {
-        pulseNativeGlassBackdrop(360);
+        pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
         if (reduceMotion) {
-          sheetHeight.set(withTiming(maxHeight, REDUCED_MOTION_TIMING));
+          sheetHeight.set(withTiming(maxHeight, scaledReducedTiming));
         } else {
-          sheetHeight.set(
-            withSpring(maxHeight, {
-              ...FIT_SHEET_MORPH_SPRING,
-              reduceMotion: ReduceMotion.Never,
-            }),
-          );
+          sheetHeight.set(withSpring(maxHeight, scaledMorphSpring));
         }
       }
       return;
@@ -166,20 +180,16 @@ export function FitSheet({
         effectivePhase === "fit" &&
         Math.abs(sheetHeight.get() - nextFit) >= FIT_SHEET_MORPH_EPSILON
       ) {
-        pulseNativeGlassBackdrop(360);
+        pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
         if (reduceMotion) {
-          sheetHeight.set(withTiming(nextFit, REDUCED_MOTION_TIMING));
+          sheetHeight.set(withTiming(nextFit, scaledReducedTiming));
         } else {
-          sheetHeight.set(
-            withSpring(nextFit, {
-              ...FIT_SHEET_MORPH_SPRING,
-              reduceMotion: ReduceMotion.Never,
-            }),
-          );
+          sheetHeight.set(withSpring(nextFit, scaledMorphSpring));
         }
       }
     }
   }, [
+    animationSpeed,
     canExpand,
     effectivePhase,
     expandedSV,
@@ -188,6 +198,8 @@ export function FitSheet({
     maxHeight,
     maxHeightSV,
     reduceMotion,
+    scaledMorphSpring,
+    scaledReducedTiming,
     sheetHeight,
   ]);
 
@@ -250,19 +262,32 @@ export function FitSheet({
       expandedSV.set(target === "expanded");
       runOnJS(setPhase)(target === "expanded" ? "expanded" : "fit");
     };
-    runOnJS(pulseSheetBackdrop)(440);
+    const currentSpeed = animationSpeedSV.get();
+    runOnJS(pulseSheetBackdrop)(scaleAnimationDuration(440, currentSpeed));
     if (reduceMotionSV.get()) {
-      sheetHeight.set(withTiming(destination, REDUCED_MOTION_TIMING, onComplete));
+      sheetHeight.set(
+        withTiming(
+          destination,
+          {
+            ...REDUCED_MOTION_TIMING,
+            duration: scaleAnimationDuration(REDUCED_MOTION_TIMING.duration, currentSpeed),
+          },
+          onComplete,
+        ),
+      );
       return;
     }
     sheetHeight.set(
       withSpring(
         destination,
-        {
-          ...FIT_SHEET_SNAP_SPRING,
-          velocity: fitSheetHeightVelocity(event.velocityY),
-          reduceMotion: ReduceMotion.Never,
-        },
+        scaleSpringConfig(
+          {
+            ...FIT_SHEET_SNAP_SPRING,
+            velocity: fitSheetHeightVelocity(event.velocityY),
+            reduceMotion: ReduceMotion.Never,
+          },
+          currentSpeed,
+        ),
         onComplete,
       ),
     );

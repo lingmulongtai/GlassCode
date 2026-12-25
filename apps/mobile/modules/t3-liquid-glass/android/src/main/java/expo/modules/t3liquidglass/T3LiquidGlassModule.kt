@@ -51,13 +51,25 @@ class T3LiquidGlassModule : Module() {
     }
 
     Function("getCapabilities") {
+      val context = appContext.currentActivity ?: appContext.reactContext
+      val systemAnimationScale = context?.let(::readSystemAnimatorDurationScale) ?: 1f
       mapOf(
         "apiLevel" to Build.VERSION.SDK_INT,
         "supportsRefraction" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU),
         "supportsBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
         "deviceModel" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+        "systemAnimationScale" to systemAnimationScale.toDouble(),
       )
     }
+
+    Function("getSystemAnimationScale") {
+      val context = appContext.currentActivity ?: appContext.reactContext
+      (context?.let(::readSystemAnimatorDurationScale) ?: 1f).toDouble()
+    }
+
+    AsyncFunction("trimMemoryCaches") {
+      T3GlassBackdropRegistry.trimMemoryCaches()
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("setGlassStyle") { styleJson: String ->
       T3GlassRuntimeState.updateStyle(GlassStyle.fromJson(styleJson))

@@ -134,7 +134,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     if (tabs.isEmpty()) return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
-    val speed = T3GlassRuntimeState.animationSpeed
+    val appSpeed = T3GlassRuntimeState.animationSpeed
+    val systemScale = LocalGlassSystemDurationScale.current
+    val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
     val reduceMotion = LocalGlassReduceMotion.current
     val hostVisible = LocalGlassHostVisible.current
     val latestTabs by rememberUpdatedState(tabs)
@@ -160,7 +162,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val targetBarShown = barVisible && hostVisible
     val reduceMotionAlpha by animateFloatAsState(
       targetValue = if (!reduceMotion || targetBarShown) 1f else 0f,
-      animationSpec = tween(durationMillis = 120),
+      animationSpec = tween(
+        durationMillis = AppAnimationSpeed.compensatedDurationMillis(120L, appSpeed, systemScale).toInt(),
+      ),
       label = "glass_tab_reduce_motion_alpha",
     )
     LaunchedEffect(targetBarShown, speed, reduceMotion) {
@@ -168,12 +172,16 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         slideAnim.snapTo(1f)
       } else {
         val target = if (targetBarShown) 1f else 0f
-        T3GlassBackdropRegistry.pulseTransitionFrames(420L)
+        T3GlassBackdropRegistry.pulseTransitionFrames(AppAnimationSpeed.durationMillis(420L, appSpeed))
         slideAnim.animateTo(
           targetValue = target,
           animationSpec = spring(
             dampingRatio = if (targetBarShown) 0.84f else 0.90f,
-            stiffness = AppAnimationSpeed.stiffness(if (targetBarShown) 560f else 640f, speed),
+            stiffness = AppAnimationSpeed.compensatedStiffness(
+              if (targetBarShown) 560f else 640f,
+              appSpeed,
+              systemScale,
+            ),
           ),
         )
       }
@@ -187,7 +195,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     LaunchedEffect(selectedTab) {
       if (lastPulsedTab != selectedTab) {
         lastPulsedTab = selectedTab
-        T3GlassBackdropRegistry.pulseTransitionFrames(480L)
+        T3GlassBackdropRegistry.pulseTransitionFrames(AppAnimationSpeed.durationMillis(480L, appSpeed))
       }
     }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
@@ -235,9 +243,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             targetValue = settleTarget,
             animationSpec = spring(
               dampingRatio = 0.80f,
-              stiffness = AppAnimationSpeed.stiffness(920f, speed),
+              stiffness = AppAnimationSpeed.compensatedStiffness(920f, appSpeed, systemScale),
             ),
-            initialVelocity = initialVelocity,
+            initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
           )
         }
       }
@@ -299,7 +307,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+        spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
       },
       label = "glass_tab_lift",
     )
@@ -360,7 +368,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "glass_tab_stretch_x",
     )
@@ -369,7 +377,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "glass_tab_stretch_y",
     )
@@ -383,7 +391,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
       },
       label = "glass_tab_travel_lens",
     )
@@ -656,7 +664,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
   private fun GlassNavigationRail() {
     var expanded by remember { mutableStateOf(false) }
     var roomy by remember { mutableStateOf(false) }
-    val speed = T3GlassRuntimeState.animationSpeed
+    val appSpeed = T3GlassRuntimeState.animationSpeed
+    val systemScale = LocalGlassSystemDurationScale.current
+    val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
     val reduceMotion = LocalGlassReduceMotion.current
     val hostVisible = LocalGlassHostVisible.current
     val density = LocalDensity.current
@@ -666,7 +676,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.stiffness(700f, speed))
+        spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.compensatedStiffness(700f, appSpeed, systemScale))
       },
       label = "glass_rail",
     )
@@ -675,7 +685,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.stiffness(620f, speed))
+        spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.compensatedStiffness(620f, appSpeed, systemScale))
       },
       label = "glass_rail_slide",
     )
@@ -731,9 +741,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             targetValue = settleTarget,
             animationSpec = spring(
               dampingRatio = 0.80f,
-              stiffness = AppAnimationSpeed.stiffness(900f, speed),
+              stiffness = AppAnimationSpeed.compensatedStiffness(900f, appSpeed, systemScale),
             ),
-            initialVelocity = initialVelocity,
+            initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
           )
         }
       }
@@ -780,7 +790,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+        spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
       },
       label = "rail_lift",
     )
@@ -880,7 +890,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             animationSpec = if (reduceMotion) {
               snap()
             } else {
-              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
             },
             label = "rail_stretch_x",
           )
@@ -889,7 +899,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             animationSpec = if (reduceMotion) {
               snap()
             } else {
-              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
             },
             label = "rail_stretch_y",
           )
@@ -903,7 +913,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             animationSpec = if (reduceMotion) {
               snap()
             } else {
-              spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+              spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
             },
             label = "rail_travel_lens",
           )

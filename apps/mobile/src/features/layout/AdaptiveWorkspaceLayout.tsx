@@ -126,6 +126,8 @@ import {
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import {
   clampResizedPaneWidth,
@@ -1023,6 +1025,7 @@ function AdaptiveWorkspaceLayoutContent(
   const rightSidebar = Platform.OS === "android" && layout.usesSplitView && tabletSide === "right";
   const rightSidebarSv = useSharedValue(rightSidebar);
   const leavingWorkspacePage = useRef(false);
+  const animationSpeed = useAppAnimationSpeed();
   // The slide starts after the commit that lays the pane out, not in the press handler: Reanimated
   // commits the shadow tree every frame, and that starves a large React commit until it stops.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps tablet navigation side synced for Reanimated sidebar/content worklets
@@ -1033,7 +1036,12 @@ function AdaptiveWorkspaceLayoutContent(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated rail and sidebar width shared values toward the layout's targets
   useEffect(() => {
     if (nativeWorkspace) return;
-    renderedRailWidth.set(withTiming(navigationRailWidth, WORKSPACE_PANE_TIMING));
+    renderedRailWidth.set(
+      withTiming(navigationRailWidth, {
+        ...WORKSPACE_PANE_TIMING,
+        duration: scaleAnimationDuration(WORKSPACE_PANE_TIMING.duration, animationSpeed),
+      }),
+    );
     // A workspace page hides the sidebar through React instead, in the same commit that mounts
     // the page. Animating it here would hide it a few frames before the page appears.
     if (workspacePage) {
@@ -1050,14 +1058,19 @@ function AdaptiveWorkspaceLayoutContent(
     renderedSidebarWidth.set(
       snap
         ? targetWidth
-        : withSpring(targetWidth, WORKSPACE_PANE_SPRING, (finished) => {
-            // Only a hinge resize widens the list's span; a toggle has nothing to settle.
-            if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
-              runOnJS(settleListPane)(listPaneRevision);
-            }
-          }),
+        : withSpring(
+            targetWidth,
+            scaleSpringConfig(WORKSPACE_PANE_SPRING, animationSpeed),
+            (finished) => {
+              // Only a hinge resize widens the list's span; a toggle has nothing to settle.
+              if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
+                runOnJS(settleListPane)(listPaneRevision);
+              }
+            },
+          ),
     );
   }, [
+    animationSpeed,
     nativeWorkspace,
     navigationRailWidth,
     layout.listPaneWidth,
@@ -1086,8 +1099,13 @@ function AdaptiveWorkspaceLayoutContent(
   const scrimOpacity = useSharedValue(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated scrim with the floating sidebar
   useEffect(() => {
-    scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, WORKSPACE_PANE_TIMING));
-  }, [floatingSidebarOpen, scrimOpacity]);
+    scrimOpacity.set(
+      withTiming(floatingSidebarOpen ? 0.32 : 0, {
+        ...WORKSPACE_PANE_TIMING,
+        duration: scaleAnimationDuration(WORKSPACE_PANE_TIMING.duration, animationSpeed),
+      }),
+    );
+  }, [animationSpeed, floatingSidebarOpen, scrimOpacity]);
   const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
   useEffect(() => {

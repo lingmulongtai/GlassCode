@@ -35,18 +35,46 @@ object AppAnimationSpeed {
   const val DEFAULT = 1f
   const val MIN = 0.25f
   const val MAX = 3f
+  const val MIN_COMPENSATED = 0.05f
+  const val MAX_COMPENSATED = 6f
 
   fun normalize(value: Float): Float =
     if (value.isFinite()) value.coerceIn(MIN, MAX) else DEFAULT
+
+  fun normalizeSystemDurationScale(value: Float): Float =
+    if (value.isFinite() && value > 0f) value.coerceIn(0.05f, 10f) else 1f
+
+  /**
+   * Compensates for Android Developer Options' global animator duration scale so Jetpack Compose
+   * animations run at `appSpeed` in real wall-clock time regardless of OS scale.
+   */
+  fun compensateSystemScale(appSpeed: Float, systemDurationScale: Float): Float {
+    val normalizedApp = normalize(appSpeed)
+    val scale = normalizeSystemDurationScale(systemDurationScale)
+    return (normalizedApp * scale).coerceIn(MIN_COMPENSATED, MAX_COMPENSATED)
+  }
 
   fun durationScale(speed: Float): Float = 1f / normalize(speed)
 
   fun durationMillis(base: Long, speed: Float): Long =
     (base * durationScale(speed)).roundToLong()
 
+  fun compensatedDurationMillis(base: Long, appSpeed: Float, systemDurationScale: Float): Long =
+    (base / compensateSystemScale(appSpeed, systemDurationScale)).roundToLong().coerceAtLeast(16L)
+
   fun stiffness(base: Float, speed: Float): Float {
     val s = normalize(speed)
     return base * s * s
+  }
+
+  fun compensatedStiffness(base: Float, appSpeed: Float, systemDurationScale: Float): Float {
+    val s = compensateSystemScale(appSpeed, systemDurationScale)
+    return base * s * s
+  }
+
+  fun compensatedVelocity(velocity: Float, systemDurationScale: Float): Float {
+    if (!velocity.isFinite()) return 0f
+    return velocity * normalizeSystemDurationScale(systemDurationScale)
   }
 }
 

@@ -2376,6 +2376,12 @@ object T3GlassBackdropRegistry {
     GlassBackdropChannel.NONE -> null
   }
 
+  /** Releases regenerable blurred RenderNode caches during manual memory trim. */
+  fun trimMemoryCaches() {
+    wallpaper.clearBlurredCache()
+    content.clearBlurredCache()
+  }
+
   private const val LOG_TAG = "T3GlassBackdrop"
   private const val MAX_CACHED_BLUR_VARIANTS = 3
   private const val MAX_CACHED_BLUR_EDGE = 4096

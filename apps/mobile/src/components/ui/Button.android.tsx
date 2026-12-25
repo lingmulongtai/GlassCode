@@ -10,6 +10,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleSpringConfig } from "../../lib/liquidGlass";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -41,6 +43,8 @@ export function Button(props: ButtonProps) {
   const inNativeFormSheet = use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
   const isNestedInGlass = glassPanelDepth > 0 || inBottomSheet || inNativeFormSheet;
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(BUTTON_PRESS_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press spring on unmount
   useLayoutEffect(
@@ -114,12 +118,12 @@ export function Button(props: ButtonProps) {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          if (!reduceMotion) pressScale.set(withSpring(1.03, BUTTON_PRESS_SPRING));
+          if (!reduceMotion) pressScale.set(withSpring(1.03, pressSpring));
           triggerGlassSegmentTick();
         }
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, BUTTON_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}

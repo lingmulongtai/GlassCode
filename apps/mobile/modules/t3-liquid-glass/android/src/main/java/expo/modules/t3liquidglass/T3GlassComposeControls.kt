@@ -122,7 +122,9 @@ private fun GlassSwitchComposable(
 ) {
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val density = LocalDensity.current
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
+  val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
   val reduceMotion = LocalGlassReduceMotion.current
   val latestChecked by rememberUpdatedState(checked)
   val latestChange by rememberUpdatedState(onCheckedChange)
@@ -175,9 +177,9 @@ private fun GlassSwitchComposable(
           targetValue = targetPosition,
           animationSpec = spring(
             dampingRatio = 0.78f,
-            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+            stiffness = AppAnimationSpeed.compensatedStiffness(900f, appSpeed, systemScale),
           ),
-          initialVelocity = initialVelocity,
+          initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
         )
       }
     }
@@ -201,7 +203,7 @@ private fun GlassSwitchComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
     },
     label = "switch_lift",
   )
@@ -223,7 +225,7 @@ private fun GlassSwitchComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
     },
     label = "switch_stretch_x",
   )
@@ -232,7 +234,7 @@ private fun GlassSwitchComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
     },
     label = "switch_stretch_y",
   )
@@ -246,7 +248,7 @@ private fun GlassSwitchComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+      spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
     },
     label = "switch_travel_lens",
   )
@@ -421,7 +423,9 @@ private fun GlassSliderComposable(
   onValueChange: (Float) -> Unit,
   onFinished: (Float) -> Unit,
 ) {
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
+  val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
   val reduceMotion = LocalGlassReduceMotion.current
   val density = LocalDensity.current
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -482,9 +486,9 @@ private fun GlassSliderComposable(
           targetValue = committedFraction,
           animationSpec = spring(
             dampingRatio = 0.82f,
-            stiffness = AppAnimationSpeed.stiffness(1100f, speed),
+            stiffness = AppAnimationSpeed.compensatedStiffness(1100f, appSpeed, systemScale),
           ),
-          initialVelocity = initialVelocity,
+          initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
         )
       }
     }
@@ -507,7 +511,7 @@ private fun GlassSliderComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
     },
     label = "slider_lift",
   )
@@ -631,7 +635,7 @@ private fun GlassSliderComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "slider_stretch_x",
     )
@@ -640,7 +644,7 @@ private fun GlassSliderComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "slider_stretch_y",
     )
@@ -654,7 +658,7 @@ private fun GlassSliderComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+        spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
       },
       label = "slider_travel_lens",
     )
@@ -822,7 +826,9 @@ private fun GlassSegmentedComposable(
   if (labels.isEmpty()) return
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val density = LocalDensity.current
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
+  val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
   val reduceMotion = LocalGlassReduceMotion.current
   val hostView = LocalView.current
   val haptic by rememberUpdatedState(LocalHapticFeedback.current)
@@ -886,9 +892,9 @@ private fun GlassSegmentedComposable(
           targetValue = settleTarget,
           animationSpec = spring(
             dampingRatio = 0.80f,
-            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+            stiffness = AppAnimationSpeed.compensatedStiffness(900f, appSpeed, systemScale),
           ),
-          initialVelocity = initialVelocity,
+          initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
         )
       }
     }
@@ -930,7 +936,7 @@ private fun GlassSegmentedComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
     },
     label = "seg_lift",
   )
@@ -1093,7 +1099,7 @@ private fun GlassSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "seg_stretch_x",
     )
@@ -1102,7 +1108,7 @@ private fun GlassSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "seg_stretch_y",
     )
@@ -1116,7 +1122,7 @@ private fun GlassSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
       },
       label = "seg_travel_lens",
     )
@@ -1329,7 +1335,9 @@ private fun GlassVerticalSegmentedComposable(
 ) {
   if (items.isEmpty()) return
   val density = LocalDensity.current
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
+  val speed = AppAnimationSpeed.compensateSystemScale(appSpeed, systemScale)
   val reduceMotion = LocalGlassReduceMotion.current
   val hostView = LocalView.current
   val haptic by rememberUpdatedState(LocalHapticFeedback.current)
@@ -1392,9 +1400,9 @@ private fun GlassVerticalSegmentedComposable(
           targetValue = settleTarget,
           animationSpec = spring(
             dampingRatio = 0.80f,
-            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+            stiffness = AppAnimationSpeed.compensatedStiffness(900f, appSpeed, systemScale),
           ),
-          initialVelocity = initialVelocity,
+          initialVelocity = AppAnimationSpeed.compensatedVelocity(initialVelocity, systemScale),
         )
       }
     }
@@ -1435,7 +1443,7 @@ private fun GlassVerticalSegmentedComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.compensatedStiffness(1600f, appSpeed, systemScale))
     },
     label = "vseg_lift",
   )
@@ -1629,7 +1637,7 @@ private fun GlassVerticalSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "vseg_stretch_x",
     )
@@ -1638,7 +1646,7 @@ private fun GlassVerticalSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.compensatedStiffness(1500f, appSpeed, systemScale))
       },
       label = "vseg_stretch_y",
     )
@@ -1652,7 +1660,7 @@ private fun GlassVerticalSegmentedComposable(
       animationSpec = if (reduceMotion) {
         snap()
       } else {
-        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.compensatedStiffness(1400f, appSpeed, systemScale))
       },
       label = "vseg_travel_lens",
     )
@@ -1932,7 +1940,8 @@ private fun GlassButtonComposable(
 ) {
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
   val reduceMotion = LocalGlassReduceMotion.current
   val density = LocalDensity.current
   GlassLiftHaptics(enabled && pressed)
@@ -1943,7 +1952,7 @@ private fun GlassButtonComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.stiffness(1800f, speed))
+      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.compensatedStiffness(1800f, appSpeed, systemScale))
     },
     label = "btn_lift",
   )
@@ -2073,7 +2082,8 @@ private fun GlassFabComposable(
 ) {
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
-  val speed = T3GlassRuntimeState.animationSpeed
+  val appSpeed = T3GlassRuntimeState.animationSpeed
+  val systemScale = LocalGlassSystemDurationScale.current
   val reduceMotion = LocalGlassReduceMotion.current
   GlassLiftHaptics(pressed)
   var fabWidthPx by remember { mutableIntStateOf(0) }
@@ -2083,7 +2093,7 @@ private fun GlassFabComposable(
     animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.stiffness(1800f, speed))
+      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.compensatedStiffness(1800f, appSpeed, systemScale))
     },
     label = "fab_lift",
   )

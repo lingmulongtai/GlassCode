@@ -8,6 +8,7 @@ export interface LiquidGlassCapabilities {
   readonly supportsRefraction: boolean;
   readonly supportsBlur: boolean;
   readonly deviceModel: string;
+  readonly systemAnimationScale?: number;
 }
 
 export interface ApkDownloadProgressEvent {

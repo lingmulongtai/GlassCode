@@ -14,6 +14,7 @@ import {
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { setGlobalAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import {
   HEADER_CORNER_RADIUS,
   normalizeGlassDeveloperSettings,
@@ -35,6 +36,7 @@ import {
   type WallpaperUpdateInterval,
 } from "../../lib/liquidGlassWallpaper";
 import {
+  getAndroidSystemAnimationScale,
   getLiquidGlassCapabilities,
   syncNativeGlassSettings,
   type LiquidGlassCapabilities,
@@ -63,6 +65,7 @@ export interface LiquidGlassWallpaperState {
 interface LiquidGlassContextValue {
   readonly isReady: boolean;
   readonly capabilities: LiquidGlassCapabilities;
+  readonly systemAnimationScale: number;
   readonly glassSettings: GlassDeveloperSettings;
   readonly savedGlassSettings: GlassDeveloperSettings;
   readonly hapticsEnabled: boolean;
@@ -70,6 +73,7 @@ interface LiquidGlassContextValue {
   readonly wallpaper: LiquidGlassWallpaperState;
   readonly previewGlassSettings: (next: GlassDeveloperSettings | null) => void;
   readonly saveGlassSettings: (next: GlassDeveloperSettings) => void;
+  readonly setAnimationSpeed: (speed: number, options?: { readonly preview?: boolean }) => void;
   readonly setHapticsEnabled: (enabled: boolean) => void;
   readonly setHeaderCornerRadius: (radius: number) => void;
   readonly setWallpaperEnabled: (enabled: boolean) => Promise<void>;
@@ -252,6 +256,9 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const [activeInterval, setActiveInterval] = useState<WallpaperUpdateInterval | null>(null);
   const [activeUpdatedAt, setActiveUpdatedAt] = useState<number | null>(null);
   const capabilities = useMemo(() => getLiquidGlassCapabilities(), []);
+  const [systemAnimationScale, setSystemAnimationScale] = useState<number>(() =>
+    Platform.OS === "android" ? getAndroidSystemAnimationScale() : 1,
+  );
 
   const effectivePhoto = activePhoto ?? stored?.wallpaperPhoto ?? null;
   const effectiveDay = activeDay ?? stored?.wallpaperDate ?? null;
@@ -293,11 +300,23 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     wallpaperEnabled,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes live Liquid Glass tuning, animation speed, and haptic preference to Android native views
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs app animation speed across JS/Reanimated and Android native Liquid Glass views
   useEffect(() => {
+    setGlobalAppAnimationSpeed(glassSettings.animationSpeed);
     if (Platform.OS !== "android") return;
     syncNativeGlassSettings(glassSettings, hapticsEnabled);
   }, [glassSettings, hapticsEnabled]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes detected Android developer animation scale on foreground return
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const refresh = () => setSystemAnimationScale(getAndroidSystemAnimationScale());
+    refresh();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") refresh();
+    });
+    return () => sub.remove();
+  }, []);
 
   const previewSyncRafRef = useRef<number | null>(null);
   const pendingPreviewSettingsRef = useRef<GlassDeveloperSettings | null>(null);
@@ -425,6 +444,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
 
   const previewGlassSettings = (next: GlassDeveloperSettings | null) => {
     const normalized = next ? normalizeGlassDeveloperSettings(next) : null;
+    setGlobalAppAnimationSpeed((normalized ?? savedGlassSettings).animationSpeed);
     if (Platform.OS === "android") {
       pendingPreviewSettingsRef.current = normalized ?? savedGlassSettings;
       if (previewSyncRafRef.current === null) {
@@ -441,8 +461,21 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
 
   const saveGlassSettings = (next: GlassDeveloperSettings) => {
     const normalized = normalizeGlassDeveloperSettings(next);
+    setGlobalAppAnimationSpeed(normalized.animationSpeed);
     setPreviewOverride(null);
     void savePreferences({ glassDeveloperSettings: normalized });
+  };
+
+  const setAnimationSpeed = (speed: number, options?: { readonly preview?: boolean }) => {
+    const next = normalizeGlassDeveloperSettings({
+      ...glassSettings,
+      animationSpeed: speed,
+    });
+    if (options?.preview) {
+      previewGlassSettings(next);
+    } else {
+      saveGlassSettings(next);
+    }
   };
 
   const setHapticsEnabled = (enabled: boolean) => {
@@ -510,6 +543,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const value: LiquidGlassContextValue = {
     isReady,
     capabilities,
+    systemAnimationScale,
     glassSettings,
     savedGlassSettings,
     hapticsEnabled,
@@ -528,6 +562,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     },
     previewGlassSettings,
     saveGlassSettings,
+    setAnimationSpeed,
     setHapticsEnabled,
     setHeaderCornerRadius,
     setWallpaperEnabled,

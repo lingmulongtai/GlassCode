@@ -22,6 +22,8 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import {
   launchSplashWelcomeHeld,
   useLaunchSplashHidden,
@@ -43,7 +45,6 @@ import {
   LAUNCH_REVEAL_MOUNT_FAILSAFE_MS,
   LAUNCH_REVEAL_PHASE1_DURATION_MS,
   LAUNCH_REVEAL_PHASE2_DURATION_MS,
-  LAUNCH_REVEAL_PHASE2_START_MS,
   LAUNCH_REVEAL_PHASE3_DURATION_MS,
   LAUNCH_REVEAL_PHASE3_START_MS,
   LAUNCH_REVEAL_SHARDS,
@@ -175,9 +176,11 @@ function ReducedMotionReveal({
 
 function ChoreographedReveal({
   started,
+  animationSpeed,
   onComplete,
 }: {
   readonly started: boolean;
+  readonly animationSpeed: number;
   readonly onComplete: () => void;
 }) {
   const { width, height } = useWindowDimensions();
@@ -200,18 +203,32 @@ function ChoreographedReveal({
   useEffect(() => {
     if (!started || animatedRef.current) return;
     animatedRef.current = true;
+    const phase1DurationMs = scaleAnimationDuration(
+      LAUNCH_REVEAL_PHASE1_DURATION_MS,
+      animationSpeed,
+    );
+    const phase2DurationMs = scaleAnimationDuration(
+      LAUNCH_REVEAL_PHASE2_DURATION_MS,
+      animationSpeed,
+    );
+    const phase3DurationMs = scaleAnimationDuration(
+      LAUNCH_REVEAL_PHASE3_DURATION_MS,
+      animationSpeed,
+    );
+    const phase2StartMs = phase1DurationMs;
+    const phase3StartMs = phase1DurationMs + phase2DurationMs;
     phase1.set(
       withTiming(1, {
-        duration: LAUNCH_REVEAL_PHASE1_DURATION_MS,
+        duration: phase1DurationMs,
         easing: PHASE1_EASING,
         reduceMotion: ReduceMotion.Never,
       }),
     );
     phase2.set(
       withDelay(
-        LAUNCH_REVEAL_PHASE2_START_MS,
+        phase2StartMs,
         withTiming(1, {
-          duration: LAUNCH_REVEAL_PHASE2_DURATION_MS,
+          duration: phase2DurationMs,
           easing: Easing.linear,
           reduceMotion: ReduceMotion.Never,
         }),
@@ -219,11 +236,11 @@ function ChoreographedReveal({
     );
     phase3.set(
       withDelay(
-        LAUNCH_REVEAL_PHASE3_START_MS,
+        phase3StartMs,
         withTiming(
           1,
           {
-            duration: LAUNCH_REVEAL_PHASE3_DURATION_MS,
+            duration: phase3DurationMs,
             easing: PHASE3_EASING,
             reduceMotion: ReduceMotion.Never,
           },
@@ -234,7 +251,7 @@ function ChoreographedReveal({
         ),
       ),
     );
-  }, [onComplete, phase1, phase2, phase3, started]);
+  }, [animationSpeed, onComplete, phase1, phase2, phase3, started]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels native timeline drivers cleanly if unmounted before completion
   useEffect(
@@ -447,6 +464,7 @@ export function LaunchRevealOverlay() {
   const splashHidden = useLaunchSplashHidden();
   const welcomeHeld = useLaunchSplashWelcomeHeld();
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
   const plan = computeReducedMotionPlan(reducedMotion);
   const [phase3Unlocked, setPhase3Unlocked] = useState(false);
 
@@ -462,21 +480,27 @@ export function LaunchRevealOverlay() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unlocks touches once the circular aperture reveal opens so the workspace is immediately interactive
   useEffect(() => {
     if (!started || plan.mode === "crossfade") return;
-    const timer = setTimeout(() => {
-      setPhase3Unlocked(true);
-    }, LAUNCH_REVEAL_PHASE3_START_MS);
+    const timer = setTimeout(
+      () => {
+        setPhase3Unlocked(true);
+      },
+      scaleAnimationDuration(LAUNCH_REVEAL_PHASE3_START_MS, animationSpeed),
+    );
     return () => clearTimeout(timer);
-  }, [plan.mode, started]);
+  }, [animationSpeed, plan.mode, started]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hard failsafe so the launch overlay can never stay stuck over the workspace
   useEffect(() => {
     if (isDone) return;
     const timeoutMs = splashHidden
-      ? LAUNCH_REVEAL_AFTER_HIDE_FAILSAFE_MS
+      ? Math.max(
+          LAUNCH_REVEAL_AFTER_HIDE_FAILSAFE_MS,
+          scaleAnimationDuration(LAUNCH_REVEAL_AFTER_HIDE_FAILSAFE_MS, animationSpeed),
+        )
       : LAUNCH_REVEAL_MOUNT_FAILSAFE_MS;
     const timer = setTimeout(markLaunchRevealDone, timeoutMs);
     return () => clearTimeout(timer);
-  }, [isDone, splashHidden]);
+  }, [animationSpeed, isDone, splashHidden]);
 
   if (isDone) return null;
 
@@ -493,11 +517,15 @@ export function LaunchRevealOverlay() {
       {plan.mode === "crossfade" ? (
         <ReducedMotionReveal
           started={started}
-          durationMs={plan.durationMs}
+          durationMs={scaleAnimationDuration(plan.durationMs, animationSpeed)}
           onComplete={markLaunchRevealDone}
         />
       ) : (
-        <ChoreographedReveal started={started} onComplete={markLaunchRevealDone} />
+        <ChoreographedReveal
+          started={started}
+          animationSpeed={animationSpeed}
+          onComplete={markLaunchRevealDone}
+        />
       )}
     </View>
   );

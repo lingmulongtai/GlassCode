@@ -26,7 +26,7 @@ import { useAppearancePreferences } from "./appearance/AppearancePreferencesProv
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
-const SPEED_PRESETS = [0.5, 1, 2] as const;
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2] as const;
 const PREVIEW_SPECIMEN = "Aa";
 
 function formatSpeed(value: number): string {
@@ -42,7 +42,8 @@ export function SettingsDevGlassRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
-  const { isReady, glassSettings, previewGlassSettings, saveGlassSettings } = useLiquidGlass();
+  const { isReady, glassSettings, previewGlassSettings, saveGlassSettings, systemAnimationScale } =
+    useLiquidGlass();
   const [group, setGroup] = useState<GlassSurfaceGroup>("containers");
   const isDark = themeAppearance === "dark";
 
@@ -87,7 +88,11 @@ export function SettingsDevGlassRouteScreen() {
               {gt`Animation`}
             </Text>
             <Text textRole="body" className="text-foreground">
-              {gt`Use the app’s speed independently of Android animation settings. 0.5× is slower; 2× is faster.`}
+              {systemAnimationScale > 0 && Math.abs(systemAnimationScale - 1) >= 0.05
+                ? gt`Use the app’s speed independently of Android animation settings (compensating system ${{
+                    scale: `${systemAnimationScale.toFixed(2).replace(/\.?0+$/, "")}×`,
+                  }}). 0.5× is slower; 2× is faster.`
+                : gt`Use the app’s speed independently of Android animation settings. 0.5× is slower; 2× is faster.`}
             </Text>
             <View className="flex-row items-center justify-between">
               <Text textRole="body" className="text-foreground">
@@ -112,7 +117,7 @@ export function SettingsDevGlassRouteScreen() {
               }}
               style={{ width: "100%", height: 48 }}
             />
-            <View className="flex-row gap-2">
+            <View className="flex-row flex-wrap gap-2">
               {SPEED_PRESETS.map((preset) => (
                 <Chip
                   key={preset}

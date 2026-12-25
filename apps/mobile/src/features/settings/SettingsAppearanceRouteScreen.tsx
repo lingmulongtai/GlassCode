@@ -14,6 +14,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { CodeAppearanceSection } from "./appearance/sections/CodeAppearanceSection";
 import { ComposerAppearanceSection } from "./appearance/sections/ComposerAppearanceSection";
 import { LiquidGlassAppearanceSection } from "./appearance/sections/LiquidGlassAppearanceSection";
+import { MotionAppearanceSection } from "./appearance/sections/MotionAppearanceSection";
 import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppearanceSection";
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
 import { ThemeAppearanceSection } from "./appearance/sections/ThemeAppearanceSection";
@@ -41,7 +42,10 @@ export function SettingsAppearanceRouteScreen() {
         <ThemeAppearanceSection />
         <ComposerAppearanceSection />
         {Platform.OS === "android" || Platform.OS === "ios" ? (
-          <LiquidGlassAppearanceSection />
+          <>
+            <LiquidGlassAppearanceSection />
+            <MotionAppearanceSection />
+          </>
         ) : null}
         <WallpaperAppearanceSection />
         {Platform.OS === "android" ? <WorkspaceNavigationSettingsSection /> : null}

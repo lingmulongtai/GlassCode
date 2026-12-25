@@ -27,7 +27,9 @@ import Animated, {
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { resolveAndroidDialogMaxWidth } from "./androidSheetMotion";
@@ -246,6 +248,11 @@ function DialogPresentation(props: DialogPresentationProps) {
   const { width: windowWidth } = useWindowDimensions();
   const dialogMaxWidth = resolveAndroidDialogMaxWidth(windowWidth);
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const scaledResizeSpring = scaleSpringConfig(
+    { ...DIALOG_RESIZE_SPRING, reduceMotion: ReduceMotion.Never },
+    animationSpeed,
+  );
   const [inputValue, setInputValue] = useState(props.inputInitialValue ?? "");
   const [containerWidth, setContainerWidth] = useState(0);
   const [openReady, setOpenReady] = useState(false);
@@ -290,16 +297,19 @@ function DialogPresentation(props: DialogPresentationProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- safety net ensures closing dialog unmounts even if spring callback is cancelled
   useEffect(() => {
     if (!closing) return;
-    const timer = setTimeout(() => onCloseCompleteRef.current(dialogId), 520);
+    const timer = setTimeout(
+      () => onCloseCompleteRef.current(dialogId),
+      Math.max(520, scaleAnimationDuration(520, animationSpeed)),
+    );
     return () => clearTimeout(timer);
-  }, [closing, dialogId]);
+  }, [animationSpeed, closing, dialogId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives center-anchored geometry morph and independent scrim fade on open/close
   useLayoutEffect(() => {
     if (!closing && !openReady) {
       return;
     }
-    pulseNativeGlassBackdrop(480);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(480, animationSpeed));
     cancelAnimation(progress);
     cancelAnimation(scrimOpacity);
     const notifyCloseComplete = () => onCloseCompleteRef.current(dialogId);
@@ -307,7 +317,10 @@ function DialogPresentation(props: DialogPresentationProps) {
     if (!closing) {
       scrimOpacity.set(
         withTiming(1, {
-          duration: reduceMotion ? DIALOG_REDUCED_OPEN_DURATION_MS : DIALOG_SCRIM_OPEN_DURATION_MS,
+          duration: scaleAnimationDuration(
+            reduceMotion ? DIALOG_REDUCED_OPEN_DURATION_MS : DIALOG_SCRIM_OPEN_DURATION_MS,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -315,17 +328,23 @@ function DialogPresentation(props: DialogPresentationProps) {
       if (reduceMotion) {
         progress.set(
           withTiming(1, {
-            duration: DIALOG_REDUCED_OPEN_DURATION_MS,
+            duration: scaleAnimationDuration(DIALOG_REDUCED_OPEN_DURATION_MS, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         );
       } else {
         progress.set(
-          withSpring(1, {
-            ...DIALOG_OPEN_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withSpring(
+            1,
+            scaleSpringConfig(
+              {
+                ...DIALOG_OPEN_SPRING,
+                reduceMotion: ReduceMotion.Never,
+              },
+              animationSpeed,
+            ),
+          ),
         );
       }
       return;
@@ -333,7 +352,10 @@ function DialogPresentation(props: DialogPresentationProps) {
 
     scrimOpacity.set(
       withTiming(0, {
-        duration: reduceMotion ? DIALOG_REDUCED_CLOSE_DURATION_MS : DIALOG_SCRIM_CLOSE_DURATION_MS,
+        duration: scaleAnimationDuration(
+          reduceMotion ? DIALOG_REDUCED_CLOSE_DURATION_MS : DIALOG_SCRIM_CLOSE_DURATION_MS,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
@@ -347,7 +369,7 @@ function DialogPresentation(props: DialogPresentationProps) {
         withTiming(
           0,
           {
-            duration: DIALOG_REDUCED_CLOSE_DURATION_MS,
+            duration: scaleAnimationDuration(DIALOG_REDUCED_CLOSE_DURATION_MS, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           },
@@ -359,30 +381,35 @@ function DialogPresentation(props: DialogPresentationProps) {
     progress.set(
       withSpring(
         0,
-        {
-          ...DIALOG_CLOSE_SPRING,
-          reduceMotion: ReduceMotion.Never,
-        },
+        scaleSpringConfig(
+          {
+            ...DIALOG_CLOSE_SPRING,
+            reduceMotion: ReduceMotion.Never,
+          },
+          animationSpeed,
+        ),
         onComplete,
       ),
     );
-  }, [closing, dialogId, openReady, progress, reduceMotion, scrimOpacity]);
+  }, [animationSpeed, closing, dialogId, openReady, progress, reduceMotion, scrimOpacity]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- smoothly adjusts dialog vertical offset when the keyboard opens or closes
   useEffect(() => {
     const target = keyboardVisible ? keyboardHeight : 0;
-    pulseNativeGlassBackdrop(340);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(340, animationSpeed));
     if (reduceMotion) {
       keyboardOffsetSv.set(target);
       return;
     }
-    keyboardOffsetSv.set(
-      withSpring(target, {
-        ...DIALOG_RESIZE_SPRING,
-        reduceMotion: ReduceMotion.Never,
-      }),
-    );
-  }, [keyboardHeight, keyboardOffsetSv, keyboardVisible, reduceMotion]);
+    keyboardOffsetSv.set(withSpring(target, scaledResizeSpring));
+  }, [
+    animationSpeed,
+    keyboardHeight,
+    keyboardOffsetSv,
+    keyboardVisible,
+    reduceMotion,
+    scaledResizeSpring,
+  ]);
 
   useHardwareBack(!closing, () => {
     if (dismissable) props.onCancel();
@@ -399,11 +426,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     }
     if (nextW !== containerWidth) {
       setContainerWidth(nextW);
-      finalWidthSv.set(
-        reduceMotion
-          ? nextW
-          : withSpring(nextW, { ...DIALOG_RESIZE_SPRING, reduceMotion: ReduceMotion.Never }),
-      );
+      finalWidthSv.set(reduceMotion ? nextW : withSpring(nextW, scaledResizeSpring));
     }
   };
 
@@ -421,12 +444,8 @@ function DialogPresentation(props: DialogPresentationProps) {
     }
     if (!openReady) setOpenReady(true);
     if (Math.abs(finalHeightSv.get() - nextH) >= 1) {
-      pulseNativeGlassBackdrop(320);
-      finalHeightSv.set(
-        reduceMotion
-          ? nextH
-          : withSpring(nextH, { ...DIALOG_RESIZE_SPRING, reduceMotion: ReduceMotion.Never }),
-      );
+      pulseNativeGlassBackdrop(scaleAnimationDuration(320, animationSpeed));
+      finalHeightSv.set(reduceMotion ? nextH : withSpring(nextH, scaledResizeSpring));
     }
   };
 

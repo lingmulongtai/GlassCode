@@ -15,6 +15,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleSpringConfig } from "../../lib/liquidGlass";
 import { cn } from "../../lib/cn";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
@@ -232,6 +234,8 @@ export function SystemMonitorDeviceRail(props: SystemMonitorDeviceRailProps) {
   const { colorScheme } = useControlTheme();
   const isDark = colorScheme !== "light";
   const reduceMotion = useReduceMotionEnabled();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
   const rowHeight = props.rowHeight ?? DEVICE_RAIL_ROW_HEIGHT;
   const itemCount = props.entries.length;
   const rawSelectedIndex = props.entries.findIndex((entry) => entry.id === props.selectedId);
@@ -254,7 +258,17 @@ export function SystemMonitorDeviceRail(props: SystemMonitorDeviceRailProps) {
     itemCountSv.set(itemCount);
     rowHeightSv.set(rowHeight);
     reduceMotionSv.set(Boolean(reduceMotion));
-  }, [itemCount, itemCountSv, reduceMotion, reduceMotionSv, rowHeight, rowHeightSv]);
+    animationSpeedSv.set(animationSpeed);
+  }, [
+    animationSpeed,
+    animationSpeedSv,
+    itemCount,
+    itemCountSv,
+    reduceMotion,
+    reduceMotionSv,
+    rowHeight,
+    rowHeightSv,
+  ]);
 
   const handleScrubStart = useEffectEvent((nextIndex: number) => {
     setScrubIndex(nextIndex);
@@ -304,8 +318,11 @@ export function SystemMonitorDeviceRail(props: SystemMonitorDeviceRailProps) {
     }
     return reduceMotion
       ? clampedSelected
-      : withSpring(clampedSelected, { damping: 22, stiffness: 280, mass: 0.8 });
-  }, [clampedSelected, reduceMotion]);
+      : withSpring(
+          clampedSelected,
+          scaleSpringConfig({ damping: 22, stiffness: 280, mass: 0.8 }, animationSpeedSv.get()),
+        );
+  }, [animationSpeedSv, clampedSelected, reduceMotion]);
 
   const pillStyle = useAnimatedStyle(() => {
     const pos = animatedPosition.get();

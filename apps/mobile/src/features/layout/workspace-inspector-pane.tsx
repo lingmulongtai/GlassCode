@@ -9,6 +9,8 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import type { WorkspacePaneLayout } from "../../lib/layout";
 import { resolveInspectorResizeBounds } from "./tablet-pane-sizing";
 import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
@@ -42,21 +44,32 @@ export function WorkspaceInspectorPane(props: {
     [props.availableWidth],
   );
   const inspectorProgress = useSharedValue(inspectorVisible ? 1 : 0);
+  const animationSpeed = useAppAnimationSpeed();
 
   const onClosed = props.onClosed;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated inspector progress and width shared values when visibility or width changes
   useEffect(() => {
     inspectorProgress.set(
-      withTiming(inspectorVisible ? 1 : 0, WORKSPACE_PANE_TIMING, (finished) => {
-        if (finished === true && !inspectorVisible && onClosed !== undefined) {
-          runOnJS(onClosed)();
-        }
-      }),
+      withTiming(
+        inspectorVisible ? 1 : 0,
+        {
+          ...WORKSPACE_PANE_TIMING,
+          duration: scaleAnimationDuration(WORKSPACE_PANE_TIMING.duration, animationSpeed),
+        },
+        (finished) => {
+          if (finished === true && !inspectorVisible && onClosed !== undefined) {
+            runOnJS(onClosed)();
+          }
+        },
+      ),
     );
     if (resizing) return;
     const targetWidth = inspectorVisible ? (inspectorWidth ?? 0) : 0;
-    renderedInspectorWidth.set(withSpring(targetWidth, WORKSPACE_PANE_SPRING));
+    renderedInspectorWidth.set(
+      withSpring(targetWidth, scaleSpringConfig(WORKSPACE_PANE_SPRING, animationSpeed)),
+    );
   }, [
+    animationSpeed,
     inspectorProgress,
     inspectorVisible,
     inspectorWidth,

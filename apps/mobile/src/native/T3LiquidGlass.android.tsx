@@ -46,6 +46,8 @@ export type {
 
 interface T3LiquidGlassNativeModule {
   getCapabilities(): LiquidGlassCapabilities;
+  getSystemAnimationScale?(): number;
+  trimMemoryCaches?(): Promise<void>;
   setGlassStyle(styleJson: string): Promise<void>;
   setAnimationSpeed(speed: number): Promise<void>;
   setHapticsEnabled(enabled: boolean): Promise<void>;
@@ -126,13 +128,45 @@ export function nativeArgbColor(value: string | undefined, fallback = 0): number
 export function getLiquidGlassCapabilities(): LiquidGlassCapabilities {
   const mod = getNativeModule();
   if (!mod) {
-    return { apiLevel: 0, supportsRefraction: false, supportsBlur: false, deviceModel: "Android" };
+    return {
+      apiLevel: 0,
+      supportsRefraction: false,
+      supportsBlur: false,
+      deviceModel: "Android",
+      systemAnimationScale: 1,
+    };
   }
   try {
     return mod.getCapabilities();
   } catch {
-    return { apiLevel: 0, supportsRefraction: false, supportsBlur: false, deviceModel: "Android" };
+    return {
+      apiLevel: 0,
+      supportsRefraction: false,
+      supportsBlur: false,
+      deviceModel: "Android",
+      systemAnimationScale: 1,
+    };
   }
+}
+
+export function getAndroidSystemAnimationScale(): number {
+  const mod = getNativeModule();
+  if (!mod) return 1;
+  try {
+    const scale =
+      typeof mod.getSystemAnimationScale === "function"
+        ? mod.getSystemAnimationScale()
+        : mod.getCapabilities().systemAnimationScale;
+    return typeof scale === "number" && Number.isFinite(scale) && scale >= 0 ? scale : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export async function trimNativeGlassMemoryCaches(): Promise<void> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.trimMemoryCaches !== "function") return;
+  await mod.trimMemoryCaches().catch(() => undefined);
 }
 
 export function syncNativeGlassSettings(

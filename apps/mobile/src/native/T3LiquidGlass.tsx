@@ -48,8 +48,20 @@ export function nativeArgbColor(_value: string | undefined, fallback = 0): numbe
 }
 
 export function getLiquidGlassCapabilities(): LiquidGlassCapabilities {
-  return { apiLevel: 0, supportsRefraction: false, supportsBlur: false, deviceModel: "Other" };
+  return {
+    apiLevel: 0,
+    supportsRefraction: false,
+    supportsBlur: false,
+    deviceModel: "Other",
+    systemAnimationScale: 1,
+  };
 }
+
+export function getAndroidSystemAnimationScale(): number {
+  return 1;
+}
+
+export async function trimNativeGlassMemoryCaches(): Promise<void> {}
 
 export function syncNativeGlassSettings(
   _settings: GlassDeveloperSettings,
