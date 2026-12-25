@@ -538,6 +538,10 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./usageLimitEstimates": {
+      "types": "./src/usageLimitEstimates.ts",
+      "import": "./src/usageLimitEstimates.ts"
+    },
     "./desktopAppControl": {
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"
