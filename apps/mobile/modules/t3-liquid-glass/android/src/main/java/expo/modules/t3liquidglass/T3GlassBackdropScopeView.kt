@@ -24,6 +24,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal fun isBackdropScrollContainer(
   isTextView: Boolean,
@@ -70,6 +71,153 @@ internal fun shouldRetainDeferredDescendantDirtyAsUnrecorded(
   hostsWebView: Boolean,
   hasRecordedDisplayList: Boolean,
 ): Boolean = isAttachedToWindow && active && !hostsWebView && hasRecordedDisplayList
+
+internal const val MAX_DESCENDANT_MOTION_SCAN_DEPTH = 4
+internal const val MAX_DESCENDANT_MOTION_SCAN_NODES = 24
+internal const val MAX_DESCENDANT_MOTION_FANOUT = 12
+private const val DESCENDANT_MOTION_HASH_MULT = 0x517cc1b727220a95L
+
+internal fun mixDescendantMotionHash(seed: Long, value: Long): Long {
+  var h = seed * 31L + value
+  h = h xor (h ushr 33)
+  h *= DESCENDANT_MOTION_HASH_MULT
+  h = h xor (h ushr 33)
+  return h
+}
+
+internal fun mixDescendantMotionNode(
+  acc: Long,
+  identity: Int,
+  visibility: Int,
+  left: Int,
+  top: Int,
+  width: Int,
+  height: Int,
+  translationX: Float,
+  translationY: Float,
+  scaleX: Float,
+  scaleY: Float,
+  alpha: Float,
+): Long {
+  var h = acc
+  h = h * 31L + identity.toLong()
+  h = h * 31L + visibility.toLong()
+  h = h * 31L + left.toLong()
+  h = h * 31L + top.toLong()
+  h = h * 31L + width.toLong()
+  h = h * 31L + height.toLong()
+  val txQ = if (translationX.isFinite()) (translationX * 4f).roundToInt() else 0
+  val tyQ = if (translationY.isFinite()) (translationY * 4f).roundToInt() else 0
+  val sxQ = if (scaleX.isFinite()) (scaleX * 2048f).roundToInt() else 2048
+  val syQ = if (scaleY.isFinite()) (scaleY * 2048f).roundToInt() else 2048
+  val alphaQ = if (alpha.isFinite()) (alpha.coerceIn(0f, 1f) * 1000f).roundToInt() else 1000
+  h = h * 31L + txQ.toLong()
+  h = h * 31L + tyQ.toLong()
+  h = h * 31L + sxQ.toLong()
+  h = h * 31L + syQ.toLong()
+  h = h * 31L + alphaQ.toLong()
+  return h
+}
+
+/**
+ * Computes a deterministic motion signature for shallow structural slide/fade containers inside a
+ * stationary [T3GlassBackdropScopeView] plus ancestor chains of tracked scroll containers, catching
+ * Reanimated UI-thread matrix/alpha updates that do not fire [ViewGroup.onDescendantInvalidated].
+ */
+internal fun <TNode : Any> computeScopeDescendantMotionSignature(
+  root: TNode,
+  trackedScrollNodes: Iterable<TNode>,
+  childCountOf: (TNode) -> Int,
+  childAt: (TNode, Int) -> TNode?,
+  parentOf: (TNode) -> TNode?,
+  shouldDescendInto: (TNode) -> Boolean,
+  identityOf: (TNode) -> Int,
+  visibilityOf: (TNode) -> Int,
+  leftOf: (TNode) -> Int,
+  topOf: (TNode) -> Int,
+  widthOf: (TNode) -> Int,
+  heightOf: (TNode) -> Int,
+  translationXOf: (TNode) -> Float,
+  translationYOf: (TNode) -> Float,
+  scaleXOf: (TNode) -> Float,
+  scaleYOf: (TNode) -> Float,
+  alphaOf: (TNode) -> Float,
+  maxDepth: Int = MAX_DESCENDANT_MOTION_SCAN_DEPTH,
+  maxNodes: Int = MAX_DESCENDANT_MOTION_SCAN_NODES,
+  maxFanout: Int = MAX_DESCENDANT_MOTION_FANOUT,
+): Long {
+  var acc = 17L
+  var visited = 0
+
+  fun visitChildren(parent: TNode, depth: Int) {
+    if (depth > maxDepth || visited >= maxNodes) return
+    val count = childCountOf(parent)
+    if (count <= 0 || count > maxFanout) return
+    acc = acc * 31L + count.toLong()
+    for (i in 0 until count) {
+      if (visited >= maxNodes) return
+      val child = childAt(parent, i) ?: continue
+      visited += 1
+      acc = mixDescendantMotionNode(
+        acc = acc,
+        identity = identityOf(child),
+        visibility = visibilityOf(child),
+        left = leftOf(child),
+        top = topOf(child),
+        width = widthOf(child),
+        height = heightOf(child),
+        translationX = translationXOf(child),
+        translationY = translationYOf(child),
+        scaleX = scaleXOf(child),
+        scaleY = scaleYOf(child),
+        alpha = alphaOf(child),
+      )
+      if (depth < maxDepth && shouldDescendInto(child)) {
+        visitChildren(child, depth + 1)
+      }
+    }
+  }
+
+  visitChildren(root, 1)
+
+  var scrollAncestorSum = 0L
+  var scrollAncestorCount = 0L
+  for (scrollNode in trackedScrollNodes) {
+    var chainAcc = 37L
+    var cur: TNode? = parentOf(scrollNode)
+    var hops = 0
+    var reachedRoot = false
+    while (cur != null && hops < 32) {
+      if (cur === root) {
+        reachedRoot = true
+        break
+      }
+      chainAcc = mixDescendantMotionNode(
+        acc = chainAcc,
+        identity = identityOf(cur),
+        visibility = visibilityOf(cur),
+        left = leftOf(cur),
+        top = topOf(cur),
+        width = widthOf(cur),
+        height = heightOf(cur),
+        translationX = translationXOf(cur),
+        translationY = translationYOf(cur),
+        scaleX = scaleXOf(cur),
+        scaleY = scaleYOf(cur),
+        alpha = alphaOf(cur),
+      )
+      cur = parentOf(cur)
+      hops += 1
+    }
+    if (reachedRoot) {
+      scrollAncestorSum += mixDescendantMotionHash(chainAcc, hops.toLong())
+      scrollAncestorCount += 1L
+    }
+  }
+  acc = acc * 31L + scrollAncestorCount
+  acc = acc * 31L + scrollAncestorSum
+  return acc
+}
 
 internal inline fun <TNode : Any> resolveNonEmptyDirtyBoundsTarget(
   target: TNode,
@@ -146,6 +294,9 @@ internal class GlassScrollTracker<TNode : Any>(
 
   val trackedCount: Int
     get() = tracked.size
+
+  fun trackedNodes(): Set<TNode> =
+    if (tracked.isEmpty()) emptySet() else tracked.keys
 
   private fun captureSnapshot(node: TNode): ScrollOffsetSnapshot =
     ScrollOffsetSnapshot(
@@ -535,6 +686,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   private var publishedState = ScopeTransitionState()
   private var publishedTransformKey = GlassTransformKey()
+  private var lastDescendantMotionSignature: Long = 0L
+  private var hasDescendantMotionSignature: Boolean = false
 
   private var observersRegistered = false
   private var globalLayoutRegistered = false
@@ -689,6 +842,31 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       ?: return null
     return if (firstChild.childCount > 0) firstChild.getChildAt(0) else null
   }
+
+  private val motionShouldDescend: (View) -> Boolean = { node ->
+    node is ViewGroup && node !is T3GlassSurfaceView && !isScrollableDescendant(node)
+  }
+
+  private fun captureDescendantMotionSignature(): Long =
+    computeScopeDescendantMotionSignature<View>(
+      root = this,
+      trackedScrollNodes = scrollTracker.trackedNodes(),
+      childCountOf = VIEW_CHILD_COUNT_OF,
+      childAt = VIEW_CHILD_AT,
+      parentOf = VIEW_PARENT_OF,
+      shouldDescendInto = motionShouldDescend,
+      identityOf = VIEW_IDENTITY_OF,
+      visibilityOf = VIEW_VISIBILITY_OF,
+      leftOf = VIEW_LEFT_OF,
+      topOf = VIEW_TOP_OF,
+      widthOf = VIEW_WIDTH_OF,
+      heightOf = VIEW_HEIGHT_OF,
+      translationXOf = VIEW_TRANSLATION_X_OF,
+      translationYOf = VIEW_TRANSLATION_Y_OF,
+      scaleXOf = VIEW_SCALE_X_OF,
+      scaleYOf = VIEW_SCALE_Y_OF,
+      alphaOf = VIEW_ALPHA_OF,
+    )
 
   private val scrollTracker: GlassScrollTracker<View> = GlassScrollTracker(
     isScrollable = { isScrollableDescendant(it) },
@@ -945,6 +1123,27 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       prevState.hasGeometryOrTransformChanged(nextState) || publishedTransformKey != nextKey
     val hasDisplayList =
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && hasRecordedDisplayList && node.hasDisplayList()
+    val nextDescendantMotionSignature = captureDescendantMotionSignature()
+    val descendantMotionChanged =
+      hasDescendantMotionSignature && nextDescendantMotionSignature != lastDescendantMotionSignature
+    if (!hasDescendantMotionSignature) {
+      lastDescendantMotionSignature = nextDescendantMotionSignature
+      hasDescendantMotionSignature = true
+    } else if (descendantMotionChanged) {
+      lastDescendantMotionSignature = nextDescendantMotionSignature
+      localVersion += 1L
+      structuralLocalVersion += 1L
+      pendingFullDirty = true
+      pendingBoundedBeforeDrawNotify = false
+      pendingDirtySource = null
+      hasPendingDirtyBounds = false
+      if (hasInside) {
+        pendingInsideNotify = true
+      }
+      if (hasSnapshot) {
+        pendingContentRecord = true
+      }
+    }
     // Observe Reanimated UI-thread translation/alpha springs on tracked scroll containers and their
     // inner content hosts (which do not fire OnScrollChanged or onDescendantInvalidated).
     if (!pendingContentRecord && scrollTracker.trackedCount > 0) {
@@ -1544,18 +1743,37 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val nextState = captureTransitionState(nextBounds.left, nextBounds.top)
     val hasDisplayList = hasRecordedDisplayList && node.hasDisplayList()
     val prevState = publishedState
-    if (!prevState.hasGeometryOrTransformChanged(nextState) && publishedTransformKey == nextKey && hasDisplayList) {
+    val selfChanged =
+      prevState.hasGeometryOrTransformChanged(nextState) || publishedTransformKey != nextKey
+    val nextDescendantMotionSignature = captureDescendantMotionSignature()
+    val descendantMotionChanged =
+      hasDescendantMotionSignature && nextDescendantMotionSignature != lastDescendantMotionSignature
+    if (!hasDescendantMotionSignature) {
+      lastDescendantMotionSignature = nextDescendantMotionSignature
+      hasDescendantMotionSignature = true
+    }
+    if (!selfChanged && !descendantMotionChanged && hasDisplayList) {
       return false
     }
-    val needsReRecord = !hasDisplayList || prevState.requiresReRecord(nextState)
-    updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
+    if (descendantMotionChanged) {
+      lastDescendantMotionSignature = nextDescendantMotionSignature
+    }
+    val needsReRecord = !hasDisplayList || descendantMotionChanged || prevState.requiresReRecord(nextState)
+    if (selfChanged) {
+      updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
+    }
     localVersion += 1L
     structuralLocalVersion += 1L
-    if (hasDisplayList) {
+    if (hasDisplayList && !needsReRecord) {
       publishedSnapshotVersion += 1L
     }
     T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(this, null)
     if (needsReRecord && T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+      if (descendantMotionChanged) {
+        pendingFullDirty = true
+        pendingDirtySource = null
+        hasPendingDirtyBounds = false
+      }
       pendingBoundedBeforeDrawNotify = false
       pendingContentRecord = true
       invalidate()
@@ -1708,6 +1926,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       hostsWebView = false
       wasEffectivelyVisible = false
       descendantInvalidatePending = false
+      hasDescendantMotionSignature = false
+      lastDescendantMotionSignature = 0L
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
   }
@@ -1748,6 +1968,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     hasRecordedDisplayList = false
     publishedState = ScopeTransitionState()
     publishedTransformKey = GlassTransformKey()
+    hasDescendantMotionSignature = false
+    lastDescendantMotionSignature = 0L
     publishedWindowBounds = GlassIntRect()
     publishedMatrix.reset()
     setIdentityMatrix3x3(publishedMatrixValues)
@@ -1863,6 +2085,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           pendingInsideNotify = false
         }
         scrollTracker.syncSnapshots()
+        lastDescendantMotionSignature = captureDescendantMotionSignature()
+        hasDescendantMotionSignature = true
         updatePublishedTransform(
           captureTransitionState(bounds.left, bounds.top),
           key,
@@ -1899,5 +2123,19 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private companion object {
     const val LOG_TAG = "T3GlassBackdropScope"
     val scrollContainerClassCache = HashMap<Class<*>, Boolean>(16)
+    val VIEW_CHILD_COUNT_OF: (View) -> Int = { if (it is ViewGroup) it.childCount else 0 }
+    val VIEW_CHILD_AT: (View, Int) -> View? = { node, index -> (node as? ViewGroup)?.getChildAt(index) }
+    val VIEW_PARENT_OF: (View) -> View? = { it.parent as? View }
+    val VIEW_IDENTITY_OF: (View) -> Int = { System.identityHashCode(it) }
+    val VIEW_VISIBILITY_OF: (View) -> Int = { it.visibility }
+    val VIEW_LEFT_OF: (View) -> Int = { it.left }
+    val VIEW_TOP_OF: (View) -> Int = { it.top }
+    val VIEW_WIDTH_OF: (View) -> Int = { it.width }
+    val VIEW_HEIGHT_OF: (View) -> Int = { it.height }
+    val VIEW_TRANSLATION_X_OF: (View) -> Float = { it.translationX }
+    val VIEW_TRANSLATION_Y_OF: (View) -> Float = { it.translationY }
+    val VIEW_SCALE_X_OF: (View) -> Float = { it.scaleX }
+    val VIEW_SCALE_Y_OF: (View) -> Float = { it.scaleY }
+    val VIEW_ALPHA_OF: (View) -> Float = { it.alpha }
   }
 }

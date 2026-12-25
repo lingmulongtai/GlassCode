@@ -1772,166 +1772,217 @@ class GlassLogicTest {
   }
 
   @Test
-  fun canReuseWallpaperOutputDuringSlideAllowsOnlyPureTranslationDuringActivePulse() {
-    val resting = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        1f, 0f, 32f,
-        0f, 1f, 240f,
-        0f, 0f, 1f,
-      ),
-    )
-    val slidHorizontally = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        1f, 0f, -280f,
-        0f, 1f, 240f,
-        0f, 0f, 1f,
-      ),
-    )
-    val slidBothAxes = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        1f, 0f, -120f,
-        0f, 1f, 288f,
-        0f, 0f, 1f,
-      ),
-    )
-    val scaled = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        0.92f, 0f, 32f,
-        0f, 0.92f, 240f,
-        0f, 0f, 1f,
-      ),
-    )
-    val rotated = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        0.985f, -0.174f, 32f,
-        0.174f, 0.985f, 240f,
-        0f, 0f, 1f,
-      ),
-    )
-    val projective = GlassTransformKey.fromMatrixValues(
-      floatArrayOf(
-        1f, 0f, 32f,
-        0f, 1f, 240f,
-        0.001f, 0f, 1f,
-      ),
-    )
-
-    // Pure translation slide during transition pulse on wallpaper-only card with valid baked output.
+  fun wallpaperSurfaceInvalidatesOnVisibleTransformSlidesAndSkipsOffscreenMoves() {
+    // Visible horizontal push (Home -> Thread), return slide (Thread -> Home), and swipe-back
+    // must always invalidate so cards re-refract the live wallpaper instead of dragging stale output.
     assertTrue(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = true,
+        oldOverlapsWallpaper = true,
+      ),
+    )
+    // Entering viewport from off-screen or exiting viewport to off-screen must invalidate.
+    assertTrue(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = true,
+        oldOverlapsWallpaper = false,
       ),
     )
     assertTrue(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidBothAxes,
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = false,
+        oldOverlapsWallpaper = true,
       ),
     )
+    // Returning from opacity=0 (Thread -> Home) or any geometry/alpha change always invalidates.
+    assertTrue(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = true,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = true,
+        oldOverlapsWallpaper = false,
+      ),
+    )
+    assertTrue(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = true,
+        geometryOrAlphaChanged = false,
+        transformChanged = false,
+        hasWallpaperBounds = false,
+        newOverlapsWallpaper = false,
+        oldOverlapsWallpaper = false,
+      ),
+    )
+    assertTrue(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = true,
+        transformChanged = false,
+        hasWallpaperBounds = false,
+        newOverlapsWallpaper = false,
+        oldOverlapsWallpaper = false,
+      ),
+    )
+    // Completely off-screen moves, missing wallpaper bounds during pure moves, and stationary draws
+    // skip invalidation cleanly.
+    assertFalse(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = false,
+        oldOverlapsWallpaper = false,
+      ),
+    )
+    assertFalse(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = true,
+        hasWallpaperBounds = false,
+        newOverlapsWallpaper = false,
+        oldOverlapsWallpaper = false,
+      ),
+    )
+    assertFalse(
+      shouldInvalidateWallpaperSurfaceOnPreDraw(
+        becameVisible = false,
+        geometryOrAlphaChanged = false,
+        transformChanged = false,
+        hasWallpaperBounds = true,
+        newOverlapsWallpaper = true,
+        oldOverlapsWallpaper = true,
+      ),
+    )
+  }
 
-    // Scale, rotation, or projective change must not reuse baked output.
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = scaled,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = rotated,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = projective,
-      ),
-    )
+  @Test
+  fun scopeDescendantMotionSignatureTracksStackSlidesTabTracksAndIgnoresDeepListNodes() {
+    class FakeNode(
+      val id: Int,
+      val descend: Boolean = true,
+      var visibility: Int = 0,
+      var left: Int = 0,
+      var top: Int = 0,
+      var width: Int = 1080,
+      var height: Int = 2400,
+      var translationX: Float = 0f,
+      var translationY: Float = 0f,
+      var scaleX: Float = 1f,
+      var scaleY: Float = 1f,
+      var alpha: Float = 1f,
+    ) {
+      var parent: FakeNode? = null
+      val children = ArrayList<FakeNode>()
 
-    // Content channel, missing wallpaper, missing output layer, changed non-transform state,
-    // or inactive transition pulse must all return false.
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = true,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = false,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = false,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = true,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = false,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
-      ),
-    )
-    assertFalse(
-      canReuseWallpaperOutputDuringSlide(
-        isTransitionActive = false,
-        hasContent = false,
-        hasWallpaper = true,
-        hasValidOutputLayer = true,
-        sameNonTransformState = true,
-        previousTransformKey = resting,
-        currentTransformKey = slidHorizontally,
-      ),
-    )
+      fun add(child: FakeNode): FakeNode {
+        child.parent = this
+        children.add(child)
+        return child
+      }
+    }
+
+    fun signatureOf(root: FakeNode, trackedScrolls: List<FakeNode>): Long =
+      computeScopeDescendantMotionSignature(
+        root = root,
+        trackedScrollNodes = trackedScrolls,
+        childCountOf = { it.children.size },
+        childAt = { node, index -> node.children.getOrNull(index) },
+        parentOf = { it.parent },
+        shouldDescendInto = { it.descend },
+        identityOf = { it.id },
+        visibilityOf = { it.visibility },
+        leftOf = { it.left },
+        topOf = { it.top },
+        widthOf = { it.width },
+        heightOf = { it.height },
+        translationXOf = { it.translationX },
+        translationYOf = { it.translationY },
+        scaleXOf = { it.scaleX },
+        scaleYOf = { it.scaleY },
+        alphaOf = { it.alpha },
+      )
+
+    val scope = FakeNode(id = 1)
+    val stage = scope.add(FakeNode(id = 2))
+    val homeSlot = stage.add(FakeNode(id = 3))
+    val threadSlot = stage.add(FakeNode(id = 4, translationX = 1080f, alpha = 0f))
+    // Build a deeper tab track (depth 6 > MAX_DESCENDANT_MOTION_SCAN_DEPTH) above a ScrollView.
+    val homeFreeze = homeSlot.add(FakeNode(id = 5))
+    val tabsOuter = homeFreeze.add(FakeNode(id = 6))
+    val tabsTrack = tabsOuter.add(FakeNode(id = 7))
+    val homePane = tabsTrack.add(FakeNode(id = 8))
+    val homeScroll = homePane.add(FakeNode(id = 9, descend = false))
+    val deepListRow = homeScroll.add(FakeNode(id = 10, descend = false))
+    val threadScroll = threadSlot.add(FakeNode(id = 11, descend = false))
+
+    val resting = signatureOf(scope, listOf(homeScroll, threadScroll))
+    // Repeated stationary reads and reversed tracked-scroll iteration order produce the exact same value.
+    assertEquals(resting, signatureOf(scope, listOf(homeScroll, threadScroll)))
+    assertEquals(resting, signatureOf(scope, listOf(threadScroll, homeScroll)))
+
+    // Home -> Thread slide on SettingsStackSlideSlot changes signature on every frame (including sub-pixel).
+    homeSlot.translationX = -0.5f
+    val slideStart = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertFalse(resting == slideStart)
+    homeSlot.translationX = -320f
+    threadSlot.translationX = 760f
+    threadSlot.alpha = 1f
+    val slideMid = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertFalse(slideStart == slideMid)
+
+    // Landing on Thread (Home fades to opacity=0, Thread rests at 0) changes signature once more.
+    homeSlot.translationX = -1080f
+    homeSlot.alpha = 0f
+    threadSlot.translationX = 0f
+    val onThread = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertFalse(slideMid == onThread)
+
+    // Returning Thread -> Home flips Home opacity back to 1 and slides back to 0.
+    homeSlot.alpha = 1f
+    homeSlot.translationX = -600f
+    val returnMid = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertFalse(onThread == returnMid)
+
+    // Returning to rest reproduces the original resting signature.
+    homeSlot.translationX = 0f
+    homeSlot.alpha = 1f
+    threadSlot.translationX = 1080f
+    threadSlot.alpha = 0f
+    assertEquals(resting, signatureOf(scope, listOf(homeScroll, threadScroll)))
+
+    // Deep tab track (> maxDepth) above a tracked ScrollView is still detected via upward ancestor walk.
+    tabsTrack.translationX = -240f
+    val tabSwipe = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertFalse(resting == tabSwipe)
+    tabsTrack.translationX = 0f
+    assertEquals(resting, signatureOf(scope, listOf(homeScroll, threadScroll)))
+
+    // Changes inside a pruned ScrollView subtree (e.g. list rows / composer text) never perturb the signature.
+    deepListRow.translationX = 48f
+    deepListRow.height = 192
+    assertEquals(resting, signatureOf(scope, listOf(homeScroll, threadScroll)))
+
+    // Non-finite float transforms never throw and remain stable.
+    homeSlot.translationX = Float.NaN
+    homeSlot.scaleX = Float.POSITIVE_INFINITY
+    val nonFinite = signatureOf(scope, listOf(homeScroll, threadScroll))
+    assertEquals(nonFinite, signatureOf(scope, listOf(homeScroll, threadScroll)))
   }
 
   @Test
