@@ -572,10 +572,12 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(
           fakeWindow.setIgnoreMenuShortcuts.mock.calls.map(([ignore]) => ignore),
-          [true, true, false],
+          [true, false],
         );
         beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
+        beforeInput(event, { ...input, meta: false, key: "a", isAutoRepeat: false });
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+        assert.equal(fakeWindow.setIgnoreMenuShortcuts.mock.calls.length, 2);
       }).pipe(Effect.provide(layer));
     }),
   );

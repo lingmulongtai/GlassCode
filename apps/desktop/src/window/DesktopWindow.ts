@@ -987,21 +987,24 @@ export const make = Effect.gen(function* () {
         });
       }
     });
+    let lastIgnoreMenuShortcuts = false;
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
+      const nextIgnoreMenuShortcuts =
         (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
+        !input.alt &&
+        !input.shift &&
+        input.key.toLowerCase() === "w";
+      if (nextIgnoreMenuShortcuts !== lastIgnoreMenuShortcuts) {
+        lastIgnoreMenuShortcuts = nextIgnoreMenuShortcuts;
+        window.webContents.setIgnoreMenuShortcuts(nextIgnoreMenuShortcuts);
+      }
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
+      if (nextIgnoreMenuShortcuts) {
         event.preventDefault();
       }
     });
