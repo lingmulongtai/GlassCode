@@ -378,16 +378,6 @@ export function useComposerCommandMenu({
         })
       : idleWorkspaceSnapshotRefreshAtom,
   );
-  // Every draft change rechecks a stale snapshot, including drafts written by
-  // another surface (a prompt link) that never move the editor selection.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the provider workspace snapshot atom whenever the draft text changes from any surface
-  useEffect(() => {
-    refreshWorkspaceSnapshot();
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Draft changes are the recheck signal.
-    draftMessage,
-    refreshWorkspaceSnapshot,
-  ]);
   const onSelectionChange = (nextSelection: ComposerEditorSelection) => {
     setSelection(nextSelection);
   };
@@ -398,6 +388,14 @@ export function useComposerCommandMenu({
     }
     return detectComposerMenuTrigger(draftMessage, selection.end);
   })();
+  const needsWorkspaceSnapshot = trigger?.kind === "slash-command" || trigger?.kind === "skill";
+  // Recheck a stale provider snapshot only when entering a slash-command or skill trigger rather
+  // than running an Effect atom refresh on every keystroke in drafts that contain `:`, `/`, or `@`.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the provider workspace snapshot atom when a slash-command or skill menu opens
+  useEffect(() => {
+    if (!needsWorkspaceSnapshot) return;
+    refreshWorkspaceSnapshot();
+  }, [needsWorkspaceSnapshot, refreshWorkspaceSnapshot]);
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,

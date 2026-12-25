@@ -496,7 +496,7 @@ describe("effortEnergy", () => {
     expect(computeVoiceGlowLevel([2, 2, 2])).toBe(1);
   });
 
-  it("settles composer energy to static at rest and animates only when actively engaged", () => {
+  it("settles composer energy to static at rest and while typing, animating only during active work, voice, or reveal bursts", () => {
     expect(COMPOSER_ENERGY_REVEAL_BURST_MS).toBe(2800);
 
     const idle = {
@@ -508,15 +508,24 @@ describe("effortEnergy", () => {
       revealBurstActive: false,
     } as const;
     expect(resolveComposerEnergyMotionActive(idle)).toBe(false);
-    expect(resolveComposerEnergyMotionActive({ ...idle, editorFocused: true })).toBe(true);
+    expect(resolveComposerEnergyMotionActive({ ...idle, editorFocused: true })).toBe(false);
+    expect(
+      resolveComposerEnergyMotionActive({ ...idle, editorFocused: true, activeTurn: true }),
+    ).toBe(false);
     expect(resolveComposerEnergyMotionActive({ ...idle, voiceRecording: true })).toBe(true);
+    expect(
+      resolveComposerEnergyMotionActive({ ...idle, editorFocused: true, voiceRecording: true }),
+    ).toBe(true);
     expect(resolveComposerEnergyMotionActive({ ...idle, activeTurn: true })).toBe(true);
     expect(resolveComposerEnergyMotionActive({ ...idle, revealBurstActive: true })).toBe(true);
+    expect(
+      resolveComposerEnergyMotionActive({ ...idle, editorFocused: true, revealBurstActive: true }),
+    ).toBe(true);
     expect(
       resolveComposerEnergyMotionActive({
         ...idle,
         visible: false,
-        editorFocused: true,
+        editorFocused: false,
         activeTurn: true,
       }),
     ).toBe(false);
@@ -524,7 +533,7 @@ describe("effortEnergy", () => {
       resolveComposerEnergyMotionActive({
         ...idle,
         reducedMotion: true,
-        editorFocused: true,
+        editorFocused: false,
         revealBurstActive: true,
       }),
     ).toBe(false);

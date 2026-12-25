@@ -189,6 +189,15 @@ describe("mobile composer context", () => {
     ).toEqual(["$babysit"]);
   });
 
+  it("handles currency and math dollar signs cleanly when no model tokens are present", () => {
+    const reference = formatComposerContextReference(terminal);
+    const text = `Compare $100 and $200 or $$x + y$$ with ${reference}`;
+    const tokens = composerContextEditorTokens(text, [], new Map());
+    expect(tokens.map((token) => ({ type: token.type, source: token.source }))).toEqual([
+      { type: "context", source: reference },
+    ]);
+  });
+
   it("removes deleted payloads but keeps the screenshot linked to a remaining annotation", () => {
     const context: OrchestrationMessageContext = {
       version: 1,

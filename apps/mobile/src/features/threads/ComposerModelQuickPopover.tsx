@@ -24,6 +24,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -755,6 +756,7 @@ export type ComposerModelQuickPopoverProps = {
     options: ReadonlyArray<ProviderOptionSelection> | undefined,
   ) => void;
   readonly onOpenFullSettings: () => void;
+  readonly onOpenChange?: (open: boolean) => void;
   readonly className?: string;
   readonly children: (open: () => void) => ReactNode;
 };
@@ -812,6 +814,14 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     : EMPTY_MODEL_FAVORITES;
 
   const [menu, setMenu] = useState<PopoverState>({ phase: "closed", sessionId: 0 });
+  const isMenuActive = menu.phase !== "closed";
+  const notifyOpenChange = useEffectEvent((open: boolean) => {
+    props.onOpenChange?.(open);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies the composer slot when the quick popover opens or closes so it subscribes to live draft text only while open
+  useEffect(() => {
+    notifyOpenChange(isMenuActive);
+  }, [isMenuActive]);
   const anchor = menu.phase === "open" || menu.phase === "closing" ? menu.anchor : null;
   const overlay =
     menu.phase === "open" || menu.phase === "closing"

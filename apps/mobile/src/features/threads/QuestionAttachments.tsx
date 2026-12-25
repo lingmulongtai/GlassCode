@@ -12,7 +12,6 @@ import {
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, View, type TextInputInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -35,6 +34,7 @@ import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
   removeComposerDraftAttachment,
+  useComposerDraft,
 } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {
@@ -68,7 +68,6 @@ export function QuestionAttachments(props: {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const configs = useServerConfigs();
-  const drafts = useAtomValue(composerDraftsAtom);
   const focusedRef = useRef(false);
   const [previewKeyboard] = useState(() =>
     createComposerPreviewKeyboardController({
@@ -88,6 +87,7 @@ export function QuestionAttachments(props: {
         props.question.id,
       )
     : null;
+  const draft = useComposerDraft(key);
   const previewContextKey = key ?? "";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps preview keyboard restore guards and question context synced with the latest render
   useLayoutEffect(() => {
@@ -180,7 +180,7 @@ export function QuestionAttachments(props: {
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;
-  const attachments = drafts[key]?.attachments ?? [];
+  const attachments = draft.attachments;
   const pick = async (kind: ComposerMediaSource | "files") => {
     const scope = pickerScope.current;
     const picked = await settlePromise(async () => {

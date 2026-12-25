@@ -37,17 +37,25 @@ export const DICTATION_SPRING_CONFIG: WithSpringConfig = {
   reduceMotion: ReduceMotion.System,
 };
 
-const ULTRATHINK_KEYWORD_PATTERN = /ultrathink/i;
+const ULTRATHINK_KEYWORD_PATTERN = /\bultrathink\b/i;
 // Superset of every prefix recognized by detectComposerTrigger (`/` commands, `@` paths/mentions,
 // `#` pull requests, and Unicode currency symbols `\p{Sc}` for `$` skills).
 const COMPOSER_TRIGGER_CHAR_PATTERN = /[/@#\p{Sc}]/u;
+const LEADING_SLASH_COMMAND_PATTERN = /^(\/[^\s]+)(\s+\S)?/;
 
 /**
- * Filters draft text passed to the read-only model summary pill so ordinary keystrokes keep a
- * stable `""` prop while `"ultrathink"` prompts still surface prompt-controlled traits immediately.
+ * Filters draft text passed to the read-only model summary pill to a canonical sentinel so
+ * keystrokes after typing `"ultrathink"` keep a stable prop and skip outer composer re-renders.
  */
 export function resolveModelControlPrompt(draftMessage: string): string {
-  return ULTRATHINK_KEYWORD_PATTERN.test(draftMessage) ? draftMessage : "";
+  return ULTRATHINK_KEYWORD_PATTERN.test(draftMessage) ? "ultrathink" : "";
+}
+
+function summarizeLocalCommandText(trimmedStart: string): string {
+  if (!trimmedStart.startsWith("/")) return "";
+  const match = LEADING_SLASH_COMMAND_PATTERN.exec(trimmedStart);
+  if (!match) return "";
+  return match[2] ? `${match[1]} x` : match[1]!;
 }
 
 export interface ComposerShellDraftSummary {
@@ -69,7 +77,7 @@ export function deriveComposerShellDraft(text: string): ComposerShellDraftSummar
   return {
     hasText,
     hasNonWhitespaceText,
-    localCommandText: trimmedStart.startsWith("/") ? text : "",
+    localCommandText: summarizeLocalCommandText(trimmedStart),
     ultrathinkPrompt: hasNonWhitespaceText ? resolveModelControlPrompt(text) : "",
     hasPotentialCommandTrigger: hasText && COMPOSER_TRIGGER_CHAR_PATTERN.test(text),
   };

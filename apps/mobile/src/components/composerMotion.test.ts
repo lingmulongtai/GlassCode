@@ -44,13 +44,11 @@ describe("composerMotion", () => {
     }
   });
 
-  it("filters ordinary draft keystrokes out of the read-only model control prompt", () => {
+  it("filters ordinary draft keystrokes out of the read-only model control prompt and canonicalizes ultrathink", () => {
     expect(resolveModelControlPrompt("")).toBe("");
     expect(resolveModelControlPrompt("Checking Android liquid glass composer")).toBe("");
-    expect(resolveModelControlPrompt("Please ultrathink about this")).toBe(
-      "Please ultrathink about this",
-    );
-    expect(resolveModelControlPrompt("ULTRATHINK mode")).toBe("ULTRATHINK mode");
+    expect(resolveModelControlPrompt("Please ultrathink about this")).toBe("ultrathink");
+    expect(resolveModelControlPrompt("ULTRATHINK mode")).toBe("ultrathink");
   });
 
   it("computes total composer surface height from one unified sum without negative drift", () => {
@@ -485,11 +483,20 @@ describe("composerMotion", () => {
     expect(first.ultrathinkPrompt).toBe("");
     expect(first.hasPotentialCommandTrigger).toBe(false);
 
-    // Slash commands, mentions, PR refs, currency/skill prefixes, and ultrathink surface immediately.
+    // Slash commands, mentions, PR refs, currency/skill prefixes, and ultrathink surface immediately
+    // while keeping subsequent argument/body keystrokes structurally equal.
     const slash = deriveComposerShellDraft("  /side check this");
-    expect(slash.localCommandText).toBe("  /side check this");
+    const slashMore = deriveComposerShellDraft("  /side check this much longer follow-up");
+    expect(slash.localCommandText).toBe("/side x");
     expect(slash.hasPotentialCommandTrigger).toBe(true);
     expect(sameComposerShellDraft(second, slash)).toBe(false);
+    expect(sameComposerShellDraft(slash, slashMore)).toBe(true);
+
+    const clearOnly = deriveComposerShellDraft("/clear");
+    const clearWithArgs = deriveComposerShellDraft("/clear more");
+    expect(clearOnly.localCommandText).toBe("/clear");
+    expect(clearWithArgs.localCommandText).toBe("/clear x");
+    expect(sameComposerShellDraft(clearOnly, clearWithArgs)).toBe(false);
 
     expect(deriveComposerShellDraft("see @src/app.ts").hasPotentialCommandTrigger).toBe(true);
     expect(deriveComposerShellDraft("fix #42").hasPotentialCommandTrigger).toBe(true);
@@ -497,8 +504,10 @@ describe("composerMotion", () => {
     expect(deriveComposerShellDraft("use €skill").hasPotentialCommandTrigger).toBe(true);
 
     const ultra = deriveComposerShellDraft("please ultrathink this");
-    expect(ultra.ultrathinkPrompt).toBe("please ultrathink this");
+    const ultraMore = deriveComposerShellDraft("please ultrathink this longer prompt");
+    expect(ultra.ultrathinkPrompt).toBe("ultrathink");
     expect(sameComposerShellDraft(second, ultra)).toBe(false);
+    expect(sameComposerShellDraft(ultra, ultraMore)).toBe(true);
   });
 
   it("skips post-initial React composerHeight commits on Android when no React-only consumer is active", () => {

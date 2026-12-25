@@ -233,6 +233,18 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
+// Holds composer `@` mention thread candidates steady across streaming ticks while still ranking
+// recently opened threads cleanly.
+const composerMentionThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held steady through streaming ticks while `enabled`. */
+export function useQuietVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? composerMentionThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
 // Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
 const destinationThreadShellsAtom = quietThreadShellList(
   environmentThreadShells.visibleThreadShellsAtom,

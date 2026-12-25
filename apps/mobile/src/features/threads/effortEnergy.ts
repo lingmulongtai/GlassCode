@@ -497,7 +497,11 @@ export function resolveComposerEnergyMotionActive(input: {
   readonly revealBurstActive: boolean;
 }): boolean {
   if (!input.visible || input.reducedMotion) return false;
-  return input.editorFocused || input.voiceRecording || input.activeTurn || input.revealBurstActive;
+  if (input.voiceRecording || input.revealBurstActive) return true;
+  // Keep energy glow static while typing so 31fps Choreographer ticks do not contend with
+  // keyboard input or invalidate Android Liquid Glass backdrops every frame.
+  if (input.editorFocused) return false;
+  return input.activeTurn;
 }
 
 export function resolveComposerEnergyBurstKey(input: {

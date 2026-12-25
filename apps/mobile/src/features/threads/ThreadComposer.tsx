@@ -125,7 +125,7 @@ import {
   type QueuedRunEdit,
 } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
-import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
+import { useProject, useProjects, useQuietVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied, usePreparedConnection } from "../../state/session";
@@ -376,7 +376,6 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   readonly surfaceColor: string;
   readonly usesLargeControls: boolean;
   readonly revealProgress: SharedValue<number> | undefined;
-  readonly editorFocusGeneration: number;
   readonly onChangePrompt: (value: string) => void;
   readonly onSelectModel: (option: ModelOption) => void;
   readonly onUpdateModelOptions: (
@@ -384,11 +383,9 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   ) => void;
   readonly onOpenFullSettings: () => void;
 }) {
-  const [popoverLiveGeneration, setPopoverLiveGeneration] = useState<number | null>(null);
-  const wantsLivePrompt =
-    popoverLiveGeneration === props.editorFocusGeneration || props.ultrathinkPrompt.length > 0;
-  const liveDraft = useComposerDraft(wantsLivePrompt ? props.draftKey : null);
-  const popoverPrompt = wantsLivePrompt ? liveDraft.text : props.ultrathinkPrompt;
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const liveDraft = useComposerDraft(popoverOpen ? props.draftKey : null);
+  const popoverPrompt = popoverOpen ? liveDraft.text : props.ultrathinkPrompt;
 
   return (
     // Only controls showing a label can truncate; shrinking an icon-only control clips the icon.
@@ -405,6 +402,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
       onSelectModel={props.onSelectModel}
       onUpdateModelOptions={props.onUpdateModelOptions}
       onOpenFullSettings={props.onOpenFullSettings}
+      onOpenChange={setPopoverOpen}
     >
       {(openQuickPopover) => (
         <ComposerModelControl
@@ -423,7 +421,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
           maxWidth={props.maxWidth}
           revealProgress={props.revealProgress}
           onPress={() => {
-            setPopoverLiveGeneration(props.editorFocusGeneration);
+            setPopoverOpen(true);
             openQuickPopover();
           }}
         />
@@ -497,11 +495,12 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   const liveDraft = useComposerDraft(subscribeLive ? draftKey : null);
   const draftMessage = subscribeLive ? liveDraft.text : "";
   const projects = useProjects();
-  const threadShells = useVisibleThreadShells(subscribeLive && draftMessage.includes("@"));
+  const hasAtSign = subscribeLive && draftMessage.includes("@");
+  const threadShells = useQuietVisibleThreadShells(hasAtSign);
   const mentionableEnvironments = useMentionableEnvironments();
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
-  const mentionModelOptions = subscribeLive
+  const mentionModelOptions = hasAtSign
     ? buildModelOptions(
         serverConfig,
         selectedThread.modelSelection,
@@ -1527,7 +1526,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     return report !== null;
   }, [currentModelSelection, props.serverConfig, onShowUsageLimits, gt]);
 
-  const [editorFocusGeneration, setEditorFocusGeneration] = useState(0);
   const latestSelectionRef = useRef<{
     readonly ownerKey: string;
     readonly start: number;
@@ -2314,7 +2312,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     previewKeyboard.cancelPendingRestore();
     setIsFocused(true);
     setHasInteracted(true);
-    setEditorFocusGeneration((generation) => generation + 1);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };
@@ -2616,7 +2613,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       surfaceColor={composerPanel}
       usesLargeControls={usesLargeControls}
       revealProgress={isAndroid ? compactEditor.expansion : undefined}
-      editorFocusGeneration={editorFocusGeneration}
       onChangePrompt={props.onChangeDraftMessage}
       onSelectModel={handleQuickSelectModel}
       onUpdateModelOptions={handleQuickUpdateModelOptions}
