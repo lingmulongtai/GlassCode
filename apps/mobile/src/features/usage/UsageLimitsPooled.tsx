@@ -5,6 +5,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  accountWindowEstimateKey,
+  poolWindowEstimateKey,
+  type LimitWindowTokenEstimate,
+} from "@t3tools/shared/usageLimitEstimates";
+import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -48,13 +53,21 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import {
+  LimitTokenEstimateBreakdown,
+  refillLabel,
+  remainingTokensLabel,
+  ResetCredits,
+  resetLabels,
+} from "./UsageLimitsSection";
+import { useUsageLimitEstimates } from "./useUsageLimitEstimates";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 import {
   computePaceTickFraction,
@@ -331,6 +344,7 @@ function PoolWindowRow({
   heading,
   accountLabel,
   description,
+  estimate = null,
   wide,
 }: {
   readonly pool: LimitPoolWindow;
@@ -341,12 +355,14 @@ function PoolWindowRow({
   readonly heading?: ReactNode;
   readonly accountLabel: string;
   readonly description?: string;
+  readonly estimate?: LimitWindowTokenEstimate | null;
   readonly wide: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
   const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
@@ -368,6 +384,9 @@ function PoolWindowRow({
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const tokenEstimate = estimate ? remainingTokensLabel(estimate, formattingLocale, m) : null;
+  const subtitle =
+    reset && tokenEstimate ? `${reset} · ${tokenEstimate}` : (reset ?? tokenEstimate);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
   const singleTickFraction = single
     ? computePaceTickFraction(elapsedShare(single.window, now), showUsed)
@@ -417,10 +436,10 @@ function PoolWindowRow({
           </PaceGap>
         </View>
       ) : null}
-      {reset || pool.pace ? (
+      {subtitle || pool.pace ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          {reset ? (
-            <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
+          {subtitle ? (
+            <Text className="text-sm tabular-nums text-foreground-muted">{subtitle}</Text>
           ) : null}
           {pool.pace ? <PaceBadge pace={pool.pace} usedPercent={pool.usedPercent} /> : null}
         </View>
@@ -438,6 +457,7 @@ function PoolWindowRow({
           quotaLabel,
           timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
           reset,
+          tokenEstimate,
           pool.pace && m(PACE_LABEL[pool.pace]),
         ]
           .filter(Boolean)
@@ -708,15 +728,22 @@ export function UsageLimitsSection({
   readonly loading?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    tabActive,
   );
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const { poolWindowEstimates } = useUsageLimitEstimates({
+    pools,
+    selectedEnvironmentIds,
+    now,
+    active: tabActive,
+  });
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -871,6 +898,11 @@ export function UsageLimitsSection({
                 accountLabel={accountLabel}
                 label={details?.label}
                 description={details?.description}
+                estimate={
+                  poolWindowEstimates.get(
+                    poolWindowEstimateKey(pool.driver, window.id, window.members.length),
+                  ) ?? null
+                }
                 wide={wide}
               />
             ))}
@@ -923,10 +955,29 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
+  const pools = collectLimitPools(accounts, now);
+  const pool = pools
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const { accountWindowEstimates, poolWindowEstimates } = useUsageLimitEstimates({
+    pools,
+    selectedEnvironmentIds: selectedIds,
+    now,
+    active: Boolean(account && window),
+  });
+  const estimate =
+    account && window
+      ? (accountWindowEstimates.get(
+          accountWindowEstimateKey(account.key, window.kind, window.id),
+        ) ??
+        (pool
+          ? poolWindowEstimates.get(
+              poolWindowEstimateKey(account.driver, pool.id, pool.members.length),
+            )
+          : undefined) ??
+        null)
+      : null;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const accountPace = window ? paceOf(window, now) : null;
   const accountTickFraction = window
@@ -1048,6 +1099,14 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </LimitsCard>
+            {estimate ? (
+              <LimitsCard className="gap-3 p-4">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  <T>Token estimate</T>
+                </Text>
+                <LimitTokenEstimateBreakdown estimate={estimate} />
+              </LimitsCard>
+            ) : null}
             <LimitsCard className="gap-2 p-4">
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length

@@ -12,6 +12,8 @@ import {
   type ServerProviderResetCredits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import type { LimitWindowTokenEstimate } from "@t3tools/shared/usageLimitEstimates";
 import {
   type ResetCreditChoice,
   paceOf,
@@ -40,6 +42,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -126,8 +129,9 @@ function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
   readonly color: string | null;
   readonly now: number;
+  readonly estimate?: LimitWindowTokenEstimate | null;
 }) {
-  const { window, now } = props;
+  const { window, now, estimate = null } = props;
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
@@ -136,8 +140,10 @@ function WindowRow(props: {
   const pace = paceOf(window, now);
   const gt = useGT();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const reduceMotion = useReducedMotion();
   const resetsIn = resetLabels(window, now, m)?.full;
+  const tokenEstimate = estimate ? remainingTokensLabel(estimate, formattingLocale, m) : null;
   const [barWidth, setBarWidth] = useState(0);
   const targetFraction = Math.max(0, Math.min(1, displayed / 100));
   const fillFraction = useSharedValue(reduceMotion ? targetFraction : 0);
@@ -238,10 +244,14 @@ function WindowRow(props: {
           />
         ) : null}
       </View>
-      {pace || resetsIn ? (
+      {pace || resetsIn || tokenEstimate ? (
         <View className="flex-row justify-between gap-3">
           <Text className="text-xs text-foreground-tertiary">
-            {pace ? m(PACE_LABEL[pace]) : ""}
+            {pace && tokenEstimate
+              ? `${m(PACE_LABEL[pace])} · ${tokenEstimate}`
+              : pace
+                ? m(PACE_LABEL[pace])
+                : (tokenEstimate ?? "")}
           </Text>
           <Text className="text-xs tabular-nums text-foreground-tertiary">{resetsIn ?? ""}</Text>
         </View>
@@ -284,6 +294,7 @@ export function AccountLimits(props: {
   readonly now: number;
   readonly first: boolean;
   readonly dense?: boolean;
+  readonly windowEstimates?: ReadonlyMap<string, LimitWindowTokenEstimate>;
   readonly trailing?: ReactNode;
   readonly footer?: ReactNode;
 }) {
@@ -321,7 +332,13 @@ export function AccountLimits(props: {
       ) : (
         <View className="gap-3">
           {limits.windows.map((window) => (
-            <WindowRow key={window.id} window={window} color={color} now={now} />
+            <WindowRow
+              key={window.id}
+              window={window}
+              color={color}
+              now={now}
+              estimate={props.windowEstimates?.get(window.id) ?? null}
+            />
           ))}
         </View>
       )}
@@ -520,5 +537,80 @@ export function refillLabel(
     msg({
       context: "usage limit refill",
     })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+  );
+}
+
+export function remainingTokensLabel(
+  estimate: LimitWindowTokenEstimate,
+  locale: string,
+  resolve: MessageResolver,
+): string {
+  if (estimate.estimatedRemainingTokens === 0) {
+    return resolve(msg({ context: "estimated remaining usage tokens" })`0 tok left`);
+  }
+  return resolve(
+    msg({
+      context: "estimated remaining usage tokens",
+    })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok left`,
+  );
+}
+
+function EstimateDetailRow({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <View className="flex-row items-baseline justify-between gap-3">
+      <Text className="text-sm text-foreground-muted">{label}</Text>
+      <Text className="text-sm font-t3-medium tabular-nums text-foreground">{value}</Text>
+    </View>
+  );
+}
+
+export function LimitTokenEstimateBreakdown({
+  estimate,
+}: {
+  readonly estimate: LimitWindowTokenEstimate;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const remainingTokens =
+    estimate.estimatedRemainingTokens === 0
+      ? gt({ context: "estimated token count" })`0 tok`
+      : gt({
+          context: "estimated token count",
+        })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok`;
+  const usedTokens = gt({
+    context: "usage window token count",
+  })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`;
+  const capacityTokens = gt({
+    context: "estimated token count",
+  })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`;
+  const apiValue =
+    estimate.estimatedRemainingCostUsd !== null && estimate.estimatedRemainingCostUsd > 0
+      ? gt({
+          context: "estimated API cost value remaining",
+        })`~${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
+      : estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
+        ? gt({
+            context: "estimated API cost value total",
+          })`~${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
+        : estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
+          ? gt({
+              context: "recorded API cost value used",
+            })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
+          : null;
+
+  return (
+    <View className="gap-2">
+      <EstimateDetailRow label={gt`Estimated remaining`} value={remainingTokens} />
+      {estimate.windowUsedTokens > 0 ? (
+        <EstimateDetailRow label={gt`Window used`} value={usedTokens} />
+      ) : null}
+      <EstimateDetailRow label={gt`Est. capacity`} value={capacityTokens} />
+      {apiValue ? <EstimateDetailRow label={gt`Est. API value`} value={apiValue} /> : null}
+      {estimate.source === "calibrated" ? (
+        <Text className="text-xs text-foreground-tertiary">
+          <T>Estimated from past windows</T>
+        </Text>
+      ) : null}
+    </View>
   );
 }

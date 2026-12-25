@@ -1,3 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import {
+  accountWindowEstimateKey,
+  poolWindowEstimateKey,
+  type LimitWindowTokenEstimate,
+} from "@t3tools/shared/usageLimitEstimates";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -13,7 +20,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
@@ -40,6 +47,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { useUsageLimitEstimates } from "./useUsageLimitEstimates";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -128,7 +136,7 @@ function AccountName({
 
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3">
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-foreground tabular-nums">{children}</dd>
     </div>
@@ -139,6 +147,7 @@ function SegmentPopover({
   account,
   window,
   reset,
+  estimate,
   now,
   redeem,
   onRedeem,
@@ -146,6 +155,7 @@ function SegmentPopover({
   readonly account: LimitAccount;
   readonly window: LimitPoolMember["window"];
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
+  readonly estimate: LimitWindowTokenEstimate | null;
   readonly now: number;
   readonly redeem: ReturnType<typeof useResetCredit> | null;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
@@ -153,11 +163,28 @@ function SegmentPopover({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+  const apiValue =
+    estimate === null
+      ? null
+      : estimate.estimatedRemainingCostUsd !== null && estimate.estimatedRemainingCostUsd > 0
+        ? gt({
+            context: "estimated API cost value remaining",
+          })`~${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
+        : estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
+          ? gt({
+              context: "estimated API cost value total",
+            })`~${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
+          : estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
+            ? gt({
+                context: "recorded API cost value used",
+              })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
+            : null;
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -230,6 +257,35 @@ function SegmentPopover({
           </Row>
         ) : null}
       </dl>
+      {estimate ? (
+        <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
+          <Row label={gt`Est. left`}>
+            {estimate.estimatedRemainingTokens === 0
+              ? gt({ context: "estimated token count" })`0 tok`
+              : gt({
+                  context: "estimated token count",
+                })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok`}
+          </Row>
+          {estimate.windowUsedTokens > 0 ? (
+            <Row label={gt`Window used`}>
+              {gt({
+                context: "usage window token count",
+              })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`}
+            </Row>
+          ) : null}
+          <Row label={gt`Est. capacity`}>
+            {gt({
+              context: "estimated token count",
+            })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`}
+          </Row>
+          {apiValue ? <Row label={gt`Est. API value`}>{apiValue}</Row> : null}
+          {estimate.source === "calibrated" ? (
+            <p className="pt-0.5 text-2xs text-muted-foreground">
+              <T>Estimated from past windows</T>
+            </p>
+          ) : null}
+        </dl>
+      ) : null}
       {choices.length > 0 && redeem ? (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
           {choices.map((choice) => (
@@ -269,12 +325,14 @@ function ActiveSegmentPopover({
   actions,
   payload,
   pools,
+  accountWindowEstimates,
   now,
 }: {
   readonly handle: ReturnType<typeof PopoverCreateHandle<SegmentPayload>>;
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
+  readonly accountWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
   readonly now: number;
 }) {
   const available = pools.some((pool) =>
@@ -297,10 +355,17 @@ function ActiveSegmentPopover({
     handle.close();
     actions.current?.unmount();
   }, [available, handle, actions]);
+  const liveEstimate =
+    accountWindowEstimates.get(
+      accountWindowEstimateKey(payload.account.key, payload.window.kind, payload.window.id),
+    ) ??
+    payload.estimate ??
+    null;
   return (
     <PopoverPopup side="top" sideOffset={6}>
       <SegmentPopover
         {...payload}
+        estimate={liveEstimate}
         now={now}
         onRedeem={(choice) => {
           handle.close();
@@ -322,6 +387,7 @@ function PoolSegment({
   readonly account: LimitAccount;
   readonly window: LimitPoolMember["window"];
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
+  readonly estimate: LimitWindowTokenEstimate | null;
   readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
@@ -368,6 +434,7 @@ function SegmentTriggers({
   account,
   window,
   reset,
+  estimate,
   redeem,
   refillPercent,
   color,
@@ -383,7 +450,7 @@ function SegmentTriggers({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
-  const payload: SegmentPayload = { account, window, reset, redeem };
+  const payload: SegmentPayload = { account, window, reset, estimate, redeem };
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
@@ -593,10 +660,12 @@ function PoolBar({
   pool,
   color,
   now,
+  accountWindowEstimates,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
+  readonly accountWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
   const gt = useGT();
@@ -613,6 +682,15 @@ function PoolBar({
               account={member.account}
               window={member.window}
               reset={restores.get(member.account.key)}
+              estimate={
+                accountWindowEstimates.get(
+                  accountWindowEstimateKey(
+                    member.account.key,
+                    member.window.kind,
+                    member.window.id,
+                  ),
+                ) ?? null
+              }
               refillPercent={member.refillPercent}
               color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
               now={now}
@@ -644,16 +722,29 @@ function PoolWindowCard({
   now,
   label,
   description,
+  estimate = null,
+  accountWindowEstimates,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
+  readonly estimate?: LimitWindowTokenEstimate | null;
+  readonly accountWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const tokenEstimate = estimate
+    ? estimate.estimatedRemainingTokens === 0
+      ? gt({ context: "estimated remaining usage tokens" })`0 tok left`
+      : gt({
+          context: "estimated remaining usage tokens",
+        })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok left`
+    : null;
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
       <div className="flex flex-col gap-1">
@@ -685,8 +776,16 @@ function PoolWindowCard({
             </T>
           </span>
         ) : null}
+        {tokenEstimate ? (
+          <span className="text-xs text-muted-foreground tabular-nums">{tokenEstimate}</span>
+        ) : null}
       </div>
-      <PoolBar pool={pool} color={color} now={now} />
+      <PoolBar
+        pool={pool}
+        color={color}
+        now={now}
+        accountWindowEstimates={accountWindowEstimates}
+      />
       {description ? (
         <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
       ) : null}
@@ -756,10 +855,14 @@ function PoolSection({
   pool,
   now,
   links,
+  poolWindowEstimates,
+  accountWindowEstimates,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
+  readonly poolWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
+  readonly accountWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
@@ -793,6 +896,12 @@ function PoolSection({
             now={now}
             label={details?.label}
             description={details?.description}
+            estimate={
+              poolWindowEstimates.get(
+                poolWindowEstimateKey(pool.driver, window.id, window.members.length),
+              ) ?? null
+            }
+            accountWindowEstimates={accountWindowEstimates}
           />
         );
       })}
@@ -800,35 +909,28 @@ function PoolSection({
   );
 }
 
-export function UsageLimitsPooled({
-  presentations,
+function PooledLimitSections({
+  pools,
+  selectedEnvironmentIds,
   now,
+  externalLinks,
 }: {
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly pools: readonly LimitPool[];
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly now: number;
+  readonly externalLinks: readonly ExternalUsageLink[];
 }) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const gt = useGT();
-  const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations, m);
-  const externalLinks = collectExternalUsageLinks(presentations, m);
-  const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
-  );
+  const { poolWindowEstimates, accountWindowEstimates } = useUsageLimitEstimates({
+    pools,
+    selectedEnvironmentIds,
+    now,
+    active: true,
+  });
+
   return (
-    <div className="flex flex-col gap-8">
-      {pools.length === 0 &&
-      notices.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <T>No provider on the selected environments reports subscription limits.</T>
-        </p>
-      ) : null}
+    <>
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
@@ -836,6 +938,8 @@ export function UsageLimitsPooled({
               pool={pool}
               now={now}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
+              poolWindowEstimates={poolWindowEstimates}
+              accountWindowEstimates={accountWindowEstimates}
             />
           </Fragment>
         ))}
@@ -848,11 +952,55 @@ export function UsageLimitsPooled({
               actions={segmentPopoverActions}
               payload={payload}
               pools={pools}
+              accountWindowEstimates={accountWindowEstimates}
               now={now}
             />
           ) : null
         }
       </Popover>
+    </>
+  );
+}
+
+export function UsageLimitsPooled({
+  presentations,
+  selectedEnvironmentIds,
+  now,
+}: {
+  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly selectedEnvironmentIds?: ReadonlySet<EnvironmentId> | null;
+  readonly now: number;
+}) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const gt = useGT();
+  const m = useMessages();
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const quotaSources = collectHttpQuotaSources(presentations);
+  const notices = collectLimitNotices(presentations, m);
+  const externalLinks = collectExternalUsageLinks(presentations, m);
+  const unplacedLinks = externalLinks.filter(
+    (link) => !pools.some((pool) => pool.driver === link.driver),
+  );
+  const resolvedSelectedEnvironmentIds =
+    selectedEnvironmentIds !== undefined ? selectedEnvironmentIds : new Set(presentations.keys());
+  return (
+    <div className="flex flex-col gap-8">
+      {pools.length === 0 &&
+      notices.length === 0 &&
+      externalLinks.length === 0 &&
+      quotaSources.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          <T>No provider on the selected environments reports subscription limits.</T>
+        </p>
+      ) : null}
+      {pools.length > 0 ? (
+        <PooledLimitSections
+          pools={pools}
+          selectedEnvironmentIds={resolvedSelectedEnvironmentIds}
+          now={now}
+          externalLinks={externalLinks}
+        />
+      ) : null}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

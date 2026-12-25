@@ -11,6 +11,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { formatTokens } from "@t3tools/shared/usageFormat";
+import type { LimitWindowTokenEstimate } from "@t3tools/shared/usageLimitEstimates";
 import {
   type LimitPace,
   paceOf,
@@ -20,7 +22,7 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -125,13 +127,16 @@ function WindowBar({
   color,
   window,
   now,
+  estimate = null,
 }: {
   readonly color: string;
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
+  readonly estimate?: LimitWindowTokenEstimate | null;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
@@ -143,6 +148,13 @@ function WindowBar({
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
+    : null;
+  const tokenEstimate = estimate
+    ? estimate.estimatedRemainingTokens === 0
+      ? gt({ context: "estimated remaining usage tokens" })`0 tok left`
+      : gt({
+          context: "estimated remaining usage tokens",
+        })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok left`
     : null;
   const label = window.label;
   const summary = showUsed
@@ -196,6 +208,9 @@ function WindowBar({
                   : gt`Resets ${{ resetsAt }}`}
               </span>
             ) : null}
+            {tokenEstimate ? (
+              <span className="text-muted-foreground tabular-nums">{tokenEstimate}</span>
+            ) : null}
           </div>
         </>
       }
@@ -227,12 +242,14 @@ export function LimitWindows({
   windows,
   now,
   compact = false,
+  estimates,
 }: {
   readonly driver: ServerProvider["driver"];
   readonly accentColor?: string | undefined;
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly now: number;
   readonly compact?: boolean;
+  readonly estimates?: ReadonlyMap<string, LimitWindowTokenEstimate>;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
@@ -259,7 +276,12 @@ export function LimitWindows({
                   : gt`${{ remaining: remainingPercent(window) }}% left`}
               </span>
             </span>
-            <WindowBar color={color} window={window} now={now} />
+            <WindowBar
+              color={color}
+              window={window}
+              now={now}
+              estimate={estimates?.get(window.id) ?? null}
+            />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
@@ -433,5 +455,11 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      selectedEnvironmentIds={selectedEnvironmentIds}
+      now={now}
+    />
+  );
 }
