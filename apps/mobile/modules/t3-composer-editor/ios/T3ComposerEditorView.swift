@@ -544,6 +544,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     text: "#262626",
     placeholder: "#8e8e93"
   )
+  private var lastThemeJson: String?
   private var fontFamily = "DMSans-Regular"
   private var fontSize: CGFloat = 14
   private var lineHeight: CGFloat = 20
@@ -559,6 +560,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var hasControlledDocument = false
   private var resetGeneration = 0
   private var lastContentSize = CGSize.zero
+  private var contentMeasureVersion = 0
+  private var lastMeasuredValueVersion = -1
+  private var lastMeasuredWidth: CGFloat = -1
   private var iconImages: [String: UIImage] = [:]
   private var pendingIconUris = Set<String>()
   private var tokensNeedRebuild = false
@@ -830,21 +834,33 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   func setThemeJson(_ themeJson: String) {
+    guard lastThemeJson != themeJson else {
+      return
+    }
     guard let nextTheme = decode(ComposerThemePayload.self, from: themeJson) else {
       return
     }
+    lastThemeJson = themeJson
     theme = nextTheme
     applyTheme()
     applyControlledDocument(force: true)
   }
 
   func setPlaceholder(_ placeholder: String) {
+    guard self.placeholder != placeholder else {
+      return
+    }
     self.placeholder = placeholder
+    contentMeasureVersion += 1
     applyPlaceholder()
   }
 
   func setPlaceholderHint(_ placeholderHint: String) {
+    guard self.placeholderHint != placeholderHint else {
+      return
+    }
     self.placeholderHint = placeholderHint
+    contentMeasureVersion += 1
     applyPlaceholder()
   }
 
@@ -886,25 +902,41 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   func setFontFamily(_ fontFamily: String) {
+    guard self.fontFamily != fontFamily else {
+      return
+    }
     self.fontFamily = fontFamily
+    contentMeasureVersion += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setFontSize(_ fontSize: CGFloat) {
+    guard self.fontSize != fontSize else {
+      return
+    }
     self.fontSize = fontSize
+    contentMeasureVersion += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setLineHeight(_ lineHeight: CGFloat) {
+    guard self.lineHeight != lineHeight else {
+      return
+    }
     self.lineHeight = lineHeight
+    contentMeasureVersion += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setContentInsetVertical(_ contentInsetVertical: CGFloat) {
+    guard self.contentInsetVertical != contentInsetVertical else {
+      return
+    }
     self.contentInsetVertical = contentInsetVertical
+    contentMeasureVersion += 1
     textView.textContainerInset = UIEdgeInsets(
       top: contentInsetVertical,
       left: 0,
@@ -1100,6 +1132,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     textView.selectedRange = displayRange(for: targetSelection)
     restoreBaseTypingAttributes()
     isApplyingControlledValue = false
+    contentMeasureVersion += 1
     if currentSource != value || previousSelection.start != targetSelection.start || previousSelection.end != targetSelection.end {
       revealSelectionAfterLayout()
     } else {
@@ -1336,6 +1369,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       return
     }
     value = textView.serializedText()
+    requestedSelection = nil
+    contentMeasureVersion += 1
     revealSelectionAfterLayout()
     let selection = sourceSelection()
     nativeEventCount += 1
@@ -1392,6 +1427,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   private func applyRequestedSelection() {
+    // Assigning selectedRange while IME marked text is active aborts kana/kanji composition.
+    guard textView.markedTextRange == nil else {
+      return
+    }
     guard let requestedSelection else {
       return
     }
@@ -1452,6 +1491,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
 
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
+    if lastMeasuredValueVersion == contentMeasureVersion && abs(bounds.width - lastMeasuredWidth) <= 0.5 {
+      return
+    }
+    lastMeasuredValueVersion = contentMeasureVersion
+    lastMeasuredWidth = bounds.width
     let measuredHeight: CGFloat
     let width: CGFloat
     if value.isEmpty && !placeholderHint.isEmpty {

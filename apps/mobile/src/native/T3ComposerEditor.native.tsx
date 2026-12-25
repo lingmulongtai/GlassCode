@@ -34,7 +34,7 @@ import {
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
-  shouldReuseAndroidControlledDocumentJson,
+  shouldReuseControlledDocumentJson,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
@@ -139,7 +139,6 @@ export function ComposerEditor({
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
-  const [, forceNativeEventRender] = useState(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
   const [sentControlledDocument, setSentControlledDocument] = useState<{
@@ -159,7 +158,9 @@ export function ComposerEditor({
       findMath: markdownMathRanges,
       preserveTrailingFrom: confirmedTokens.tokens,
     });
-    setConfirmedTokens({ value: props.value, tokens });
+    if (confirmedTokens.tokens.length > 0 || tokens.length > 0) {
+      setConfirmedTokens({ value: props.value, tokens });
+    }
   }
   const theme = useUniwindTheme();
   const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
@@ -254,13 +255,13 @@ export function ComposerEditor({
   let controlledDocumentJson: string;
   if (
     sentControlledDocument !== null &&
-    sentControlledDocument.dictationId === dictationId &&
-    shouldReuseAndroidControlledDocumentJson({
-      isAndroid: Platform.OS === "android",
+    shouldReuseControlledDocumentJson({
       isNativeEcho,
       previousJson: sentControlledDocument.json,
       previousTokensJson: sentControlledDocument.tokensJson,
       nextTokensJson: tokensJson,
+      previousDictationId: sentControlledDocument.dictationId,
+      nextDictationId: dictationId,
     })
   ) {
     controlledDocumentJson = sentControlledDocument.json;
@@ -329,7 +330,6 @@ export function ComposerEditor({
     if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
     onSelectionChange?.(edit.selection);
     setMostRecentEventCount(acknowledgedEventCount);
-    forceNativeEventRender((sequence) => sequence + 1);
     return edit;
   };
   useImperativeHandle(ref, () => ({

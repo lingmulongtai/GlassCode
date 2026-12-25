@@ -39,6 +39,7 @@ import {
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
+  shouldReuseControlledDocumentJson,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
@@ -158,11 +159,16 @@ export function ComposerEditor({
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
-  const [, forceNativeEventRender] = useState(0);
   // Native stamps every event with the reset generation it had applied.
   const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
+  const [sentControlledDocument, setSentControlledDocument] = useState<{
+    readonly json: string;
+    readonly tokensJson: string;
+    readonly dictationId: number | undefined;
+    readonly resetGeneration: number;
+  } | null>(null);
   // Tokens advance from the previous committed value; render-phase state keeps
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
@@ -175,7 +181,9 @@ export function ComposerEditor({
       findMath: markdownMathRanges,
       preserveTrailingFrom: confirmedTokens.tokens,
     });
-    setConfirmedTokens({ value: props.value, tokens });
+    if (confirmedTokens.tokens.length > 0 || tokens.length > 0) {
+      setConfirmedTokens({ value: props.value, tokens });
+    }
   }
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();
@@ -183,7 +191,8 @@ export function ComposerEditor({
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
-  const chipTextColor = createNativeComposerTheme(theme).text;
+  const nativeTheme = useMemo(() => createNativeComposerTheme(theme), [theme]);
+  const chipTextColor = nativeTheme.text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
@@ -276,15 +285,45 @@ export function ComposerEditor({
     dictationId === undefined &&
     controlledEventCount === mostRecentEventCount &&
     acknowledgesLatestNativeEvent;
-  const controlledDocumentJson = JSON.stringify({
-    value: props.value,
-    selection: isNativeEcho ? null : (selection ?? null),
-    tokensJson,
-    mostRecentEventCount: controlledEventCount,
-    dictationId,
-    isNativeEcho,
-    resetGeneration,
-  });
+  let controlledDocumentJson: string;
+  if (
+    sentControlledDocument !== null &&
+    shouldReuseControlledDocumentJson({
+      isNativeEcho,
+      previousJson: sentControlledDocument.json,
+      previousTokensJson: sentControlledDocument.tokensJson,
+      nextTokensJson: tokensJson,
+      previousDictationId: sentControlledDocument.dictationId,
+      nextDictationId: dictationId,
+      previousResetGeneration: sentControlledDocument.resetGeneration,
+      nextResetGeneration: resetGeneration,
+    })
+  ) {
+    controlledDocumentJson = sentControlledDocument.json;
+  } else {
+    controlledDocumentJson = JSON.stringify({
+      value: props.value,
+      selection: isNativeEcho ? null : (selection ?? null),
+      tokensJson,
+      mostRecentEventCount: controlledEventCount,
+      dictationId,
+      isNativeEcho,
+      resetGeneration,
+    });
+    if (
+      sentControlledDocument?.json !== controlledDocumentJson ||
+      sentControlledDocument?.tokensJson !== tokensJson ||
+      sentControlledDocument?.dictationId !== dictationId ||
+      sentControlledDocument?.resetGeneration !== resetGeneration
+    ) {
+      setSentControlledDocument({
+        json: controlledDocumentJson,
+        tokensJson,
+        dictationId,
+        resetGeneration,
+      });
+    }
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
     if (!acknowledgesLatestNativeEvent) return;
@@ -307,7 +346,7 @@ export function ComposerEditor({
     assumedValue,
     controlledEventCount,
     isNativeEcho,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Every changed native payload, including selection-only changes, must update the assumed native snapshot.
+    // Every changed native payload, including selection-only changes, must update the assumed native snapshot.
     controlledDocumentJson,
     nativeEventSnapshotsRef,
   ]);
@@ -336,7 +375,6 @@ export function ComposerEditor({
     if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
     onSelectionChange?.(edit.selection);
     setMostRecentEventCount(acknowledgedEventCount);
-    forceNativeEventRender((sequence) => sequence + 1);
     return edit;
   };
   useImperativeHandle(ref, () => ({
@@ -363,8 +401,8 @@ export function ComposerEditor({
       return true;
     },
   }));
-  const themeJson = JSON.stringify(createNativeComposerTheme(theme));
-  const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
+  const themeJson = useMemo(() => JSON.stringify(nativeTheme), [nativeTheme]);
+  const resolvedTextStyle = useMemo(() => StyleSheet.flatten(textStyle) ?? {}, [textStyle]);
   return (
     <NativeView
       ref={nativeRef}

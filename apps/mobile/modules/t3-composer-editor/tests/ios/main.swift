@@ -202,6 +202,28 @@ do {
   check(view.text == "hi ok", "Redo did not cut again: \(view.text)")
 }
 
+// A controlled selection update must never clobber an active IME markedTextRange.
+do {
+  let view = makeEditor("hello ")
+  view.editor.selectedRange = NSRange(location: 6, length: 0)
+  view.editor.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+  check(view.editor.markedTextRange != nil, "Harness could not start Japanese IME composition")
+  let revision = view.onComposerChange.payloads.last?["eventCount"] as? Int ?? 0
+  let payload: [String: Any] = [
+    "value": "hello にほん",
+    "selection": ["start": 0, "end": 0],
+    "tokensJson": "[]",
+    "mostRecentEventCount": revision,
+    "isNativeEcho": false,
+    "resetGeneration": 0,
+  ]
+  let json = String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
+  view.setControlledDocumentJson(json)
+  check(view.editor.markedTextRange != nil, "Controlled selection update clobbered active IME composition")
+  view.setSelection(start: 0, end: 0)
+  check(view.editor.markedTextRange != nil, "Imperative setSelection clobbered active IME composition")
+}
+
 print("composer editor tests passed")
 
 private let dropEditor = ComposerTextView()

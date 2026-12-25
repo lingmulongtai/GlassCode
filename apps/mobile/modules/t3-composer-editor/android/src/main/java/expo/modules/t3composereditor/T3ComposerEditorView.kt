@@ -95,6 +95,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
   private var autoCorrect = true
   private var spellCheck = true
+  private var lastThemeJson: String? = null
+  private var lastFontFamily: String? = null
+  private var lastFontSize = Float.NaN
+  private var lastLineHeight = Float.NaN
+  private var lastContentInsetVerticalDp = Int.MIN_VALUE
+  private var lastChipMaxWidth = 0f
+  private var lastChipFontSize = Float.NaN
+  private var lastChipTextColor = 0
+  private var lastChipTypeface: Typeface? = null
   private var nativeEventCount = 0
   private val emittedSelection = EmittedComposerSelectionTracker()
   private var dictationId = 0
@@ -239,11 +248,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           )
           pendingContentSizeCheck = true
           emitContentSizeIfNeeded()
+          repairMissingTokenSpansIfNeeded(editable)
         }
       },
     )
     editor.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-      if (right - left != oldRight - oldLeft) applyTokenSpans()
+      if (right - left != oldRight - oldLeft) applyTokenSpans(force = true)
       emitContentSizeIfNeeded()
     }
     addView(
@@ -281,8 +291,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
-      if (valueChanged || tokensChanged || nextTokens.isNotEmpty()) {
-        applyTokenSpans()
+      if (valueChanged || tokensChanged || !renderedChipSpansMatch(nextTokens)) {
+        applyTokenSpans(force = valueChanged)
       }
       if (requestedSelection != null) {
         applySelection(
@@ -308,6 +318,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   fun setThemeJson(themeJson: String) {
+    if (lastThemeJson == themeJson) return
+    lastThemeJson = themeJson
     try {
       val theme = JSONObject(themeJson)
       editor.setTextColor(parseColor(theme.optString("text"), Color.BLACK))
@@ -317,7 +329,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       } else {
         applySelectionTheme(parseColor(theme.optString("selection"), editor.currentTextColor))
       }
-      applyTokenSpans()
+      applyTokenSpans(force = true)
     } catch (_: Exception) {
     }
   }
@@ -337,6 +349,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   fun setFontFamily(fontFamily: String) {
+    if (lastFontFamily == fontFamily) return
+    lastFontFamily = fontFamily
     chipTypeface = T3ContextChip.typefaceFor(fontFamily)
     editor.typeface = if (fontFamily == "monospace" || fontFamily == "ui-monospace") {
       Typeface.MONOSPACE
@@ -345,17 +359,21 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     applyLineHeight()
     editor.applyPlaceholder()
-    applyTokenSpans()
+    applyTokenSpans(force = true)
   }
 
   fun setFontSize(fontSize: Float) {
+    if (lastFontSize == fontSize) return
+    lastFontSize = fontSize
     editor.textSize = fontSize
     applyLineHeight()
-    applyTokenSpans()
+    applyTokenSpans(force = true)
     editor.applyPlaceholder()
   }
 
   fun setLineHeight(lineHeight: Float) {
+    if (lastLineHeight == lineHeight) return
+    lastLineHeight = lineHeight
     desiredLineHeightPx = (lineHeight * resources.displayMetrics.density).toInt()
     applyLineHeight()
   }
@@ -369,6 +387,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   fun setContentInsetVertical(contentInsetVertical: Int) {
+    if (lastContentInsetVerticalDp == contentInsetVertical) return
+    lastContentInsetVerticalDp = contentInsetVertical
     this.contentInsetVertical =
       max(0, (contentInsetVertical * resources.displayMetrics.density).toInt())
     editor.setPadding(0, this.contentInsetVertical, 0, this.contentInsetVertical)
@@ -406,11 +426,13 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   fun setAutoCorrect(autoCorrect: Boolean) {
+    if (this.autoCorrect == autoCorrect) return
     this.autoCorrect = autoCorrect
     updateInputFlags()
   }
 
   fun setSpellCheck(spellCheck: Boolean) {
+    if (this.spellCheck == spellCheck) return
     this.spellCheck = spellCheck
     updateInputFlags()
   }
@@ -561,13 +583,66 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   private var chipTypeface = T3ContextChip.typefaceFor("DMSans-Regular")
 
-  private fun applyTokenSpans() {
+  private fun currentChipMaxWidth(): Float =
+    (editor.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+
+  private fun renderedChipSpansMatch(expectedTokens: List<ComposerToken>): Boolean {
+    val editable = editor.text ?: return expectedTokens.isEmpty()
+    val maxWidth = currentChipMaxWidth()
+    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    if (expectedTokens.isEmpty()) return existing.isEmpty()
+    if (
+      lastChipMaxWidth != maxWidth ||
+      lastChipFontSize != editor.textSize ||
+      lastChipTextColor != editor.currentTextColor ||
+      lastChipTypeface != chipTypeface
+    ) {
+      return false
+    }
+    val validExpected = expectedTokens.filter { token ->
+      token.start >= 0 &&
+        token.end > token.start &&
+        token.end <= editable.length &&
+        editable.substring(token.start, token.end) == token.source
+    }
+    val rendered = existing.map { span ->
+      RenderedChipSpanSnapshot(
+        token = span.token,
+        start = editable.getSpanStart(span),
+        end = editable.getSpanEnd(span),
+      )
+    }
+    return chipSpansMatchTokens(rendered, validExpected)
+  }
+
+  // Re-pasting identical raw chip syntax over an existing chip removes its SPAN_EXCLUSIVE_EXCLUSIVE
+  // span while tokensJson stays unchanged; repair that rare case locally without a bridge echo.
+  private fun repairMissingTokenSpansIfNeeded(editable: Editable?) {
+    if (editable == null || tokens.isEmpty()) return
+    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    if (existing.size >= tokens.size) return
+    val allMatch = tokens.all { token ->
+      token.start >= 0 &&
+        token.end > token.start &&
+        token.end <= editable.length &&
+        editable.substring(token.start, token.end) == token.source
+    }
+    if (allMatch) {
+      applyTokenSpans(force = true)
+    }
+  }
+
+  private fun applyTokenSpans(force: Boolean = false) {
     val editable = editor.text ?: return
-    editable.getSpans(
-      0,
-      editable.length,
-      ComposerChipSpan::class.java
-    ).forEach(editable::removeSpan)
+    if (!force && renderedChipSpansMatch(tokens)) return
+    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    if (existing.isEmpty() && tokens.isEmpty()) return
+    existing.forEach(editable::removeSpan)
+    val maxWidth = currentChipMaxWidth()
+    lastChipMaxWidth = maxWidth
+    lastChipFontSize = editor.textSize
+    lastChipTextColor = editor.currentTextColor
+    lastChipTypeface = chipTypeface
     tokens.forEach { token ->
       if (token.start < 0 || token.end <= token.start || token.end > editable.length) return@forEach
       val expectedSource = editable.substring(token.start, token.end)
@@ -575,7 +650,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       T3ChipIcons.load(context, token.iconUri, redrawChipsWithIcon)
       editable.setSpan(
         ComposerChipSpan(
-          T3ContextChip(
+          token = token,
+          chip = T3ContextChip(
             content = T3ContextChip.Content(
               label = token.label,
               detail = token.detail,
@@ -585,11 +661,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
             fontSize = editor.textSize,
             chipTypeface = chipTypeface,
             color = T3ContextChip.color(token.accent, editor.currentTextColor),
-            maximumWidth = (
-              editor.width.takeIf {
-                it > 0
-              } ?: resources.displayMetrics.widthPixels
-              ).toFloat(),
+            maximumWidth = maxWidth,
             density = resources.displayMetrics.density,
           )
         ),
@@ -657,7 +729,7 @@ private fun Context.resolveThemeColor(attribute: Int, fallback: Int): Int {
   return if (theme.resolveAttribute(attribute, value, true)) value.data else fallback
 }
 
-private data class ComposerToken(
+internal data class ComposerToken(
   val type: String,
   val source: String,
   val label: String,
@@ -667,9 +739,43 @@ private data class ComposerToken(
   val tintsIcon: Boolean,
   val start: Int,
   val end: Int
+) {
+  fun rendersLike(other: ComposerToken): Boolean =
+    type == other.type &&
+      source == other.source &&
+      label == other.label &&
+      detail == other.detail &&
+      accent == other.accent &&
+      iconUri == other.iconUri &&
+      tintsIcon == other.tintsIcon
+}
+
+internal data class RenderedChipSpanSnapshot(
+  val token: ComposerToken,
+  val start: Int,
+  val end: Int,
 )
 
+internal fun chipSpansMatchTokens(
+  rendered: List<RenderedChipSpanSnapshot>,
+  expected: List<ComposerToken>,
+): Boolean {
+  if (rendered.size != expected.size) return false
+  if (expected.isEmpty()) return true
+  val sortedRendered = if (rendered.size > 1) rendered.sortedBy { it.start } else rendered
+  val sortedExpected = if (expected.size > 1) expected.sortedBy { it.start } else expected
+  for (i in sortedExpected.indices) {
+    val span = sortedRendered[i]
+    val token = sortedExpected[i]
+    if (span.start != token.start || span.end != token.end || !span.token.rendersLike(token)) {
+      return false
+    }
+  }
+  return true
+}
+
 private class ComposerChipSpan(
+  val token: ComposerToken,
   private val chip: T3ContextChip
 ) : ReplacementSpan() {
   val iconUri get() = chip.iconUri

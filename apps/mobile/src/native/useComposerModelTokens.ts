@@ -20,7 +20,13 @@ export function useComposerModelTokens(
   let tokens = confirmed.tokens;
   if (confirmed.value !== value || confirmed.modelsBySource !== modelsBySource) {
     tokens = collectComposerModelTokens(value, modelsBySource, confirmed.tokens);
-    setConfirmed({ value, modelsBySource, tokens });
+    if (
+      confirmed.tokens.length > 0 ||
+      tokens.length > 0 ||
+      confirmed.modelsBySource !== modelsBySource
+    ) {
+      setConfirmed({ value, modelsBySource, tokens });
+    }
   }
   return { modelsBySource, modelTokens: tokens };
 }

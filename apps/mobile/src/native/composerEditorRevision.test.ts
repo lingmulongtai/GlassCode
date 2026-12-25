@@ -7,6 +7,7 @@ import {
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
   shouldReuseAndroidControlledDocumentJson,
+  shouldReuseControlledDocumentJson,
 } from "./composerEditorRevision";
 
 describe("isComposerNativeEcho", () => {
@@ -108,32 +109,33 @@ describe("acknowledgeComposerNativeEvent", () => {
   });
 });
 
-describe("shouldReuseAndroidControlledDocumentJson", () => {
-  it("reuses the previous payload on Android plain-text native echoes", () => {
+describe("shouldReuseControlledDocumentJson", () => {
+  it("reuses the previous payload on plain-text and unchanged-chip native echoes across Android and iOS", () => {
     expect(
-      shouldReuseAndroidControlledDocumentJson({
-        isAndroid: true,
+      shouldReuseControlledDocumentJson({
         isNativeEcho: true,
         previousJson: '{"value":"a"}',
         previousTokensJson: "[]",
         nextTokensJson: "[]",
+        previousResetGeneration: 1,
+        nextResetGeneration: 1,
+      }),
+    ).toBe(true);
+    expect(
+      shouldReuseControlledDocumentJson({
+        isNativeEcho: true,
+        previousJson: '{"value":"@file hello"}',
+        previousTokensJson: '[{"type":"mention","start":0,"end":5}]',
+        nextTokensJson: '[{"type":"mention","start":0,"end":5}]',
+        previousResetGeneration: 2,
+        nextResetGeneration: 2,
       }),
     ).toBe(true);
   });
 
-  it("never reuses on iOS, first mount, non-echo parent edits, or when chip tokens exist", () => {
+  it("never reuses on first mount, non-echo edits, token changes, dictation changes, or reset changes", () => {
     expect(
-      shouldReuseAndroidControlledDocumentJson({
-        isAndroid: false,
-        isNativeEcho: true,
-        previousJson: '{"value":"a"}',
-        previousTokensJson: "[]",
-        nextTokensJson: "[]",
-      }),
-    ).toBe(false);
-    expect(
-      shouldReuseAndroidControlledDocumentJson({
-        isAndroid: true,
+      shouldReuseControlledDocumentJson({
         isNativeEcho: true,
         previousJson: null,
         previousTokensJson: null,
@@ -141,14 +143,46 @@ describe("shouldReuseAndroidControlledDocumentJson", () => {
       }),
     ).toBe(false);
     expect(
-      shouldReuseAndroidControlledDocumentJson({
-        isAndroid: true,
+      shouldReuseControlledDocumentJson({
         isNativeEcho: false,
         previousJson: '{"value":"a"}',
         previousTokensJson: "[]",
         nextTokensJson: "[]",
       }),
     ).toBe(false);
+    expect(
+      shouldReuseControlledDocumentJson({
+        isNativeEcho: true,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: '[{"type":"skill"}]',
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseControlledDocumentJson({
+        isNativeEcho: true,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: "[]",
+        previousDictationId: undefined,
+        nextDictationId: 1,
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseControlledDocumentJson({
+        isNativeEcho: true,
+        previousJson: '{"value":""}',
+        previousTokensJson: "[]",
+        nextTokensJson: "[]",
+        previousResetGeneration: 0,
+        nextResetGeneration: 1,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldReuseAndroidControlledDocumentJson", () => {
+  it("reuses on Android for unchanged chip echoes and returns false on iOS", () => {
     expect(
       shouldReuseAndroidControlledDocumentJson({
         isAndroid: true,
@@ -157,14 +191,14 @@ describe("shouldReuseAndroidControlledDocumentJson", () => {
         previousTokensJson: '[{"type":"mention"}]',
         nextTokensJson: '[{"type":"mention"}]',
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldReuseAndroidControlledDocumentJson({
-        isAndroid: true,
+        isAndroid: false,
         isNativeEcho: true,
         previousJson: '{"value":"a"}',
         previousTokensJson: "[]",
-        nextTokensJson: '[{"type":"skill"}]',
+        nextTokensJson: "[]",
       }),
     ).toBe(false);
   });

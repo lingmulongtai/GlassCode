@@ -81,4 +81,44 @@ class ComposerContentWidthTest {
     tracker.record("world", 5, 5)
     assertFalse(tracker.shouldEmitSelectionChange("world", 5, 5))
   }
+
+  @Test
+  fun chipSpansMatchTokensDetectsUnchangedAndShiftedChipsWithoutRedraw() {
+    val mention = ComposerToken(
+      type = "mention",
+      source = "@app.ts",
+      label = "app.ts",
+      detail = "",
+      accent = "#3b82f6",
+      iconUri = "",
+      tintsIcon = false,
+      start = 3,
+      end = 10,
+    )
+    val shiftedMention = mention.copy(start = 5, end = 12)
+    assertTrue(
+      chipSpansMatchTokens(
+        rendered = listOf(RenderedChipSpanSnapshot(token = mention, start = 5, end = 12)),
+        expected = listOf(shiftedMention),
+      ),
+    )
+    assertFalse(
+      chipSpansMatchTokens(
+        rendered = listOf(RenderedChipSpanSnapshot(token = mention, start = 3, end = 10)),
+        expected = listOf(shiftedMention),
+      ),
+    )
+    assertFalse(
+      chipSpansMatchTokens(
+        rendered = listOf(RenderedChipSpanSnapshot(token = mention, start = 3, end = 10)),
+        expected = listOf(mention.copy(label = "renamed.ts")),
+      ),
+    )
+    assertFalse(
+      chipSpansMatchTokens(
+        rendered = emptyList(),
+        expected = listOf(mention),
+      ),
+    )
+  }
 }

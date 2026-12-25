@@ -115,10 +115,29 @@ export function pruneAcknowledgedComposerNativeEvents(
 }
 
 /**
- * On Android, a pure native-echo render with no inline chip tokens (`"[]"`) is a no-op in
- * `T3ComposerEditorView.setControlledDocumentJson`. Reusing the previous prop string avoids
- * dispatching redundant Fabric `UPDATE_PROPS` + UI-thread JSON parsing on every keystroke.
+ * A pure native-echo render whose inline chip tokens, dictation id, and reset generation did not
+ * change is a no-op in both Android and iOS native editors. Reusing the previous prop string avoids
+ * dispatching redundant Fabric `UPDATE_PROPS` commits (and ShadowTree clones/locks) on every keystroke.
  */
+export function shouldReuseControlledDocumentJson(input: {
+  readonly isNativeEcho: boolean;
+  readonly previousJson: string | null;
+  readonly previousTokensJson: string | null;
+  readonly nextTokensJson: string;
+  readonly previousDictationId?: number | undefined;
+  readonly nextDictationId?: number | undefined;
+  readonly previousResetGeneration?: number | undefined;
+  readonly nextResetGeneration?: number | undefined;
+}): boolean {
+  return (
+    input.isNativeEcho &&
+    input.previousJson !== null &&
+    input.previousTokensJson === input.nextTokensJson &&
+    input.previousDictationId === input.nextDictationId &&
+    input.previousResetGeneration === input.nextResetGeneration
+  );
+}
+
 export function shouldReuseAndroidControlledDocumentJson(input: {
   readonly isAndroid: boolean;
   readonly isNativeEcho: boolean;
@@ -126,11 +145,5 @@ export function shouldReuseAndroidControlledDocumentJson(input: {
   readonly previousTokensJson: string | null;
   readonly nextTokensJson: string;
 }): boolean {
-  return (
-    input.isAndroid &&
-    input.isNativeEcho &&
-    input.previousJson !== null &&
-    input.previousTokensJson === "[]" &&
-    input.nextTokensJson === "[]"
-  );
+  return input.isAndroid && shouldReuseControlledDocumentJson(input);
 }
