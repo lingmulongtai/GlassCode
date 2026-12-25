@@ -371,8 +371,8 @@ internal class T3DeviceMonitor {
 
     val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     val active = runCatching { cm?.activeNetwork }.getOrNull()
-    val caps = active?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
-    val linkProps = active?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+    val caps = active?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
+    val linkProps = active?.let { runCatching { cm?.getLinkProperties(it) }.getOrNull() }
     val ipv4 = linkProps?.linkAddresses
       ?.map { it.address }
       ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
