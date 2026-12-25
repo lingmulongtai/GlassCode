@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.66"
+            VERSION="2.4.67"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -356,7 +356,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           set -euo pipefail
-          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest :t3-agent-notifications:testDebugUnitTest :t3-android-widgets:testDebugUnitTest assembleRelease \
+          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest :t3-agent-notifications:testDebugUnitTest :t3-android-widgets:testDebugUnitTest :t3-composer-editor:testDebugUnitTest assembleRelease \
             -I ci-ccache.gradle \
             -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" \
             --build-cache \
