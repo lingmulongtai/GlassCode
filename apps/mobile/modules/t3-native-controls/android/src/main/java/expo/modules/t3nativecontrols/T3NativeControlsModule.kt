@@ -47,6 +47,9 @@ class T3NativeControlsModule : Module() {
       T3BackgroundTransferService.onNotificationAction = { payload ->
         sendEvent("onFileTransferNotificationAction", payload)
       }
+      appContext.reactContext?.let { ctx ->
+        T3DeviceMonitorHistory.ensureRecording(ctx, deviceMonitor)
+      }
     }
 
     OnStartObserving("onTailscaleVpnStateChange") {
@@ -268,11 +271,30 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    AsyncFunction("getDeviceHistory").Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        T3DeviceMonitorHistory.readHistory(context)
+      }
+    }
+
+    AsyncFunction("ensureDeviceHistoryRecording").Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        T3DeviceMonitorHistory.ensureRecording(context, deviceMonitor)
+      }
+    }
+
     AsyncFunction("trimDeviceMemory").Coroutine { ->
       withContext(Dispatchers.IO) {
         val context = appContext.reactContext ?: error("The app is not active.")
         deviceMonitor.performNativeMemoryTrim(context)
       }
+    }
+
+    AsyncFunction("openSystemMemorySettings") {
+      (appContext.currentActivity ?: appContext.reactContext)
+        ?.let(deviceMonitor::openSystemMemorySettings) ?: false
     }
 
     AsyncFunction("getTailscaleVpnStatus") {

@@ -3,9 +3,55 @@ import Foundation
 import UIKit
 
 final class T3DeviceMonitor {
+  private struct DeviceHistoryPoint: Codable {
+    let t: Double
+    let cpu: Double
+    let mem: Double
+    let gpu: Double?
+    let cpuTemp: Double?
+    let gpuTemp: Double?
+    let read: Double
+    let write: Double
+    let down: Double
+    let up: Double
+
+    func toDictionary() -> [String: Any] {
+      [
+        "t": t,
+        "cpu": cpu,
+        "mem": mem,
+        "gpu": gpu as Any? ?? NSNull(),
+        "cpuTemp": cpuTemp as Any? ?? NSNull(),
+        "gpuTemp": gpuTemp as Any? ?? NSNull(),
+        "read": read,
+        "write": write,
+        "down": down,
+        "up": up,
+        "top": [],
+      ]
+    }
+  }
+
+  private static let historyFileName = "device-monitor-history.jsonl"
+  private static let maxHistoryPoints = 2000
+  private static let compactThreshold = 2200
+  private static let foregroundPollBucketMs = 15_000.0
+  private static let foregroundTickIntervalSec: TimeInterval = 60.0
+
   private let lock = NSLock()
+  private let historyLock = NSLock()
+  private let historyQueue = DispatchQueue(label: "com.t3tools.device-monitor-history", qos: .utility)
   private var prevCpuTicks: [(user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)] = []
   private var prevNetBytes: (rx: UInt64, tx: UInt64, atMs: Double)?
+  private var lastHistoryRecordedMs: Double = 0
+  private var approxHistoryLines: Int = -1
+  private var recordingStarted = false
+  private var foregroundTimer: DispatchSourceTimer?
+  private var lifecycleObservers: [NSObjectProtocol] = []
+
+  deinit {
+    stopHistoryRecording()
+  }
 
   func readSample() -> [String: Any] {
     let startNs = DispatchTime.now().uptimeNanoseconds
@@ -108,10 +154,286 @@ final class T3DeviceMonitor {
       extra["appMemoryBytes"] = Double(appBytes)
     }
 
+    let memPct = mem.total > 0 ? clampPct((Double(mem.used) / Double(mem.total)) * 100.0) : 0.0
+    let historyPoint = DeviceHistoryPoint(
+      t: nowMs,
+      cpu: cpu.totalPct,
+      mem: memPct,
+      gpu: nil,
+      cpuTemp: nil,
+      gpuTemp: nil,
+      read: 0.0,
+      write: 0.0,
+      down: max(0.0, net.downBps),
+      up: max(0.0, net.upBps)
+    )
+    appendHistoryIfDue(historyPoint, minIntervalMs: Self.foregroundPollBucketMs)
+
     return [
       "sample": sample,
       "extra": extra,
     ]
+  }
+
+  func ensureHistoryRecording() {
+    historyLock.lock()
+    if recordingStarted {
+      historyLock.unlock()
+      return
+    }
+    recordingStarted = true
+    historyLock.unlock()
+
+    let center = NotificationCenter.default
+    let fgObserver = center.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      self?.startForegroundTicker()
+    }
+    let activeObserver = center.addObserver(
+      forName: UIApplication.didBecomeActiveNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      self?.startForegroundTicker()
+    }
+    let bgObserver = center.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      self?.recordHistorySampleAsync(minIntervalMs: Self.foregroundPollBucketMs)
+      self?.stopForegroundTicker()
+    }
+
+    historyLock.lock()
+    lifecycleObservers = [fgObserver, activeObserver, bgObserver]
+    historyLock.unlock()
+
+    startForegroundTicker()
+  }
+
+  func stopHistoryRecording() {
+    historyLock.lock()
+    let observers = lifecycleObservers
+    lifecycleObservers = []
+    recordingStarted = false
+    let timer = foregroundTimer
+    foregroundTimer = nil
+    historyLock.unlock()
+
+    timer?.cancel()
+    for observer in observers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+  }
+
+  func readHistory() -> [[String: Any]] {
+    historyLock.lock()
+    defer { historyLock.unlock() }
+    guard let url = historyFileURL(), FileManager.default.fileExists(atPath: url.path) else {
+      lastHistoryRecordedMs = 0
+      approxHistoryLines = 0
+      return []
+    }
+    let parsed = loadPointsLocked(from: url)
+    let compacted = compactPoints(parsed, maxPoints: Self.maxHistoryPoints, minIntervalMs: 0)
+    lastHistoryRecordedMs = compacted.last?.t ?? 0
+    approxHistoryLines = parsed.count
+    return compacted.map { $0.toDictionary() }
+  }
+
+  private func startForegroundTicker() {
+    recordHistorySampleAsync(minIntervalMs: Self.foregroundPollBucketMs)
+    historyLock.lock()
+    defer { historyLock.unlock() }
+    if foregroundTimer != nil { return }
+    let timer = DispatchSource.makeTimerSource(queue: historyQueue)
+    timer.schedule(
+      deadline: .now() + Self.foregroundTickIntervalSec,
+      repeating: Self.foregroundTickIntervalSec,
+      leeway: .seconds(5)
+    )
+    timer.setEventHandler { [weak self] in
+      self?.recordHistorySampleNow(minIntervalMs: (Self.foregroundTickIntervalSec - 5.0) * 1000.0)
+    }
+    foregroundTimer = timer
+    timer.resume()
+  }
+
+  private func stopForegroundTicker() {
+    historyLock.lock()
+    let timer = foregroundTimer
+    foregroundTimer = nil
+    historyLock.unlock()
+    timer?.cancel()
+  }
+
+  private func recordHistorySampleAsync(minIntervalMs: Double) {
+    historyQueue.async { [weak self] in
+      self?.recordHistorySampleNow(minIntervalMs: minIntervalMs)
+    }
+  }
+
+  private func recordHistorySampleNow(minIntervalMs: Double) {
+    let nowMs = Date().timeIntervalSince1970 * 1000.0
+    let coreCount = max(1, ProcessInfo.processInfo.processorCount)
+    let cpu = readCpuLoad(coreCount: coreCount)
+    let mem = readMemoryStats()
+    let net = readNetworkStats(nowMs: nowMs)
+    let memPct = mem.total > 0 ? clampPct((Double(mem.used) / Double(mem.total)) * 100.0) : 0.0
+    let point = DeviceHistoryPoint(
+      t: nowMs,
+      cpu: cpu.totalPct,
+      mem: memPct,
+      gpu: nil,
+      cpuTemp: nil,
+      gpuTemp: nil,
+      read: 0.0,
+      write: 0.0,
+      down: max(0.0, net.downBps),
+      up: max(0.0, net.upBps)
+    )
+    appendHistoryIfDue(point, minIntervalMs: minIntervalMs)
+  }
+
+  private func historyFileURL() -> URL? {
+    guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+      return nil
+    }
+    let dir = base.appendingPathComponent("GlassCode", isDirectory: true)
+    return dir.appendingPathComponent(Self.historyFileName, isDirectory: false)
+  }
+
+  private func appendHistoryIfDue(_ point: DeviceHistoryPoint, minIntervalMs: Double) {
+    historyLock.lock()
+    defer { historyLock.unlock() }
+    guard let url = historyFileURL() else { return }
+    ensureHistoryCacheLocked(url: url)
+    if minIntervalMs > 0, lastHistoryRecordedMs > 0, (point.t - lastHistoryRecordedMs) < minIntervalMs {
+      return
+    }
+    guard let encoded = try? JSONEncoder().encode(point),
+          var line = String(data: encoded, encoding: .utf8)
+    else {
+      return
+    }
+    line.append("\n")
+    guard let lineData = line.data(using: .utf8) else { return }
+
+    let fm = FileManager.default
+    let dir = url.deletingLastPathComponent()
+    if !fm.fileExists(atPath: dir.path) {
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    if fm.fileExists(atPath: url.path) {
+      if let handle = try? FileHandle(forWritingTo: url) {
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: lineData)
+      } else {
+        return
+      }
+    } else {
+      do {
+        try lineData.write(to: url, options: .atomic)
+      } catch {
+        return
+      }
+    }
+
+    lastHistoryRecordedMs = max(lastHistoryRecordedMs, point.t)
+    approxHistoryLines = max(0, approxHistoryLines) + 1
+    if approxHistoryLines >= Self.compactThreshold {
+      compactHistoryFileLocked(url: url)
+    }
+  }
+
+  private func ensureHistoryCacheLocked(url: URL) {
+    if approxHistoryLines >= 0 { return }
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      lastHistoryRecordedMs = 0
+      approxHistoryLines = 0
+      return
+    }
+    let parsed = loadPointsLocked(from: url)
+    lastHistoryRecordedMs = parsed.map(\.t).max() ?? 0
+    approxHistoryLines = parsed.count
+  }
+
+  private func loadPointsLocked(from url: URL) -> [DeviceHistoryPoint] {
+    guard let content = try? String(contentsOf: url, encoding: .utf8), !content.isEmpty else {
+      return []
+    }
+    let decoder = JSONDecoder()
+    var points: [DeviceHistoryPoint] = []
+    for rawLine in content.split(whereSeparator: \.isNewline) {
+      guard let data = rawLine.data(using: .utf8),
+            let point = try? decoder.decode(DeviceHistoryPoint.self, from: data),
+            point.t.isFinite, point.t > 0, point.cpu.isFinite, point.mem.isFinite
+      else {
+        continue
+      }
+      points.append(point)
+    }
+    return points
+  }
+
+  private func compactPoints(
+    _ points: [DeviceHistoryPoint],
+    maxPoints: Int,
+    minIntervalMs: Double
+  ) -> [DeviceHistoryPoint] {
+    guard !points.isEmpty, maxPoints > 0 else { return [] }
+    let sorted = points.sorted { $0.t < $1.t }
+    var kept: [DeviceHistoryPoint] = []
+    kept.reserveCapacity(min(sorted.count, maxPoints))
+    for pt in sorted {
+      if kept.isEmpty {
+        kept.append(pt)
+        continue
+      }
+      let last = kept[kept.count - 1]
+      if pt.t == last.t {
+        kept[kept.count - 1] = pt
+      } else if minIntervalMs <= 0 || (pt.t - last.t) >= minIntervalMs {
+        kept.append(pt)
+      }
+    }
+    if kept.count > maxPoints {
+      return Array(kept.suffix(maxPoints))
+    }
+    return kept
+  }
+
+  private func compactHistoryFileLocked(url: URL) {
+    let parsed = loadPointsLocked(from: url)
+    let compacted = compactPoints(
+      parsed,
+      maxPoints: Self.maxHistoryPoints,
+      minIntervalMs: Self.foregroundPollBucketMs
+    )
+    let encoder = JSONEncoder()
+    var lines: [String] = []
+    lines.reserveCapacity(compacted.count)
+    for point in compacted {
+      if let data = try? encoder.encode(point), let str = String(data: data, encoding: .utf8) {
+        lines.append(str)
+      }
+    }
+    let payload = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+    if let data = payload.data(using: .utf8) {
+      do {
+        try data.write(to: url, options: .atomic)
+        approxHistoryLines = compacted.count
+        lastHistoryRecordedMs = compacted.last?.t ?? 0
+      } catch {
+        // Leave existing file intact if atomic compaction fails.
+      }
+    }
   }
 
   func readMemorySnapshotForTrim() -> (availableBytes: UInt64, appBytes: UInt64?) {

@@ -19,6 +19,10 @@ public final class T3NativeControlsModule: Module {
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange", "filePreviewPageChange", "filePreviewRetry")
+
+    OnCreate {
+      self.deviceMonitor.ensureHistoryRecording()
+    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -155,6 +159,7 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     OnDestroy {
+      self.deviceMonitor.stopHistoryRecording()
       let presentation = self.videoPresentation
       let file = self.filePresentation
       let images = self.imageViewer
@@ -219,6 +224,19 @@ public final class T3NativeControlsModule: Module {
       }
     }
 
+    AsyncFunction("getDeviceHistory") { (promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        promise.resolve(self.deviceMonitor.readHistory())
+      }
+    }
+
+    AsyncFunction("ensureDeviceHistoryRecording") { (promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        self.deviceMonitor.ensureHistoryRecording()
+        promise.resolve(true)
+      }
+    }
+
     AsyncFunction("trimDeviceMemory") { (promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
         let before = self.deviceMonitor.readMemorySnapshotForTrim()
@@ -234,10 +252,27 @@ public final class T3NativeControlsModule: Module {
           "afterAvailableBytes": Double(after.availableBytes),
           "availableDeltaBytes": Double(delta),
           "reclaimedAppBytes": Double(reclaimedApp),
+          "killedBackgroundPackages": 0,
+          "clearedCacheBytes": 0.0,
+          "androidSystemKillRestricted": false,
         ]
         if let b = before.appBytes { result["beforeAppBytes"] = Double(b) }
         if let a = after.appBytes { result["afterAppBytes"] = Double(a) }
         promise.resolve(result)
+      }
+    }
+
+    AsyncFunction("openSystemMemorySettings") { (promise: Promise) in
+      DispatchQueue.main.async {
+        guard let url = URL(string: UIApplication.openSettingsURLString),
+              UIApplication.shared.canOpenURL(url)
+        else {
+          promise.resolve(false)
+          return
+        }
+        UIApplication.shared.open(url, options: [:]) { opened in
+          promise.resolve(opened)
+        }
       }
     }
 
