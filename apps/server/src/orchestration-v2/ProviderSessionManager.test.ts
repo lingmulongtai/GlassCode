@@ -3112,6 +3112,7 @@ function makePromptSuggestionTestInstance(input: {
   readonly driverKind: ProviderDriverKind;
   readonly model: string;
   readonly supportsTextGeneration?: boolean;
+  readonly providerSupportsTextGeneration?: boolean;
   readonly generatePromptSuggestion?: ProviderTextGeneration.ProviderTextGeneration["generatePromptSuggestion"];
 }): ProviderInstance {
   const snapshot: ServerProvider = {
@@ -3123,6 +3124,9 @@ function makePromptSuggestionTestInstance(input: {
     status: "ready",
     auth: { status: "authenticated" },
     checkedAt: "2026-01-01T00:00:00.000Z",
+    ...(input.providerSupportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: input.providerSupportsTextGeneration }),
     slashCommands: [],
     skills: [],
     models: [
@@ -3556,6 +3560,92 @@ it.effect(
 
         // Confirm no stray calls were recorded from the skipped runs.
         assert.deepEqual(yield* Queue.clear(calls), []);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              serverSettingsLayer: settingsLayer,
+              providerInstanceRegistryLayer,
+            }),
+            settingsLayer,
+          ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 generates prompt suggestions on auto language for Antigravity and falls back when Antigravity cannot generate text",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Queue.unbounded<{
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly prompt: string;
+      }>();
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const claudeId = ProviderInstanceId.make("claudeAgent");
+      const settingsLayer = ServerSettings.layerTest({
+        promptSuggestionsEnabled: true,
+        promptSuggestionModelSelection: null,
+        promptSuggestionLanguage: "auto",
+        textGenerationModelSelection: { instanceId: claudeId, model: "claude-haiku" },
+        providerInstances: {
+          [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          [claudeId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+        },
+      });
+      const providerInstanceRegistryLayer = layerTestProviderInstances([
+        makePromptSuggestionTestInstance({
+          instanceId: antigravityId,
+          driverKind: ProviderDriverKind.make("antigravity"),
+          model: "gemini-4-neon",
+          providerSupportsTextGeneration: false,
+          generatePromptSuggestion: () => Effect.die("antigravity helper should be skipped"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: claudeId,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-haiku",
+          generatePromptSuggestion: (request) =>
+            Queue.offer(calls, {
+              instanceId: claudeId,
+              model: request.modelSelection.model,
+              prompt: request.prompt,
+            }).pipe(
+              Effect.as({
+                suggestion: "Android実機で権限シートを確認して",
+                suggestions: ["Android実機で権限シートを確認して", "CIのビルド結果を確認して"],
+              }),
+            ),
+        }),
+      ]);
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-suggest-antigravity-auto");
+        const runId = yield* seedCompletedRunThread({
+          threadId,
+          modelSelection: { instanceId: antigravityId, model: "gemini-4-neon" },
+        });
+        const suggestionFiber = yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.filter((entry) => entry !== null),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* manager.suggestNextPrompt(threadId, runId, process.cwd());
+        const call = yield* Queue.take(calls);
+        assert.equal(call.instanceId, claudeId);
+        assert.equal(call.model, "claude-haiku");
+        const suggestion = yield* Fiber.join(suggestionFiber);
+        assert.deepEqual(Option.getOrNull(suggestion), {
+          runId,
+          text: "Android実機で権限シートを確認して",
+          suggestions: ["Android実機で権限シートを確認して", "CIのビルド結果を確認して"],
+        });
       }).pipe(
         Effect.provide(
           Layer.merge(

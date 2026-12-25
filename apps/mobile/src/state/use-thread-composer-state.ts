@@ -22,8 +22,6 @@ import {
 import {
   EMPTY_MOBILE_PROMPT_SUGGESTIONS,
   mobilePromptSuggestions,
-  resolveEffectivePromptSuggestionLanguage,
-  serverPredictsPromptSuggestions,
 } from "./mobile-prompt-suggestion";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
@@ -43,7 +41,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
-  isProviderTextGenerationCapable,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -139,7 +136,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { type M, getMessages, msg, useLocale, useMessages, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import {
   useSelectedQuietThreadStructure,
@@ -262,7 +259,6 @@ export function useThreadComposerState(input: {
       ?.tailscalePeer,
   );
   const resolve = useMessages();
-  const appLocale = useLocale();
   const selectedThreadProjection = useSelectedQuietThreadStructure();
   const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
@@ -341,12 +337,6 @@ export function useThreadComposerState(input: {
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : DEFAULT_FOLLOW_UP_BEHAVIOR;
-  const promptSuggestionLanguage = resolveEffectivePromptSuggestionLanguage({
-    localPreference: AsyncResult.isSuccess(preferencesResult)
-      ? preferencesResult.value.promptSuggestionLanguage
-      : undefined,
-    serverPreference: selectedEnvironmentRuntime?.serverConfig?.settings?.promptSuggestionLanguage,
-  });
   const queueWorkflow = useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_QUEUE_WORKFLOW_ATOM
@@ -510,18 +500,6 @@ export function useThreadComposerState(input: {
         })
       : null,
   );
-  const threadProvider = selectedThread
-    ? serverConfig?.providers.find(
-        (entry) => entry.instanceId === selectedThread.modelSelection.instanceId,
-      )
-    : undefined;
-  const serverPredictsSuggestions = serverPredictsPromptSuggestions({
-    promptSuggestionModelSelection: serverConfig?.settings?.promptSuggestionModelSelection,
-    promptSuggestionLanguage: serverConfig?.settings?.promptSuggestionLanguage,
-    threadProviderDriver: threadProvider?.driver,
-    threadProviderSupportsTextGeneration:
-      threadProvider !== undefined && isProviderTextGenerationCapable(threadProvider),
-  });
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
   const promptSuggestions =
@@ -540,12 +518,6 @@ export function useThreadComposerState(input: {
             latestRun,
             selectedThreadProjection?.projection.runs ?? [],
           ),
-          serverPredictsSuggestions,
-          latest: latestRun,
-          items: selectedThreadVisibleTurnItems,
-          messages: selectedThreadMessages,
-          languagePreference: promptSuggestionLanguage,
-          appLocale,
         });
   const promptSuggestion = promptSuggestions[0] ?? null;
   const nowMinuteMs = useNowMinuteMs();

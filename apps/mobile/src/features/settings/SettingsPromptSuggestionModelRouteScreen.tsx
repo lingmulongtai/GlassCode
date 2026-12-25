@@ -160,7 +160,7 @@ export function SettingsPromptSuggestionModelRouteScreen({
       selected={chosen ?? null}
       defaultOption={{
         label: gt`Automatic`,
-        footer: gt`Automatic uses the chat provider. Choosing a model sends it the latest request and reply after each turn and uses extra quota.`,
+        footer: gt`Automatic uses the chat provider when it supports text generation, or falls back to another ready text-generation model on this machine. Choosing a specific model sends it the latest request and reply after each turn.`,
       }}
       emptyDetail={gt`Connect a provider on this environment first.`}
       onSelect={choose}
