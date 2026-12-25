@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.68"
+            VERSION="2.4.69"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -210,6 +210,7 @@ jobs:
             src/state/thread-custom-icons.test.ts \
             src/features/usage/usageVisualHelpers.test.ts \
             src/features/usage/system-monitor-scrub.test.ts \
+            src/features/usage/SystemMonitorSection.test.tsx \
             src/features/github/githubDashboardMetrics.test.ts \
             src/components/ui/agentPixelMatrixPattern.test.ts \
             src/components/ui/controlMotion.test.ts \
