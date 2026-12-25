@@ -229,8 +229,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     regenerateThreadTitle,
   } = threadListActions;
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const pendingTasks = usePendingNewTasks();
-  const launchingThreads = useLaunchingThreads(threads);
+  const sidebarVisible = tabActive && props.visible;
+  const pendingTasks = usePendingNewTasks(sidebarVisible);
+  const launchingThreads = useLaunchingThreads(threads, sidebarVisible);
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();

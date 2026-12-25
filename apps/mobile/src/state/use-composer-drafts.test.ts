@@ -191,6 +191,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  composerDraftMetaAtom,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -207,6 +208,7 @@ import {
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
+  newTaskComposerDraftsAtom,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
   replaceComposerDraftAttachments,
@@ -1892,5 +1894,76 @@ describe("mobile composer drafts", () => {
     } finally {
       stop();
     }
+  });
+
+  it("keeps composerDraftMetaAtom and newTaskComposerDraftsAtom stable across plain-text typing", () => {
+    const key = createNewTaskDraft({
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    });
+    const metaAtom = composerDraftMetaAtom(key);
+    let metaNotifications = 0;
+    let listNotifications = 0;
+    const stopMeta = appAtomRegistry.subscribe(metaAtom, () => {
+      metaNotifications += 1;
+    });
+    const stopList = appAtomRegistry.subscribe(newTaskComposerDraftsAtom, () => {
+      listNotifications += 1;
+    });
+    try {
+      const initialMeta = appAtomRegistry.get(metaAtom);
+      // Typing past the 72-char unsent title prefix updates the sidebar list once.
+      const longPrefix =
+        "Investigate intermittent heavy keyboard typing lag on Android and every other platform";
+      setComposerDraftText(key, longPrefix);
+      expect(metaNotifications).toBe(0);
+      expect(appAtomRegistry.get(metaAtom)).toBe(initialMeta);
+      expect(listNotifications).toBe(1);
+
+      // Continuing to type beyond the 72-char title cap keeps both atoms stable.
+      const listAfterTitle = appAtomRegistry.get(newTaskComposerDraftsAtom);
+      setComposerDraftText(key, `${longPrefix} while composing Japanese IME text`);
+      setComposerDraftText(key, `${longPrefix} while composing Japanese IME text in a long draft`);
+      expect(metaNotifications).toBe(0);
+      expect(listNotifications).toBe(1);
+      expect(appAtomRegistry.get(newTaskComposerDraftsAtom)).toBe(listAfterTitle);
+
+      // Changing a model pick notifies both metadata and the sidebar filter list.
+      updateComposerDraftSettings(key, {
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+      });
+      expect(metaNotifications).toBe(1);
+      expect(listNotifications).toBe(2);
+    } finally {
+      stopMeta();
+      stopList();
+    }
+  });
+
+  it("does not re-run model reconciliation lookups on plain-text keystrokes", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    updateComposerDraftSettings(key, { modelSelection: pick });
+
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const threadShellReads = vi.fn(() => null);
+    const threadRefsAtom = Atom.make([{ environmentId, threadId }]);
+    const stop = subscribeComposerDraftModelReconciliation({
+      registry,
+      threadRefsAtom,
+      threadShellAtom: () => Atom.make(threadShellReads),
+      shellStateAtom: () => Atom.make(AsyncResult.initial()),
+      pendingThreadIdsAtom: () => Atom.make(new Set<ThreadId>()),
+    });
+    onTestFinished(stop);
+    const initialReads = threadShellReads.mock.calls.length;
+
+    setComposerDraftText(key, "typing");
+    setComposerDraftText(key, "typing more");
+    setComposerDraftText("new-task:other", "typing in new chat");
+    expect(threadShellReads.mock.calls.length).toBe(initialReads);
   });
 });

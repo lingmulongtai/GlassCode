@@ -67,7 +67,7 @@ import {
   setComposerDraftText,
   setStickyComposerModelSelection,
   updateComposerDraftSettings,
-  useComposerDraft,
+  useComposerDraftMeta,
   useStickyComposerModelSelection,
 } from "../../state/use-composer-drafts";
 import {
@@ -229,7 +229,7 @@ type NewTaskFlowContextValue = {
   readonly startFromOrigin: boolean;
   readonly pullRequestReference: string | undefined;
   readonly draftKey: string | null;
-  readonly prompt: string;
+  readonly getPrompt: () => string;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly submitting: boolean;
   readonly branchesLoading: boolean;
@@ -339,7 +339,7 @@ export function NewTaskFlowProvider(
   // New drafts get their id when the user picks a project. Only reopened drafts
   // have it on the route. Both must keep checking their stamped project.
   const draftId = storedFlowState.draftKey ?? props.routeDraftId;
-  const routeDraft = useComposerDraft(draftId ?? null);
+  const routeDraft = useComposerDraftMeta(draftId ?? null);
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.
   const stampedEnvironmentId = routeDraft.project?.environmentId ?? null;
@@ -454,8 +454,7 @@ export function NewTaskFlowProvider(
           ? `draft-task:${selectedProjectDraftKey}`
           : null;
   const activeNewTask = props.active === false ? null : { pendingKey: activePendingKey };
-  const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
-  const prompt = selectedProjectDraft.text;
+  const selectedProjectDraft = useComposerDraftMeta(selectedProjectDraftKey);
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
     props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
@@ -1330,7 +1329,8 @@ export function NewTaskFlowProvider(
     startFromOrigin,
     draftKey: selectedProjectDraftKey,
     pullRequestReference: selectedProjectDraft.workspaceSelection?.pullRequestReference,
-    prompt,
+    getPrompt: () =>
+      selectedProjectDraftKey ? getComposerDraftSnapshot(selectedProjectDraftKey).text : "",
     attachments,
     submitting,
     branchesLoading,

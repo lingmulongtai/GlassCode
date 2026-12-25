@@ -17,7 +17,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import type { ComposerDraft } from "../../state/use-composer-drafts";
+import type { ComposerDraft, ComposerDraftMeta } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
   restoreModelOptions: vi.fn((value: unknown) => value),
@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   presentation: vi.fn(),
   registry: vi.fn(),
   drafts: vi.fn(),
+  draftMeta: vi.fn(),
   snapshot: vi.fn(),
   createDraft: vi.fn(),
   retargetDraft: vi.fn(),
@@ -97,6 +98,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
   modelOptionMemoryAtom: Atom.make({}),
   useComposerDraft: mocks.drafts,
+  useComposerDraftMeta: mocks.draftMeta,
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
   retargetNewTaskDraft: mocks.retargetDraft,
@@ -222,6 +224,33 @@ function setup() {
 
   const empty: ComposerDraft = { text: "", attachments: [] };
   const drafts = Atom.make<Record<string, ComposerDraft>>({}).pipe(Atom.keepAlive);
+  const draftMetaAtom = Atom.family((key: string | null) =>
+    Atom.make((get): ComposerDraftMeta => {
+      const draft = (key === null ? undefined : get(drafts)[key]) ?? empty;
+      return {
+        attachments: draft.attachments,
+        ...(draft.modelSelection !== undefined ? { modelSelection: draft.modelSelection } : {}),
+        ...(draft.runtimeMode !== undefined ? { runtimeMode: draft.runtimeMode } : {}),
+        ...(draft.interactionMode !== undefined ? { interactionMode: draft.interactionMode } : {}),
+        ...(draft.freshContext !== undefined ? { freshContext: draft.freshContext } : {}),
+        ...(draft.workspaceSelection !== undefined
+          ? { workspaceSelection: draft.workspaceSelection }
+          : {}),
+        ...(draft.project !== undefined ? { project: draft.project } : {}),
+      };
+    }).pipe(
+      Atom.withEquality(
+        (a: ComposerDraftMeta, b: ComposerDraftMeta) =>
+          a.attachments === b.attachments &&
+          a.modelSelection === b.modelSelection &&
+          a.runtimeMode === b.runtimeMode &&
+          a.interactionMode === b.interactionMode &&
+          a.freshContext === b.freshContext &&
+          a.workspaceSelection === b.workspaceSelection &&
+          a.project === b.project,
+      ),
+    ),
+  );
   const snapshot = (key: string | null): ComposerDraft =>
     (key === null ? undefined : registry.get(drafts)[key]) ?? empty;
   const write = (key: string, patch: Partial<ComposerDraft>) =>
@@ -230,6 +259,7 @@ function setup() {
     const all = useAtomValue(drafts);
     return (key === null ? undefined : all[key]) ?? empty;
   });
+  mocks.draftMeta.mockImplementation((key: string | null) => useAtomValue(draftMetaAtom(key)));
   mocks.snapshot.mockImplementation(snapshot);
   mocks.createDraft.mockImplementation((target) => {
     const key = `new-task:${Object.keys(registry.get(drafts)).length}`;
@@ -242,7 +272,9 @@ function setup() {
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
+  let probeRenders = 0;
   function Probe(props: { readonly pickOnMount?: EnvironmentProject }) {
+    probeRenders += 1;
     const value = useNewTaskFlow();
     useLayoutEffect(() => {
       current = value;
@@ -277,6 +309,9 @@ function setup() {
     },
     get current() {
       return current;
+    },
+    get renderCount() {
+      return probeRenders;
     },
     async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
@@ -377,7 +412,7 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
     kind: "pickProject",
     draftId,
   });
-  expect(screen.current.prompt).toBe(text);
+  expect(screen.current.getPrompt()).toBe(text);
 
   await act(async () => screen.current.switchEnvironment(EnvironmentId.make("two")));
   expect(screen.current.selectedProject).toBeNull();
@@ -440,7 +475,7 @@ it("owns a status stream only while the draft is active, retaining draft choices
   act(() => screen.current.setPrompt("keep this draft"));
 
   await act(async () => screen.current.setProject(screen.projects[1]!));
-  expect(screen.current.prompt).toBe("keep this draft");
+  expect(screen.current.getPrompt()).toBe("keep this draft");
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.events).toEqual(["start:/a", "start:/b"]);
   await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
@@ -478,13 +513,13 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect.soft(screen.events.filter((event) => event.startsWith("stop:"))).toHaveLength(3);
   expect(mocks.writeSettings).toHaveBeenCalledTimes(settingsWrites);
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
-  expect(screen.current.prompt).toBe("keep this draft");
+  expect(screen.current.getPrompt()).toBe("keep this draft");
 
   screen.checkout("updated-checkout");
   await screen.render(true);
   expect.soft(screen.events.filter((event) => event.startsWith("start:"))).toHaveLength(4);
   expect.soft(screen.current.currentCheckoutBranchName).toBe("updated-checkout");
-  expect(screen.current.prompt).toBe("keep this draft");
+  expect(screen.current.getPrompt()).toBe("keep this draft");
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
@@ -516,4 +551,17 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     ...selection,
     options,
   });
+});
+
+it("does not re-render flow consumers on plain-text keystrokes while keeping prompt readable", async () => {
+  using screen = setup();
+  await screen.render(true);
+  const rendersBeforeTyping = screen.renderCount;
+
+  act(() => screen.current.setPrompt("H"));
+  act(() => screen.current.setPrompt("Hello"));
+  act(() => screen.current.setPrompt("Hello from Android IME"));
+
+  expect(screen.renderCount).toBe(rendersBeforeTyping);
+  expect(screen.current.getPrompt()).toBe("Hello from Android IME");
 });

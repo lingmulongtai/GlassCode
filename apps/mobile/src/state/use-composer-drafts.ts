@@ -37,6 +37,7 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -83,7 +84,8 @@ import {
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
 const COMPOSER_DRAFTS_FILE = "drafts.json";
-const PERSIST_DEBOUNCE_MS = 800;
+// Longer than typical IME candidate pauses so disk serialization waits for a real pause.
+const PERSIST_DEBOUNCE_MS = 1200;
 
 export const composerContextImportsAtom = Atom.make<Record<string, boolean>>({}).pipe(
   Atom.keepAlive,
@@ -671,12 +673,14 @@ export const composerCloudDraftsAtom = Atom.make<ComposerCloudDraftState>({
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
+let lastPersistedEncoded: string | null = null;
 const persistenceQueue = new SerializedAsyncQueue();
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
+  lastPersistedEncoded = null;
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -945,9 +949,14 @@ async function writePersistedComposerState(
         : {}),
     } as const;
     const encoded = JSON.stringify(document);
+    if (encoded === lastPersistedEncoded) {
+      return;
+    }
     operation = "write";
     await writeFileAtomically(file, encoded);
+    lastPersistedEncoded = encoded;
   } catch (cause) {
+    lastPersistedEncoded = null;
     throw new ComposerDraftPersistenceError({
       operation,
       directory: COMPOSER_DRAFTS_DIRECTORY,
@@ -1754,9 +1763,22 @@ export function isFreshSessionPending(draftKey: string): boolean {
   return getComposerDraftSnapshot(draftKey).freshContext === true;
 }
 
-function draftMatchesEqual(
-  left: ReadonlyArray<readonly [string, ComposerDraft]>,
-  right: ReadonlyArray<readonly [string, ComposerDraft]>,
+type DraftModelPickEntry = readonly [string, ModelSelection];
+
+function draftModelPickEntries(
+  drafts: Readonly<Record<string, ComposerDraft>>,
+): ReadonlyArray<DraftModelPickEntry> {
+  const entries: DraftModelPickEntry[] = [];
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
+    entries.push([key, draft.modelSelection]);
+  }
+  return entries;
+}
+
+function draftModelPickEntriesEqual(
+  left: ReadonlyArray<DraftModelPickEntry>,
+  right: ReadonlyArray<DraftModelPickEntry>,
 ): boolean {
   if (left === right) return true;
   if (left.length !== right.length) return false;
@@ -1786,21 +1808,26 @@ export function subscribeComposerDraftModelReconciliation(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, unknown>>;
   readonly pendingThreadIdsAtom: (environmentId: EnvironmentId) => Atom.Atom<ReadonlySet<ThreadId>>;
 }): () => void {
-  const draftsAtom = Atom.make(appAtomRegistry.get(composerDraftsAtom));
-  const unsubscribeDrafts = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) =>
-    input.registry.set(draftsAtom, drafts),
-  );
+  // Project only thread model picks so plain-text keystrokes never wake thread shell scans.
+  let lastDraftPicks = draftModelPickEntries(appAtomRegistry.get(composerDraftsAtom));
+  const draftPicksAtom = Atom.make<ReadonlyArray<DraftModelPickEntry>>(lastDraftPicks);
+  const unsubscribeDrafts = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) => {
+    const nextPicks = draftModelPickEntries(drafts);
+    if (draftModelPickEntriesEqual(lastDraftPicks, nextPicks)) return;
+    lastDraftPicks = nextPicks;
+    input.registry.set(draftPicksAtom, nextPicks);
+  });
   const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
   const matchesAtom = Atom.make((get) => {
+    const draftPicks = get(draftPicksAtom);
+    if (draftPicks.length === 0) return [];
     const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerDraft]> = [];
-    for (const [key, draft] of Object.entries(get(draftsAtom))) {
-      if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
+    const matches: Array<DraftModelPickEntry> = [];
+    for (const [key, modelSelection] of draftPicks) {
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection))
-        continue;
+      if (!thread || !draftModelPickMatchesThread(modelSelection, thread.modelSelection)) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -1811,22 +1838,23 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection)
+        draftModelPickMatchesThread(modelSelection, authoritativeThread.modelSelection)
       ) {
-        matches.push([key, draft]);
+        matches.push([key, modelSelection]);
       }
     }
     return matches;
-  }).pipe(Atom.withEquality(draftMatchesEqual));
+  }).pipe(Atom.withEquality(draftModelPickEntriesEqual));
   const unsubscribeMatches = input.registry.subscribe(
     matchesAtom,
     (matches) => {
       if (matches.length === 0) return;
       updateComposerDrafts((current) => {
         let next = current;
-        for (const [key, matchedDraft] of matches) {
-          if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
+        for (const [key, matchedModelSelection] of matches) {
+          const existing = next[key];
+          if (!existing || existing.modelSelection !== matchedModelSelection) continue;
+          const { modelSelection: _modelSelection, ...draft } = existing;
           next = withComposerDraft(next, key, draft);
         }
         return next;
@@ -2344,12 +2372,40 @@ export const questionAttachmentDraftsAtom = Atom.family((prefix: string) =>
   }).pipe(Atom.withEquality(sameDrafts)),
 );
 
+function sameNewTaskListDraft(left: ComposerDraft, right: ComposerDraft): boolean {
+  if (left === right) return true;
+  if (
+    left.project !== right.project ||
+    left.workspaceSelection !== right.workspaceSelection ||
+    left.modelSelection !== right.modelSelection ||
+    left.attachments !== right.attachments
+  ) {
+    return false;
+  }
+  if (!left.project) return true;
+  const leftHasContent = left.text.trim().length > 0 || left.attachments.length > 0;
+  const rightHasContent = right.text.trim().length > 0 || right.attachments.length > 0;
+  if (leftHasContent !== rightHasContent) return false;
+  if (!leftHasContent) return true;
+  return deriveUnsentThreadTitle(left) === deriveUnsentThreadTitle(right);
+}
+
+function sameNewTaskListDrafts(a: ComposerDraftsByKey, b: ComposerDraftsByKey): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => {
+    const left = a[key];
+    const right = b[key];
+    return left !== undefined && right !== undefined && sameNewTaskListDraft(left, right);
+  });
+}
+
 export const newTaskComposerDraftsAtom = Atom.make((get): ComposerDraftsByKey => {
   const matching = Object.entries(get(composerDraftsAtom)).filter(([key]) =>
     isNewTaskDraftKey(key),
   );
   return matching.length === 0 ? EMPTY_DRAFTS : Object.fromEntries(matching);
-}).pipe(Atom.withEquality(sameDrafts));
+}).pipe(Atom.withEquality(sameNewTaskListDrafts));
 
 type ComposerDraftUploadSource = Pick<ComposerDraft, "attachments" | "project">;
 type ComposerDraftUploadSources = Readonly<Record<string, ComposerDraftUploadSource>>;
@@ -2407,6 +2463,54 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
+}
+
+export type ComposerDraftMeta = Omit<ComposerDraft, "text" | "context">;
+
+const EMPTY_DRAFT_META: ComposerDraftMeta = {
+  attachments: EMPTY_DRAFT.attachments,
+};
+
+function sameComposerDraftMeta(a: ComposerDraftMeta, b: ComposerDraftMeta): boolean {
+  return (
+    a.attachments === b.attachments &&
+    a.importedShareIds === b.importedShareIds &&
+    a.modelSelection === b.modelSelection &&
+    a.runtimeMode === b.runtimeMode &&
+    a.interactionMode === b.interactionMode &&
+    a.freshContext === b.freshContext &&
+    a.workspaceSelection === b.workspaceSelection &&
+    a.project === b.project
+  );
+}
+
+/** Everything on a draft except text/context, so callers like NewTaskFlowProvider skip keystroke renders. */
+export const composerDraftMetaAtom = Atom.family((draftKey: string) =>
+  Atom.make((get): ComposerDraftMeta => {
+    const draft = get(composerDraftAtom(draftKey));
+    return {
+      attachments: draft.attachments,
+      ...(draft.importedShareIds !== undefined ? { importedShareIds: draft.importedShareIds } : {}),
+      ...(draft.modelSelection !== undefined ? { modelSelection: draft.modelSelection } : {}),
+      ...(draft.runtimeMode !== undefined ? { runtimeMode: draft.runtimeMode } : {}),
+      ...(draft.interactionMode !== undefined ? { interactionMode: draft.interactionMode } : {}),
+      ...(draft.freshContext !== undefined ? { freshContext: draft.freshContext } : {}),
+      ...(draft.workspaceSelection !== undefined
+        ? { workspaceSelection: draft.workspaceSelection }
+        : {}),
+      ...(draft.project !== undefined ? { project: draft.project } : {}),
+    };
+  }).pipe(Atom.withEquality(sameComposerDraftMeta)),
+);
+const EMPTY_DRAFT_META_ATOM = Atom.make(EMPTY_DRAFT_META);
+
+export function useComposerDraftMeta(draftKey: string | null): ComposerDraftMeta {
+  const meta = useAtomValue(draftKey ? composerDraftMetaAtom(draftKey) : EMPTY_DRAFT_META_ATOM);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
+  useEffect(() => {
+    ensureComposerDraftsLoaded();
+  }, []);
+  return meta;
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

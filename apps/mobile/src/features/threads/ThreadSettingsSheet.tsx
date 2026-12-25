@@ -1588,6 +1588,7 @@ export function ExistingThreadSettingsRouteScreen({
 
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
+  const prompt = useComposerDraft(flow.draftKey).text;
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
 
   return (
@@ -1597,7 +1598,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       cwd={flow.workspaceCwd}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
-      prompt={flow.prompt}
+      prompt={prompt}
       onPromptChange={flow.setPrompt}
       onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
       restoreSelection={withRememberedModelOptions}

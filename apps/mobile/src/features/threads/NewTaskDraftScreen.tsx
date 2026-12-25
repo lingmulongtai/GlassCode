@@ -73,6 +73,7 @@ import {
   getComposerDraftSnapshot,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
+  useComposerDraft,
 } from "../../state/use-composer-drafts";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import type { VoiceSendDraftResult } from "../voice-input/voiceInputSession";
@@ -137,6 +138,24 @@ import {
 // so the project and environment pickers move into the composer controls instead.
 const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const HEADING_PROJECT_SLOT = "\uE000";
+
+function FallbackNewTaskComposerEditor(props: {
+  readonly draftKey: string | null;
+  readonly onChangeText: (value: string) => void;
+  readonly placeholder: string;
+}) {
+  const draft = useComposerDraft(props.draftKey);
+  return (
+    <ComposerEditor
+      draftKey={props.draftKey}
+      value={draft.text}
+      onChangeText={props.onChangeText}
+      placeholder={props.placeholder}
+      multiline
+      style={{ minHeight: 64 }}
+    />
+  );
+}
 
 function NewTaskWorkspaceIcon(props: {
   readonly workspaceMode: "local" | "worktree";
@@ -1713,13 +1732,10 @@ export function NewTaskDraftScreen(props: {
                   </T>
                 )}
               </Text>
-              <ComposerEditor
+              <FallbackNewTaskComposerEditor
                 draftKey={flow.draftKey}
-                value={flow.prompt}
                 onChangeText={flow.setPrompt}
                 placeholder={gt`Ask anything`}
-                multiline
-                style={{ minHeight: 64 }}
               />
             </View>
           </View>
