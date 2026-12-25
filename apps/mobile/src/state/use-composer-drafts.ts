@@ -37,7 +37,7 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
-import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
+import { deriveUnsentThreadTitle } from "../lib/unsentThreadTitle";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
