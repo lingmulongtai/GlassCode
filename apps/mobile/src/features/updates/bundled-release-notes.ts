@@ -2,7 +2,7 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
-  "2.4.69": [
+  "2.4.70": [
     "- **Seamless Dark Launch Reveal (No Legacy Static Icon Flash)**: Replaces the static native splash icon on Android 12+ and iOS with transparent splash assets over `#060a14` so cold starts and Android Activity recreations transition cleanly into the Liquid Glass prism launch reveal without flashing the static app icon, and updates the unauthenticated welcome intro to the GlassCode brand mark.",
     "- **App-Independent Animation Speed & Android Developer Scale Compensation**: Adds an in-app **Animation speed** control (`0.25×`–`3.0×`, presets, and live spring preview) in **Settings → Appearance** for both Android and iOS, and automatically compensates for Android Developer Options' global animator duration scale so Jetpack Compose and Reanimated motions stay true to your chosen in-app speed even when OS animations are sped up (`0.5×`).",
     "- **Client Device Live System Monitor in Usage → System**: Lets you inspect your own Android or iOS device right alongside connected Macs and Windows PCs under **Usage → System** (selecting **This device** automatically when no PC is connected), with real-time CPU load/frequency scaling, RAM breakdown (including GlassCode app memory), internal storage, network throughput, battery watts/temperature, and thermal status badges.",
