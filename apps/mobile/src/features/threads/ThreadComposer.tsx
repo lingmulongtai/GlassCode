@@ -1779,11 +1779,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ? { ok: true, messageId: result.messageId ?? undefined }
                 : { ok: false, reason: result.reason };
             }
-            if (!mounted) {
-              if (isDraftThread && onSendDetachedDraftProp) {
-                const liveDraft = getComposerDraftSnapshot(composerDraftKey);
-                return onSendDetachedDraftProp({ draft: liveDraft, text: liveDraft.text });
+            if (!focused && isDraftThread && onSendDetachedDraftProp) {
+              const liveDraft = getComposerDraftSnapshot(composerDraftKey);
+              const result = await onSendDetachedDraftProp({
+                draft: liveDraft,
+                text: liveDraft.text,
+              });
+              if (result.ok) {
+                clearComposerDraftContent(composerDraftKey, {
+                  clearModelSelection: true,
+                  clearWorkspaceSelection: true,
+                  deferAttachmentCleanup: true,
+                });
               }
+              return result;
+            }
+            if (!mounted) {
               return {
                 ok: false,
                 reason: m(msg`Return to the draft to start this task.`),

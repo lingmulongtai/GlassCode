@@ -550,6 +550,97 @@ describe("global voice input", () => {
     },
   );
 
+  it("attaches and auto-sends raw audio from another screen via stopAndSend", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, recorder } = createSession();
+      const events: string[] = [];
+      const saving = Promise.withResolvers<void>();
+      const saved = Promise.withResolvers<void>();
+      const sendDraft = vi.fn(async () => {
+        events.push("send");
+        return { ok: true as const, messageId: "msg-raw-1" };
+      });
+      await session.start({
+        ...createVoiceInputTarget(
+          "first",
+          () => "caption",
+          vi.fn(),
+          { start: 7, end: 7 },
+          sendDraft,
+        ),
+        label: "Target chat",
+        recordingHandler: async () => {
+          events.push("attach-start");
+          saving.resolve();
+          await saved.promise;
+          events.push("attach-done");
+        },
+      });
+      // Navigate to another screen while recording raw audio.
+      session.setOwnerFocused("first", false);
+      expect(session.getSnapshot().rawAudio).toBe(true);
+      expect(session.getSnapshot().canSend).toBe(true);
+
+      const sendPromise = session.stopAndSend();
+      await saving.promise;
+      expect(session.getSnapshot().finishAction).toBe("send");
+      expect(sendDraft).not.toHaveBeenCalled();
+
+      saved.resolve();
+      const outcome = await sendPromise;
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(events).toEqual(["attach-start", "attach-done", "send"]);
+      expect(outcome).toEqual({ ok: true, messageId: "msg-raw-1" });
+      expect(session.getSnapshot().jobs[0]?.phase).toBe("sent");
+
+      vi.advanceTimersByTime(VOICE_SEND_SENT_DISPLAY_MS);
+      expect(session.getSnapshot().jobs).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces a retryable error on another screen when raw audio stopAndSend fails to send", async () => {
+    const { session } = createSession();
+    const sendDraft = vi.fn(async () => ({ ok: false as const, reason: "Offline" }));
+    await session.start({
+      ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }, sendDraft),
+      label: "Target chat",
+      recordingHandler: async () => undefined,
+    });
+    session.setOwnerFocused("first", false);
+
+    const outcome = await session.stopAndSend();
+    expect(outcome).toEqual({ ok: false, reason: "Offline" });
+    expect(session.getSnapshot().resultsByOwner.get("first")).toMatchObject({
+      ownerKey: "first",
+      canSend: true,
+      sending: false,
+      sendError: "Offline",
+    });
+  });
+
+  it("does not send raw audio via stopAndSend when attaching fails or is cancelled", async () => {
+    for (const mode of ["failed", "cancelled"] as const) {
+      const { session } = createSession();
+      const sendDraft = vi.fn(async () => ({ ok: true as const }));
+      await session.start({
+        ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }, sendDraft),
+        recordingHandler: async () => {
+          if (mode === "failed") throw new Error("Encode failed");
+          return "cancelled" as const;
+        },
+      });
+      session.setOwnerFocused("first", false);
+
+      const outcome = await session.stopAndSend();
+      expect(outcome).toBeNull();
+      expect(sendDraft).not.toHaveBeenCalled();
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    }
+  });
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

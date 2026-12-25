@@ -1744,7 +1744,7 @@ function EdgeDictationPill(props: {
   const isJobMode = activeJob !== null && activeSendStatus === null;
   const phase = pill.state.phase;
   const hasTicker = pill.mode === "capture" && pill.hasTicker;
-  const canSendCapture = pill.canSend && !pill.rawAudio;
+  const canSendCapture = pill.canSend;
   const isWide = expanded || hasTicker || isJobMode || activeSendStatus !== null;
 
   const availableWidth = computeVoiceFloatAvailableWidth({
@@ -2826,7 +2826,9 @@ function EdgeDictationPill(props: {
               <View
                 accessibilityLabel={
                   pill.finishAction === "send"
-                    ? gt`Transcribing and sending`
+                    ? pill.rawAudio
+                      ? gt`Sending audio`
+                      : gt`Transcribing and sending`
                     : (presentation.statusLabel ?? undefined)
                 }
                 className="h-[44px] w-[36px] shrink-0 items-center justify-center"
