@@ -50,21 +50,96 @@ describe("antigravityQuickActions", () => {
     });
   });
 
-  it("assigns distinct icons and visual tones for actions, skills, and /swarm", () => {
-    expect(resolveSlashCommandVisual("goal")).toEqual({ icon: "target", tone: "action" });
-    expect(resolveSlashCommandVisual("/browser")).toEqual({ icon: "globe", tone: "action" });
+  it("assigns distinct semantic icons and colors automatically for actions, skills, and /swarm", () => {
+    expect(resolveSlashCommandVisual("goal")).toEqual({
+      icon: "target",
+      tone: "action",
+      color: "rose",
+    });
+    expect(resolveSlashCommandVisual("/browser")).toEqual({
+      icon: "globe",
+      tone: "action",
+      color: "cyan",
+    });
     expect(resolveSlashCommandVisual("grill-me")).toEqual({
       icon: "bubble.left.and.bubble.right",
       tone: "action",
+      color: "pink",
     });
-    expect(resolveSlashCommandVisual("swarm")).toEqual({ icon: "person.2", tone: "swarm" });
-    expect(resolveSlashCommandVisual("custom-cmd")).toEqual({ icon: "terminal", tone: "action" });
+    expect(resolveSlashCommandVisual("swarm")).toEqual({
+      icon: "person.2",
+      tone: "swarm",
+      color: "amber",
+    });
+    expect(resolveSlashCommandVisual("cook")).toEqual({
+      icon: "flame",
+      tone: "action",
+      color: "orange",
+    });
 
-    expect(resolveSkillVisual("antigravity-guide")).toEqual({
-      icon: "square.grid.2x2",
+    // Keyword-based automatic assignment for diverse skill names and descriptions
+    expect(resolveSkillVisual("learned-local-video-gen")).toEqual({
+      icon: "film",
       tone: "skill",
+      color: "violet",
     });
-    expect(resolveSkillVisual("swarm")).toEqual({ icon: "person.2", tone: "swarm" });
+    expect(resolveSkillVisual("impeccable")).toEqual({
+      icon: "paintbrush",
+      tone: "skill",
+      color: "violet",
+    });
+    expect(resolveSkillVisual("learned-jp-price-compare")).toEqual({
+      icon: "yensign.circle",
+      tone: "skill",
+      color: "emerald",
+    });
+    expect(resolveSkillVisual("learned-jp-train-route-check")).toEqual({
+      icon: "tram",
+      tone: "skill",
+      color: "cyan",
+    });
+    expect(resolveSkillVisual("learned-handwritten-math-pdf")).toEqual({
+      icon: "function",
+      tone: "skill",
+      color: "indigo",
+    });
+    expect(resolveSkillVisual("test-t3-mobile")).toEqual({
+      icon: "iphone",
+      tone: "skill",
+      color: "emerald",
+    });
+    expect(resolveSkillVisual("playwright-cli")).toEqual({
+      icon: "globe",
+      tone: "skill",
+      color: "cyan",
+    });
+    expect(resolveSkillVisual("contribution-triage")).toEqual({
+      icon: "ladybug",
+      tone: "skill",
+      color: "rose",
+    });
+    expect(resolveSkillVisual("recall")).toEqual({
+      icon: "brain",
+      tone: "skill",
+      color: "indigo",
+    });
+    expect(resolveSkillVisual("swarm")).toEqual({
+      icon: "person.2",
+      tone: "swarm",
+      color: "amber",
+    });
+
+    // Description fallback and deterministic colorful fallback for arbitrary names
+    expect(resolveSkillVisual("foo-bar", "Inspect security findings before install")).toEqual({
+      icon: "checkmark.shield",
+      tone: "skill",
+      color: "rose",
+    });
+    const customA = resolveSkillVisual("completely-novel-xyz");
+    const customB = resolveSkillVisual("completely-novel-xyz");
+    expect(customA).toEqual(customB);
+    expect(customA.tone).toBe("skill");
+    expect(customA.color).toBeTruthy();
   });
 
   it("detects Antigravity provider, sandboxed auto mode, and browser command support", () => {

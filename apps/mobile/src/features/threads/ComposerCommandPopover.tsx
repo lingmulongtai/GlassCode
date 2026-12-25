@@ -26,7 +26,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import {
   resolveSkillVisual,
   resolveSlashCommandVisual,
-  type SlashItemVisualTone,
+  type SlashItemColor,
 } from "./antigravityQuickActions";
 
 export type ComposerCommandItem =
@@ -124,31 +124,73 @@ function PopoverSurface(props: { readonly children: React.ReactNode; readonly st
   );
 }
 
-function tilePalette(tone: SlashItemVisualTone | "neutral", isDark: boolean) {
-  switch (tone) {
-    case "action":
+function tilePalette(color: SlashItemColor | "neutral", isDark: boolean) {
+  switch (color) {
+    case "blue":
       return {
-        bg: isDark ? "rgba(59, 130, 246, 0.18)" : "rgba(37, 99, 235, 0.11)",
-        border: isDark ? "rgba(96, 165, 250, 0.26)" : "rgba(37, 99, 235, 0.18)",
-        tintClass: "accent-primary" as const,
+        bg: isDark ? "rgba(59, 130, 246, 0.20)" : "rgba(37, 99, 235, 0.12)",
+        border: isDark ? "rgba(96, 165, 250, 0.34)" : "rgba(37, 99, 235, 0.22)",
+        iconColor: isDark ? "#60a5fa" : "#2563eb",
       };
-    case "swarm":
+    case "cyan":
       return {
-        bg: isDark ? "rgba(245, 158, 11, 0.20)" : "rgba(217, 119, 6, 0.12)",
-        border: isDark ? "rgba(251, 191, 36, 0.34)" : "rgba(217, 119, 6, 0.22)",
-        tintClass: "accent-warning-foreground" as const,
+        bg: isDark ? "rgba(6, 182, 212, 0.20)" : "rgba(8, 145, 178, 0.12)",
+        border: isDark ? "rgba(34, 211, 238, 0.34)" : "rgba(8, 145, 178, 0.22)",
+        iconColor: isDark ? "#22d3ee" : "#0891b2",
       };
-    case "skill":
+    case "indigo":
       return {
-        bg: isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.06)",
-        border: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.09)",
-        tintClass: "accent-foreground" as const,
+        bg: isDark ? "rgba(99, 102, 241, 0.22)" : "rgba(79, 70, 229, 0.12)",
+        border: isDark ? "rgba(129, 140, 248, 0.36)" : "rgba(79, 70, 229, 0.22)",
+        iconColor: isDark ? "#818cf8" : "#4f46e5",
+      };
+    case "violet":
+      return {
+        bg: isDark ? "rgba(168, 85, 247, 0.20)" : "rgba(147, 51, 234, 0.12)",
+        border: isDark ? "rgba(192, 132, 252, 0.34)" : "rgba(147, 51, 234, 0.22)",
+        iconColor: isDark ? "#c084fc" : "#9333ea",
+      };
+    case "emerald":
+      return {
+        bg: isDark ? "rgba(16, 185, 129, 0.20)" : "rgba(5, 150, 105, 0.12)",
+        border: isDark ? "rgba(52, 211, 153, 0.34)" : "rgba(5, 150, 105, 0.22)",
+        iconColor: isDark ? "#34d399" : "#059669",
+      };
+    case "teal":
+      return {
+        bg: isDark ? "rgba(20, 184, 166, 0.20)" : "rgba(13, 148, 136, 0.12)",
+        border: isDark ? "rgba(45, 212, 191, 0.34)" : "rgba(13, 148, 136, 0.22)",
+        iconColor: isDark ? "#2dd4bf" : "#0d9488",
+      };
+    case "amber":
+      return {
+        bg: isDark ? "rgba(245, 158, 11, 0.22)" : "rgba(217, 119, 6, 0.12)",
+        border: isDark ? "rgba(251, 191, 36, 0.38)" : "rgba(217, 119, 6, 0.24)",
+        iconColor: isDark ? "#fbbf24" : "#d97706",
+      };
+    case "orange":
+      return {
+        bg: isDark ? "rgba(249, 115, 22, 0.20)" : "rgba(234, 88, 12, 0.12)",
+        border: isDark ? "rgba(251, 146, 60, 0.36)" : "rgba(234, 88, 12, 0.22)",
+        iconColor: isDark ? "#fb923c" : "#ea580c",
+      };
+    case "rose":
+      return {
+        bg: isDark ? "rgba(244, 63, 94, 0.20)" : "rgba(225, 29, 72, 0.12)",
+        border: isDark ? "rgba(251, 113, 133, 0.34)" : "rgba(225, 29, 72, 0.22)",
+        iconColor: isDark ? "#fb7185" : "#e11d48",
+      };
+    case "pink":
+      return {
+        bg: isDark ? "rgba(236, 72, 153, 0.20)" : "rgba(219, 39, 119, 0.12)",
+        border: isDark ? "rgba(244, 114, 182, 0.34)" : "rgba(219, 39, 119, 0.22)",
+        iconColor: isDark ? "#f472b6" : "#db2777",
       };
     case "neutral":
       return {
-        bg: isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(15, 23, 42, 0.055)",
-        border: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
-        tintClass: "accent-foreground-secondary" as const,
+        bg: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.055)",
+        border: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.09)",
+        iconColor: undefined,
       };
   }
 }
@@ -158,27 +200,33 @@ function resolveRowVisual(
   m: M,
 ): {
   readonly icon: AppSymbolName | null;
-  readonly tone: SlashItemVisualTone | "neutral";
+  readonly color: SlashItemColor | "neutral";
   readonly customTintClass?: string;
 } {
   switch (item.type) {
     case "pull-request": {
       const status = pullRequestStatus(item.pullRequest, m);
-      return { icon: status.icon, tone: "neutral", customTintClass: status.tint };
+      return { icon: status.icon, color: "neutral", customTintClass: status.tint };
     }
-    case "slash-command":
-      return resolveSlashCommandVisual(item.command);
-    case "provider-slash-command":
-      return resolveSlashCommandVisual(item.command.name);
-    case "skill":
-      return resolveSkillVisual(item.skill.name);
+    case "slash-command": {
+      const visual = resolveSlashCommandVisual(item.command, item.description);
+      return { icon: visual.icon, color: visual.color };
+    }
+    case "provider-slash-command": {
+      const visual = resolveSlashCommandVisual(item.command.name, item.description);
+      return { icon: visual.icon, color: visual.color };
+    }
+    case "skill": {
+      const visual = resolveSkillVisual(item.skill.name, item.description);
+      return { icon: visual.icon, color: visual.color };
+    }
     case "path":
     case "model":
-      return { icon: null, tone: "neutral" };
+      return { icon: null, color: "neutral" };
     case "thread":
-      return { icon: "text.bubble", tone: "neutral" };
+      return { icon: "text.bubble", color: "cyan" };
     case "environment":
-      return { icon: ENVIRONMENT_MACHINE_SYMBOLS[item.machine], tone: "neutral" };
+      return { icon: ENVIRONMENT_MACHINE_SYMBOLS[item.machine], color: "indigo" };
   }
 }
 
@@ -233,7 +281,7 @@ const CommandRow = memo(function CommandRow(props: {
 }) {
   const m = useMessages();
   const visual = resolveRowVisual(props.item, m);
-  const palette = tilePalette(visual.tone, props.isDark);
+  const palette = tilePalette(visual.color, props.isDark);
   const pressedBg = props.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)";
   const titleText =
     props.isSlashSkill && props.item.type === "skill"
@@ -282,7 +330,11 @@ const CommandRow = memo(function CommandRow(props: {
           <SymbolView
             name={visual.icon}
             size={17}
-            tintColorClassName={visual.customTintClass ?? palette.tintClass}
+            tintColor={visual.customTintClass ? undefined : palette.iconColor}
+            tintColorClassName={
+              visual.customTintClass ??
+              (palette.iconColor ? undefined : "accent-foreground-secondary")
+            }
             type="monochrome"
           />
         ) : null}
