@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { View, type ViewInstance } from "react-native";
+import { Platform, View, type ViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -18,9 +18,12 @@ import { getSystemMonitorPalette } from "./systemMonitorModel";
 import { SystemMonitorPerformance } from "./SystemMonitorPerformance";
 import { MonitorCard } from "./SystemMonitorPrimitives";
 import { SystemMonitorProcesses } from "./SystemMonitorProcesses";
+import { useDeviceSystemMonitor } from "./useDeviceSystemMonitor";
 import { useSystemMonitor, type SystemMonitorPhase } from "./useSystemMonitor";
 
 type SystemMonitorSubTab = "performance" | "processes" | "history";
+const CLIENT_DEVICE_TARGET_ID = "__client_device__" as const;
+type SystemMonitorTarget = EnvironmentId | typeof CLIENT_DEVICE_TARGET_ID;
 
 const EMPTY_HISTORY: readonly SystemMonitorHistoryPoint[] = [];
 
@@ -95,7 +98,7 @@ export function SystemMonitorSection(props: {
 
   const [selection, setSelection] = useState<{
     readonly initial: EnvironmentId | undefined;
-    readonly chosen: EnvironmentId | null;
+    readonly chosen: SystemMonitorTarget | null;
   }>(() => ({
     initial: props.initialEnvironmentId,
     chosen: props.initialEnvironmentId ?? null,
@@ -107,25 +110,39 @@ export function SystemMonitorSection(props: {
     });
   }
   const chosen = selection.chosen;
-  const setChosen = (nextId: EnvironmentId | null) =>
+  const setChosen = (nextId: SystemMonitorTarget | null) =>
     setSelection({ initial: props.initialEnvironmentId, chosen: nextId });
   const selectedEnvironment =
-    props.environments.find((environment) => environment.environmentId === chosen) ??
-    props.environments.find((environment) => environment.isConnected) ??
-    props.environments[0] ??
-    null;
-  const environmentId = selectedEnvironment?.environmentId ?? null;
+    chosen === CLIENT_DEVICE_TARGET_ID
+      ? null
+      : (props.environments.find((environment) => environment.environmentId === chosen) ??
+        props.environments.find((environment) => environment.isConnected) ??
+        props.environments[0] ??
+        null);
   const monitorActive = props.active && appActive;
-  const monitorState = useSystemMonitor(environmentId, monitorActive);
+  const deviceMonitor = useDeviceSystemMonitor(
+    monitorActive && (chosen === CLIENT_DEVICE_TARGET_ID || selectedEnvironment === null),
+  );
+  const viewingClientDevice =
+    deviceMonitor.supported && (chosen === CLIENT_DEVICE_TARGET_ID || selectedEnvironment === null);
+  const environmentId = viewingClientDevice ? null : (selectedEnvironment?.environmentId ?? null);
+  const targetKey: string = viewingClientDevice
+    ? CLIENT_DEVICE_TARGET_ID
+    : (environmentId ?? "none");
+  const monitorState = useSystemMonitor(environmentId, monitorActive && !viewingClientDevice);
   const { status, phase, progress } = monitorState;
-  const liveSamples = monitorState.samples;
-  const liveHistory = monitorState.history ?? EMPTY_HISTORY;
+  const liveSamples = viewingClientDevice ? deviceMonitor.samples : monitorState.samples;
+  const liveHistory = viewingClientDevice
+    ? deviceMonitor.history
+    : (monitorState.history ?? EMPTY_HISTORY);
 
   const [subTab, setSubTab] = useState<SystemMonitorSubTab>("performance");
-  const deferredSubTab = useDeferredValue(subTab);
+  const effectiveSubTab: SystemMonitorSubTab =
+    viewingClientDevice && subTab === "processes" ? "performance" : subTab;
+  const deferredSubTab = useDeferredValue(effectiveSubTab);
   const [paused, setPaused] = useState(false);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
-    readonly environmentId: EnvironmentId | null;
+    readonly targetKey: string;
     readonly samples: readonly SystemMonitorSample[];
     readonly history: readonly SystemMonitorHistoryPoint[];
   } | null>(null);
@@ -153,13 +170,13 @@ export function SystemMonitorSection(props: {
   }, [onScrubActiveChangeProp]);
 
   const isPausedForCurrent =
-    paused && frozenSnapshot !== null && frozenSnapshot.environmentId === environmentId;
+    paused && frozenSnapshot !== null && frozenSnapshot.targetKey === targetKey;
   const displayedSamples = isPausedForCurrent ? frozenSnapshot.samples : liveSamples;
   const displayedHistory = isPausedForCurrent ? frozenSnapshot.history : liveHistory;
   const latest = displayedSamples.at(-1);
 
   const clock = useSystemMonitorDisplayClock({
-    environmentKey: environmentId ?? "none",
+    environmentKey: targetKey,
     newestSampleMs: latest?.t ?? 0,
     active: props.active && appActive && deferredSubTab === "performance",
     paused: isPausedForCurrent,
@@ -174,35 +191,59 @@ export function SystemMonitorSection(props: {
     } else {
       setPaused(true);
       setFrozenSnapshot({
-        environmentId,
+        targetKey,
         samples: liveSamples,
         history: liveHistory,
       });
     }
   };
 
-  const selectEnvironment = (nextId: EnvironmentId) => {
+  const selectTarget = (nextId: SystemMonitorTarget) => {
     setChosen(nextId);
     setPaused(false);
     setFrozenSnapshot(null);
     handleScrubActiveChange(false);
   };
 
-  const picker =
-    props.environments.length > 1 ? (
-      <View className="flex-row flex-wrap gap-2">
-        {props.environments.map((environment) => (
-          <Chip
-            key={environment.environmentId}
-            label={environment.label}
-            selected={environment.environmentId === environmentId}
-            onPress={() => selectEnvironment(environment.environmentId)}
-          />
-        ))}
-      </View>
-    ) : null;
+  const deviceChipLabel = deviceMonitor.samples.at(-1)?.static.host ?? gt`This device`;
+  const showPicker =
+    props.environments.length > 1 || (deviceMonitor.supported && props.environments.length > 0);
+  const picker = showPicker ? (
+    <View className="flex-row flex-wrap gap-2">
+      {props.environments.map((environment) => (
+        <Chip
+          key={environment.environmentId}
+          label={environment.label}
+          selected={!viewingClientDevice && environment.environmentId === environmentId}
+          onPress={() => selectTarget(environment.environmentId)}
+        />
+      ))}
+      {deviceMonitor.supported ? (
+        <Chip
+          key={CLIENT_DEVICE_TARGET_ID}
+          icon="iphone"
+          label={deviceChipLabel}
+          selected={viewingClientDevice}
+          onPress={() => selectTarget(CLIENT_DEVICE_TARGET_ID)}
+        />
+      ) : null}
+    </View>
+  ) : null;
 
   if (!latest) {
+    if (viewingClientDevice) {
+      return (
+        <View className="gap-4">
+          {picker}
+          <MonitorCard className="items-center gap-3 py-6">
+            <AppActivityIndicator size="large" animating={monitorActive} />
+            <Text className="text-center text-base font-t3-medium text-foreground">
+              {gt`Reading device stats…`}
+            </Text>
+          </MonitorCard>
+        </View>
+      );
+    }
     if (environmentId === null || status === "unsupported" || status === "error") {
       const message =
         environmentId === null
@@ -232,22 +273,33 @@ export function SystemMonitorSection(props: {
     );
   }
 
-  const subTabOptions = [
-    { value: "performance" as const, label: gt`Performance` },
-    { value: "processes" as const, label: gt`Processes` },
-    { value: "history" as const, label: gt`History` },
-  ];
+  const subTabOptions = viewingClientDevice
+    ? [
+        { value: "performance" as const, label: gt`Performance` },
+        { value: "history" as const, label: gt`History` },
+      ]
+    : [
+        { value: "performance" as const, label: gt`Performance` },
+        { value: "processes" as const, label: gt`Processes` },
+        { value: "history" as const, label: gt`History` },
+      ];
 
   const statusLabel = isPausedForCurrent
     ? gt`Paused`
-    : phase === "reconnecting"
+    : !viewingClientDevice && phase === "reconnecting"
       ? gt`Reconnecting…`
       : gt`Live`;
   const statusDotColor = isPausedForCurrent
     ? palette.pausedDot
-    : phase === "reconnecting"
+    : !viewingClientDevice && phase === "reconnecting"
       ? palette.reconnectingDot
       : palette.liveDot;
+
+  const clientThermalStatus = viewingClientDevice ? deviceMonitor.extra?.thermalStatus : null;
+  const showThermalBadge =
+    clientThermalStatus === "fair" ||
+    clientThermalStatus === "serious" ||
+    clientThermalStatus === "critical";
 
   return (
     <View className="gap-3.5">
@@ -265,27 +317,56 @@ export function SystemMonitorSection(props: {
                 {statusLabel}
               </Text>
             </View>
+            {showThermalBadge ? (
+              <View className="rounded-full bg-subtle/70 px-2 py-0.5">
+                <Text
+                  className="text-[11px] font-t3-medium"
+                  style={{ color: palette.devices.temp.text }}
+                >
+                  {clientThermalStatus === "critical"
+                    ? gt`Thermal: Critical`
+                    : clientThermalStatus === "serious"
+                      ? gt`Thermal: Hot`
+                      : gt`Thermal: Warm`}
+                </Text>
+              </View>
+            ) : null}
           </View>
           <Text className="text-xs text-foreground-muted" numberOfLines={2}>
             {latest.static.os}
           </Text>
         </View>
 
-        <Chip
-          label={isPausedForCurrent ? gt`Resume` : gt`Pause`}
-          icon={isPausedForCurrent ? "play" : "pause"}
-          selected={isPausedForCurrent}
-          glass
-          colorScheme={scheme}
-          accessibilityLabel={isPausedForCurrent ? gt`Resume live updates` : gt`Pause live updates`}
-          onPress={togglePause}
-        />
+        <View className="flex-row items-center gap-2">
+          {viewingClientDevice && Platform.OS === "android" ? (
+            <Chip
+              label={deviceMonitor.freeingMemory ? gt`Freeing…` : gt`Free memory`}
+              icon="trash"
+              glass
+              colorScheme={scheme}
+              disabled={deviceMonitor.freeingMemory}
+              accessibilityLabel={gt`Free app memory`}
+              onPress={() => void deviceMonitor.freeMemory()}
+            />
+          ) : null}
+          <Chip
+            label={isPausedForCurrent ? gt`Resume` : gt`Pause`}
+            icon={isPausedForCurrent ? "play" : "pause"}
+            selected={isPausedForCurrent}
+            glass
+            colorScheme={scheme}
+            accessibilityLabel={
+              isPausedForCurrent ? gt`Resume live updates` : gt`Pause live updates`
+            }
+            onPress={togglePause}
+          />
+        </View>
       </View>
 
       <View className={cn(props.wide && "w-full max-w-[420px]")}>
         <SegmentedControl
           options={subTabOptions}
-          selected={subTab}
+          selected={effectiveSubTab}
           onSelect={(next) => {
             setSubTab(next);
             if (next !== "performance") handleScrubActiveChange(false);
@@ -303,6 +384,11 @@ export function SystemMonitorSection(props: {
             clock={clock}
             wide={props.wide}
             palette={palette}
+            isClientDevice={viewingClientDevice}
+            deviceExtra={viewingClientDevice ? deviceMonitor.extra : null}
+            freeingMemory={viewingClientDevice ? deviceMonitor.freeingMemory : false}
+            lastMemoryTrim={viewingClientDevice ? deviceMonitor.lastMemoryTrim : null}
+            onFreeMemory={viewingClientDevice ? () => void deviceMonitor.freeMemory() : undefined}
             onScrubActiveChange={handleScrubActiveChange}
             onRevealDetail={props.onRevealDetail}
           />

@@ -9,6 +9,7 @@ import WidgetKit
 @ExpoModule("T3NativeControls")
 public final class T3NativeControlsModule: Module {
   private let presentationSources = T3PresentationSources()
+  private let deviceMonitor = T3DeviceMonitor()
   private var videoPresentation: T3NativeVideoPresentation?
   private var filePresentation: T3NativeFilePresentation?
   private var imageViewer: T3NativeImageViewer?
@@ -209,6 +210,34 @@ public final class T3NativeControlsModule: Module {
         case .failure:
           promise.resolve(true)
         }
+      }
+    }
+
+    AsyncFunction("getDeviceSystemSample") { (promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        promise.resolve(self.deviceMonitor.readSample())
+      }
+    }
+
+    AsyncFunction("trimDeviceMemory") { (promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let before = self.deviceMonitor.readMemorySnapshotForTrim()
+        URLCache.shared.removeAllCachedResponses()
+        let after = self.deviceMonitor.readMemorySnapshotForTrim()
+        let delta = Int64(after.availableBytes) - Int64(before.availableBytes)
+        let reclaimedApp: UInt64 = {
+          guard let b = before.appBytes, let a = after.appBytes, b > a else { return 0 }
+          return b - a
+        }()
+        var result: [String: Any] = [
+          "beforeAvailableBytes": Double(before.availableBytes),
+          "afterAvailableBytes": Double(after.availableBytes),
+          "availableDeltaBytes": Double(delta),
+          "reclaimedAppBytes": Double(reclaimedApp),
+        ]
+        if let b = before.appBytes { result["beforeAppBytes"] = Double(b) }
+        if let a = after.appBytes { result["afterAppBytes"] = Double(a) }
+        promise.resolve(result)
       }
     }
 

@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
+import { Platform, Pressable, View, type ViewInstance } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -9,10 +9,18 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { cn } from "../../lib/cn";
+import type {
+  ClientDeviceExtraStats,
+  ClientMemoryTrimResult,
+  ClientThermalStatus,
+} from "../../native/deviceMonitor";
 import {
   formatSystemBytes,
   formatSystemRate,
@@ -199,10 +207,24 @@ function adapterKindLabel(
   }
 }
 
+function thermalStatusCopy(status: ClientThermalStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "nominal":
+      return gt`Normal`;
+    case "fair":
+      return gt`Warm`;
+    case "serious":
+      return gt`Hot`;
+    case "critical":
+      return gt`Critical`;
+  }
+}
+
 function deviceSummaryCopy(
   device: SystemMonitorDevice,
   latest: SystemMonitorSample,
   gt: ReturnType<typeof useGT>,
+  isClientDevice = false,
 ): {
   readonly title: string;
   readonly primary: string;
@@ -252,6 +274,19 @@ function deviceSummaryCopy(
           numericPrimary: device.disk.active,
           summary: kind ?? "",
           accessibilityLabel: kind ? `${title}: ${kind} ${pct}` : `${title}: ${pct}`,
+        };
+      }
+      if (isClientDevice && latest.disk.volumes.length > 0) {
+        const vol = latest.disk.volumes[0]!;
+        const usedPct = vol.size > 0 ? Math.round(((vol.size - vol.free) / vol.size) * 100) : 0;
+        const title = gt`Storage`;
+        const freeText = gt`${{ free: formatSystemBytes(vol.free) }} free`;
+        return {
+          title,
+          primary: `${usedPct}%`,
+          numericPrimary: usedPct,
+          summary: freeText,
+          accessibilityLabel: `${title}: ${usedPct}%, ${freeText}`,
         };
       }
       const title = gt`Disk`;
@@ -326,11 +361,12 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
   readonly clock: SystemMonitorDisplayClock;
   readonly selected: boolean;
   readonly fullWidth: boolean;
+  readonly isClientDevice?: boolean;
   readonly palette: SystemMonitorPalette;
   readonly onSelect: (id: string) => void;
 }) {
   const gt = useGT();
-  const copy = deviceSummaryCopy(props.device, props.latest, gt);
+  const copy = deviceSummaryCopy(props.device, props.latest, gt, props.isClientDevice);
   const colors = props.palette.devices[props.device.colorKey];
   const { series, maxValue } = useMemo(
     () => seriesForDevice(props.device, props.samples, props.palette),
@@ -551,12 +587,18 @@ export function SystemMonitorPerformance(props: {
   readonly clock: SystemMonitorDisplayClock;
   readonly wide: boolean;
   readonly palette: SystemMonitorPalette;
+  readonly isClientDevice?: boolean;
+  readonly deviceExtra?: ClientDeviceExtraStats | null;
+  readonly freeingMemory?: boolean;
+  readonly lastMemoryTrim?: ClientMemoryTrimResult | null;
+  readonly onFreeMemory?: () => void;
   readonly onScrubActiveChange: (active: boolean) => void;
   /** Phone layout only: the detail card sits below the tiles, so a tap scrolls to it. */
   readonly onRevealDetail?: ((detail: ViewInstance) => void) | undefined;
 }) {
   const gt = useGT();
   const reduceMotion = useReduceMotionEnabled();
+  const animationSpeed = useAppAnimationSpeed();
   const devices = useMemo(() => buildSystemMonitorDevices(props.latest), [props.latest]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedDevice = resolveSelectedDevice(devices, selectedId);
@@ -585,8 +627,13 @@ export function SystemMonitorPerformance(props: {
       return;
     }
     detailSettle.set(0.88);
-    detailSettle.set(withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
-  }, [detailSettle, onScrubActiveChange, reduceMotion, selectedDevice.id]);
+    detailSettle.set(
+      withTiming(1, {
+        duration: scaleAnimationDuration(180, animationSpeed),
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [animationSpeed, detailSettle, onScrubActiveChange, reduceMotion, selectedDevice.id]);
 
   const detailSettleStyle = useAnimatedStyle(() => ({
     opacity: detailSettle.value,
@@ -658,7 +705,7 @@ export function SystemMonitorPerformance(props: {
   const railEntries = useMemo<readonly SystemMonitorDeviceRailEntry[]>(() => {
     if (!props.wide) return [];
     return devices.map((device) => {
-      const copy = deviceSummaryCopy(device, props.latest, gt);
+      const copy = deviceSummaryCopy(device, props.latest, gt, props.isClientDevice);
       const { series, maxValue } = seriesForDevice(device, props.samples, props.palette);
       let peak: number;
       if (maxValue !== null) {
@@ -684,7 +731,7 @@ export function SystemMonitorPerformance(props: {
         maxValue: peak,
       };
     });
-  }, [devices, gt, props.latest, props.palette, props.samples, props.wide]);
+  }, [devices, gt, props.isClientDevice, props.latest, props.palette, props.samples, props.wide]);
 
   const [detailCardWidth, setDetailCardWidth] = useState(0);
   const handleDetailCardLayout = useCallback(
@@ -822,11 +869,13 @@ export function SystemMonitorPerformance(props: {
             unit: "°C",
           });
         }
-        cpuMetrics.push({
-          label: gt`Processes`,
-          value: latest.processes.toLocaleString(),
-          numericValue: latest.processes,
-        });
+        if (!props.isClientDevice) {
+          cpuMetrics.push({
+            label: gt`Processes`,
+            value: latest.processes.toLocaleString(),
+            numericValue: latest.processes,
+          });
+        }
         if (latest.threads !== null && latest.threads !== undefined) {
           cpuMetrics.push({
             label: gt`Threads`,
@@ -878,6 +927,22 @@ export function SystemMonitorPerformance(props: {
         if (latest.static.l3 !== null && latest.static.l3 !== undefined && latest.static.l3 > 0) {
           cpuSpecs.push({ label: gt`L3 cache`, value: formatCacheSize(latest.static.l3) });
         }
+        if (props.isClientDevice && props.deviceExtra?.thermalStatus) {
+          cpuSpecs.push({
+            label: gt`Thermal`,
+            value: thermalStatusCopy(props.deviceExtra.thermalStatus, gt),
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.lowPowerMode) {
+          cpuSpecs.push({ label: gt`Power saver`, value: gt`On` });
+        }
+
+        const cpuChartLabel =
+          props.isClientDevice && props.deviceExtra?.cpuLoadSource === "frequency"
+            ? gt`% Clock scaling`
+            : props.isClientDevice && props.deviceExtra?.cpuLoadSource === "process"
+              ? gt`% App CPU`
+              : gt`% Utilization`;
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
@@ -932,7 +997,7 @@ export function SystemMonitorPerformance(props: {
             ) : (
               <View className="gap-1.5">
                 <View className="flex-row items-center justify-between">
-                  {chartCaption(gt`% Utilization`, scrubText)}
+                  {chartCaption(cpuChartLabel, scrubText)}
                   <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
                 </View>
                 <SystemMonitorChart
@@ -1131,6 +1196,49 @@ export function SystemMonitorPerformance(props: {
             value: `${latest.static.memSlotsUsed} / ${latest.static.memSlots}`,
           });
         }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.appMemoryBytes !== null &&
+          props.deviceExtra?.appMemoryBytes !== undefined
+        ) {
+          memSpecs.push({
+            label: gt`GlassCode app`,
+            value: formatSystemBytes(props.deviceExtra.appMemoryBytes),
+          });
+        }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.appNativeHeapBytes !== null &&
+          props.deviceExtra?.appNativeHeapBytes !== undefined
+        ) {
+          memSpecs.push({
+            label: gt`App native heap`,
+            value: formatSystemBytes(props.deviceExtra.appNativeHeapBytes),
+          });
+        }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.appManagedHeapBytes !== null &&
+          props.deviceExtra?.appManagedHeapBytes !== undefined
+        ) {
+          memSpecs.push({
+            label: gt`App runtime heap`,
+            value: formatSystemBytes(props.deviceExtra.appManagedHeapBytes),
+          });
+        }
+
+        const trimResult = props.lastMemoryTrim ?? null;
+        const trimSummary = (() => {
+          if (!trimResult) return null;
+          const parts: string[] = [];
+          if (trimResult.reclaimedAppBytes > 1024 * 128) {
+            parts.push(gt`App -${{ bytes: formatSystemBytes(trimResult.reclaimedAppBytes) }}`);
+          }
+          if (trimResult.availableDeltaBytes > 1024 * 128) {
+            parts.push(gt`Free +${{ bytes: formatSystemBytes(trimResult.availableDeltaBytes) }}`);
+          }
+          return parts.length > 0 ? parts.join(" · ") : gt`Caches cleared · memory already tidy`;
+        })();
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
@@ -1183,11 +1291,91 @@ export function SystemMonitorPerformance(props: {
             </View>
 
             {renderMetricsAndSpecs(memMetrics, memSpecs)}
+
+            {props.isClientDevice && props.onFreeMemory ? (
+              <View className="gap-2 border-t border-separator pt-3">
+                <View className="flex-row flex-wrap items-center justify-between gap-2">
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text className="text-sm font-t3-medium text-foreground">
+                      {gt`Memory cleanup`}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {Platform.OS === "android"
+                        ? gt`Clears GlassCode image, glass, and runtime caches and triggers garbage collection. Android does not allow apps to force-stop other apps.`
+                        : gt`Clears GlassCode image and runtime memory caches to reduce app footprint.`}
+                    </Text>
+                  </View>
+                  <Button
+                    tone="primary"
+                    icon="trash"
+                    label={props.freeingMemory ? gt`Freeing…` : gt`Free memory`}
+                    loading={props.freeingMemory}
+                    disabled={props.freeingMemory}
+                    onPress={props.onFreeMemory}
+                  />
+                </View>
+                {trimSummary ? (
+                  <Text
+                    className="text-xs font-t3-medium tabular-nums"
+                    style={{ color: deviceColors.text }}
+                  >
+                    {trimSummary}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
           </View>
         );
       }
 
       case "disk": {
+        if (props.isClientDevice && latest.disk.volumes.length > 0 && !selectedDevice.disk) {
+          const vol = latest.disk.volumes[0]!;
+          const usedBytes = Math.max(0, vol.size - vol.free);
+          const usedPct = vol.size > 0 ? (usedBytes / vol.size) * 100 : 0;
+          const storageMetrics = [
+            {
+              label: gt`Used`,
+              value: formatSystemBytes(usedBytes),
+              numericValue: usedBytes,
+              secondary: `${Math.round(usedPct)}%`,
+            },
+            {
+              label: gt`Free`,
+              value: formatSystemBytes(vol.free),
+              numericValue: vol.free,
+            },
+          ];
+          const storageSpecs: SpecRowItem[] = [
+            { label: gt`Total`, value: formatSystemBytes(vol.size) },
+          ];
+          return (
+            <View className="gap-3">
+              <View className="flex-row items-baseline justify-between gap-2">
+                <Text className="text-xl font-t3-semibold text-foreground">{gt`Storage`}</Text>
+                <Text className="text-xs tabular-nums text-foreground-muted">
+                  {formatSystemBytes(vol.size)}
+                </Text>
+              </View>
+              <View className="gap-1.5">
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {gt`Internal storage`}
+                  </Text>
+                  <Text className="text-xs tabular-nums text-foreground-muted">
+                    {gt`${{ free: formatSystemBytes(vol.free) }} free of ${{ size: formatSystemBytes(vol.size) }}`}
+                  </Text>
+                </View>
+                <AnimatedMeterBar
+                  fraction={vol.size > 0 ? usedBytes / vol.size : 0}
+                  color={deviceColors.line}
+                  accessibilityLabel={gt`Internal storage: ${{ percent: Math.round(usedPct) }}% used`}
+                />
+              </View>
+              {renderMetricsAndSpecs(storageMetrics, storageSpecs)}
+            </View>
+          );
+        }
         const disk = selectedDevice.disk;
         const activeSeries: SystemMonitorChartSeries[] = [
           {
@@ -1751,6 +1939,25 @@ export function SystemMonitorPerformance(props: {
         if (bat.cycles !== null && bat.cycles !== undefined) {
           batSpecs.push({ label: gt`Cycle count`, value: bat.cycles.toLocaleString() });
         }
+        if (
+          props.isClientDevice &&
+          props.deviceExtra?.batteryTempC !== null &&
+          props.deviceExtra?.batteryTempC !== undefined
+        ) {
+          batSpecs.push({
+            label: gt`Temperature`,
+            value: `${props.deviceExtra.batteryTempC.toFixed(1)} °C`,
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.thermalStatus) {
+          batSpecs.push({
+            label: gt`Thermal`,
+            value: thermalStatusCopy(props.deviceExtra.thermalStatus, gt),
+          });
+        }
+        if (props.isClientDevice && props.deviceExtra?.lowPowerMode) {
+          batSpecs.push({ label: gt`Power saver`, value: gt`On` });
+        }
 
         return (
           <View className="gap-3">
@@ -1839,6 +2046,7 @@ export function SystemMonitorPerformance(props: {
                 clock={props.clock}
                 selected={device.id === selectedDevice.id}
                 fullWidth={row.length === 1}
+                isClientDevice={props.isClientDevice}
                 palette={props.palette}
                 onSelect={selectTile}
               />

@@ -25,6 +25,7 @@ class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
   private val fileDownloadManager = T3FileDownloadManager()
   private val tailscaleVpnMonitor = TailscaleVpnMonitor()
+  private val deviceMonitor = T3DeviceMonitor()
 
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
@@ -258,6 +259,20 @@ class T3NativeControlsModule : Module() {
         if (launched) return@AsyncFunction "fallback"
       }
       "unavailable"
+    }
+
+    AsyncFunction("getDeviceSystemSample").Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        deviceMonitor.readSample(context)
+      }
+    }
+
+    AsyncFunction("trimDeviceMemory").Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        deviceMonitor.performNativeMemoryTrim(context)
+      }
     }
 
     AsyncFunction("getTailscaleVpnStatus") {

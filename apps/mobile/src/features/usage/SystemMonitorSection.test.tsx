@@ -16,6 +16,15 @@ const mockState = vi.hoisted(() => ({
     samples: [] as SystemMonitorSample[],
     history: [] as SystemMonitorHistoryPoint[],
   } as SystemMonitorState,
+  deviceMonitor: {
+    supported: false,
+    samples: [] as SystemMonitorSample[],
+    history: [] as SystemMonitorHistoryPoint[],
+    extra: null as import("../../native/deviceMonitor").ClientDeviceExtraStats | null,
+    freeingMemory: false,
+    lastMemoryTrim: null as import("../../native/deviceMonitor").ClientMemoryTrimResult | null,
+    freeMemory: vi.fn(() => Promise.resolve()),
+  },
   appActive: true,
   useSystemMonitorCalls: [] as Array<{ readonly environmentId: unknown; readonly active: boolean }>,
   activityIndicatorAnimating: [] as Array<boolean | undefined>,
@@ -306,7 +315,34 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 vi.mock("../../components/ui/Chip", () => ({
-  Chip: ({ label }: { readonly label: string }) => <button type="button">{label}</button>,
+  Chip: ({
+    label,
+    onPress,
+    selected,
+  }: {
+    readonly label: string;
+    readonly onPress?: () => void;
+    readonly selected?: boolean;
+  }) => (
+    <button type="button" aria-selected={selected} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    readonly label: string;
+    readonly onPress?: () => void;
+    readonly disabled?: boolean;
+  }) => (
+    <button type="button" disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
 }));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: ({ children }: { readonly children?: ReactNode }) => <div>{children}</div>,
@@ -362,6 +398,9 @@ vi.mock("../../components/ui/useControlTheme", () => ({
 vi.mock("../../lib/appState", () => ({
   useAppActive: () => mockState.appActive,
   useReduceMotionEnabled: () => mockState.reduceMotion,
+}));
+vi.mock("./useDeviceSystemMonitor", () => ({
+  useDeviceSystemMonitor: () => mockState.deviceMonitor,
 }));
 vi.mock("./useSystemMonitor", () => ({
   SYSTEM_MONITOR_HISTORY: 90,
@@ -571,6 +610,15 @@ afterEach(() => {
     progress: null,
     samples: [],
     history: [],
+  };
+  mockState.deviceMonitor = {
+    supported: false,
+    samples: [],
+    history: [],
+    extra: null,
+    freeingMemory: false,
+    lastMemoryTrim: null,
+    freeMemory: vi.fn(() => Promise.resolve()),
   };
   mockState.appActive = true;
   mockState.useSystemMonitorCalls.length = 0;
@@ -1398,5 +1446,119 @@ describe("SystemMonitorSection component rendering", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("renders local client device stats and memory cleanup when no computer is connected", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const clientSample: SystemMonitorSample = {
+      v: 7,
+      t: 1_700_000_030_000,
+      static: {
+        host: "Pixel 9 Pro",
+        os: "Android 15 (API 35)",
+        cpuName: "Tensor G4",
+        cores: 8,
+        threads: 8,
+        memTotal: 16 * 1024 ** 3,
+      },
+      uptime: 7200,
+      processes: 1,
+      cpu: { total: 28, cores: [20, 24, 28, 30, 25, 29, 32, 36], mhz: 2400 },
+      mem: {
+        used: 9.2 * 1024 ** 3,
+        total: 16 * 1024 ** 3,
+        available: 6.8 * 1024 ** 3,
+        cached: 2.1 * 1024 ** 3,
+        free: 1.5 * 1024 ** 3,
+      },
+      disk: {
+        read: 0,
+        write: 0,
+        active: 0,
+        volumes: [
+          { name: "Internal", label: "Storage", size: 256 * 1024 ** 3, free: 120 * 1024 ** 3 },
+        ],
+      },
+      net: {
+        down: 420_000,
+        up: 85_000,
+        adapters: [
+          {
+            id: "wlan0",
+            name: "Wi-Fi",
+            kind: "wifi",
+            linkMbps: 866,
+            ipv4: "192.168.1.99",
+            down: 420_000,
+            up: 85_000,
+          },
+        ],
+      },
+      gpu: null,
+      battery: { percent: 76, charging: false, watts: -2.4 },
+      top: [],
+      sampleMs: 12,
+    };
+    const freeMemory = vi.fn(() => Promise.resolve());
+    mockState.deviceMonitor = {
+      supported: true,
+      samples: [clientSample],
+      history: [],
+      extra: {
+        appMemoryBytes: 240 * 1024 ** 2,
+        appNativeHeapBytes: 110 * 1024 ** 2,
+        appManagedHeapBytes: 60 * 1024 ** 2,
+        thermalStatus: "fair",
+        batteryTempC: 35.4,
+        lowMemory: false,
+        lowPowerMode: false,
+        cpuLoadSource: "frequency",
+      },
+      freeingMemory: false,
+      lastMemoryTrim: {
+        beforeAvailableBytes: 6.8 * 1024 ** 3,
+        afterAvailableBytes: 6.9 * 1024 ** 3,
+        availableDeltaBytes: 100 * 1024 ** 2,
+        beforeAppBytes: 240 * 1024 ** 2,
+        afterAppBytes: 190 * 1024 ** 2,
+        reclaimedAppBytes: 50 * 1024 ** 2,
+        clearedCaches: ["imageCache", "glassCache", "jsHeap"],
+        latestSnapshot: null,
+      },
+      freeMemory,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(<SystemMonitorSection environments={[]} active wide={false} />);
+    });
+
+    expect(container.textContent).toContain("Pixel 9 Pro");
+    expect(container.textContent).toContain("Android 15 (API 35)");
+    expect(container.textContent).toContain("Thermal: Warm");
+    expect(container.textContent).toContain("Storage");
+    expect(container.textContent).not.toContain("Processes");
+
+    // Select the Memory tile to inspect app memory and invoke Free memory.
+    const memoryTile = container.querySelector('button[aria-label^="Memory:"]');
+    expect(memoryTile).not.toBeNull();
+    act(() => {
+      (memoryTile as HTMLButtonElement).click();
+    });
+
+    expect(container.textContent).toContain("GlassCode app");
+    expect(container.textContent).toContain("Memory cleanup");
+    const freeButton = [...container.querySelectorAll("button")].find((btn) =>
+      btn.textContent?.includes("Free memory"),
+    );
+    expect(freeButton).not.toBeUndefined();
+    act(() => {
+      freeButton!.click();
+    });
+    expect(freeMemory).toHaveBeenCalledTimes(1);
   });
 });
