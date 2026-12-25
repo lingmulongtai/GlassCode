@@ -220,12 +220,15 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
-import { AntigravityQuickActionsBar } from "./AntigravityQuickActionsBar";
 import {
-  applyAntigravityQuickCommand,
+  AntigravityPermissionsButton,
+  AntigravityPermissionsSheet,
+  ComposerCommandsButton,
+} from "./AntigravityPermissionsSheet";
+import {
+  applyQuickSlashCommand,
   isAntigravityProvider,
-  supportsAntigravityAutoMode,
-  type AntigravityQuickCommand,
+  supportsBrowserSlashCommand,
 } from "./antigravityQuickActions";
 import {
   compatibleRuntimeModeForChoices,
@@ -434,6 +437,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   draftKey,
   ownerKey,
   hasPotentialCommandTrigger,
+  manualTriggerKind,
+  onDismissManualTrigger,
   isEditorLocked,
   environmentId,
   serverConfig,
@@ -463,6 +468,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   readonly draftKey: string;
   readonly ownerKey: string;
   readonly hasPotentialCommandTrigger: boolean;
+  readonly manualTriggerKind: "slash-command" | null;
+  readonly onDismissManualTrigger: () => void;
   readonly isEditorLocked: boolean;
   readonly environmentId: EnvironmentId;
   readonly serverConfig: ThreadComposerProps["serverConfig"];
@@ -491,7 +498,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
 }) {
   const [keepLiveAfterSelect, setKeepLiveAfterSelect] = useState(false);
   const applyingSelectRef = useRef(false);
-  const subscribeLive = hasPotentialCommandTrigger || keepLiveAfterSelect;
+  const subscribeLive =
+    hasPotentialCommandTrigger || manualTriggerKind !== null || keepLiveAfterSelect;
   const liveDraft = useComposerDraft(subscribeLive ? draftKey : null);
   const draftMessage = subscribeLive ? liveDraft.text : "";
   const projects = useProjects();
@@ -525,6 +533,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
     hasThread,
     hasCompactableConversation,
     enabled: !isEditorLocked && subscribeLive,
+    manualTriggerKind,
+    onDismissManualTrigger,
     onChangeDraftMessage,
     offersUsageLimits,
     onUsageLimits,
@@ -1003,11 +1013,7 @@ function ComposerPromptSuggestionChip(props: {
                 : undefined
             }
           >
-            <SymbolView
-              name={offer.source === "provider" ? "arrow.up.left" : "arrow.uturn.forward"}
-              size={15}
-              tintColorClassName="accent-primary-text"
-            />
+            <SymbolView name="arrow.up.left" size={15} tintColorClassName="accent-primary-text" />
             <Text
               numberOfLines={hasInlineDismiss ? 2 : 1}
               ellipsizeMode="tail"
@@ -1426,7 +1432,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     null;
   const draftRuntimeSettings = useComposerDraftSettings(composerDraftKey);
   const antigravityActive = isAntigravityProvider(selectedProviderStatus);
-  const antigravityAutoAvailable = supportsAntigravityAutoMode(selectedProviderStatus);
   const antigravityRuntimeChoices = antigravityActive
     ? withManagedRuntimeModeLimits(
         runtimeModeChoicesForSupportedModes(selectedProviderStatus?.supportedRuntimeModes),
@@ -1438,21 +1443,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftRuntimeSettings.runtimeMode ?? props.selectedThread.runtimeMode,
     antigravityRuntimeChoices,
   );
-  const handleSelectAntigravityQuickCommand = (command: AntigravityQuickCommand) => {
-    if (isEditorLocked) return;
-    if (command.id === "compact" && props.compactBeforeSend && props.hasCompactableConversation) {
-      props.compactBeforeSend.toggleKeepFullHistory();
-      return;
-    }
-    const currentText = getComposerDraftSnapshot(composerDraftKey).text;
-    const nextText = applyAntigravityQuickCommand(currentText, command);
-    const cursor = { start: nextText.length, end: nextText.length };
-    setComposerDraftText(composerDraftKey, nextText);
-    rememberComposerDraftSelection(composerDraftKey, nextText, cursor);
-    latestSelectionRef.current = { ownerKey: composerDraftKey, ...cursor };
-    props.onChangeDraftMessage(nextText);
-    inputRef.current?.focus();
-  };
+  const [permissionsSheetOpen, setPermissionsSheetOpen] = useState(false);
+  const [manualCommandTrigger, setManualCommandTrigger] = useState<"slash-command" | null>(null);
+  const browserCommandAvailable = supportsBrowserSlashCommand(selectedProviderStatus);
   const dismissComposerKeyboard = () => {
     inputRef.current?.blur();
     void KeyboardController.dismiss();
@@ -2583,6 +2576,51 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const effectiveManualCommandTrigger =
+    isEditorLocked || isVoiceInputPresented || queuedEdit !== null ? null : manualCommandTrigger;
+  const showPermissionsButton =
+    antigravityActive &&
+    antigravityRuntimeChoices.length > 0 &&
+    !isVoiceInputPresented &&
+    queuedEdit === null;
+  const showCommandsButton = !isVoiceInputPresented && queuedEdit === null;
+  const handleInsertBrowserCommand = () => {
+    if (isEditorLocked) return;
+    setManualCommandTrigger(null);
+    const currentText = getComposerDraftSnapshot(composerDraftKey).text;
+    const nextText = applyQuickSlashCommand(currentText, "browser");
+    const cursor = { start: nextText.length, end: nextText.length };
+    setComposerDraftText(composerDraftKey, nextText);
+    rememberComposerDraftSelection(composerDraftKey, nextText, cursor);
+    latestSelectionRef.current = { ownerKey: composerDraftKey, ...cursor };
+    props.onChangeDraftMessage(nextText);
+    inputRef.current?.focus();
+  };
+  const handleOpenMentionsTrigger = () => {
+    if (isEditorLocked) return;
+    setManualCommandTrigger(null);
+    const currentText = getComposerDraftSnapshot(composerDraftKey).text;
+    const needsSpace = currentText.length > 0 && !/\s$/u.test(currentText);
+    const nextText = `${currentText}${needsSpace ? " " : ""}@`;
+    const cursor = { start: nextText.length, end: nextText.length };
+    setComposerDraftText(composerDraftKey, nextText);
+    rememberComposerDraftSelection(composerDraftKey, nextText, cursor);
+    latestSelectionRef.current = { ownerKey: composerDraftKey, ...cursor };
+    props.onChangeDraftMessage(nextText);
+    inputRef.current?.focus();
+  };
+  const handleToggleActionsPopover = () => {
+    if (isEditorLocked) return;
+    setManualCommandTrigger((current) => (current === "slash-command" ? null : "slash-command"));
+  };
+  const handleOpenActionsFromMenu = () => {
+    if (isEditorLocked) return;
+    setManualCommandTrigger("slash-command");
+  };
+  const extraToolbarControlsWidth =
+    (showPermissionsButton ? (usesLargeControls ? 40 : 36) : 0) +
+    (showCommandsButton ? (usesLargeControls ? 40 : 36) : 0);
+
   const modelControlLayout = resolveCompactModelControlLayout({
     isExpanded: compactEditor.isExpanded,
     hasAttachments: false,
@@ -2590,6 +2628,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     rowWidth: compactRowWidth,
     hasMicButton: voiceInput.isAvailable,
     usesLargeControls,
+    extraControlsWidth: extraToolbarControlsWidth,
   });
 
   const modelControl = (
@@ -2654,6 +2693,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           draftKey={composerDraftKey}
           ownerKey={composerOwnerKey}
           hasPotentialCommandTrigger={shellDraft.hasPotentialCommandTrigger}
+          manualTriggerKind={effectiveManualCommandTrigger}
+          onDismissManualTrigger={() => setManualCommandTrigger(null)}
           isEditorLocked={isEditorLocked || isVoiceInputPresented}
           environmentId={props.environmentId}
           serverConfig={props.serverConfig}
@@ -2724,18 +2765,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             onAccept={acceptSuggestion}
             onDismiss={() => setDismissedRun(suggestionKey)}
             onOpenSettings={openPromptSuggestionSettings}
-          />
-        ) : null}
-        {antigravityActive && !isVoiceInputPresented && queuedEdit === null ? (
-          <AntigravityQuickActionsBar
-            disabled={isEditorLocked}
-            autoModeAvailable={antigravityAutoAvailable}
-            runtimeMode={antigravityRuntimeMode}
-            runtimeModeChoices={antigravityRuntimeChoices}
-            onSelectRuntimeMode={(mode) =>
-              updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
-            }
-            onSelectCommand={handleSelectAntigravityQuickCommand}
           />
         ) : null}
         <ComposerSurface
@@ -2890,6 +2919,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   setHasInteracted(true);
                   return props.onPickDraftFiles();
                 }}
+                onInsertBrowser={browserCommandAvailable ? handleInsertBrowserCommand : undefined}
+                onOpenMentions={handleOpenMentionsTrigger}
+                onOpenActions={handleOpenActionsFromMenu}
               />
               <Animated.View
                 ref={rowRef}
@@ -2942,7 +2974,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={editorSkills}
                   dictationEdit={voiceInput.dictationEdit}
-                  onChangeDraftMessage={props.onChangeDraftMessage}
+                  onChangeDraftMessage={(nextText) => {
+                    if (manualCommandTrigger !== null) {
+                      setManualCommandTrigger(null);
+                    }
+                    props.onChangeDraftMessage(nextText);
+                  }}
                   onSelectionChange={(nextSelection) => {
                     latestSelectionRef.current = { ownerKey: composerDraftKey, ...nextSelection };
                     commandMenuSelectionHandlerRef.current?.(nextSelection);
@@ -2999,6 +3036,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {modelControl}
+                  {showPermissionsButton || showCommandsButton ? (
+                    <View className="ml-1 flex-row items-center gap-1">
+                      {showPermissionsButton ? (
+                        <AntigravityPermissionsButton
+                          runtimeMode={antigravityRuntimeMode}
+                          disabled={isEditorLocked}
+                          size={usesLargeControls ? "large" : "regular"}
+                          onPress={() => {
+                            setManualCommandTrigger(null);
+                            dismissComposerKeyboard();
+                            setPermissionsSheetOpen(true);
+                          }}
+                        />
+                      ) : null}
+                      {showCommandsButton ? (
+                        <ComposerCommandsButton
+                          active={effectiveManualCommandTrigger === "slash-command"}
+                          disabled={isEditorLocked}
+                          size={usesLargeControls ? "large" : "regular"}
+                          onPress={handleToggleActionsPopover}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
                 </Animated.View>
                 <ComposerDictationStartAction
                   size={usesLargeControls ? "large" : "regular"}
@@ -3091,6 +3152,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {permissionsSheetOpen && showPermissionsButton ? (
+        <AntigravityPermissionsSheet
+          runtimeMode={antigravityRuntimeMode}
+          defaultRuntimeMode={props.serverConfig?.settings?.defaultRuntimeMode ?? null}
+          runtimeModeChoices={antigravityRuntimeChoices}
+          disabled={isEditorLocked}
+          onSelectRuntimeMode={(mode) =>
+            updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
+          }
+          onClose={() => setPermissionsSheetOpen(false)}
+        />
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

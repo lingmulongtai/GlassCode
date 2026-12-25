@@ -9,12 +9,6 @@ import { Menu } from "../../components/ui/Menu";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { useComposerCamera } from "./ComposerCamera";
 
-const MEDIA_MENU_ACTIONS: MenuAction[] = [
-  { id: "camera", title: msg("Take Photo"), image: "camera" },
-  { id: "photos", title: msg("Photo Library"), image: "photo" },
-];
-const FILES_MENU_ACTION: MenuAction = { id: "files", title: msg("Choose Files"), image: "folder" };
-
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
@@ -22,6 +16,9 @@ export function ComposerAttachmentButton(props: {
   readonly children?: ReactNode;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles?: () => Promise<void>;
+  readonly onInsertBrowser?: () => void;
+  readonly onOpenMentions?: () => void;
+  readonly onOpenActions?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -46,10 +43,38 @@ export function ComposerAttachmentButton(props: {
     </Pressable>
   );
 
-  const actions =
-    props.supportsFiles && props.onPickFiles
-      ? [...MEDIA_MENU_ACTIONS, FILES_MENU_ACTION]
-      : MEDIA_MENU_ACTIONS;
+  const mediaActions: MenuAction[] = [
+    { id: "photos", title: m(msg("Photos")), image: "photo" },
+    {
+      id: "camera",
+      title: m(props.supportsFiles ? msg("Take Photo or Video") : msg("Camera")),
+      image: "camera",
+    },
+    ...(props.supportsFiles && props.onPickFiles
+      ? [{ id: "files", title: m(msg("Files")), image: "paperclip" }]
+      : []),
+  ];
+
+  const shortcutActions: MenuAction[] = [
+    ...(props.onInsertBrowser ? [{ id: "browser", title: m(msg("Browser")), image: "globe" }] : []),
+    ...(props.onOpenMentions ? [{ id: "mentions", title: m(msg("Mentions")), image: "at" }] : []),
+    ...(props.onOpenActions
+      ? [{ id: "actions", title: m(msg("Actions")), image: "terminal" }]
+      : []),
+  ];
+
+  const actions: MenuAction[] =
+    shortcutActions.length > 0
+      ? [
+          ...mediaActions,
+          {
+            id: "composer-shortcuts",
+            title: "",
+            displayInline: true,
+            subactions: shortcutActions,
+          },
+        ]
+      : mediaActions;
 
   return (
     <>
@@ -61,14 +86,7 @@ export function ComposerAttachmentButton(props: {
           accessible
           accessibilityLabel={label}
           accessibilityRole="button"
-          actions={actions.map((action) => ({
-            ...action,
-            title: m(
-              action.id === "camera" && props.supportsFiles
-                ? msg("Take Photo or Video")
-                : action.title,
-            ),
-          }))}
+          actions={actions}
           onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "camera") {
               void props.onPickMedia({ captureMedia });
@@ -76,6 +94,12 @@ export function ComposerAttachmentButton(props: {
               void props.onPickMedia("library");
             } else if (nativeEvent.event === "files") {
               void props.onPickFiles?.();
+            } else if (nativeEvent.event === "browser") {
+              props.onInsertBrowser?.();
+            } else if (nativeEvent.event === "mentions") {
+              props.onOpenMentions?.();
+            } else if (nativeEvent.event === "actions") {
+              props.onOpenActions?.();
             }
           }}
         >

@@ -86,6 +86,7 @@ import {
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
+import { applyQuickSkillInsert, applyQuickSlashCommand } from "./antigravityQuickActions";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
@@ -309,6 +310,8 @@ export function useComposerCommandMenu({
   hasCompactableConversation,
   offersUsageLimits = false,
   enabled = true,
+  manualTriggerKind = null,
+  onDismissManualTrigger,
   onChangeDraftMessage,
   onUsageLimits,
   onOpenModelPicker,
@@ -336,6 +339,8 @@ export function useComposerCommandMenu({
   readonly hasCompactableConversation: boolean;
   readonly offersUsageLimits?: boolean;
   readonly enabled?: boolean;
+  readonly manualTriggerKind?: "slash-command" | null;
+  readonly onDismissManualTrigger?: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onUsageLimits?: () => void;
   /** `/model` opens this picker instead of inserting text. */
@@ -382,12 +387,18 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
-  const trigger = (() => {
+  const detectedTrigger = (() => {
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
     return detectComposerMenuTrigger(draftMessage, selection.end);
   })();
+  const isManualTrigger = enabled && detectedTrigger === null && manualTriggerKind !== null;
+  const trigger: ComposerTrigger | null =
+    detectedTrigger ??
+    (isManualTrigger && manualTriggerKind !== null
+      ? { kind: manualTriggerKind, query: "", rangeStart: 0, rangeEnd: 0 }
+      : null);
   const needsWorkspaceSnapshot = trigger?.kind === "slash-command" || trigger?.kind === "skill";
   // Recheck a stale provider snapshot only when entering a slash-command or skill trigger rather
   // than running an Effect atom refresh on every keystroke in drafts that contain `:`, `/`, or `@`.
@@ -447,7 +458,7 @@ export function useComposerCommandMenu({
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
-          atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
+          atMessageStart: isManualTrigger || isTriggerAtPromptStart(draftMessage, trigger),
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
@@ -823,6 +834,10 @@ export function useComposerCommandMenu({
     }
 
     const clearTrigger = () => {
+      if (isManualTrigger) {
+        onDismissManualTrigger?.();
+        return true;
+      }
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
@@ -854,9 +869,28 @@ export function useComposerCommandMenu({
       return;
     }
 
+    if (isManualTrigger) {
+      onDismissManualTrigger?.();
+      if (item.type === "slash-command" || item.type === "provider-slash-command") {
+        const commandName = item.type === "slash-command" ? item.command : item.command.name;
+        const nextText = applyQuickSlashCommand(text, commandName);
+        const cursor = nextText.length;
+        setSelection({ start: cursor, end: cursor });
+        onChangeDraftMessage(nextText);
+        return;
+      }
+      if (item.type === "skill") {
+        const inserted = applyQuickSkillInsert(text, item.skill.name, selection.end);
+        setSelection({ start: inserted.cursor, end: inserted.cursor });
+        onChangeDraftMessage(inserted.text);
+        return;
+      }
+    }
+
     const result = resolveComposerCommandSelection({ draftMessage: text, trigger: active, item });
     setSelection({ start: result.cursor, end: result.cursor });
     onChangeDraftMessage(result.text);
+    onDismissManualTrigger?.();
   };
 
   return {

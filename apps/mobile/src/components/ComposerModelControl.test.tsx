@@ -132,6 +132,30 @@ describe("resolveCompactModelControlLayout", () => {
       maxWidth: "100%",
     });
   });
+
+  it("collapses to iconOnly on narrow phones when extra toolbar buttons share the compact row", () => {
+    const narrowWithExtra = resolveCompactModelControlLayout({
+      isExpanded: false,
+      hasAttachments: false,
+      hasCompactChip: false,
+      rowWidth: 336,
+      hasMicButton: true,
+      extraControlsWidth: 72,
+    });
+    expect(narrowWithExtra.iconOnly).toBe(true);
+    expect(narrowWithExtra.showChevron).toBe(false);
+
+    const wideWithExtra = resolveCompactModelControlLayout({
+      isExpanded: false,
+      hasAttachments: false,
+      hasCompactChip: false,
+      rowWidth: 460,
+      hasMicButton: true,
+      extraControlsWidth: 72,
+    });
+    expect(wideWithExtra.iconOnly).toBe(false);
+    expect(typeof wideWithExtra.maxWidth).toBe("number");
+  });
 });
 
 describe("ComposerModelControl", () => {

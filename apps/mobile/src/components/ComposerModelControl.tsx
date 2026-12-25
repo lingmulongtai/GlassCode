@@ -24,6 +24,7 @@ export function resolveCompactModelControlLayout(input: {
   readonly rowWidth: number;
   readonly hasMicButton: boolean;
   readonly usesLargeControls?: boolean;
+  readonly extraControlsWidth?: number;
 }): {
   readonly iconOnly: boolean;
   readonly showSuffix: boolean;
@@ -32,6 +33,7 @@ export function resolveCompactModelControlLayout(input: {
   readonly maxWidth: ViewStyle["maxWidth"];
 } {
   const crowded = input.hasAttachments || input.hasCompactChip;
+  const extraWidth = Math.max(0, input.extraControlsWidth ?? 0);
   if (input.isExpanded) {
     return {
       iconOnly: false,
@@ -52,17 +54,28 @@ export function resolveCompactModelControlLayout(input: {
   }
   if (input.rowWidth <= 0) {
     return {
-      iconOnly: false,
+      iconOnly: extraWidth >= 60,
       showSuffix: false,
       revealLabel: false,
-      showChevron: true,
-      maxWidth: 148,
+      showChevron: extraWidth === 0,
+      maxWidth: extraWidth > 0 ? Math.max(76, 148 - extraWidth) : 148,
     };
   }
-  const fixedButtonsWidth = (input.usesLargeControls ? 106 : 88) + (input.hasMicButton ? 44 : 0);
+  const fixedButtonsWidth =
+    (input.usesLargeControls ? 106 : 88) + (input.hasMicButton ? 44 : 0) + extraWidth;
   const maxByRatio = Math.floor(input.rowWidth * COMPACT_MODEL_MAX_ROW_RATIO);
   const editorMinWidth = Math.ceil(input.rowWidth * COMPACT_EDITOR_MIN_RATIO);
-  const available = Math.max(76, input.rowWidth - fixedButtonsWidth - editorMinWidth);
+  const rawAvailable = input.rowWidth - fixedButtonsWidth - editorMinWidth;
+  if (extraWidth > 0 && rawAvailable < 86) {
+    return {
+      iconOnly: true,
+      showSuffix: false,
+      revealLabel: false,
+      showChevron: false,
+      maxWidth: undefined,
+    };
+  }
+  const available = Math.max(76, rawAvailable);
   const maxWidth = Math.min(maxByRatio, available);
   return {
     iconOnly: false,
