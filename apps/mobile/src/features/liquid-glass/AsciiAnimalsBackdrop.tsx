@@ -22,36 +22,21 @@ import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
 const ASCII_BG_COLOR = "#0a0c11";
 
-// Full-screen modals, opaque surfaces, and heavy document/diff viewers where the wallpaper is covered.
+// Full-screen modals and genuinely opaque viewers where the wallpaper is completely covered.
+// Translucent Liquid Glass routes (PRs, Actions runs, Files, Media gallery, Settings, Terminal,
+// Linked threads) keep the ASCII Animals backdrop alive so glass surfaces refract live motion.
 const ASCII_ANIMALS_OCCLUDING_ROUTES: ReadonlySet<string> = new Set([
   "ThreadDevicePreview",
   "ThreadBrowserPreview",
   "ThreadLocalPreview",
   "ThreadMcpApp",
   "ThreadInspectorFullscreen",
-  "LinkedThread",
   "LinkedThreadFullscreen",
-  "PullRequest",
-  "PullRequestFile",
-  "PullRequestGuideStop",
-  "PullRequestDiscussion",
-  "PullRequestInlineComment",
-  "ActionsRun",
-  "ThreadFiles",
-  "ThreadFile",
-  "NewTaskFiles",
-  "NewTaskFile",
-  "ThreadMediaGallery",
-  "ThreadTerminal",
   "ThreadAttachment",
   "NewTaskAttachment",
-  "ThreadReviewComment",
   "SettingsAuth",
   "SettingsWaitlist",
   "SettingsLegal",
-  "SettingsOpenSourceLicenses",
-  "SettingsOpenSourceLicense",
-  "SettingsDiagnostics",
   "Wrapped",
   "Welcome",
 ]);

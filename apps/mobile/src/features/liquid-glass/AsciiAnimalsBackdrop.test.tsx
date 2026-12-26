@@ -592,12 +592,19 @@ describe("AsciiAnimalsBackdrop", () => {
     expect(threadInject).not.toHaveBeenCalled();
   });
 
-  it("marks heavy/opaque routes as occluding while keeping Home, Thread, and SettingsLabs visible", () => {
-    expect(isAsciiAnimalsOccludingRoute("ThreadFiles")).toBe(true);
-    expect(isAsciiAnimalsOccludingRoute("ThreadMediaGallery")).toBe(true);
-    expect(isAsciiAnimalsOccludingRoute("PullRequest")).toBe(true);
-    expect(isAsciiAnimalsOccludingRoute("ActionsRun")).toBe(true);
+  it("marks genuinely opaque fullscreen routes as occluding while keeping translucent Liquid Glass routes alive", () => {
+    expect(isAsciiAnimalsOccludingRoute("ThreadDevicePreview")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("ThreadBrowserPreview")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("ThreadAttachment")).toBe(true);
     expect(isAsciiAnimalsOccludingRoute("SettingsLegal")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("Wrapped")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("Welcome")).toBe(true);
+    expect(isAsciiAnimalsOccludingRoute("PullRequest")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("PullRequestFile")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("PullRequestDiscussion")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("ActionsRun")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("ThreadFiles")).toBe(false);
+    expect(isAsciiAnimalsOccludingRoute("ThreadMediaGallery")).toBe(false);
     expect(isAsciiAnimalsOccludingRoute("Home")).toBe(false);
     expect(isAsciiAnimalsOccludingRoute("Thread")).toBe(false);
     expect(isAsciiAnimalsOccludingRoute("SettingsLabs")).toBe(false);
