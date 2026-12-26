@@ -19,7 +19,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -30,6 +30,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { setComposerContextImporting } from "../../state/use-composer-drafts";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -39,12 +40,22 @@ const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 export function ComposerAddSecretSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly draftKey?: string;
   readonly takenNames: readonly string[];
   readonly onAdded: (reference: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds draft sends while the secret sheet is open or saving so background sends cannot race secret insertion
+  useLayoutEffect(() => {
+    const draftKey = props.draftKey;
+    if (!draftKey) return;
+    setComposerContextImporting(draftKey, true);
+    return () => {
+      setComposerContextImporting(draftKey, false);
+    };
+  }, [props.draftKey]);
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store composer secret",
     // Failure causes can contain the key.

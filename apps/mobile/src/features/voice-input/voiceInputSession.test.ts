@@ -2021,4 +2021,184 @@ describe("global voice input", () => {
     expect(transcribe).toHaveBeenCalledTimes(2);
     expect(commit).toHaveBeenCalledOnce();
   });
+
+  it("invokes VoiceDetachedSendSnapshot.release only after enqueue, restore, or permanent discard", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const sendGate = Promise.withResolvers<{ ok: true } | { ok: false; reason: string }>();
+    const { session, recorder, prepare } = createSession();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        t1Entered.resolve();
+        return t1.promise;
+      },
+    });
+
+    const restore = vi.fn();
+    const release = vi.fn();
+    const sendDetachedDraft = vi.fn(async () => sendGate.promise);
+    const makeTarget = () => ({
+      ...createVoiceInputTarget("thread-rel", () => "", vi.fn(), { start: 0, end: 0 }),
+      captureSendSnapshot: () => ({
+        text: "",
+        selection: { start: 0, end: 0 },
+        hasAttachmentsOrContext: true,
+        payload: { id: "snap-1" },
+        restore,
+        release,
+      }),
+      sendDetachedDraft,
+    });
+
+    // Unfocused stop-and-send: fails first -> transferred to resultsByOwner (not released!) ->
+    // user focuses thread -> spawned as detached error job (still not released!) -> retry succeeds -> released!
+    recorder.uri = "file:///clip-rel-1.m4a";
+    await session.start(makeTarget());
+    const stopPromise = session.stopAndSend();
+    await t1Entered.promise;
+    expect(release).not.toHaveBeenCalled();
+
+    t1.resolve("ship this");
+    await vi.waitFor(() => expect(sendDetachedDraft).toHaveBeenCalledOnce());
+    expect(release).not.toHaveBeenCalled();
+
+    sendGate.resolve({ ok: false, reason: "Offline" });
+    await stopPromise;
+    expect(session.getSnapshot().resultsByOwner.get("thread-rel")?.sendError).toBe("Offline");
+    expect(release).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+
+    // Navigating back to the thread promotes the failed result into a detached error job.
+    session.setOwnerFocused("thread-rel", true);
+    const restoredErrorJob = session.getSnapshot().jobs[0]!;
+    expect(restoredErrorJob).toMatchObject({
+      ownerKey: "thread-rel",
+      phase: "error",
+      detached: true,
+      error: "Offline",
+      errorAction: "retry",
+    });
+    expect(release).not.toHaveBeenCalled();
+
+    // Retrying succeeds -> release is invoked once after outbox enqueue.
+    sendDetachedDraft.mockResolvedValueOnce({ ok: true });
+    await session.retryJob(restoredErrorJob.id);
+    expect(release).toHaveBeenCalledOnce();
+    expect(restore).not.toHaveBeenCalled();
+
+    // Retryable audio error -> kept alive until dismissed, then restored and released.
+    const t2 = Promise.withResolvers<string>();
+    const t2Entered = Promise.withResolvers<void>();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        t2Entered.resolve();
+        return t2.promise;
+      },
+    });
+    const restore2 = vi.fn();
+    const release2 = vi.fn();
+    recorder.uri = "file:///clip-rel-2.m4a";
+    await session.start({
+      ...createVoiceInputTarget("thread-rel", () => "", vi.fn(), { start: 0, end: 0 }),
+      captureSendSnapshot: () => ({
+        text: "kept",
+        selection: { start: 4, end: 4 },
+        hasAttachmentsOrContext: true,
+        payload: { id: "snap-2" },
+        restore: restore2,
+        release: release2,
+      }),
+      sendDetachedDraft: async () => ({ ok: true }),
+    });
+    const stop2 = session.stopAndSend();
+    await t2Entered.promise;
+    t2.reject(new Error("Temporary network issue"));
+    await stop2;
+    const retryableJob = session.getSnapshot().jobs[0]!;
+    expect(retryableJob.canRetryAudio).toBe(true);
+    expect(restore2).not.toHaveBeenCalled();
+    expect(release2).not.toHaveBeenCalled();
+
+    session.dismissJob(retryableJob.id);
+    expect(restore2).toHaveBeenCalledOnce();
+    expect(release2).toHaveBeenCalledOnce();
+
+    // Permanent discard via dispose() calls release without restoring.
+    const t3 = Promise.withResolvers<string>();
+    const t3Entered = Promise.withResolvers<void>();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        t3Entered.resolve();
+        return t3.promise;
+      },
+    });
+    const restore3 = vi.fn();
+    const release3 = vi.fn();
+    recorder.uri = "file:///clip-rel-3.m4a";
+    await session.start({
+      ...createVoiceInputTarget("thread-rel", () => "", vi.fn(), { start: 0, end: 0 }),
+      captureSendSnapshot: () => ({
+        text: "discarded",
+        selection: { start: 9, end: 9 },
+        hasAttachmentsOrContext: true,
+        payload: { id: "snap-3" },
+        restore: restore3,
+        release: release3,
+      }),
+      sendDetachedDraft: async () => ({ ok: true }),
+    });
+    void session.stopAndSend();
+    await t3Entered.promise;
+    session.dispose();
+    expect(restore3).not.toHaveBeenCalled();
+    expect(release3).toHaveBeenCalledOnce();
+  });
+
+  it("keeps failed raw audio send results across reconcileDrafts while attachments remain", async () => {
+    let draftText = "";
+    let hasAttachments = false;
+    const sendDraft = vi
+      .fn<() => Promise<{ ok: true } | { ok: false; reason: string }>>()
+      .mockResolvedValueOnce({ ok: false, reason: "Connection lost" })
+      .mockResolvedValueOnce({ ok: true });
+    const { session } = createSession();
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:raw-audio",
+        () => draftText,
+        (next) => {
+          draftText = next;
+        },
+        { start: 0, end: 0 },
+        sendDraft,
+        () => hasAttachments,
+      ),
+      label: "Voice note thread",
+      recordingHandler: async () => {
+        hasAttachments = true;
+      },
+    });
+
+    const outcome = await session.stopAndSend();
+    expect(outcome).toEqual({ ok: false, reason: "Connection lost" });
+    expect(session.getSnapshot().resultsByOwner.get("env:raw-audio")).toMatchObject({
+      ownerKey: "env:raw-audio",
+      draftText: "",
+      sendError: "Connection lost",
+      canSend: true,
+    });
+
+    // Reconciling drafts while the raw audio attachment is still present must keep the Retry UI.
+    session.reconcileDrafts();
+    expect(session.getSnapshot().resultsByOwner.has("env:raw-audio")).toBe(true);
+
+    // Removing the attachment makes the draft truly empty, so reconcileDrafts clears the result.
+    hasAttachments = false;
+    session.reconcileDrafts();
+    expect(session.getSnapshot().resultsByOwner.has("env:raw-audio")).toBe(false);
+    session.dispose();
+  });
 });

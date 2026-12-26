@@ -81,12 +81,21 @@ export interface VoiceOutboxSendWatch {
 
 export type VoiceFinishAction = "done" | "send";
 
+export type VoiceInputDraftSnapshot = VoiceDraftSnapshot & {
+  readonly hasAttachments?: boolean;
+};
+
 export type VoiceDetachedSendSnapshot = {
   readonly text: string;
   readonly selection: VoiceDraftSnapshot["selection"];
   readonly hasAttachmentsOrContext: boolean;
   readonly payload: unknown;
   readonly restore: () => void;
+  /**
+   * Releases retained attachment ownership/uploads once the snapshot is permanently done
+   * (enqueued into the outbox, restored to the draft, or discarded).
+   */
+  readonly release?: () => void;
 };
 
 export type VoiceInputTarget = {
@@ -94,7 +103,7 @@ export type VoiceInputTarget = {
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
   readonly open?: () => void;
-  readonly readDraft: () => VoiceDraftSnapshot | null;
+  readonly readDraft: () => VoiceInputDraftSnapshot | null;
   readonly readSelection?: () => VoiceDraftSnapshot["selection"] | null;
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
@@ -261,6 +270,7 @@ export function createVoiceInputTarget(
   commitDraft: VoiceInputTarget["commitDraft"],
   selection: VoiceDraftSnapshot["selection"] | (() => VoiceDraftSnapshot["selection"]),
   sendDraft?: VoiceInputTarget["sendDraft"],
+  readHasAttachments?: () => boolean,
 ): VoiceInputTarget {
   const fixedSelection =
     typeof selection === "function" ? null : { start: selection.start, end: selection.end };
@@ -275,6 +285,7 @@ export function createVoiceInputTarget(
         ownerKey,
         text,
         selection: { start: resolvedSelection.start, end: resolvedSelection.end },
+        hasAttachments: readHasAttachments ? readHasAttachments() : false,
       };
     },
     commitDraft,
@@ -638,6 +649,9 @@ export class VoiceInputSession {
           text: stored.detachedRetry.text,
           reason: existingResult.sendError,
         });
+      } else if (stored?.detachedRetry) {
+        stored.detachedRetry.snapshot.restore();
+        stored.detachedRetry.snapshot.release?.();
       }
     }
 
@@ -992,6 +1006,9 @@ export class VoiceInputSession {
     let resultsByOwner = this.snapshot.resultsByOwner;
     let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
     if (resultsByOwner.has(target.ownerKey)) {
+      const previousStored = this.resultTargets.get(target.ownerKey);
+      previousStored?.detachedRetry?.snapshot.restore();
+      previousStored?.detachedRetry?.snapshot.release?.();
       this.bumpSendSequence(target.ownerKey);
       this.resultTargets.delete(target.ownerKey);
       const nextResults = new Map(resultsByOwner);
@@ -1220,6 +1237,7 @@ export class VoiceInputSession {
       target: stored.target,
       detachedSnapshot: stored.detachedRetry?.snapshot ?? null,
     });
+    this.resultTargets.delete(key);
 
     if (!isFocused) {
       const nextResults = new Map(this.snapshot.resultsByOwner);
@@ -1252,13 +1270,18 @@ export class VoiceInputSession {
 
     if (outcome.ok) {
       job.sent = true;
+      job.detachedSnapshot?.release?.();
+      job.detachedSnapshot = null;
       this.removeResultAndPublish(key, { clearMatchingAutoStop: true });
       if (!this.snapshot.focusedOwners.has(key)) {
+        const outboxFallbackStored: StoredResultTarget = stored.detachedRetry
+          ? { target: stored.target, committed: stored.committed }
+          : stored;
         this.beginJobOutboxDelivery({
           job,
           messageId: outcome.messageId,
           outboxWatch,
-          fallback: { stored, result: fallbackResult },
+          fallback: { stored: outboxFallbackStored, result: fallbackResult },
         });
       } else {
         outboxWatch?.dispose?.();
@@ -1269,8 +1292,29 @@ export class VoiceInputSession {
     }
 
     outboxWatch?.dispose?.();
-    this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
     if (this.snapshot.focusedOwners.has(key)) {
+      if (stored.detachedRetry) {
+        job.detachedSnapshot = null;
+        this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+        this.spawnFailedDetachedSendJob({
+          target: stored.target,
+          snapshot: stored.detachedRetry.snapshot,
+          text: stored.detachedRetry.text,
+          reason: outcome.reason,
+        });
+        const nextResults = new Map(this.snapshot.resultsByOwner);
+        nextResults.delete(key);
+        this.publishWithDerived({
+          ...this.snapshot,
+          resultsByOwner: nextResults,
+          activeResultOwnerKey:
+            this.snapshot.activeResultOwnerKey === key
+              ? lastMapKey(nextResults)
+              : this.snapshot.activeResultOwnerKey,
+        });
+        return outcome;
+      }
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
       this.resultTargets.delete(key);
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(key);
@@ -1286,6 +1330,9 @@ export class VoiceInputSession {
       return outcome;
     }
 
+    // Transfer detached snapshot ownership back to resultTargets before deleting the send job.
+    job.detachedSnapshot = null;
+    this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
     this.resultTargets.set(key, stored);
     const failedResults = new Map(this.snapshot.resultsByOwner);
     failedResults.set(key, { ...fallbackResult, sending: false, sendError: outcome.reason });
@@ -1312,6 +1359,7 @@ export class VoiceInputSession {
     if (!key || !this.snapshot.resultsByOwner.has(key)) return;
     const stored = this.resultTargets.get(key);
     stored?.detachedRetry?.snapshot.restore();
+    stored?.detachedRetry?.snapshot.release?.();
     this.removeResultAndPublish(key, { clearMatchingAutoStop: false });
   }
 
@@ -1323,7 +1371,7 @@ export class VoiceInputSession {
       const stored = this.resultTargets.get(key);
       if (stored?.detachedRetry) continue;
       const draft = stored?.target.readDraft() ?? null;
-      if (draft === null || draft.text.trim().length === 0) {
+      if (draft === null || (draft.text.trim().length === 0 && !draft.hasAttachments)) {
         this.bumpSendSequence(key);
         this.resultTargets.delete(key);
         nextResults ??= new Map(this.snapshot.resultsByOwner);
@@ -1430,6 +1478,10 @@ export class VoiceInputSession {
       this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: true });
     }
     this.jobsById.clear();
+    for (const stored of this.resultTargets.values()) {
+      stored.detachedRetry?.snapshot.release?.();
+    }
+    this.resultTargets.clear();
     this.commitChainByOwner.clear();
     this.listeners.clear();
   }
@@ -1721,6 +1773,7 @@ export class VoiceInputSession {
         label: input.target.label ?? null,
         phase: "error",
         finishAction: "send",
+        detached: true,
         error: input.reason,
         errorAction: "retry",
         canRetryAudio: false,
@@ -1777,6 +1830,8 @@ export class VoiceInputSession {
     if (job.disposed || job.cancelled || (!outcome.ok && outcome.cancelled)) {
       recording.deleteRecording();
       if (!job.sent) job.detachedSnapshot?.restore();
+      job.detachedSnapshot?.release?.();
+      job.detachedSnapshot = null;
       job.releaseTurn();
       this.jobsById.delete(job.id);
       this.jobsDirty = true;
@@ -1795,6 +1850,8 @@ export class VoiceInputSession {
       if (!outcome.canRetryAudio) {
         recording.deleteRecording();
         job.detachedSnapshot?.restore();
+        job.detachedSnapshot?.release?.();
+        job.detachedSnapshot = null;
       }
       if (job.autoStopMinutes !== null && outcome.errorCode === "no-speech") {
         this.lastAutoStopTarget = job.target;
@@ -1832,6 +1889,8 @@ export class VoiceInputSession {
     await job.previousTurn;
     if (job.disposed || job.cancelled) {
       if (!job.sent) job.detachedSnapshot?.restore();
+      job.detachedSnapshot?.release?.();
+      job.detachedSnapshot = null;
       job.releaseTurn();
       this.clearPendingJobSendIfIdle(job.ownerKey);
       if (this.snapshot.pendingSendOwnerKey !== (this.pendingSend?.ownerKey ?? null)) {
@@ -1852,6 +1911,8 @@ export class VoiceInputSession {
       await pendingInput;
       if (job.disposed || job.cancelled) {
         if (!job.sent) job.detachedSnapshot?.restore();
+        job.detachedSnapshot?.release?.();
+        job.detachedSnapshot = null;
         job.releaseTurn();
         this.clearPendingJobSendIfIdle(job.ownerKey);
         if (this.snapshot.pendingSendOwnerKey !== (this.pendingSend?.ownerKey ?? null)) {
@@ -1892,6 +1953,8 @@ export class VoiceInputSession {
         );
         if (committed.kind !== "commit") {
           snapshot.restore();
+          snapshot.release?.();
+          job.detachedSnapshot = null;
           job.releaseTurn();
           this.updateJobSnapshot(job, {
             phase: "error",
@@ -2197,17 +2260,21 @@ export class VoiceInputSession {
       return outcome;
     }
 
-    const fallbackStored: StoredResultTarget = {
+    const baseFallbackStored: StoredResultTarget = {
       target: job.target,
       committed: {
         ownerKey,
         text: preview?.draftText ?? finalText,
         selection: preview?.selection ?? { start: finalText.length, end: finalText.length },
       },
-      ...(job.detachedSnapshot !== null
-        ? { detachedRetry: { snapshot: job.detachedSnapshot, text: finalText } }
-        : {}),
     };
+    const failedFallbackStored: StoredResultTarget =
+      job.detachedSnapshot !== null
+        ? {
+            ...baseFallbackStored,
+            detachedRetry: { snapshot: job.detachedSnapshot, text: finalText },
+          }
+        : baseFallbackStored;
     const fallbackResult: Omit<VoiceDictationResult, "sending" | "sendError"> = {
       ownerKey,
       label: job.label,
@@ -2218,13 +2285,15 @@ export class VoiceInputSession {
 
     if (outcome.ok) {
       job.sent = true;
+      job.detachedSnapshot?.release?.();
+      job.detachedSnapshot = null;
       this.removeResultAndPublish(ownerKey, { clearMatchingAutoStop: true });
       if (!this.snapshot.focusedOwners.has(ownerKey)) {
         this.beginJobOutboxDelivery({
           job,
           messageId: outcome.messageId,
           outboxWatch,
-          fallback: { stored: fallbackStored, result: fallbackResult },
+          fallback: { stored: baseFallbackStored, result: fallbackResult },
         });
       } else {
         outboxWatch?.dispose?.();
@@ -2266,8 +2335,18 @@ export class VoiceInputSession {
       return outcome;
     }
 
+    const previousStored = this.resultTargets.get(ownerKey);
+    if (
+      previousStored?.detachedRetry &&
+      previousStored.detachedRetry.snapshot !== job.detachedSnapshot
+    ) {
+      previousStored.detachedRetry.snapshot.restore();
+      previousStored.detachedRetry.snapshot.release?.();
+    }
+    // Transfer detached snapshot ownership to resultTargets before deleting the send job.
+    job.detachedSnapshot = null;
     this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
-    this.resultTargets.set(ownerKey, fallbackStored);
+    this.resultTargets.set(ownerKey, failedFallbackStored);
     const nextResults = new Map(this.snapshot.resultsByOwner);
     nextResults.set(ownerKey, {
       ...fallbackResult,
@@ -2392,6 +2471,8 @@ export class VoiceInputSession {
     if (options.restoreDetached) {
       job.detachedSnapshot?.restore();
     }
+    job.detachedSnapshot?.release?.();
+    job.detachedSnapshot = null;
     if (options.deleteAudio) {
       job.recording?.deleteRecording();
     }

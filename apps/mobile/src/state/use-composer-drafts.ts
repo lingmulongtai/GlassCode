@@ -106,6 +106,10 @@ import {
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import {
+  detachedVoiceAttachmentSourcesAtom,
+  resetDetachedVoiceAttachments,
+} from "./detached-voice-attachments";
+import {
   composerAttachmentUploadKey,
   composerDraftEnvironmentId,
 } from "../lib/composerAttachmentUploadQueue";
@@ -119,11 +123,27 @@ const PERSIST_DEBOUNCE_MS = 1200;
 export const composerContextImportsAtom = Atom.make<Record<string, boolean>>({}).pipe(
   Atom.keepAlive,
 );
+const composerContextImportCounts = new Map<string, number>();
 
 export function setComposerContextImporting(draftKey: string, importing: boolean): void {
-  const next = { ...appAtomRegistry.get(composerContextImportsAtom) };
-  if (importing) next[draftKey] = true;
-  else delete next[draftKey];
+  const current = appAtomRegistry.get(composerContextImportsAtom);
+  if (importing) {
+    const previous = current[draftKey] ? (composerContextImportCounts.get(draftKey) ?? 1) : 0;
+    composerContextImportCounts.set(draftKey, previous + 1);
+    if (current[draftKey]) return;
+    appAtomRegistry.set(composerContextImportsAtom, { ...current, [draftKey]: true });
+    return;
+  }
+  const previous = composerContextImportCounts.get(draftKey) ?? (current[draftKey] ? 1 : 0);
+  const nextCount = Math.max(0, previous - 1);
+  if (nextCount > 0) {
+    composerContextImportCounts.set(draftKey, nextCount);
+    return;
+  }
+  composerContextImportCounts.delete(draftKey);
+  if (!current[draftKey]) return;
+  const next = { ...current };
+  delete next[draftKey];
   appAtomRegistry.set(composerContextImportsAtom, next);
 }
 
@@ -752,6 +772,11 @@ export function resetComposerDraftsLoadState(): void {
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
   lastPersistedEncoded = null;
+  composerContextImportCounts.clear();
+  if (Object.keys(appAtomRegistry.get(composerContextImportsAtom)).length > 0) {
+    appAtomRegistry.set(composerContextImportsAtom, {});
+  }
+  resetDetachedVoiceAttachments();
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -1171,6 +1196,11 @@ export function findLocalComposerClipboardAttachment(
     .flatMap((message) => message.attachments)
     .find((attachment) => attachment.id === id);
   if (queued) return queued;
+  const detached = Object.values(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom))
+    .filter((source) => source.environmentId === environmentId)
+    .flatMap((source) => source.attachments)
+    .find((attachment) => attachment.id === id);
+  if (detached) return detached;
   const uploadKey = composerAttachmentUploadKey(environmentId, id);
   for (const files of contextHistoryFiles) {
     for (const { attachment, uploads } of files.values()) {
@@ -1186,10 +1216,11 @@ function isComposerAttachmentFileReferenced(fileUri: string): boolean {
   }
   const referenceKey = composerAttachmentFileReferenceKey(fileUri);
   const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const detached = Object.values(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom));
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
-  return [...drafts, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
+  return [...drafts, ...detached, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
     owner.attachments.some(
       (attachment) =>
         attachment.fileUri !== undefined &&
@@ -1203,10 +1234,11 @@ function isComposerAttachmentUploadReferenced(
   attachmentId: string,
 ): boolean {
   const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const detached = Object.values(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom));
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
-  return [...drafts, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
+  return [...drafts, ...detached, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
     owner.attachments.some(
       (attachment) =>
         attachment.uploadEnvironmentId === environmentId &&

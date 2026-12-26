@@ -190,6 +190,11 @@ import {
 } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
+  detachedVoiceAttachmentSourcesAtom,
+  retainDetachedVoiceAttachments,
+  setDetachedVoiceAttachmentUpload,
+} from "./detached-voice-attachments";
+import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
@@ -197,6 +202,7 @@ import {
   archiveCloudComposerDrafts,
   clearComposerDraftContent,
   clearComposerDraftContentState,
+  composerContextImportsAtom,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
   composerDraftMetaAtom,
@@ -205,6 +211,7 @@ import {
   createNewTaskDraft,
   createComposerDraftContextHistory,
   findLocalComposerClipboardAttachment,
+  setComposerContextImporting,
   setComposerDraftContext,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
@@ -2118,5 +2125,105 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(key, "typing more");
     setComposerDraftText("new-task:other", "typing in new chat");
     expect(threadShellReads.mock.calls.length).toBe(initialReads);
+  });
+
+  it("retains detached voice attachments across draft clear until released, then cleans up if unreferenced", async () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const draftKey = `${environmentId}:thread-detached-voice`;
+    const file: DraftComposerAttachment = {
+      id: "detached-file-1",
+      type: "file",
+      name: "notes.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 128,
+      fileUri: "file:///documents/t3-composer-attachments/notes.pdf",
+      uploadedAttachmentId: "srv-upload-1",
+      uploadEnvironmentId: environmentId,
+    };
+
+    appendComposerDraftAttachments(draftKey, [file]);
+    const hold = retainDetachedVoiceAttachments(environmentId, [file]);
+    clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
+
+    expect(Object.keys(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom))).toEqual([hold.id]);
+    expect(findLocalComposerClipboardAttachment([environmentId], environmentId, file.id)).toEqual(
+      file,
+    );
+
+    // Sweeping while the detached voice job is in-flight must not delete local file or server upload.
+    await releaseUnusedComposerAttachmentFiles([file]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+    expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
+
+    // Recording a completed upload while detached updates the held attachment and protects the new upload id.
+    const updatedUpload: DraftComposerAttachment = {
+      ...file,
+      uploadedAttachmentId: "srv-upload-2",
+      uploadEnvironmentId: environmentId,
+    };
+    expect(setDetachedVoiceAttachmentUpload(environmentId, updatedUpload)).toBe(true);
+    expect(hold.getAttachments()).toEqual([updatedUpload]);
+
+    await releaseUnusedComposerAttachmentFiles([updatedUpload]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+    expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
+
+    // Once released without restoring to draft or outbox, cleanup deletes both local file and pending upload.
+    const releasedAttachments = hold.release();
+    expect(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom)).toEqual({});
+    await releaseUnusedComposerAttachmentFiles(releasedAttachments);
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file.fileUri);
+    expect(composerAttachmentCleanupMocks.releaseUploads).toHaveBeenCalledWith(environmentId, [
+      "srv-upload-2",
+    ]);
+  });
+
+  it("preserves detached voice attachments when restored to draft before release", async () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const draftKey = `${environmentId}:thread-detached-restore`;
+    const file: DraftComposerAttachment = {
+      id: "detached-restore-1",
+      type: "file",
+      name: "diagram.png",
+      mimeType: "image/png",
+      sizeBytes: 64,
+      fileUri: "file:///documents/t3-composer-attachments/diagram.png",
+      uploadedAttachmentId: "srv-restore-1",
+      uploadEnvironmentId: environmentId,
+    };
+
+    appendComposerDraftAttachments(draftKey, [file]);
+    const hold = retainDetachedVoiceAttachments(environmentId, [file]);
+    clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
+
+    // Restore back into draft BEFORE releasing detached ownership.
+    appendComposerDraftAttachments(draftKey, hold.getAttachments(), { restore: true });
+    const released = hold.release();
+    await releaseUnusedComposerAttachmentFiles(released);
+
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+    expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
+    expect(getComposerDraftSnapshot(draftKey).attachments).toEqual([file]);
+  });
+
+  it("ref-counts overlapping composerContextImportsAtom holds and handles external resets", () => {
+    const key = "environment-1:thread-secret-lock";
+    setComposerContextImporting(key, true);
+    setComposerContextImporting(key, true);
+    expect(appAtomRegistry.get(composerContextImportsAtom)[key]).toBe(true);
+
+    setComposerContextImporting(key, false);
+    expect(appAtomRegistry.get(composerContextImportsAtom)[key]).toBe(true);
+
+    setComposerContextImporting(key, false);
+    expect(appAtomRegistry.get(composerContextImportsAtom)[key]).toBeUndefined();
+
+    // External atom reset must not leave stale internal counts behind.
+    setComposerContextImporting(key, true);
+    setComposerContextImporting(key, true);
+    appAtomRegistry.set(composerContextImportsAtom, {});
+    setComposerContextImporting(key, true);
+    setComposerContextImporting(key, false);
+    expect(appAtomRegistry.get(composerContextImportsAtom)[key]).toBeUndefined();
   });
 });

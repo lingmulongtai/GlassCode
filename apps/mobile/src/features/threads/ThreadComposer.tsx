@@ -105,12 +105,14 @@ import {
   clearComposerDraftContent,
   composerContextImportsAtom,
   composerDraftsAtom,
+  flushComposerDrafts,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   insertComposerDraftText,
   isFreshSessionPending,
   mergeComposerDraftContent,
   rememberComposerDraftSelection,
+  scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
   updateComposerDraftSettings,
@@ -121,6 +123,10 @@ import {
   waitForComposerContextImport,
   type ComposerDraft,
 } from "../../state/use-composer-drafts";
+import {
+  retainDetachedVoiceAttachments,
+  type DetachedVoiceAttachmentHold,
+} from "../../state/detached-voice-attachments";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   getQueuedRunEdit,
@@ -1642,20 +1648,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canFill: props.canOperateThread,
   });
   const [addingSecret, setAddingSecret] = useState<{
+    readonly draftKey: string;
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
   } | null>(null);
   // A caret, never a selection: edits made while the sheet is open must not be replaced.
   const openAddSecret = (target: ComposerDraftInsertion) =>
     setAddingSecret({
+      draftKey: composerDraftKey,
       target: { ...target, end: target.start },
       takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
     });
   const insertSecretReference = (reference: string) => {
-    const target = addingSecret?.target;
-    if (!target) return;
-    const prefix = leadingBoundary(target.text, target.start);
-    insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+    const current = addingSecret;
+    if (!current) return;
+    const prefix = leadingBoundary(current.target.text, current.target.start);
+    insertComposerDraftText(current.draftKey, `${prefix}${reference} `, current.target);
   };
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
   const showingAudioHint = useRef(false);
@@ -1730,6 +1738,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
+    readHasAttachments: () => getComposerDraftSnapshot(composerDraftKey).attachments.length > 0,
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
     readResetGeneration,
     selection: voiceSelectionProxy,
@@ -1755,7 +1764,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 captureSendSnapshot: (capturedDraft): VoiceDetachedSendSnapshot | null => {
                   if (
                     voiceSendContextRef.current.isPastePending() ||
-                    contextImports[composerDraftKey] ||
+                    appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
                     hasPreparingComposerAttachments(composerDraftKey)
                   ) {
                     return null;
@@ -1767,11 +1776,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     liveDraft.attachments.length > 0 ||
                     liveDraft.context !== undefined ||
                     freshContext;
+                  const attachmentHold =
+                    liveDraft.attachments.length > 0
+                      ? retainDetachedVoiceAttachments(targetEnvironmentId, liveDraft.attachments)
+                      : null;
                   if (hasPreExisting) {
                     clearComposerDraftContent(composerDraftKey, { deferAttachmentCleanup: true });
                     if (freshContext) setFreshSessionPending(composerDraftKey, false);
                   }
-                  const state = { restored: false, consumed: false };
+                  const state = { restored: false, consumed: false, released: false };
+                  const release = () => {
+                    if (state.released) return;
+                    state.released = true;
+                    if (!attachmentHold) return;
+                    const latestAttachments = attachmentHold.release();
+                    scheduleUnusedComposerAttachmentCleanup(latestAttachments);
+                  };
                   return {
                     text: liveDraft.text,
                     selection:
@@ -1782,10 +1802,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       liveDraft.attachments.length > 0 ||
                       liveDraft.context !== undefined ||
                       freshContext,
-                    payload: { draft: liveDraft, freshContext, state },
+                    payload: { draft: liveDraft, freshContext, attachmentHold, state },
                     restore: () => {
-                      if (state.restored || state.consumed || !hasPreExisting) return;
+                      if (state.restored || state.consumed || !hasPreExisting) {
+                        release();
+                        return;
+                      }
                       state.restored = true;
+                      const latestAttachments =
+                        attachmentHold?.getAttachments() ?? liveDraft.attachments;
                       if (liveDraft.text.length > 0 || liveDraft.context !== undefined) {
                         void mergeComposerDraftContent(composerDraftKey, {
                           text: liveDraft.text,
@@ -1793,24 +1818,33 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           attachments: [],
                         });
                       }
-                      if (liveDraft.attachments.length > 0) {
-                        appendComposerDraftAttachments(composerDraftKey, liveDraft.attachments, {
+                      if (latestAttachments.length > 0) {
+                        appendComposerDraftAttachments(composerDraftKey, latestAttachments, {
                           restore: true,
                         });
                       }
                       if (freshContext) setFreshSessionPending(composerDraftKey, true);
+                      release();
                     },
+                    release,
                   };
                 },
                 sendDetachedDraft: async (snapshot, finalText) => {
                   const payload = snapshot.payload as {
                     readonly draft: ComposerDraft;
                     readonly freshContext: boolean;
-                    readonly state: { restored: boolean; consumed: boolean };
+                    readonly attachmentHold: DetachedVoiceAttachmentHold | null;
+                    readonly state: { restored: boolean; consumed: boolean; released: boolean };
                   };
+                  const latestAttachments =
+                    payload.attachmentHold?.getAttachments() ?? payload.draft.attachments;
+                  const detachedDraft: ComposerDraft =
+                    latestAttachments === payload.draft.attachments
+                      ? payload.draft
+                      : { ...payload.draft, attachments: latestAttachments };
                   if (isDraftThread && onSendDetachedDraftProp) {
                     const result = await onSendDetachedDraftProp({
-                      draft: payload.draft,
+                      draft: detachedDraft,
                       text: finalText,
                     });
                     if (result.ok) {
@@ -1822,7 +1856,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     environmentId: targetEnvironmentId,
                     threadId: targetThreadId,
                     detachedDraft: {
-                      ...payload.draft,
+                      ...detachedDraft,
                       text: finalText,
                       freshContext: payload.freshContext,
                     },
@@ -1846,22 +1880,47 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 environmentId: targetEnvironmentId,
                 threadId: targetThreadId,
               });
-              return result.ok
-                ? { ok: true, messageId: result.messageId ?? undefined }
-                : { ok: false, reason: result.reason };
+              if (result.ok) {
+                armAgentAwarenessLiveActivityForLocalWork({
+                  environmentId: targetEnvironmentId,
+                  threadTitle: targetThreadTitle,
+                  projectTitle: targetEnvironmentLabel,
+                });
+                return { ok: true, messageId: result.messageId ?? undefined };
+              }
+              return { ok: false, reason: result.reason };
             }
             if (!focused && isDraftThread && onSendDetachedDraftProp) {
+              if (appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]) {
+                return { ok: false, reason: m(msg`Finishing context import…`) };
+              }
+              if (hasPreparingComposerAttachments(composerDraftKey)) {
+                return { ok: false, reason: m(msg`Preparing attachments…`) };
+              }
               const liveDraft = getComposerDraftSnapshot(composerDraftKey);
               const result = await onSendDetachedDraftProp({
                 draft: liveDraft,
                 text: liveDraft.text,
               });
               if (result.ok) {
-                clearComposerDraftContent(composerDraftKey, {
-                  clearModelSelection: true,
-                  clearWorkspaceSelection: true,
-                  deferAttachmentCleanup: true,
-                });
+                const currentDraft = getComposerDraftSnapshot(composerDraftKey);
+                const draftUnchanged =
+                  currentDraft.text === liveDraft.text &&
+                  currentDraft.context === liveDraft.context &&
+                  currentDraft.attachments.length === liveDraft.attachments.length &&
+                  currentDraft.attachments.every(
+                    (attachment, index) => attachment.id === liveDraft.attachments[index]?.id,
+                  );
+                if (draftUnchanged) {
+                  clearComposerDraftContent(composerDraftKey, {
+                    clearModelSelection: true,
+                    clearWorkspaceSelection: true,
+                    deferAttachmentCleanup: true,
+                  });
+                  void flushComposerDrafts().catch((error) => {
+                    console.warn("[composer-drafts] failed to persist a sent draft", error);
+                  });
+                }
               }
               return result;
             }
@@ -1890,7 +1949,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 reason: m(msg`This connection cannot control this task.`),
               };
             }
-            if (contextImports[composerDraftKey]) {
+            if (appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]) {
               return { ok: false, reason: m(msg`Finishing context import…`) };
             }
             if (modelUnavailable) {
@@ -2195,7 +2254,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     return Math.max(compactEditorExpansion.value, accessoryProgress);
   });
   const busyRimOpacity = useSharedValue(0);
-  const busyRimOwnerRef = useRef(composerOwnerKey);
+  const busyRimOwnerRef = useRef<string | null>(null);
   const showActiveTurnRimCandidate =
     props.activeThreadBusy && !props.hidden && !isRecordingDictation;
 
@@ -2228,7 +2287,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     return () => {
       clearTimeout(timer);
     };
-  }, [busyRimOpacity, composerOwnerKey, reducedMotion, showActiveTurnRimCandidate]);
+  }, [
+    busyRimOpacity,
+    busyRimOwnerRef,
+    composerOwnerKey,
+    reducedMotion,
+    showActiveTurnRimCandidate,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active-turn rim timing animation on unmount
   useEffect(
@@ -2471,7 +2536,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
-    if (!canTapSend || nativePasteSubmit.isPending()) return;
+    if (
+      !canTapSend ||
+      nativePasteSubmit.isPending() ||
+      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+    )
+      return;
     if (isRecordingDictation) {
       if (
         queuedEdit === null &&
@@ -2508,7 +2578,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       handleDictationSend(followUp);
       return;
     }
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (
+      isSubmissionLocked ||
+      sendBlockedReason !== null ||
+      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+    )
+      return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
     await dispatchMountedSend(followUp);
@@ -3386,6 +3461,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerAddSecretSheet
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
+          draftKey={addingSecret.draftKey}
           takenNames={addingSecret.takenNames}
           onAdded={insertSecretReference}
           onClose={() => setAddingSecret(null)}

@@ -81,6 +81,7 @@ import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentProjectCloneListAtom, useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
@@ -924,16 +925,26 @@ export function NewTaskDraftScreen(props: {
         reason: gt`The target chat changed while transcribing. Review and send manually.`,
       };
     }
-    if (
-      cloneBlocksStart ||
-      !isIncomingShareReady ||
-      isImportingShare ||
-      isComposerInteractionLocked
-    ) {
+    const activeClone = appAtomRegistry
+      .get(environmentProjectCloneListAtom(selectedProject.environmentId))
+      .find((clone) => clone.projectId === selectedProject.id);
+    const liveCloneBlocksStart =
+      awaitingKnownClone || (activeClone !== undefined && activeClone.phase !== "done");
+    const liveImportingShare =
+      flowKey !== undefined && appAtomRegistry.get(incomingShareImports.inFlightAtom(flowKey));
+    if (liveCloneBlocksStart) {
+      return { ok: false, reason: gt`Wait for the project clone to finish.` };
+    }
+    if (!isIncomingShareReady || liveImportingShare || isIncomingShareTransferPending) {
+      return { ok: false, reason: gt`Wait for shared content to finish importing.` };
+    }
+    if (flow.submitting) {
       return { ok: false, reason: setupBlockReason ?? gt`Wait a moment before sending.` };
     }
+    const runtime = getEnvironmentRuntimeState(selectedProject.environmentId);
+    const liveConnected = runtime?.connectionState === "connected";
     if (
-      environmentConnected &&
+      liveConnected &&
       !readEnvironmentScope(selectedProject.environmentId, AuthOrchestrationOperateScope)
     ) {
       return { ok: false, reason: gt`This connection cannot control this task.` };
@@ -942,22 +953,28 @@ export function NewTaskDraftScreen(props: {
       ...input.draft,
       text: input.text,
     };
+    const liveServerConfig = serverConfigForCwd(
+      runtime?.serverConfig ??
+        appAtomRegistry.get(serverEnvironment.configValueAtom(selectedProject.environmentId)),
+      flow.workspaceCwd,
+    );
+    const liveUploadStates = appAtomRegistry.get(composerAttachmentUploadsAtom);
     const detachedDirectRoute = isDirectUploadConnection(
       Option.getOrNull(
         appAtomRegistry.get(
           environmentSession.preparedConnectionValueAtom(selectedProject.environmentId),
         ),
       ),
-      selectedEnvironmentServerConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
+      liveServerConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
     );
     const detachedAttachmentBlockReason = composerAttachmentUploadBlockReason(
       {
         environmentId: selectedProject.environmentId,
         attachments: mergedDraft.attachments,
-        connected: environmentConnected,
-        serverConfig: selectedEnvironmentServerConfig,
+        connected: liveConnected,
+        serverConfig: liveServerConfig,
         directRoute: detachedDirectRoute,
-        states: uploadStates,
+        states: liveUploadStates,
       },
       m,
     );
@@ -966,7 +983,7 @@ export function NewTaskDraftScreen(props: {
     }
     const modelSelection =
       resolveSelectableModelSelection(
-        selectedEnvironmentServerConfig,
+        liveServerConfig,
         mergedDraft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
@@ -984,12 +1001,8 @@ export function NewTaskDraftScreen(props: {
       return { ok: false, reason: gt`Choose a base branch before creating a worktree.` };
     }
     if (
-      environmentConnected &&
-      isModelSelectionUnavailable(
-        selectedEnvironmentServerConfig,
-        modelSelection,
-        selectedProject.id,
-      )
+      liveConnected &&
+      isModelSelectionUnavailable(liveServerConfig, modelSelection, selectedProject.id)
     ) {
       return { ok: false, reason: gt`The selected model is unavailable.` };
     }
@@ -1023,19 +1036,17 @@ export function NewTaskDraftScreen(props: {
     }
 
     const detachedAttachmentsUploading =
-      environmentConnected &&
+      liveConnected &&
       composerAttachmentsStillUploading({
         environmentId: selectedProject.environmentId,
         attachments: mergedDraft.attachments,
-        serverConfig: selectedEnvironmentServerConfig,
+        serverConfig: liveServerConfig,
         directRoute: detachedDirectRoute,
-        states: uploadStates,
+        states: liveUploadStates,
       });
     const message = flow.buildPendingTaskMessage(makeTurnCommandMetadata(), {
       currentCheckoutBranch:
-        !environmentConnected || detachedAttachmentsUploading
-          ? null
-          : flow.currentCheckoutBranchName,
+        !liveConnected || detachedAttachmentsUploading ? null : flow.currentCheckoutBranchName,
       draftOverride: mergedDraft,
     });
     if (!message) {
@@ -1089,6 +1100,10 @@ export function NewTaskDraftScreen(props: {
         deferAttachmentCleanup: true,
       });
     }
+    // The outbox already holds the task; a kill before the debounced save would bring the draft back.
+    void flushComposerDrafts().catch((error) => {
+      console.warn("[composer-drafts] failed to persist a sent draft", error);
+    });
     scheduleUnusedComposerAttachmentCleanup(mergedDraft.attachments);
     return { ok: true, messageId: message.messageId };
   }

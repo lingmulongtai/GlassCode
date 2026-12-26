@@ -22,6 +22,23 @@ import { fillPendingSecretRequest } from "./SecretRequestCard";
 
 type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
 
+function stripFilledSecretFromDraft(
+  draftKey: string,
+  expectedText: string,
+  pasted: string,
+  expectedStart: number,
+): void {
+  try {
+    const { text } = getComposerDraftSnapshot(draftKey);
+    const start = text === expectedText ? expectedStart : text.indexOf(pasted);
+    if (start >= 0) {
+      insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
+    }
+  } finally {
+    setComposerContextImporting(draftKey, false);
+  }
+}
+
 /**
  * Web's pasted-key chips for a native editor that reports short pastes only as text changes:
  * an edit that inserts a recognized key offers to save it out of chat in place of the text.
@@ -58,10 +75,8 @@ export function useSecurePastedKeys(input: {
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
     const references: string[] = [];
     let failed = false;
-    // Holds sends and edits until the references are in, as a context import does; leaving or
-    // discarding the draft aborts the operation so a late result stays out of it.
+    // Leaving or discarding the draft aborts the operation so a late result stays out of it.
     const operation = startComposerDraftOperation(draftKey);
-    setComposerContextImporting(draftKey, true);
     const storeAll = async () => {
       for (const secret of paste.secrets) {
         const result = await storeKey({
@@ -78,7 +93,6 @@ export function useSecurePastedKeys(input: {
       }
     };
     await storeAll().finally(() => {
-      setComposerContextImporting(draftKey, false);
       operation.finish();
     });
     if (operation.signal.aborted) return;
@@ -114,20 +128,23 @@ export function useSecurePastedKeys(input: {
     ) {
       const { draftKey } = input;
       const pasted = next.slice(paste.start, paste.end);
+      setComposerContextImporting(draftKey, true);
       // The native editor drops an edit made inside its own change event, so remove it a frame
       // later, finding it again if another edit moved it first.
-      requestAnimationFrame(() => {
-        const { text } = getComposerDraftSnapshot(draftKey);
-        const start = text === next ? paste.start : text.indexOf(pasted);
-        if (start < 0) return;
-        insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
-      });
+      requestAnimationFrame(() => stripFilledSecretFromDraft(draftKey, next, pasted, paste.start));
       return;
     }
     if (!input.canStore) return;
+    const { draftKey } = input;
     offering.current = true;
+    let finished = false;
+    // Hold sends while the confirmation dialog and secret storage run so raw keys cannot dispatch.
+    setComposerContextImporting(draftKey, true);
     const done = () => {
+      if (finished) return;
+      finished = true;
       offering.current = false;
+      setComposerContextImporting(draftKey, false);
     };
     const names = paste.secrets.map((secret) => secret.name).join(", ");
     const single = paste.secrets.length === 1;
@@ -140,6 +157,6 @@ export function useSecurePastedKeys(input: {
       confirmText: gt`Save privately`,
       onCancel: done,
       onConfirm: () => void secure(paste, next).finally(done),
-    });
+    }).catch(done);
   };
 }

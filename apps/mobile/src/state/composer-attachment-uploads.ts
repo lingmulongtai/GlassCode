@@ -40,6 +40,11 @@ import {
 } from "./thread-outbox";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
+  detachedVoiceAttachmentSourcesAtom,
+  setDetachedVoiceAttachmentUpload,
+  type DetachedVoiceAttachmentSource,
+} from "./detached-voice-attachments";
+import {
   ComposerDraftPersistenceError,
   type ComposerDraft,
   composerDraftsAtom,
@@ -185,6 +190,7 @@ type ComposerAttachmentUploadRequest = {
 
 export function composerAttachmentUploadRequests(input: {
   readonly drafts: Readonly<Record<string, Pick<ComposerDraft, "attachments" | "project">>>;
+  readonly detachedAttachments?: ReadonlyArray<DetachedVoiceAttachmentSource>;
   readonly queuedMessagesByThreadKey: Parameters<typeof flattenQueuedThreadMessages>[0];
   /** An edited message's attachments upload through its editor draft. */
   readonly editingQueuedMessageIds: Readonly<Record<string, true>>;
@@ -223,7 +229,11 @@ export function composerAttachmentUploadRequests(input: {
       .filter(
         (attachment) =>
           disconnected ||
-          (canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId), direct) &&
+          (canUploadComposerAttachment(
+            attachment,
+            input.serverConfigs.get(environmentId),
+            direct,
+          ) &&
             (connected ||
               (input.activeUploadKeys?.has(
                 composerAttachmentUploadKey(environmentId, attachment.id),
@@ -238,6 +248,9 @@ export function composerAttachmentUploadRequests(input: {
         composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
         draft.attachments,
       ),
+    ),
+    ...(input.detachedAttachments ?? []).flatMap((source) =>
+      uploadable(source.environmentId, source.attachments),
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
     // upload running instead of aborting it for the outbox to start over.
@@ -353,6 +366,7 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   );
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
+    detachedAttachments: Object.values(get(detachedVoiceAttachmentSourcesAtom)),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
@@ -395,6 +409,7 @@ const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUplo
       draftsChanged = setComposerDraftAttachmentUpload(key, uploaded) || draftsChanged;
     }
   }
+  setDetachedVoiceAttachmentUpload(environmentId, uploaded);
   yield* recordQueuedAttachmentUpload(environmentId, uploaded);
   if (!draftsChanged) return;
   // A failed draft save only costs a re-upload after restart; the outbox saves its own references.
@@ -485,6 +500,9 @@ export function createComposerAttachmentUploadWorker(
     const ids = new Set<string>();
     for (const draft of Object.values(appAtomRegistry.get(composerDraftUploadSourcesAtom))) {
       for (const attachment of draft.attachments) ids.add(attachment.id);
+    }
+    for (const source of Object.values(appAtomRegistry.get(detachedVoiceAttachmentSourcesAtom))) {
+      for (const attachment of source.attachments) ids.add(attachment.id);
     }
     for (const message of flattenQueuedThreadMessages(
       appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
