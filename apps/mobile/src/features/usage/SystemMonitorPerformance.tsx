@@ -8,6 +8,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RollingNumber } from "../../components/ui/RollingNumber";
@@ -24,6 +26,7 @@ import type {
   ClientThermalStatus,
 } from "../../native/deviceMonitor";
 import type { ClientThermalSample } from "./useDeviceSystemMonitor";
+import type { PcCleanupKind } from "./pcCleanupPrompt";
 import {
   formatSystemBytes,
   formatSystemRate,
@@ -733,6 +736,105 @@ const LogicalProcessorGrid = memo(function LogicalProcessorGrid(props: {
   );
 });
 
+function PcCleanupSection(props: {
+  readonly primaryKind: PcCleanupKind;
+  readonly busyKind: PcCleanupKind | null;
+  readonly palette: SystemMonitorPalette;
+  readonly onStart: (kind: PcCleanupKind) => void;
+}) {
+  const gt = useGT();
+  const accent = props.palette.devices.cpu;
+  const secondaryKind: PcCleanupKind = props.primaryKind === "memory" ? "storage" : "memory";
+  const anyBusy = props.busyKind !== null;
+
+  const renderAction = (kind: PcCleanupKind, primary: boolean) => {
+    const isBusy = props.busyKind === kind;
+    const baseLabel = kind === "memory" ? gt`Free memory` : gt`Free storage`;
+    const label = isBusy ? gt`Starting…` : baseLabel;
+    const icon =
+      kind === "storage" && !primary
+        ? ("internaldrive" as const)
+        : primary
+          ? ({ ios: "bolt.fill", android: "bolt" } as const)
+          : ({ ios: "bolt", android: "bolt" } as const);
+
+    return (
+      <Pressable
+        key={kind}
+        accessibilityRole="button"
+        accessibilityLabel={baseLabel}
+        accessibilityState={{ disabled: anyBusy, busy: isBusy }}
+        disabled={anyBusy}
+        onPress={() => props.onStart(kind)}
+        className={cn(
+          "min-h-[36px] flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-70",
+          !primary && "bg-subtle/50",
+          anyBusy && "opacity-55",
+        )}
+        style={
+          primary
+            ? {
+                backgroundColor: `rgba(${accent.heatRgb}, 0.16)`,
+                borderWidth: 1,
+                borderColor: `rgba(${accent.heatRgb}, 0.42)`,
+              }
+            : {
+                borderWidth: 1,
+                borderColor: props.palette.frameBorder,
+              }
+        }
+      >
+        {isBusy ? (
+          <AppActivityIndicator size="small" />
+        ) : (
+          <SymbolView
+            name={icon}
+            size={14}
+            tintColor={primary ? accent.text : undefined}
+            tintColorClassName={primary ? undefined : "accent-foreground-muted"}
+            type="monochrome"
+          />
+        )}
+        <Text
+          className={cn(
+            "shrink text-xs",
+            primary ? "font-t3-semibold" : "font-t3-medium text-foreground",
+          )}
+          style={primary ? { color: accent.text } : undefined}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View className="gap-2.5 border-t border-separator pt-3">
+      <View className="gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <SymbolView
+            name={{ ios: "bolt.fill", android: "bolt" }}
+            size={14}
+            tintColor={accent.text}
+            type="monochrome"
+          />
+          <Text className="min-w-0 shrink text-sm font-t3-medium text-foreground" numberOfLines={1}>
+            {gt`PC cleanup`}
+          </Text>
+        </View>
+        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+          {gt`Starts a temporary chat on this PC to safely free caches with your approval.`}
+        </Text>
+      </View>
+      <View className="flex-row flex-wrap items-center gap-2">
+        {renderAction(props.primaryKind, true)}
+        {renderAction(secondaryKind, false)}
+      </View>
+    </View>
+  );
+}
+
 export function SystemMonitorPerformance(props: {
   readonly samples: readonly SystemMonitorSample[];
   readonly latest: SystemMonitorSample;
@@ -746,6 +848,8 @@ export function SystemMonitorPerformance(props: {
   readonly lastMemoryTrim?: ClientMemoryTrimResult | null;
   readonly onFreeMemory?: () => void;
   readonly onOpenSystemSettings?: () => void;
+  readonly pcCleanupBusyKind?: PcCleanupKind | null;
+  readonly onStartPcCleanup?: ((kind: PcCleanupKind) => void) | undefined;
   readonly onScrubActiveChange: (active: boolean) => void;
   /** Phone layout only: the detail card sits below the tiles, so a tap scrolls to it. */
   readonly onRevealDetail?: ((detail: ViewInstance) => void) | undefined;
@@ -1659,6 +1763,15 @@ export function SystemMonitorPerformance(props: {
                 ) : null}
               </View>
             ) : null}
+
+            {!props.isClientDevice && props.onStartPcCleanup ? (
+              <PcCleanupSection
+                primaryKind="memory"
+                busyKind={props.pcCleanupBusyKind ?? null}
+                palette={palette}
+                onStart={props.onStartPcCleanup}
+              />
+            ) : null}
           </View>
         );
       }
@@ -1920,6 +2033,15 @@ export function SystemMonitorPerformance(props: {
                   );
                 })}
               </View>
+            ) : null}
+
+            {!props.isClientDevice && props.onStartPcCleanup ? (
+              <PcCleanupSection
+                primaryKind="storage"
+                busyKind={props.pcCleanupBusyKind ?? null}
+                palette={palette}
+                onStart={props.onStartPcCleanup}
+              />
             ) : null}
           </View>
         );

@@ -19,6 +19,7 @@ import { SystemMonitorPerformance } from "./SystemMonitorPerformance";
 import { MonitorCard } from "./SystemMonitorPrimitives";
 import { SystemMonitorProcesses } from "./SystemMonitorProcesses";
 import { useDeviceSystemMonitor } from "./useDeviceSystemMonitor";
+import { useStartPcCleanupTask } from "./useStartPcCleanupTask";
 import { useSystemMonitor, type SystemMonitorPhase } from "./useSystemMonitor";
 
 type SystemMonitorSubTab = "performance" | "processes" | "history";
@@ -174,6 +175,12 @@ export function SystemMonitorSection(props: {
   const displayedSamples = isPausedForCurrent ? frozenSnapshot.samples : liveSamples;
   const displayedHistory = isPausedForCurrent ? frozenSnapshot.history : liveHistory;
   const latest = displayedSamples.at(-1);
+  const pcCleanup = useStartPcCleanupTask({
+    environmentId,
+    computerLabel: selectedEnvironment?.label ?? latest?.static.host ?? "",
+    sample: viewingClientDevice ? null : (latest ?? null),
+  });
+  const canRunPcCleanup = !viewingClientDevice && environmentId !== null && pcCleanup.canOperate;
 
   const clock = useSystemMonitorDisplayClock({
     environmentKey: targetKey,
@@ -395,6 +402,8 @@ export function SystemMonitorSection(props: {
                 ? () => void deviceMonitor.openSystemSettings()
                 : undefined
             }
+            pcCleanupBusyKind={canRunPcCleanup ? pcCleanup.busyKind : null}
+            onStartPcCleanup={canRunPcCleanup ? pcCleanup.startCleanup : undefined}
             onScrubActiveChange={handleScrubActiveChange}
             onRevealDetail={props.onRevealDetail}
           />

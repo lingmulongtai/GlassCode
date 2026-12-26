@@ -27,6 +27,11 @@ const mockState = vi.hoisted(() => ({
     freeMemory: vi.fn(() => Promise.resolve()),
     openSystemSettings: vi.fn(() => Promise.resolve()),
   },
+  pcCleanup: {
+    canOperate: true,
+    busyKind: null as import("./pcCleanupPrompt").PcCleanupKind | null,
+    startCleanup: vi.fn(),
+  },
   appActive: true,
   useSystemMonitorCalls: [] as Array<{ readonly environmentId: unknown; readonly active: boolean }>,
   activityIndicatorAnimating: [] as Array<boolean | undefined>,
@@ -404,6 +409,9 @@ vi.mock("../../lib/appState", () => ({
 vi.mock("./useDeviceSystemMonitor", () => ({
   useDeviceSystemMonitor: () => mockState.deviceMonitor,
 }));
+vi.mock("./useStartPcCleanupTask", () => ({
+  useStartPcCleanupTask: () => mockState.pcCleanup,
+}));
 vi.mock("./useSystemMonitor", () => ({
   SYSTEM_MONITOR_HISTORY: 90,
   SYSTEM_MONITOR_INTERVAL_MS: 2000,
@@ -624,6 +632,11 @@ afterEach(() => {
     lastMemoryTrim: null,
     freeMemory: vi.fn(() => Promise.resolve()),
     openSystemSettings: vi.fn(() => Promise.resolve()),
+  };
+  mockState.pcCleanup = {
+    canOperate: true,
+    busyKind: null,
+    startCleanup: vi.fn(),
   };
   mockState.appActive = true;
   mockState.useSystemMonitorCalls.length = 0;
@@ -1807,5 +1820,131 @@ describe("SystemMonitorSection component rendering", () => {
       settingsBtn!.click();
     });
     expect(openSystemSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders PC cleanup actions on Memory and Disk panes for operable remote PCs and hides them without permission or on local client device", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const startCleanup = vi.fn();
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [FULL_V6_SAMPLE],
+      history: [],
+    };
+    mockState.pcCleanup = {
+      canOperate: true,
+      busyKind: null,
+      startCleanup,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+          active
+          wide={false}
+        />,
+      );
+    });
+
+    // Switch to Memory tile -> PC cleanup renders with Free memory first, Free storage second.
+    const memoryTile = container.querySelector('button[aria-label^="Memory:"]');
+    expect(memoryTile).not.toBeNull();
+    act(() => {
+      (memoryTile as HTMLButtonElement).click();
+    });
+
+    expect(container.textContent).toContain("PC cleanup");
+    const memFreeButton = container.querySelector('button[aria-label="Free memory"]');
+    const memStorageButton = container.querySelector('button[aria-label="Free storage"]');
+    expect(memFreeButton).not.toBeNull();
+    expect(memStorageButton).not.toBeNull();
+    act(() => {
+      (memFreeButton as HTMLButtonElement).click();
+      (memStorageButton as HTMLButtonElement).click();
+    });
+    expect(startCleanup).toHaveBeenNthCalledWith(1, "memory");
+    expect(startCleanup).toHaveBeenNthCalledWith(2, "storage");
+
+    // Switch to Disk tile -> PC cleanup renders with Free storage & Free memory actions.
+    const diskTile = container.querySelector('button[aria-label^="Disk 0"]');
+    expect(diskTile).not.toBeNull();
+    act(() => {
+      (diskTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain("PC cleanup");
+    const diskStorageButton = container.querySelector('button[aria-label="Free storage"]');
+    const diskMemoryButton = container.querySelector('button[aria-label="Free memory"]');
+    expect(diskStorageButton).not.toBeNull();
+    expect(diskMemoryButton).not.toBeNull();
+    act(() => {
+      (diskStorageButton as HTMLButtonElement).click();
+    });
+    expect(startCleanup).toHaveBeenNthCalledWith(3, "storage");
+
+    // Without operate scope, PC cleanup controls must stay hidden.
+    mockState.pcCleanup = {
+      canOperate: false,
+      busyKind: null,
+      startCleanup,
+    };
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+          active
+          wide={false}
+        />,
+      );
+    });
+    expect(container.textContent).not.toContain("PC cleanup");
+    expect(container.querySelector('button[aria-label="Free storage"]')).toBeNull();
+
+    // On local client device, PC cleanup must stay hidden on both Memory and Storage panes.
+    mockState.pcCleanup = {
+      canOperate: true,
+      busyKind: null,
+      startCleanup,
+    };
+    mockState.deviceMonitor = {
+      ...mockState.deviceMonitor,
+      supported: true,
+      samples: [
+        {
+          ...V5_SAMPLE,
+          static: { ...V5_SAMPLE.static, host: "Pixel 9 Pro", os: "Android 15" },
+          disk: {
+            read: 0,
+            write: 0,
+            active: 0,
+            volumes: [
+              { name: "Internal", label: "Storage", size: 256 * 1024 ** 3, free: 120 * 1024 ** 3 },
+            ],
+          },
+        },
+      ],
+    };
+    act(() => {
+      root.render(<SystemMonitorSection environments={[]} active wide={false} />);
+    });
+    const clientMemTile = container.querySelector('button[aria-label^="Memory:"]');
+    expect(clientMemTile).not.toBeNull();
+    act(() => {
+      (clientMemTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).not.toContain("PC cleanup");
+
+    const clientStorageTile = container.querySelector('button[aria-label^="Storage:"]');
+    expect(clientStorageTile).not.toBeNull();
+    act(() => {
+      (clientStorageTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).not.toContain("PC cleanup");
   });
 });
