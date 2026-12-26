@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { MessageId, PROMPT_SUGGESTION_LANGUAGES, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROMPT_SUGGESTION_LANGUAGES } from "@t3tools/contracts/settings";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import {

@@ -1,16 +1,19 @@
 import type {
   EnvironmentId as EnvironmentIdType,
+  ThreadId as ThreadIdType,
+} from "@t3tools/contracts/baseSchemas";
+import type {
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  ThreadId as ThreadIdType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";

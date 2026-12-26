@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
-  ProviderDriverKind,
   USAGE_CONTRACT_VERSION,
-  type EnvironmentId,
-  type ServerProviderUsageWindow,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
   type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 
 import { collectLimitPools, type LimitAccount } from "./usageLimits.ts";

@@ -1,8 +1,11 @@
 import {
-  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
+  isCompactionCommandMessage,
   isDelegatedAppThread,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
   type PromptSuggestionLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
@@ -10,6 +13,39 @@ import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
+
+// A delivered steer has its own sender and attachments, with no inline history from the opening prompt.
+export function promptSuggestionSource(
+  turn: ProviderAdapterTurnInput,
+  steer: ProviderAdapterTurnInput["message"] | undefined,
+) {
+  if (steer === undefined) return turn;
+  const { appThread, threadId, runId } = turn;
+  return { appThread, threadId, runId, message: steer };
+}
+
+// Check the current send. Tasks inherit their author's identity and imports lose the original sender.
+export function canSuggestPrompt(turn: {
+  readonly appThread: ProviderAdapterTurnInput["appThread"];
+  readonly message: Omit<ProviderAdapterTurnInput["message"], "messageId">;
+  readonly resume?: boolean;
+  readonly restartContinuationOfRunId?: ProviderAdapterTurnInput["restartContinuationOfRunId"];
+}): boolean {
+  const { message } = turn;
+  return (
+    !turn.resume &&
+    turn.restartContinuationOfRunId === undefined &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    message.scheduledTaskId === undefined &&
+    !isDelegatedAppThread(turn.appThread) &&
+    !isCompactionCommandMessage({
+      role: "user",
+      text: message.text,
+      attachments: message.attachments,
+    })
+  );
+}
 
 export const MAX_PROMPT_SUGGESTION_CHOICES = 3;
 

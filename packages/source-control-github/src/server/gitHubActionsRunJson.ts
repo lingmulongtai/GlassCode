@@ -4,7 +4,7 @@ import {
   GitHubActionsRun,
   type GitHubActionsJob,
   type GitHubActionsStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubActions";
 
 const RawActor = Schema.Struct({
   login: Schema.optional(Schema.NullOr(Schema.String)),

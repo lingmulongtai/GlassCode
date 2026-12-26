@@ -1,4 +1,10 @@
-import { CommandId, EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,6 +29,8 @@ export const PendingThreadTriage = Schema.Struct({
   seenUnsettledAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   seenSnoozedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   seenPinnedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  /** Persisted before replay sends the entry so undo cannot assume it never reached the server. */
+  attempted: Schema.optionalKey(Schema.Boolean),
 });
 export type PendingThreadTriage = typeof PendingThreadTriage.Type;
 export type PendingThreadTriages = ReadonlyArray<PendingThreadTriage>;

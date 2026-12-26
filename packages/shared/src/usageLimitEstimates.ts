@@ -1,9 +1,9 @@
 // oxlint-disable effecttsgo/global-date -- Window boundary math converts calendar day strings and rolling hourly windows using wall-clock epoch milliseconds via Intl.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
   USAGE_CONTRACT_VERSION,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ServerProviderUsageWindow,
   type UsageBucket,
   type UsageProviderKind,
   type UsageResolution,
@@ -11,7 +11,7 @@ import {
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 import { formatModelSlugName } from "./model.ts";
 import { makeWindow } from "./usageFormat.ts";
@@ -57,6 +57,7 @@ const DRIVER_TO_USAGE_PROVIDER: Readonly<Record<string, UsageProviderKind>> = {
   claudeAgent: "claude",
   antigravity: "antigravity",
   cursor: "cursor",
+  githubCopilot: "githubCopilot",
   opencode: "opencode",
   pi: "pi",
   muse: "muse",

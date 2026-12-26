@@ -1,15 +1,10 @@
-import {
-  AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderInstanceId,
-  UsageDay,
-  WS_METHODS,
-  type AuthSessionState,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type UsageSummary,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -22,8 +17,9 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
 import {
@@ -48,6 +44,7 @@ import {
   nudgeReconnectDuringUpdateRestart,
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
+  splitMoreInfoLink,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
 } from "./server.ts";
@@ -263,6 +260,35 @@ describe("server state projection", () => {
       });
     }),
   );
+
+  it("splits a trailing T3 docs More info link and rejects other or unsafe URLs", () => {
+    const url =
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
+    expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
+      text: "Server update failed: Restart first.",
+      moreInfoUrl: url,
+    });
+    expect(splitMoreInfoLink("Server update failed: Disk full.")).toEqual({
+      text: "Server update failed: Disk full.",
+      moreInfoUrl: null,
+    });
+    expect(splitMoreInfoLink("Failed. More info: javascript:alert(1)")).toEqual({
+      text: "Failed. More info: javascript:alert(1)",
+      moreInfoUrl: null,
+    });
+    expect(splitMoreInfoLink("Failed. More info: https://example.com/phish")).toEqual({
+      text: "Failed. More info: https://example.com/phish",
+      moreInfoUrl: null,
+    });
+    expect(
+      splitMoreInfoLink(
+        "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+      ),
+    ).toEqual({
+      text: "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+      moreInfoUrl: null,
+    });
+  });
 
   it("prefers an active session config over cache until a live event arrives", () => {
     const config = (source: string, serverVersion: string) =>

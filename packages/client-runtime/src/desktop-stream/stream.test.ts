@@ -1,4 +1,4 @@
-import { DESKTOP_STREAM_FRAME_MAGIC } from "@t3tools/contracts";
+import { DESKTOP_STREAM_FRAME_MAGIC } from "@t3tools/contracts/desktopStream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

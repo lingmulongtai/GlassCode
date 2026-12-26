@@ -19,11 +19,16 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function headingPlainText(node: RootContent | PhrasingContent): string {
+function headingPlainText(node: RootContent | PhrasingContent, source: string): string {
   if (node.type === "break") return " ";
   if (node.type === "text" || node.type === "inlineCode") return node.value;
   if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
-  if ("children" in node) return node.children.map(headingPlainText).join("");
+  if (node.type === "linkReference") {
+    const start = node.position?.start.offset ?? 0;
+    const end = node.position?.end.offset ?? start;
+    return source.slice(start, end);
+  }
+  if ("children" in node) return node.children.map((child) => headingPlainText(child, source)).join("");
   return "";
 }
 
@@ -32,15 +37,22 @@ function isSelfContainedTitle(line: string): boolean {
 }
 
 function* planHeadings(lines: readonly string[]) {
-  const first = lines[0] ?? "";
+  const titleLine = lines.findIndex((line) => !/^[ \t]*$/.test(line));
+  const first = titleLine >= 0 ? (lines[titleLine] ?? "") : "";
   const nextNonEmpty = lines
-    .find((line, index) => index > 0 && line.trim())
+    .find((line, index) => index > titleLine && line.trim())
     ?.trim()
     .toLowerCase();
   // Only link references can need later definitions in an ATX title. Plain ATX summaries are
   // handled directly, while underlined or Markdown-formatted Summary headings need the parser.
-  const titleOnly = isSelfContainedTitle(first) && !nextNonEmpty?.includes("summary");
-  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
+  const titleOnly =
+    titleLine >= 0 &&
+    Boolean(headingText(first)) &&
+    (!first.includes("[") || !lines.some((line) => line.includes("]:"))) &&
+    !nextNonEmpty?.includes("summary");
+  const source = titleOnly ? lines.slice(0, titleLine + 1) : lines;
+  const parsedSource = source.join("\n");
+  for (const node of planParser.parse(parsedSource).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
@@ -52,7 +64,7 @@ function* planHeadings(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    const plainText = headingPlainText(node)
+    const plainText = headingPlainText(node, parsedSource)
       .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
       .trim();
     if (heading) yield { index, end, text: heading, plainText, node };
@@ -93,9 +105,16 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   for (const line of lines) {
     if (commentStart < 0 && /^ {0,3}<!--/.test(line)) commentStart = start;
     if (commentStart < 0 && line.trim().length > 0 && headingText(line) !== "") break;
-    const end = commentStart >= 0 ? line.indexOf("-->") : -1;
-    if (end >= 0) {
-      if (preambleBlocks.length > 0 || line.slice(end + 3).trim()) {
+    let cursor = 0;
+    while (commentStart >= 0) {
+      const end = line.indexOf("-->", cursor);
+      if (end < 0) break;
+      const rest = line.slice(end + 3).trimStart();
+      if (rest.startsWith("<!--") && rest.includes("-->", 4)) {
+        cursor = line.length - rest.length;
+        continue;
+      }
+      if (preambleBlocks.length > 0 || rest) {
         preambleBlocks.push({ start: commentStart, end: start + 1 });
       }
       commentStart = -1;

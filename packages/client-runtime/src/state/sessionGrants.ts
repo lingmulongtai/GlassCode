@@ -1,15 +1,17 @@
 import {
   type AuthEnvironmentScope,
   AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import {
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,
-  EnvironmentScopeRequiredError,
-  sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   RemoteEnvironmentAuthFetchError,

@@ -9,7 +9,7 @@ import {
   type GitHubProfileExtras,
   type GitHubRepositoryActivity,
   type GitHubRepositoryCounts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import {
   isGitHubRepositoryUrl,
