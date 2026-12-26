@@ -2827,6 +2827,8 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Workstation",
+  "1a8fedf810196e8b": "Phone",
+  "b585cb5c11291d11": "Tablet",
   "02f954df6654aca8": "Pulling latest changes...",
   "d200c02e56cb9211": "Starting source control action...",
   "ee305820609daa52": ["Create ", ["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }]],

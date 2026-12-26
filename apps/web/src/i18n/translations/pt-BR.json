@@ -3273,6 +3273,8 @@
   "b787aa9ced655c64": "Notebook",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Estação de trabalho",
+  "1a8fedf810196e8b": "Celular",
+  "b585cb5c11291d11": "Tablet",
   "02f954df6654aca8": "Fazendo pull das alterações mais recentes...",
   "d200c02e56cb9211": "Iniciando ação de controle de versão...",
   "ee305820609daa52": ["Criar ", ["term", "select", { "cr": "solicitação de alteração", "mr": "MR", "other": "PR" }]],

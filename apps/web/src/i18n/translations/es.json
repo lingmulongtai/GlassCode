@@ -3309,6 +3309,8 @@
   "b787aa9ced655c64": "Portátil",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Estación de trabajo",
+  "1a8fedf810196e8b": "Teléfono",
+  "b585cb5c11291d11": "Tableta",
   "02f954df6654aca8": "Obteniendo los últimos cambios...",
   "d200c02e56cb9211": "Iniciando la acción de control de versiones...",
   "ee305820609daa52": ["Crear ", ["term", "select", { "cr": "solicitud de cambios", "mr": "MR", "other": "PR" }]],

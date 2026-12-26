@@ -3335,6 +3335,8 @@
   "b787aa9ced655c64": "Ordinateur portable",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Station de travail",
+  "1a8fedf810196e8b": "Téléphone",
+  "b585cb5c11291d11": "Tablette",
   "02f954df6654aca8": "Récupération des dernières modifications...",
   "d200c02e56cb9211": "Lancement de l’action de gestion de versions...",
   "ee305820609daa52": ["Créer une ", ["term", "select", { "cr": "demande de modification", "mr": "MR", "other": "PR" }]],

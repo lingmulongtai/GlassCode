@@ -3423,6 +3423,8 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini-PC",
   "e72aa4c8d6e56a06": "Workstation",
+  "1a8fedf810196e8b": "Smartphone",
+  "b585cb5c11291d11": "Tablet",
   "02f954df6654aca8": "Neueste Änderungen werden gepullt...",
   "d200c02e56cb9211": "Versionskontrollaktion wird gestartet...",
   "ee305820609daa52": [["term", "select", { "cr": "Änderungsanfrage erstellen", "mr": "MR erstellen", "other": "PR erstellen" }]],
