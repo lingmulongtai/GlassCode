@@ -270,9 +270,6 @@ internal class ComposeSurfaceDrawCache {
   private var rimHeight = -1f
   private var rimColor = Color.Unspecified
   private var rimBrush: Brush? = null
-  private var ambientWidth = -1f
-  private var ambientHeight = -1f
-  private var ambientBrush: Brush? = null
   private var hasAssignedRenderEffect = false
   private var lastRenderEffect: androidx.compose.ui.graphics.RenderEffect? = null
   private var hasRecordedBlurLayer = false
@@ -322,24 +319,6 @@ internal class ComposeSurfaceDrawCache {
     return BlurEffect(radius, radius, TileMode.Clamp).also {
       blurRadius = radius
       blurEffect = it
-    }
-  }
-
-  fun contentAmbientBrush(width: Float, height: Float): Brush {
-    val existing = ambientBrush
-    if (existing != null && ambientWidth == width && ambientHeight == height) {
-      return existing
-    }
-    return Brush.linearGradient(
-      0f to Color.White.copy(alpha = 0.08f),
-      0.5f to Color(0xFF0E121E).copy(alpha = 0.04f),
-      1f to Color.White.copy(alpha = 0.06f),
-      start = Offset.Zero,
-      end = Offset(width, height),
-    ).also {
-      ambientWidth = width
-      ambientHeight = height
-      ambientBrush = it
     }
   }
 
@@ -408,7 +387,7 @@ fun ComposeGlassSurface(
   val material = scaleGlassMaterialByStrength(baseMaterial, lensStrength)
   val effectiveRim = rim.copy(alpha = material.rim)
   val effectiveTint = tint.copy(alpha = material.tint)
-  val effectiveFallback = fallback.copy(alpha = tuning.tint ?: fallback.alpha)
+  val effectiveFallback = fallback.copy(alpha = resolveGlassFallbackAlpha(fallback.alpha))
   val blurLayer = rememberGraphicsLayer()
   val lens = remember {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
@@ -1137,8 +1116,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       blurLayer.record {
         var anyDrawn = false
         if (drawNativeLayer) {
-          if (!hasWallpaper && hasContent && !canSampleLocal) {
-            drawRect(brush = drawCache.contentAmbientBrush(size.width, size.height))
+          if (
+            shouldFillOpaqueContentBackdropBase(
+              hasWallpaper = hasWallpaper,
+              hasContent = hasContent,
+              hasLocalBackdrop = canSampleLocal,
+            )
+          ) {
+            drawRect(color = Color(ASCII_CONTENT_BACKDROP_BASE_COLOR))
           }
           drawIntoCanvas { canvas ->
             val nativeCanvas = canvas.nativeCanvas

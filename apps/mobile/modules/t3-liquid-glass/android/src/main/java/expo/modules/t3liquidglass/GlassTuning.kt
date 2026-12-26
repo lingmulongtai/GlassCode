@@ -198,6 +198,30 @@ data class GlassMaterial(
 
 internal const val GLASS_ALPHA_QUANTUM_STEPS = 64
 
+// Matches AsciiAnimalsBackdrop's dark canvas (#0a0c11) so live content lenses stay opaque over
+// ASCII Animals instead of letting crisp unblurred text bleed through a translucent veil.
+internal val ASCII_CONTENT_BACKDROP_BASE_COLOR: Int = 0xFF0A0C11.toInt()
+
+/**
+ * Fallback fill alpha when no live blurred backdrop is drawn. Preserves the caller's fallback
+ * opacity instead of overriding it with the live-backdrop `tuning.tint` (which defaults to 0.2).
+ */
+internal fun resolveGlassFallbackAlpha(
+  fallbackAlpha: Float,
+  materializedAlpha: Float = 1f,
+): Float {
+  val safeFallback = if (fallbackAlpha.isFinite()) fallbackAlpha.coerceIn(0f, 1f) else 0f
+  val safeMaterialized =
+    if (materializedAlpha.isFinite()) materializedAlpha.coerceIn(0f, 1f) else 1f
+  return (safeFallback * safeMaterialized).coerceIn(0f, 1f)
+}
+
+internal fun shouldFillOpaqueContentBackdropBase(
+  hasWallpaper: Boolean,
+  hasContent: Boolean,
+  hasLocalBackdrop: Boolean = false,
+): Boolean = !hasWallpaper && hasContent && !hasLocalBackdrop
+
 /** Quantizes accumulated view alpha [0..1] to 1/64 steps for stable cache keys. */
 internal fun quantizeGlassAlpha(alpha: Float): Int {
   if (!alpha.isFinite()) return GLASS_ALPHA_QUANTUM_STEPS

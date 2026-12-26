@@ -1320,12 +1320,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
+    val missingDisplayList =
+      !hasRecordedDisplayList ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && contentNode?.hasDisplayList() != true)
     if (
       visibility == View.VISIBLE &&
       isAttachedToWindow &&
       active &&
       isShown &&
-      !hasRecordedDisplayList &&
+      !hostsWebView &&
+      missingDisplayList &&
       T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
     ) {
       pendingContentRecord = true

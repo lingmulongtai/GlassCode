@@ -313,7 +313,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     )
 
     val barTint = if (dark) Color(0xFF222226).copy(alpha = 0.46f) else Color.White.copy(alpha = 0.58f)
-    val barFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.88f)
+    val barFallback = if (dark) Color(0xFF141822).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
     val barRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
@@ -798,7 +798,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
     val railTint = if (dark) Color(0xFF222226).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.72f)
-    val railFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.78f) else Color(0xFFF4F6FB).copy(alpha = 0.92f)
+    val railFallback = if (dark) Color(0xFF141822).copy(alpha = 0.90f) else Color(0xFFF4F6FB).copy(alpha = 0.94f)
     val railRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.65f)
     val railIndicatorBackdrop = rememberComposeGlassBackdrop()
     val railItemSpans = remember(tabs.size) {

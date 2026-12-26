@@ -793,9 +793,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedAmbientW: Float = -1f
   private var cachedAmbientH: Float = -1f
   private var cachedAmbientColor: Int = 0
-  private var cachedContentAmbientW: Float = -1f
-  private var cachedContentAmbientH: Float = -1f
-  private val contentAmbientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private var cachedSliceTop: Int = 0
   private var cachedSliceH: Int = 0
   private var cachedUsedPreBlurredWallpaper: Boolean = false
@@ -1528,7 +1525,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     // blit our already-recorded lens without recursing or mutating our own frame tracking state.
     if (T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop) {
       val effectiveTint = withAlpha(tintColor, baseMaterial.tint)
-      val effectiveFallback = withAlpha(fallbackColor, tuning.tint ?: (Color.alpha(fallbackColor) / 255f))
+      val effectiveFallback = withAlpha(
+        fallbackColor,
+        resolveGlassFallbackAlpha(Color.alpha(fallbackColor) / 255f),
+      )
       val node = lensNode
       val drewCached =
         !nested &&
@@ -1594,7 +1594,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val effectiveTint = withAlpha(tintColor, material.tint)
     val effectiveFallback = withAlpha(
       fallbackColor,
-      (tuning.tint ?: (Color.alpha(fallbackColor) / 255f)) * materializedAlpha,
+      resolveGlassFallbackAlpha(Color.alpha(fallbackColor) / 255f, materializedAlpha),
     )
 
     val liveBackdropResult = drawLiveBackdropIfAvailable(
@@ -1856,27 +1856,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
                 ),
               )
             }
-          } else if (hasContent && !headerScrim) {
-            val sliceHf = sliceH.toFloat()
-            if (
-              contentAmbientFillPaint.shader == null ||
-              cachedContentAmbientW != w ||
-              cachedContentAmbientH != sliceHf
-            ) {
-              cachedContentAmbientW = w
-              cachedContentAmbientH = sliceHf
-              contentAmbientFillPaint.shader = LinearGradient(
-                0f,
-                0f,
-                w,
-                sliceHf,
-                CONTENT_AMBIENT_COLORS,
-                AMBIENT_STOPS,
-                Shader.TileMode.CLAMP,
-              )
-            }
-            recording.drawRect(0f, 0f, w, sliceHf, contentAmbientFillPaint)
-            anyDrawn = true
+          } else if (
+            shouldFillOpaqueContentBackdropBase(
+              hasWallpaper = false,
+              hasContent = hasContent,
+            )
+          ) {
+            recording.drawColor(ASCII_CONTENT_BACKDROP_BASE_COLOR)
           }
 
           // Concatenate inverse view->window transform so wallpaper and content drawn at window
@@ -2359,11 +2345,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
     val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
     val AMBIENT_STOPS = floatArrayOf(0f, 0.5f, 1f)
-    val CONTENT_AMBIENT_COLORS = intArrayOf(
-      Color.argb(24, 255, 255, 255),
-      Color.argb(10, 14, 18, 30),
-      Color.argb(20, 255, 255, 255),
-    )
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }
 }

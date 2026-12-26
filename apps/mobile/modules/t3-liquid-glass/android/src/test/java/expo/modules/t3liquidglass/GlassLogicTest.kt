@@ -2379,4 +2379,52 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun fallbackAlphaPreservesCallerOpacityInsteadOfLiveBackdropTuningTint() {
+    // Regression: GlassStyle().containers.tint defaults to 0.2f for live blurred glass.
+    // Unblurred fallback surfaces (e.g. popovers over ASCII Animals when hostsWebView=true)
+    // must keep their explicit fallbackColor alpha rather than collapsing to 0.2f.
+    assertEquals(0.2f, GlassStyle().containers.tint!!, 0.0001f)
+    assertEquals(0.90f, resolveGlassFallbackAlpha(0.90f), 0.0001f)
+    assertEquals(0.56f, resolveGlassFallbackAlpha(0.56f), 0.0001f)
+    assertEquals(0.08f, resolveGlassFallbackAlpha(0.08f), 0.0001f)
+    assertEquals(0f, resolveGlassFallbackAlpha(0f), 0.0001f)
+    assertEquals(0.45f, resolveGlassFallbackAlpha(0.90f, materializedAlpha = 0.5f), 0.0001f)
+    assertEquals(0f, resolveGlassFallbackAlpha(Float.NaN, materializedAlpha = 1f), 0.0001f)
+    assertEquals(1f, resolveGlassFallbackAlpha(1.5f, materializedAlpha = 2f), 0.0001f)
+  }
+
+  @Test
+  fun opaqueContentBackdropBaseFillsOnlyWhenSamplingContentWithoutWallpaperOrLocalBackdrop() {
+    assertEquals(0xFF0A0C11.toInt(), ASCII_CONTENT_BACKDROP_BASE_COLOR)
+    assertTrue(
+      shouldFillOpaqueContentBackdropBase(
+        hasWallpaper = false,
+        hasContent = true,
+        hasLocalBackdrop = false,
+      ),
+    )
+    assertFalse(
+      shouldFillOpaqueContentBackdropBase(
+        hasWallpaper = true,
+        hasContent = true,
+        hasLocalBackdrop = false,
+      ),
+    )
+    assertFalse(
+      shouldFillOpaqueContentBackdropBase(
+        hasWallpaper = false,
+        hasContent = false,
+        hasLocalBackdrop = false,
+      ),
+    )
+    assertFalse(
+      shouldFillOpaqueContentBackdropBase(
+        hasWallpaper = false,
+        hasContent = true,
+        hasLocalBackdrop = true,
+      ),
+    )
+  }
 }
