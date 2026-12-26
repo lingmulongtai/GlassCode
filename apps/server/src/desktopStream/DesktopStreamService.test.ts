@@ -6,14 +6,16 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  AuthSessionId,
-  clientRpcRequiredScopes,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import {
   DESKTOP_STREAM_FRAME_MAGIC,
   DesktopStreamError,
-  WS_METHODS,
-  type AuthEnvironmentScope,
   type DesktopCaptureSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

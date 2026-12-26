@@ -12,11 +12,10 @@ import {
   CommandId,
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import * as DateTime from "effect/DateTime";

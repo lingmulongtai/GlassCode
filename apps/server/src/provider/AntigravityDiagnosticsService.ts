@@ -3,7 +3,7 @@ import {
   type AntigravityDiagnosticCheck,
   type ServerGetAntigravityDiagnosticsInput,
   type ServerGetAntigravityDiagnosticsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";

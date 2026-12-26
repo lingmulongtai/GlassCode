@@ -1,4 +1,5 @@
-import { ATTACHMENT_UPLOAD_OFFSET_HEADER, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ATTACHMENT_UPLOAD_OFFSET_HEADER } from "@t3tools/contracts/assets";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -11,9 +12,11 @@ export const browserApiCorsAllowedHeaders = [
   "if-none-match",
   "if-modified-since",
   ATTACHMENT_UPLOAD_OFFSET_HEADER,
+  // Disk-image previews probe with a suffix range (`bytes=-512`), which is not CORS-safelisted.
+  "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag"] as const;
+export const browserApiCorsExposedHeaders = ["etag", "content-range", "content-encoding"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
 

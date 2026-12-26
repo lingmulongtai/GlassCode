@@ -9,7 +9,7 @@ import {
   type DesktopStreamFocusWindowOutput,
   type DesktopStreamListSourcesOutput,
   type DesktopStreamPlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";

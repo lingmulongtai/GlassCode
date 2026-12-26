@@ -4,7 +4,7 @@ import {
   type DesktopStreamFocusWindowOutput,
   type DesktopStreamListSourcesOutput,
   type DesktopStreamPlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,10 +1,6 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import {
-  AuthOrchestrationReadScope,
-  AuthPreviewOperateScope,
-  DESKTOP_STREAM_BASE_PATH,
-  type DesktopStreamError,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { DESKTOP_STREAM_BASE_PATH, type DesktopStreamError } from "@t3tools/contracts/desktopStream";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";

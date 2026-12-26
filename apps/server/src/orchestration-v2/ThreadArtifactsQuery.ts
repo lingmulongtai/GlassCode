@@ -3,8 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { IsoDateTime, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  IsoDateTime,
   OrchestrationV2ThreadArtifactsError,
   type OrchestrationV2GetThreadArtifactContentInput,
   type OrchestrationV2GetThreadArtifactContentResult,
@@ -12,8 +12,7 @@ import {
   type OrchestrationV2ListThreadArtifactsResult,
   type OrchestrationV2ThreadArtifactKind,
   type OrchestrationV2ThreadArtifactSummary,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

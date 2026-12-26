@@ -4,7 +4,7 @@ import {
   type DesktopCaptureSourceKind,
   type DesktopStreamModifiers,
   type DesktopStreamMouseButton,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 
 const HELPER_FRAME_HEADER_BYTES = 12;
 const WS_FRAME_HEADER_BYTES = 8;
