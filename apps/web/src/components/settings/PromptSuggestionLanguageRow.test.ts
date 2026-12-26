@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { supportsPromptSuggestionLanguage } from "./SettingsPanels";

@@ -1,5 +1,5 @@
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   estimateLimitPools,
   makeUsageSummaryWindowAt,
