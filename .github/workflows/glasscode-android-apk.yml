@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.71"
+            VERSION="2.4.72"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -181,6 +181,7 @@ jobs:
             src/dependency-graph.test.ts \
             src/features/voice-input/onDeviceSpeechModels.test.ts \
             src/features/voice-input/VoiceInputProvider.test.ts \
+            src/features/voice-input/voiceInputSession.test.ts \
             src/features/voice-input/voiceDestination.test.ts \
             src/features/voice-input/voiceInputPresentation.test.ts \
             src/features/voice-input/ComposerDictationControl.test.tsx \
@@ -210,6 +211,7 @@ jobs:
             src/state/thread-custom-icons.test.ts \
             src/features/usage/usageVisualHelpers.test.ts \
             src/features/usage/system-monitor-scrub.test.ts \
+            src/features/usage/systemMonitorModel.test.ts \
             src/features/usage/SystemMonitorSection.test.tsx \
             src/state/mobile-prompt-suggestion.test.ts \
             src/features/threads/antigravityQuickActions.test.ts \
