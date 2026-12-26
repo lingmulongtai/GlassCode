@@ -29,11 +29,13 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
+import { androidWallpaperTextShadow } from "../../../components/ui/PickerGlassCard";
 import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { MatrixListRow } from "../components/EnvironmentMatrix";
 import { SettingsSection } from "../components/SettingsSection";
 import { SettingsSelectRow } from "../components/SettingsSelectRow";
@@ -53,6 +55,8 @@ export function PairingLinkDetails(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const wallpaperShadow = androidWallpaperTextShadow(themeAppearance === "dark");
   const { environment, link } = props;
   const { environmentId } = environment;
   const nowMs = useVisibleSecondClock(true);
@@ -105,12 +109,17 @@ export function PairingLinkDetails(props: {
               numberOfLines={1}
               adjustsFontSizeToFit
               className="text-center font-mono text-2xl tracking-widest text-foreground"
+              style={wallpaperShadow}
             >
               {credential}
             </Text>
           </Pressable>
           {option === null ? (
-            <Text textRole="footnote" className="text-center text-foreground-muted">
+            <Text
+              textRole="footnote"
+              className="text-center text-foreground-muted"
+              style={wallpaperShadow}
+            >
               {gt`No address to share. Enter this code instead.`}
             </Text>
           ) : null}

@@ -26,7 +26,9 @@ import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { Menu } from "../../../components/ui/Menu";
+import { androidWallpaperTextShadow } from "../../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { EnvironmentMatrix, MatrixListRow } from "../components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "../components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../components/SettingsScreen";
@@ -57,6 +59,7 @@ export function SettingsAccessRouteScreen({
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
+  const { themeAppearance } = useAppearancePreferences();
   const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets, selectedTargets, selectAll, selectOnly } =
     useSettingsEnvironmentFilter();
@@ -87,7 +90,10 @@ export function SettingsAccessRouteScreen({
       menus={[menu]}
     >
       {online.length === 0 ? (
-        <Text className="px-2 text-base text-foreground-muted">
+        <Text
+          className="px-2 text-base text-foreground-muted"
+          style={androidWallpaperTextShadow(themeAppearance === "dark")}
+        >
           {environments.length === 1 && offline !== null
             ? messages(offline)
             : availableTargets.length === 0
@@ -116,13 +122,17 @@ export function SettingsAccessRouteScreen({
 /** What this phone's own session may do on each environment in view. */
 export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
   const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets } = useSettingsEnvironmentFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
     <AccessPage title={gt`Your permissions`} menus={[menu]}>
       {online.length === 0 ? (
-        <Text className="px-2 text-base text-foreground-muted">
+        <Text
+          className="px-2 text-base text-foreground-muted"
+          style={androidWallpaperTextShadow(themeAppearance === "dark")}
+        >
           {availableTargets.length === 0
             ? gt`No connected environments.`
             : gt`Use the filter above to select a connected environment.`}

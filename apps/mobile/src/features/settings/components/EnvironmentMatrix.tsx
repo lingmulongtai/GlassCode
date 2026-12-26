@@ -19,10 +19,12 @@ import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachine
 import { ProviderIcon } from "../../../components/ProviderIcon";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { androidWallpaperTextShadow } from "../../../components/ui/PickerGlassCard";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { MOBILE_TYPOGRAPHY } from "../../../lib/typography";
 import { cn } from "../../../lib/cn";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { ProviderStatusDot } from "./ProviderStatusDot";
 import { SettingsSection } from "./SettingsSection";
 
@@ -150,11 +152,17 @@ function ColumnHeader(props: {
   readonly title: string | undefined;
 }) {
   const labels = matrixColumnLabels(props.environments);
+  const { themeAppearance } = useAppearancePreferences();
+  const wallpaperShadow = androidWallpaperTextShadow(themeAppearance === "dark");
   return (
     <View className="flex-row items-start pl-4 pr-1">
       <View className="min-w-0 flex-1 self-end">
         {props.title === undefined ? null : (
-          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+          <Text
+            textRole="footnote"
+            className="font-t3-medium text-foreground-muted"
+            style={wallpaperShadow}
+          >
             {props.title}
           </Text>
         )}
@@ -177,6 +185,7 @@ function ColumnHeader(props: {
             textRole="micro"
             numberOfLines={2}
             className="px-0.5 text-center text-foreground-muted"
+            style={wallpaperShadow}
           >
             {labels[index]}
           </Text>

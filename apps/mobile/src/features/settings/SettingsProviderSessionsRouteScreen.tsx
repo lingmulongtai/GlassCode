@@ -22,6 +22,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Menu } from "../../components/ui/Menu";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -31,6 +32,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { ProblemRow, useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -46,6 +48,7 @@ export function SettingsProviderSessionsRouteScreen({
   readonly projectId?: ProjectId;
 }>) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
   const { environmentId, instanceId } = route.params;
   const { environments } = useEnvironments();
   const environment = environments.find((entry) => entry.environmentId === environmentId);
@@ -75,7 +78,10 @@ export function SettingsProviderSessionsRouteScreen({
     <SettingsScreen title={gt`Native sessions`}>
       {!online || provider === undefined || project === undefined ? (
         <SessionsPage>
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text
+            className="px-2 text-base text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {online && provider !== undefined
               ? gt`Add a project before importing sessions.`
               : gt`Connect an environment to change its settings.`}

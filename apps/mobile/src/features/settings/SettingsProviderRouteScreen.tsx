@@ -52,11 +52,13 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { useReasonAlert } from "./components/ProblemRow";
 import { ProviderStatusDot } from "./components/ProviderStatusDot";
 import { SettingsRow } from "./components/SettingsRow";
@@ -199,12 +201,18 @@ function Notice(props: {
   readonly description: string;
   readonly error?: string | null;
 }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const wallpaperShadow = androidWallpaperTextShadow(themeAppearance === "dark");
   return (
     <View className="gap-1 px-2">
-      <Text className="text-base text-foreground">{props.title}</Text>
-      <Text className="text-sm text-foreground-muted">{props.description}</Text>
+      <Text className="text-base text-foreground" style={wallpaperShadow}>
+        {props.title}
+      </Text>
+      <Text className="text-sm text-foreground-muted" style={wallpaperShadow}>
+        {props.description}
+      </Text>
       {props.error ? (
-        <Text selectable className="text-sm text-foreground-muted">
+        <Text selectable className="text-sm text-foreground-muted" style={wallpaperShadow}>
           {props.error}
         </Text>
       ) : null}
@@ -224,6 +232,7 @@ function ProviderDetail(props: {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const { themeAppearance } = useAppearancePreferences();
   const { projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectIds = selectedProjectIds(
@@ -255,7 +264,10 @@ function ProviderDetail(props: {
   if (!row) {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
-        <Text className="px-2 text-foreground-muted">
+        <Text
+          className="px-2 text-foreground-muted"
+          style={androidWallpaperTextShadow(themeAppearance === "dark")}
+        >
           {gt`This provider is no longer available on this device.`}
         </Text>
       </ProviderPage>

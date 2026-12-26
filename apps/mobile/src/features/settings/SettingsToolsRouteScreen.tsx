@@ -20,12 +20,14 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { McpSignInSheet, type McpSignInTarget } from "../threads/McpSignInSheet";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -43,6 +45,7 @@ export function SettingsToolsRouteScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { isReady, environments: savedEnvironments } = useEnvironments();
   const { environments, online, rows, projectSelected } = useTools();
@@ -69,7 +72,11 @@ export function SettingsToolsRouteScreen() {
       <SettingsScreen title={gt`Tools`} menus={[environmentMenu]}>
         <View className="flex-1 items-center justify-center gap-3 px-6">
           <AppActivityIndicator colorClassName="accent-icon-muted" />
-          <Text textRole="footnote" className="text-foreground-muted">
+          <Text
+            textRole="footnote"
+            className="text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {gt`Loading environments…`}
           </Text>
         </View>

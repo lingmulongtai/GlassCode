@@ -34,7 +34,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { StatusPill } from "../../components/StatusPill";
 import { environmentCatalog } from "../../connection/catalog";
 import { pairRouteDirectly } from "../../connection/onboarding";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -253,12 +255,16 @@ function RouteRow(props: {
     props.refused && address !== null
       ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
       : null;
+  const animationSpeed = useAppAnimationSpeed();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: lifted
           ? offset
-          : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System }),
+          : withTiming(offset, {
+              duration: scaleAnimationDuration(160, animationSpeed),
+              reduceMotion: ReduceMotion.System,
+            }),
       },
     ],
     zIndex: lifted ? 1 : 0,

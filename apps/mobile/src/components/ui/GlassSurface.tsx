@@ -290,12 +290,12 @@ export function GlassSurface({
           : glassEffectStyle;
   const iosResolvedShade =
     shadeColor ?? (chrome !== "none" && isDarkMode ? "rgba(6, 10, 20, 0.28)" : undefined);
-  // Inside a native iOS 26+ form sheet, UIKit already blurs the presenting screen behind the sheet.
-  // Stacking a second UIGlassEffect card on top causes a milky grey haze and harsh doubled edges.
+  // Inside a native iOS 26+ form or pane sheet, UIKit already blurs the presenting screen behind
+  // the sheet. Stacking a second UIGlassEffect card on top causes a milky grey haze and doubled edges.
   if (
     Platform.OS === "ios" &&
     NATIVE_LIQUID_GLASS_SUPPORTED &&
-    inNativeFormSheet &&
+    inSheetSurface &&
     forceNested !== false
   ) {
     const sheetCardFill =

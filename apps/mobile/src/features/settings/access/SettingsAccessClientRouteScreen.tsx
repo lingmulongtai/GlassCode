@@ -28,9 +28,11 @@ import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachine
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
+import { androidWallpaperTextShadow } from "../../../components/ui/PickerGlassCard";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { MatrixListRow } from "../components/EnvironmentMatrix";
 import { SettingsSection } from "../components/SettingsSection";
 import { runDeviceRevoke, useAccessClients } from "./accessClients";
@@ -51,6 +53,7 @@ export function SettingsAccessClientRouteScreen({
 }>) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { themeAppearance } = useAppearancePreferences();
   const access = useAccessClients(route.params.everywhere);
   const listed = access.rows.find(({ key }) => key === route.params.clientKey);
   const [seen, setSeen] = useState(listed);
@@ -65,7 +68,10 @@ export function SettingsAccessClientRouteScreen({
       subtitle={row != null && row.machine !== null ? gt`Linked machine` : null}
     >
       {row === undefined ? (
-        <Text className="px-2 text-base text-foreground-muted">
+        <Text
+          className="px-2 text-base text-foreground-muted"
+          style={androidWallpaperTextShadow(themeAppearance === "dark")}
+        >
           {route.params.clientKey.startsWith("link:")
             ? gt`This pairing link has been used, revoked, or has expired.`
             : gt`This client isn't listed by any connected environment.`}

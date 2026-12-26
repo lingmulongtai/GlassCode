@@ -4,6 +4,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { BottomSheetContext } from "./BottomSheetContext";
 import type { PaneSheetProps } from "./PaneSheet.types";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 export type { PaneSheetProps } from "./PaneSheet.types";
 
 /** A native sheet holding a pane that draws its own bar. */
@@ -12,9 +13,11 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
   return (
     <FormSheet {...props} prefersGrabberVisible nativeContainerStyle={containerStyle}>
       <BottomSheetContext value>
-        <View collapsable={false} className="flex-1 bg-sheet">
-          {children}
-        </View>
+        <RoutedFormSheetContext value>
+          <View collapsable={false} className="flex-1 bg-sheet">
+            {children}
+          </View>
+        </RoutedFormSheetContext>
       </BottomSheetContext>
     </FormSheet>
   );

@@ -16,7 +16,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -29,6 +31,7 @@ export function SettingsProviderEnvironmentsRouteScreen({
 }: StaticScreenProps<{ readonly accountKeys: ReadonlyArray<string> }>) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const { environments, online, rows } = useProviderAccounts();
   const [page, setPage] = useState(() => openProviderPage(route.params.accountKeys));
   const { row, page: nextPage } = findProviderRow(rows, page);
@@ -45,7 +48,10 @@ export function SettingsProviderEnvironmentsRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {row === undefined ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text
+            className="px-2 text-base text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This account is no longer set up on a connected environment.`}

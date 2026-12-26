@@ -34,12 +34,14 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../../components/ui/ListInputRow";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
+import { androidWallpaperTextShadow } from "../../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { useContentTopInset } from "../../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
@@ -51,6 +53,7 @@ export function SettingsPairingLinkRouteScreen({
 }: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
   const { environmentId } = route.params;
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const scroll = useRef<ScrollViewInstance | null>(null);
@@ -111,7 +114,11 @@ export function SettingsPairingLinkRouteScreen({
         ) : (
           <>
             {createdId !== null ? (
-              <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">
+              <Text
+                accessibilityLiveRegion="polite"
+                className="px-2 text-sm text-foreground-muted"
+                style={androidWallpaperTextShadow(themeAppearance === "dark")}
+              >
                 <T>That link was used, revoked or has expired.</T>
               </Text>
             ) : null}
@@ -214,9 +221,17 @@ function usePairingLinkForm({
 function PairingLinkForm({ form }: { readonly form: ReturnType<typeof usePairingLinkForm> }) {
   const gt = useGT();
   const messages = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
   const { creating, delegatable, selected, setSelected } = form;
   if (form.unavailable !== null) {
-    return <Text className="px-2 text-base text-foreground-muted">{form.unavailable}</Text>;
+    return (
+      <Text
+        className="px-2 text-base text-foreground-muted"
+        style={androidWallpaperTextShadow(themeAppearance === "dark")}
+      >
+        {form.unavailable}
+      </Text>
+    );
   }
   const preset = matchingPairingScopePreset(selected, delegatable);
   return (

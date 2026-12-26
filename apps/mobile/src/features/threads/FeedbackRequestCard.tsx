@@ -174,7 +174,7 @@ function PendingFeedbackRequest(props: {
         cornerRadius={20}
         blurRadius={16}
         refraction={0.18}
-        className="mb-3 gap-3 border border-border p-4"
+        className="mb-3 gap-3 p-4"
       >
         {content}
       </GlassSurface>

@@ -15,7 +15,15 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { T, useGT, useLocale } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { Alert, Pressable, ScrollView, StatusBar, useWindowDimensions, View } from "react-native";
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, { Easing, FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -26,6 +34,8 @@ import { Button } from "../../components/ui/Button";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useConnectionController } from "../connection/useConnectionController";
 import { environmentCatalog } from "../../connection/catalog";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -143,7 +153,7 @@ function WrappedWebViewStage({
     };
   }, [report, topInset, bottomInset, appearance, locale, bundleVersion]);
 
-  const filename = `t3-code-wrapped-${report.year}.png`;
+  const filename = `glasscode-wrapped-${report.year}.png`;
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
     if (!payload) return;
@@ -233,6 +243,7 @@ function useConnectableMachines(live: ReturnType<typeof useWrapped>) {
 
 export function WrappedRouteScreen() {
   const gt = useGT();
+  const animationSpeed = useAppAnimationSpeed();
   const { colorScheme } = useControlTheme();
   const appearance: "light" | "dark" = colorScheme === "light" ? "light" : "dark";
   const navigation = useNavigation();
@@ -305,7 +316,11 @@ export function WrappedRouteScreen() {
   if (live.accessPrompts.length > 0) {
     return (
       <ScrollView
-        className="flex-1 bg-sheet"
+        className={
+          Platform.OS === "android" || Platform.OS === "ios"
+            ? "flex-1 bg-transparent"
+            : "flex-1 bg-sheet"
+        }
         contentContainerStyle={{
           flexGrow: 1,
           justifyContent: "center",
@@ -351,7 +366,9 @@ export function WrappedRouteScreen() {
         {isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
       </Text>
 
-      <Animated.View entering={FadeIn.duration(650).easing(EASE)}>
+      <Animated.View
+        entering={FadeIn.duration(scaleAnimationDuration(650, animationSpeed)).easing(EASE)}
+      >
         <T3Reflection width={width} />
 
         <View style={{ paddingHorizontal: 24, marginTop: 16, gap: 4, alignItems: "flex-start" }}>

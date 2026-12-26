@@ -157,6 +157,8 @@ export function HtmlRenderWebView(props: {
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
   const scrollable = !props.nested || overflow.x || overflow.y;
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
+  const isDark = theme.appearance === "dark";
   return (
     <View
       ref={container}
@@ -244,11 +246,23 @@ export function HtmlRenderWebView(props: {
       {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
-          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
-          style={{
-            top: props.nested ? citeTop : barOverlap + 8,
-            minHeight: HTML_RENDER_CITE_HEIGHT,
-          }}
+          className={
+            isGlassPlatform
+              ? "absolute right-3 justify-center rounded-full border px-4 py-2 active:opacity-75"
+              : "absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          }
+          style={[
+            {
+              top: props.nested ? citeTop : barOverlap + 8,
+              minHeight: HTML_RENDER_CITE_HEIGHT,
+            },
+            isGlassPlatform
+              ? {
+                  backgroundColor: isDark ? "rgba(18, 24, 38, 0.78)" : "rgba(255, 255, 255, 0.84)",
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)",
+                }
+              : undefined,
+          ]}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
               Dialog.alert(
@@ -342,7 +356,7 @@ export function ThreadHtmlRender(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Open ${{ title }}`}
             hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80 active:opacity-75 android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
             onPress={() =>
               navigation.navigate("ThreadAttachment", {
                 environmentId: String(props.environmentId),

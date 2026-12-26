@@ -9,6 +9,7 @@ import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 import type { AppBarConfirm } from "./AppBar.types";
 import { AppActivityIndicator } from "./AppActivityIndicator";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { SheetOpenContext } from "./SheetOpenContext";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
@@ -94,7 +95,9 @@ export function Sheet(props: SheetProps) {
             scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
             className="flex-1 bg-sheet"
           >
-            <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
+            <RoutedFormSheetContext value>
+              <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
+            </RoutedFormSheetContext>
             <NativeHeader
               {...HEADER_PROPS}
               hideBackButton
@@ -116,7 +119,9 @@ export function Sheet(props: SheetProps) {
               className="absolute inset-0 bg-sheet"
               onDismissed={page.onBack}
             >
-              <SheetOpenContext value={isOpen}>{page.children}</SheetOpenContext>
+              <RoutedFormSheetContext value>
+                <SheetOpenContext value={isOpen}>{page.children}</SheetOpenContext>
+              </RoutedFormSheetContext>
               <NativeHeader
                 {...HEADER_PROPS}
                 title={page.title}

@@ -34,8 +34,10 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { useBarOverlap, useSearchListBottomInset } from "../../components/ui/useBarInset";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
 import { deriveTwoLineRowHeight } from "../../lib/layout";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -276,7 +278,10 @@ export function ProviderModelList(props: {
             )
           }
           ListEmptyComponent={
-            <Text className="px-7 pt-4 text-base text-foreground-muted">
+            <Text
+              className="px-7 pt-4 text-base text-foreground-muted"
+              style={androidWallpaperTextShadow(themeAppearance === "dark")}
+            >
               {filtering ? gt`No models match.` : gt`No models reported for this provider yet.`}
             </Text>
           }
@@ -363,11 +368,15 @@ function DragRow(props: {
         .onFinalize((event, success) => onEnd(event.translationY, !success));
     return { on: pan(), off: pan().enabled(false) };
   });
+  const animationSpeed = useAppAnimationSpeed();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: dragging
-          ? withTiming(shift, { duration: 160, reduceMotion: ReduceMotion.System })
+          ? withTiming(shift, {
+              duration: scaleAnimationDuration(160, animationSpeed),
+              reduceMotion: ReduceMotion.System,
+            })
           : shift,
       },
     ],

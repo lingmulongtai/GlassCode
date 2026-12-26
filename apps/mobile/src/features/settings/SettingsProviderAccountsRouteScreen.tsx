@@ -13,9 +13,11 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -33,6 +35,7 @@ export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const { themeAppearance } = useAppearancePreferences();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsEnvironmentFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
@@ -64,7 +67,10 @@ export function SettingsProviderAccountsRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {online.length === 0 ? (
-          <Text className="text-foreground-muted">
+          <Text
+            className="text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {scopeConfigPending ? (
               <T>Loading…</T>
             ) : projectSelected ? (

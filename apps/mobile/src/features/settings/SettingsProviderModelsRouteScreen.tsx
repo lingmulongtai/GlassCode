@@ -29,9 +29,11 @@ import { useState } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CustomModelSheet } from "./CustomModelSheet";
 import { ProviderModelList } from "./ProviderModelList";
@@ -107,6 +109,8 @@ interface NoticeText {
 
 function ModelsNotice({ title, description, error }: NoticeText) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const wallpaperShadow = androidWallpaperTextShadow(themeAppearance === "dark");
   return (
     <SettingsScreen title={gt`Models`} search={null}>
       <ScreenScrollView
@@ -114,10 +118,14 @@ function ModelsNotice({ title, description, error }: NoticeText) {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-1 px-7 pt-4"
       >
-        <Text className="text-base text-foreground">{title}</Text>
-        <Text className="text-sm text-foreground-muted">{description}</Text>
+        <Text className="text-base text-foreground" style={wallpaperShadow}>
+          {title}
+        </Text>
+        <Text className="text-sm text-foreground-muted" style={wallpaperShadow}>
+          {description}
+        </Text>
         {error ? (
-          <Text selectable className="text-sm text-foreground-muted">
+          <Text selectable className="text-sm text-foreground-muted" style={wallpaperShadow}>
             {error}
           </Text>
         ) : null}

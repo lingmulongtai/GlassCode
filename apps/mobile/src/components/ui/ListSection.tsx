@@ -5,6 +5,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
 import { GlassSurface } from "./GlassSurface";
+import { androidWallpaperTextShadow } from "./PickerGlassCard";
 
 export const LIST_SECTION_RADIUS =
   Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
@@ -24,13 +25,7 @@ export function ListSection(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const usesGlassCards = Platform.OS === "android" || Platform.OS === "ios";
-  const wallpaperTextShadow = usesGlassCards
-    ? {
-        textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 4,
-      }
-    : undefined;
+  const wallpaperTextShadow = androidWallpaperTextShadow(isDark);
 
   return (
     <View className="gap-2">
@@ -93,7 +88,7 @@ export function ListSection(props: {
           </View>
         );
       })()}
-      {props.problem ? <SectionProblem message={props.problem} /> : null}
+      {props.problem ? <SectionProblem message={props.problem} isDark={isDark} /> : null}
       {props.footer ? (
         usesGlassCards ? (
           <GlassSurface
@@ -120,7 +115,7 @@ export function ListSection(props: {
   );
 }
 
-function SectionProblem(props: { readonly message: string }) {
+function SectionProblem(props: { readonly message: string; readonly isDark: boolean }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
@@ -132,6 +127,7 @@ function SectionProblem(props: { readonly message: string }) {
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
       className="px-4 text-danger-foreground"
+      style={androidWallpaperTextShadow(props.isDark)}
     >
       {props.message}
     </Text>

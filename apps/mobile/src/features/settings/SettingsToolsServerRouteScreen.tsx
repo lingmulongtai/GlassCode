@@ -45,10 +45,12 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { MatrixListRow, type MatrixNote } from "./components/EnvironmentMatrix";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -69,6 +71,7 @@ export function SettingsToolsServerRouteScreen({
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const everywhere = route.params.everywhere === true;
   const tools = useTools(everywhere);
   const row = tools.rows.find((entry) => entry.key === route.params.serverKey);
@@ -95,7 +98,10 @@ export function SettingsToolsServerRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {row === undefined ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text
+            className="px-2 text-base text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {tools.online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This MCP server no longer exists.`}

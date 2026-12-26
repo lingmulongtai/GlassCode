@@ -27,7 +27,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { useReasonAlert } from "./components/ProblemRow";
 import { ScopedSettingSwitch } from "./components/ScopedSettingSwitch";
@@ -45,6 +47,7 @@ export function SettingsUsageSourceRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const showReason = useReasonAlert();
   const { environments, online } = useProviderAccounts();
   const [page, setPage] = useState(() => matrixPage(route.params.sourceKey));
@@ -85,7 +88,10 @@ export function SettingsUsageSourceRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {row === undefined ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text
+            className="px-2 text-base text-foreground-muted"
+            style={androidWallpaperTextShadow(themeAppearance === "dark")}
+          >
             {online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This usage source no longer exists.`}
