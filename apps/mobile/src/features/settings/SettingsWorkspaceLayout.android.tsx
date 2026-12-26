@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { Freeze } from "react-freeze";
-import { I18nManager, Keyboard, StyleSheet, View } from "react-native";
+import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -42,6 +42,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../lib/afterInteractions";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import {
@@ -125,7 +126,7 @@ function notifyHomeReappearing() {
 }
 
 function dismissKeyboardAndGoBack() {
-  Keyboard.dismiss();
+  dismissKeyboardSafely();
   if (rootNavigationRef.canGoBack()) {
     rootNavigationRef.goBack();
   }

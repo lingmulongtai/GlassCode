@@ -11,7 +11,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,6 +22,7 @@ import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import {
   NativePrimaryColumnContext,
   NativeWorkspaceTabActivityContext,
@@ -152,7 +153,7 @@ export function PullRequestsScreen(
     : null;
   const selectDetail = useSelectWorkspaceDetail();
   const selectPullRequest = (item: EnvironmentPullRequestListEntry) => {
-    Keyboard.dismiss();
+    dismissKeyboardSafely();
     const params = {
       environmentId: String(item.environmentId),
       projectId: String(item.projectId),
@@ -413,15 +414,17 @@ export function PullRequestsScreen(
                   }}
                   onApply={async (view) => {
                     await listControls.applyView(view);
+                    const nextQuery = view.query.trim();
+                    if (!nextQuery) dismissKeyboardSafely();
                     workspace.dispatch(
-                      view.query.trim()
+                      nextQuery
                         ? { type: "search", tab: "pullRequests" }
                         : { type: "cancel", tab: "pullRequests", scrollToTop: true },
                     );
                     workspace.dispatch({
                       type: "query",
                       tab: "pullRequests",
-                      query: view.query.trim(),
+                      query: nextQuery,
                     });
                     void listRef.current?.scrollToOffset({
                       offset: Platform.OS === "ios" ? -insets.top : 0,

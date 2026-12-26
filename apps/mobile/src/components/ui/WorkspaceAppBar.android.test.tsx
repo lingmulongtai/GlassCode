@@ -44,10 +44,12 @@ vi.mock("react-native-reanimated", () => ({
   },
 }));
 
+const keyboardDismissSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
-  Keyboard: { dismiss: () => {} },
+  Keyboard: { dismiss: () => keyboardDismissSpy() },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
 
@@ -296,6 +298,7 @@ afterEach(() => {
   latestAnchoredMenuProps.current = null;
   reanimatedHarness.reducedMotion = false;
   reanimatedHarness.withTimingCalls.length = 0;
+  keyboardDismissSpy.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -986,4 +989,102 @@ it("keeps pill actions mounted across accessibilityLabel changes when a stable i
   );
   const updatingButton = container.querySelector('[data-testid="workspace-app-bar-host"] button');
   expect(updatingButton).toBe(initialButton);
+});
+
+it("dismisses the keyboard without crossfading when hosted search transitions from active to inactive", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  function SearchHeaderHarness(props: { readonly active: boolean; readonly query: string }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={HOME_ROUTE}>
+          <WorkspaceAppBar
+            title="Settings"
+            search={{
+              accessibilityLabel: "Search settings",
+              active: props.active,
+              field: <input readOnly value={props.query} />,
+              onOpen: () => {},
+              onClose: () => {},
+            }}
+          />
+        </NavigationRouteContext>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  act(() => root.render(<SearchHeaderHarness active query="" />));
+  expect(keyboardDismissSpy).not.toHaveBeenCalled();
+
+  // Keystrokes replace search.field without triggering a header crossfade or keyboard dismissal.
+  act(() => root.render(<SearchHeaderHarness active query="a" />));
+  act(() => root.render(<SearchHeaderHarness active query="ap" />));
+  expect(reanimatedHarness.withTimingCalls).toHaveLength(0);
+  expect(keyboardDismissSpy).not.toHaveBeenCalled();
+
+  // Closing search or switching to a non-searching header dismisses the keyboard.
+  act(() => root.render(<SearchHeaderHarness active={false} query="" />));
+  expect(keyboardDismissSpy).toHaveBeenCalledTimes(1);
+});
+
+it("does not re-render WorkspaceAppBarHost on non-searching updates with fresh search.field elements", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const firstOpen = vi.fn();
+  const secondOpen = vi.fn();
+
+  function RestingSearchScreen(props: {
+    readonly active: boolean;
+    readonly tick: number;
+    readonly onOpen: () => void;
+  }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={HOME_ROUTE}>
+          <WorkspaceAppBar
+            title="GlassCode"
+            search={{
+              accessibilityLabel: "Search threads",
+              active: props.active,
+              field: <input readOnly value={`field-${props.tick}`} />,
+              onOpen: props.onOpen,
+              onClose: () => {},
+            }}
+          />
+        </NavigationRouteContext>
+        <span>{props.tick}</span>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  glassSurfaceRenderSpy.mockClear();
+  act(() => root.render(<RestingSearchScreen active={false} tick={1} onOpen={firstOpen} />));
+  const rendersAfterMount = glassSurfaceRenderSpy.mock.calls.length;
+
+  act(() => root.render(<RestingSearchScreen active={false} tick={2} onOpen={secondOpen} />));
+  act(() => root.render(<RestingSearchScreen active={false} tick={3} onOpen={secondOpen} />));
+  expect(glassSurfaceRenderSpy).toHaveBeenCalledTimes(rendersAfterMount);
+
+  const searchButton = container.querySelector<HTMLButtonElement>(
+    '[data-testid="workspace-app-bar-host"] button[aria-label="Search threads"]',
+  );
+  expect(searchButton).not.toBeNull();
+  act(() => searchButton!.click());
+  expect(firstOpen).not.toHaveBeenCalled();
+  expect(secondOpen).toHaveBeenCalledTimes(1);
+
+  act(() => root.render(<RestingSearchScreen active tick={4} onOpen={secondOpen} />));
+  expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersAfterMount);
+  expect(
+    container.querySelector<HTMLInputElement>('[data-testid="workspace-app-bar-host"] input')
+      ?.value,
+  ).toBe("field-4");
 });

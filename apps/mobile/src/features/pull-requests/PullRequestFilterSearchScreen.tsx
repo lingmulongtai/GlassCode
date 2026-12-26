@@ -23,6 +23,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { SelectionRow } from "../../components/ui/SelectionRow";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -122,6 +123,7 @@ export function PullRequestFilterSearchScreen({
       listControls.setControls(environmentId, { ...controls, filters: update.filters });
       if (update.query !== typedQuery)
         workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
+      dismissKeyboardSafely();
       navigation.goBack();
       return;
     }

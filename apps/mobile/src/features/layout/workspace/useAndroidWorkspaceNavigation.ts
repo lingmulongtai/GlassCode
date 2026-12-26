@@ -2,6 +2,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { useCallback } from "react";
 import { BackHandler, Keyboard, Platform } from "react-native";
 import { returnToAndroidWorkspaceList } from "../../../lib/android-workspace-navigation";
+import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 
 export function useWorkspaceBackNavigation() {
   const navigation = useNavigation();
@@ -18,7 +19,7 @@ export function useAndroidWorkspaceBack() {
     useCallback(() => {
       if (Platform.OS !== "android") return;
       const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-        if (Keyboard.isVisible()) Keyboard.dismiss();
+        if (Keyboard.isVisible()) dismissKeyboardSafely();
         else goBack();
         return true;
       });

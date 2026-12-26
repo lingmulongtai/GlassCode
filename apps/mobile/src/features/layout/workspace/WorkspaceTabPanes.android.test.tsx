@@ -1,4 +1,4 @@
-import { act, createContext, useRef, type ReactNode } from "react";
+import { act, createContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -7,6 +7,7 @@ const harness = vi.hoisted(() => ({
   freezeByTab: new Map<string, boolean>(),
   idleCallbacks: [] as Array<() => void>,
   springCallbacks: [] as Array<(finished?: boolean) => void>,
+  panEnabledValues: [] as boolean[],
   panCallbacks: {} as {
     onBegin?: () => void;
     onStart?: () => void;
@@ -35,7 +36,10 @@ vi.mock("react-native-gesture-handler", () => ({
   Gesture: {
     Pan: () => {
       const chain = {
-        enabled: () => chain,
+        enabled: (value: boolean) => {
+          harness.panEnabledValues.push(value);
+          return chain;
+        },
         activeOffsetX: () => chain,
         failOffsetY: () => chain,
         onBegin: (fn: () => void) => {
@@ -171,6 +175,7 @@ afterEach(() => {
   harness.freezeByTab.clear();
   harness.idleCallbacks.length = 0;
   harness.springCallbacks.length = 0;
+  harness.panEnabledValues.length = 0;
   harness.panCallbacks = {};
 });
 
@@ -293,5 +298,67 @@ describe("WorkspaceTabPanes.android", () => {
     renderSplit("github");
     expect(freezeStateOfTab(container, "threads")).toBe("true");
     expect(freezeStateOfTab(container, "github")).toBe("false");
+  });
+
+  it("toggling swipeGestureEnabled disables only the pan gesture without unmounting active or preloaded tab panes", async () => {
+    const { container, render } = createMountedRoot();
+    const mountsByTab = new Map<string, number>();
+    const unmountsByTab = new Map<string, number>();
+
+    function StatefulTab(props: { readonly tab: string }) {
+      const [draft, setDraft] = useState("initial");
+      useEffect(() => {
+        mountsByTab.set(props.tab, (mountsByTab.get(props.tab) ?? 0) + 1);
+        return () => {
+          unmountsByTab.set(props.tab, (unmountsByTab.get(props.tab) ?? 0) + 1);
+        };
+      }, [props.tab]);
+      return (
+        <button type="button" data-tab={props.tab} onClick={() => setDraft("searching")}>
+          {draft}
+        </button>
+      );
+    }
+
+    const renderTabs = (swipeGestureEnabled: boolean) =>
+      render(
+        <WorkspaceTabPanes
+          tabs={["threads", "pullRequests", "settings"]}
+          swipeTabs={["threads", "pullRequests", "settings"]}
+          swipeEnabled
+          swipeGestureEnabled={swipeGestureEnabled}
+          selected="settings"
+          onSelectTab={() => {}}
+          renderTab={(tab) => <StatefulTab tab={tab} />}
+        />,
+      );
+
+    renderTabs(true);
+    await act(async () => {
+      for (const cb of harness.idleCallbacks.splice(0)) cb();
+      await Promise.resolve();
+    });
+
+    const settingsButton = container.querySelector<HTMLButtonElement>('[data-tab="settings"]');
+    expect(settingsButton?.textContent).toBe("initial");
+    act(() => settingsButton!.click());
+    expect(settingsButton?.textContent).toBe("searching");
+    expect(harness.panEnabledValues.at(-1)).toBe(true);
+
+    // Entering search disables horizontal swiping without unmounting Settings or its neighbor.
+    renderTabs(false);
+    expect(harness.panEnabledValues.at(-1)).toBe(false);
+    expect(container.querySelector('[data-tab="settings"]')).toBe(settingsButton);
+    expect(settingsButton?.textContent).toBe("searching");
+    expect(mountsByTab.get("settings")).toBe(1);
+    expect(unmountsByTab.get("settings") ?? 0).toBe(0);
+    expect(unmountsByTab.get("pullRequests") ?? 0).toBe(0);
+
+    // Leaving search re-enables horizontal swiping with zero remounts.
+    renderTabs(true);
+    expect(harness.panEnabledValues.at(-1)).toBe(true);
+    expect(container.querySelector('[data-tab="settings"]')).toBe(settingsButton);
+    expect(mountsByTab.get("settings")).toBe(1);
+    expect(unmountsByTab.get("settings") ?? 0).toBe(0);
   });
 });

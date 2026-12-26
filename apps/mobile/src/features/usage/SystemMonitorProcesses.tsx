@@ -6,6 +6,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { SearchField } from "../../components/ui/SearchField";
 import { cn } from "../../lib/cn";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { formatSystemBytes, formatSystemRate, type SystemMonitorSample } from "./systemMonitor";
 import { SystemMonitorChart } from "./SystemMonitorChart";
 import {
@@ -511,6 +512,7 @@ export function SystemMonitorProcesses(props: {
 }) {
   const gt = useGT();
   const searchInputRef = useRef<TextInputInstance | null>(null);
+  const isSearchFocusedRef = useRef(false);
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<ProcessSortKey>("cpu");
   const [direction, setDirection] = useState<SortDirection>("desc");
@@ -541,8 +543,22 @@ export function SystemMonitorProcesses(props: {
     });
   }, [direction, frozenOrder, normalized, query, sortKey]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses the keyboard if the focused process search input unmounts (e.g. switching Usage sections)
+  useEffect(
+    () => () => {
+      if (isSearchFocusedRef.current) {
+        isSearchFocusedRef.current = false;
+        dismissKeyboardSafely();
+      }
+    },
+    [],
+  );
+
   const handleSort = useCallback(
     (key: ProcessSortKey) => {
+      if (isSearchFocusedRef.current || searchInputRef.current?.isFocused?.()) {
+        dismissKeyboardSafely(searchInputRef);
+      }
       if (key === sortKey) {
         setDirection((prev) => (prev === "asc" ? "desc" : "asc"));
       } else {
@@ -554,6 +570,9 @@ export function SystemMonitorProcesses(props: {
   );
 
   const handleToggleRow = useCallback((name: string) => {
+    if (isSearchFocusedRef.current || searchInputRef.current?.isFocused?.()) {
+      dismissKeyboardSafely(searchInputRef);
+    }
     setExpandedName((prev) => (prev === name ? null : name));
   }, []);
 
@@ -605,6 +624,13 @@ export function SystemMonitorProcesses(props: {
           autoFocus={false}
           value={query}
           onChangeText={setQuery}
+          onFocus={() => {
+            isSearchFocusedRef.current = true;
+          }}
+          onBlur={() => {
+            isSearchFocusedRef.current = false;
+          }}
+          onSubmit={() => dismissKeyboardSafely(searchInputRef)}
           placeholder={gt`Search processes or PID`}
           accessibilityLabel={gt`Search processes`}
           clearAccessibilityLabel={gt`Clear process search`}

@@ -6,7 +6,7 @@ import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { use, useCallback, useMemo, type ReactNode } from "react";
-import { Keyboard, View } from "react-native";
+import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -43,6 +43,7 @@ import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
+import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 
 const TABS: readonly WorkspaceTab[] = NAVIGATION_TAB_ORDER;
 const COMPACT_TABS: readonly AndroidWorkspaceNavigationTab[] = [...TABS, "settings"];
@@ -92,7 +93,7 @@ function WorkspaceRoot() {
   const handleSelectPaneTab = (next: AndroidWorkspaceNavigationTab) => {
     if (next === "settings") {
       if (compact) {
-        Keyboard.dismiss();
+        dismissKeyboardSafely();
         root?.setCompactSettingsTab(true);
       } else {
         selectTab("settings");
@@ -199,7 +200,8 @@ function WorkspaceRoot() {
                 tabs={compact ? COMPACT_TABS : TABS}
                 preloadTabs={swipeTabs}
                 swipeTabs={swipeTabs}
-                swipeEnabled={compact && searchResting === true}
+                swipeEnabled={compact}
+                swipeGestureEnabled={compact && searchResting === true}
                 deferActivity={true}
                 selected={activeTab}
                 onSelectTab={handleSelectPaneTab}

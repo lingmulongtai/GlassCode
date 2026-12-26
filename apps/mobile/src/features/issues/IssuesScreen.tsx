@@ -26,7 +26,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useNavigation } from "@react-navigation/native";
@@ -41,6 +41,7 @@ import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayCo
 import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { type MessageResolver } from "../../i18n/messages";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import {
@@ -311,7 +312,7 @@ export function IssuesScreen(
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
   const selectIssue = (item: EnvironmentIssueEntry) => {
-    Keyboard.dismiss();
+    dismissKeyboardSafely();
     selectDetail({
       name: "Issue",
       params: {
@@ -526,6 +527,7 @@ export function IssuesScreen(
                   setSort(view.sort);
                   setFilters({ labels: view.labels, assignee: view.assignee });
                   const viewQuery = view.query.trim();
+                  if (!viewQuery) dismissKeyboardSafely();
                   workspace.dispatch(
                     viewQuery
                       ? { type: "search", tab: "issues" }

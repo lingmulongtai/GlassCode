@@ -1,9 +1,10 @@
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useEffect } from "react";
-import { BackHandler, Keyboard } from "react-native";
+import { useEffect, useRef } from "react";
+import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
 import { appBarMenuItemsFromActions } from "../../../components/ui/menuActionItems";
+import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import type { SharedSlotTab } from "./navigation-tab-order";
@@ -26,6 +27,7 @@ export function ListSearchToolbar(props: {
   const { onRequestVisibility } = props;
   const tab = useWorkspaceTabsSelector((state) => state.tabs[section])!;
   const searching = tab.searchMode !== "resting";
+  const searchInputRef = useRef<TextInputInstance>(null);
   const openPullRequestReference = useOpenPullRequestReference();
   const openSearch = () => {
     onRequestVisibility?.();
@@ -39,7 +41,7 @@ export function ListSearchToolbar(props: {
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
   const closeSearch = () => {
-    Keyboard.dismiss();
+    dismissKeyboardSafely(searchInputRef);
     recordScrollOffset(section, tab.searchEntryOffset);
     dispatch({ type: "cancel", tab: section });
   };
@@ -52,7 +54,7 @@ export function ListSearchToolbar(props: {
       const state = navigation.getState();
       if (!state || state.routes[state.index]?.name !== "Home" || !isTabActive(section))
         return false;
-      if (Keyboard.isVisible()) Keyboard.dismiss();
+      if (Keyboard.isVisible()) dismissKeyboardSafely(searchInputRef);
       else closeSearch();
       return true;
     });
@@ -69,6 +71,7 @@ export function ListSearchToolbar(props: {
         />
       }
       search={{
+        inputRef: searchInputRef,
         value: tab.query,
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
         onSubmit: () => {

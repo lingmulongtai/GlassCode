@@ -87,6 +87,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly preloadTabs?: readonly Tab[];
   readonly swipeTabs?: readonly Tab[];
   readonly swipeEnabled?: boolean;
+  readonly swipeGestureEnabled?: boolean;
   readonly deferActivity?: boolean;
   readonly onSelectTab?: (tab: Tab) => void;
 }) {
@@ -328,11 +329,12 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     }
   };
 
-  const canSwipe = Boolean(
+  const trackSwipeLayout = Boolean(
     props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
   );
+  const canSwipe = trackSwipeLayout && (props.swipeGestureEnabled ?? true);
   const hasTabsToPreload =
-    canSwipe || (props.preloadTabs !== undefined && props.preloadTabs.length > 1);
+    trackSwipeLayout || (props.preloadTabs !== undefined && props.preloadTabs.length > 1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers warming visible workspace tabs until post-splash idle on both phone and tablet
   useEffect(() => {
     if (!hasTabsToPreload || preloadAdjacent) return;
@@ -541,7 +543,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     resolveMountedTrackTabIndices({
       selectedIndex,
       tabCount: trackTabs.length,
-      canSwipe,
+      canSwipe: trackSwipeLayout,
       preloadAdjacent,
     }),
   );

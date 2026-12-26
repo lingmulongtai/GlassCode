@@ -1,11 +1,13 @@
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useEffect, useRef, useState } from "react";
-import { Keyboard, type TextInputInstance, View } from "react-native";
+import { type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
+import { GlassPanelDepthContext } from "./GlassPanelDepthContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -75,18 +77,56 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
     inputRef.current?.focus();
   };
   const close = () => {
+    dismissKeyboardSafely(inputRef);
     if (!controlled) {
       search.onChangeText("");
       setSearchOpen(false);
-      Keyboard.dismiss();
     }
     search.onClose?.();
   };
+  const wasSearchingRef = useRef(searching);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses the soft keyboard whenever search closes externally (back press, navigation, or tab switch)
+  useEffect(() => {
+    const wasSearching = wasSearchingRef.current;
+    wasSearchingRef.current = searching;
+    if (wasSearching && !searching) {
+      dismissKeyboardSafely(inputRef);
+    }
+  }, [inputRef, searching]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses the soft keyboard if a searching bar unmounts before search closes
+  useEffect(
+    () => () => {
+      if (wasSearchingRef.current) {
+        wasSearchingRef.current = false;
+        dismissKeyboardSafely(inputRef);
+      }
+    },
+    [inputRef],
+  );
   useHardwareBack(searching && !inline && !controlled, () => {
     close();
     return true;
   });
-  return <AppBarView {...props} searchState={{ searching, open, close, inputRef }} />;
+  const handleClose = props.onClose
+    ? () => {
+        if (searching) dismissKeyboardSafely(inputRef);
+        props.onClose?.();
+      }
+    : undefined;
+  const handleBack = props.onBack
+    ? () => {
+        if (searching) dismissKeyboardSafely(inputRef);
+        props.onBack?.();
+      }
+    : undefined;
+  return (
+    <AppBarView
+      {...props}
+      onClose={handleClose}
+      onBack={handleBack}
+      searchState={{ searching, open, close, inputRef }}
+    />
+  );
 }
 
 function AppBarView(props: AppBarProps & { readonly searchState?: SearchState }) {
@@ -111,12 +151,16 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
 
+  const hasSearch = Boolean(search);
+  const previousSearchingRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when toggling search header surface
   useEffect(() => {
-    if (search && !inSheet) {
+    if (previousSearchingRef.current === searching) return;
+    previousSearchingRef.current = searching;
+    if (hasSearch && !inSheet) {
       pulseNativeGlassBackdrop(searching ? 400 : 340);
     }
-  }, [inSheet, search, searching]);
+  }, [hasSearch, inSheet, searching]);
   const baseActions: AndroidHeaderAction[] = props.refresh
     ? [
         ...(props.actions ?? []),
@@ -128,7 +172,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
 
   const searchLabel = search?.accessibilityLabel ?? search?.placeholder ?? "";
   const searchField =
-    search && searchState ? (
+    search && searchState && searching ? (
       <SearchField
         inputRef={searchState.inputRef}
         accessibilityLabel={searchLabel}
@@ -285,7 +329,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 placeholder: search.placeholder,
                 inline,
                 active: searching,
-                field: searchField,
+                field: searching ? searchField : null,
                 onOpen: openSearch,
                 onClose: closeSearch,
               }
@@ -466,7 +510,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               zIndex: 4,
             }}
           >
-            {searchRow}
+            <GlassPanelDepthContext value={1}>{searchRow}</GlassPanelDepthContext>
           </GlassSurface>
         )
       ) : (

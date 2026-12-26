@@ -51,14 +51,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import {
-  BackHandler,
-  Keyboard,
-  Platform,
-  Pressable,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { BackHandler, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -80,6 +73,7 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import type { TabletPaneWidths, ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
@@ -743,7 +737,7 @@ function AdaptiveWorkspaceLayoutContent(
   /** The one way to show a page in the detail column; see `selectWorkspaceDetail`. */
   function handleSelectDetail(detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) {
     threadSelectionDeferral.run(() => {
-      if (Platform.OS === "android") Keyboard.dismiss();
+      if (Platform.OS === "android") dismissKeyboardSafely();
       setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);

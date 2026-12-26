@@ -14,6 +14,8 @@ export interface SearchFieldProps {
   readonly placeholder: string;
   readonly value: string;
   readonly onChangeText: (value: string) => void;
+  readonly onFocus?: () => void;
+  readonly onBlur?: () => void;
   readonly onSubmit?: () => void;
   readonly onClear?: () => void;
 }
@@ -26,6 +28,8 @@ export function SearchField({
   placeholder,
   value,
   onChangeText,
+  onFocus,
+  onBlur,
   onSubmit,
   onClear,
 }: SearchFieldProps) {
@@ -70,6 +74,8 @@ export function SearchField({
         style={{ minHeight: Math.max(48, 42 * scale), paddingVertical: 7 * scale }}
         value={field.text}
         onChangeText={changeText}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onSubmitEditing={onSubmit}
       />
       {field.text.length > 0 ? (
@@ -98,12 +104,12 @@ export function SearchField({
       <GlassSurface
         tuningGroup="controls"
         backdropChannel="content"
-        forceNested={false}
         cornerRadius={999}
         blurRadius={14}
         refraction={0.3}
         shaderRimShine={0.1}
         tintColor={isDark ? "rgba(22, 28, 44, 0.40)" : "rgba(255, 255, 255, 0.62)"}
+        fallbackColor={isDark ? "rgba(22, 28, 44, 0.72)" : "rgba(255, 255, 255, 0.82)"}
         rimColor={isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.10)"}
         className="min-w-0 flex-1 flex-row items-center"
         style={{

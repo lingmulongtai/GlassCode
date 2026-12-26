@@ -6,6 +6,7 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 
 import { refreshIssueFilterCandidates, useIssueFilterCandidates } from "../../state/issues";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { PullRequestLabelDot } from "../pull-requests/PullRequestLabelDot";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
@@ -91,6 +92,7 @@ export function IssueFilterSearchScreen({
               ? null
               : { login: actor.login, name: actor.name },
         });
+        dismissKeyboardSafely();
         navigation.goBack();
       }}
     />

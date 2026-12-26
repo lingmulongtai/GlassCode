@@ -45,6 +45,7 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
 import { useShownValue } from "../../lib/useShownValue";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { buildFilePreviewCacheKey } from "../../lib/filePreviewCache";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
@@ -662,6 +663,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     searchQuery,
   });
   const handleReturnToThread = () => {
+    dismissKeyboardSafely();
     if (navigation.canGoBack()) {
       navigation.goBack();
       return;
@@ -677,6 +679,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   };
 
   const handleSelectFile = (path: string) => {
+    dismissKeyboardSafely();
     if (environmentId === null || cwd === null) {
       return;
     }
@@ -1256,6 +1259,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
 
   const handleSelectFile = (path: string) => {
+    dismissKeyboardSafely();
     const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
     // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
     const segments = fileRoutePathSegments(
@@ -1494,6 +1498,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     }
   };
   const handleBack = () => {
+    dismissKeyboardSafely();
     if (navigation.canGoBack()) {
       navigation.goBack();
       return;

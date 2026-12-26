@@ -1,8 +1,8 @@
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import { Keyboard } from "react-native";
 
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -23,7 +23,7 @@ export function useOpenPullRequestReference() {
       lendHostProject: true,
     });
     if (target === null) return false;
-    Keyboard.dismiss();
+    dismissKeyboardSafely();
     selectDetail({
       name: "PullRequest",
       params: {

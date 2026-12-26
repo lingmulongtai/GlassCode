@@ -1,6 +1,7 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -159,7 +160,11 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
   const searchQuery =
     Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
   const searchActive =
-    Platform.OS === "android" ? androidSearchActive : threadsTab?.searchMode === "active";
+    Platform.OS === "android"
+      ? threadsTab !== undefined
+        ? threadsTab.searchMode !== "resting"
+        : androidSearchActive
+      : threadsTab?.searchMode === "active";
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
@@ -211,6 +216,9 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
   // Android's search field keeps its own open state, which a cleared query would leave open.
   const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
+    if (searchActive || searching) {
+      dismissKeyboardSafely();
+    }
     rememberQuery(searchQuery);
     if (searchQuery !== "" && clearsSearchOnOpen && workspace)
       runWhenHomeCovered(() => workspace.cancelSearch("threads"));

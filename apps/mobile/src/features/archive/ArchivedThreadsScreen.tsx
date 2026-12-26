@@ -29,6 +29,7 @@ import { useHasWorkspaceAppBar } from "../../components/ui/WorkspaceAppBar";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -59,7 +60,10 @@ function ArchivedThreadsHeader(props: {
   return (
     <AppBar
       title={gt`Archived threads`}
-      onBack={() => navigation.goBack()}
+      onBack={() => {
+        dismissKeyboardSafely();
+        navigation.goBack();
+      }}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -384,10 +388,16 @@ export function ArchivedThreadsScreen(props: {
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
         isLast={item.isLast}
-        onDelete={() => onDeleteThread(item.thread)}
+        onDelete={() => {
+          if (props.searchQuery.trim().length > 0) dismissKeyboardSafely();
+          onDeleteThread(item.thread);
+        }}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
-        onUnarchive={() => onUnarchiveThread(item.thread)}
+        onUnarchive={() => {
+          if (props.searchQuery.trim().length > 0) dismissKeyboardSafely();
+          onUnarchiveThread(item.thread);
+        }}
         simultaneousSwipeGesture={archiveScrollGesture}
         thread={item.thread}
       />

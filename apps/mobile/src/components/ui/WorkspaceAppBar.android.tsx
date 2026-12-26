@@ -32,6 +32,7 @@ import {
 } from "../../features/settings/android-settings-stack-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { useRegisterFloatingOverlayChrome } from "../../lib/floatingOverlayChrome";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
@@ -52,6 +53,7 @@ import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
 } from "./GlassHeaderOverlayContext";
+import { GlassPanelDepthContext } from "./GlassPanelDepthContext";
 import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { usePaneRole } from "./Pane";
@@ -220,7 +222,7 @@ function areWorkspaceAppBarPropsEqual(
       left.search.placeholder !== right.search.placeholder ||
       left.search.inline !== right.search.inline ||
       left.search.active !== right.search.active ||
-      !Object.is(left.search.field, right.search.field)
+      (left.search.active && !Object.is(left.search.field, right.search.field))
     ) {
       return false;
     }
@@ -443,13 +445,17 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const backdropPulseKey =
+    snapshot === null
+      ? null
+      : `${snapshot.transitionId}:${snapshot.props.search?.active ? "1" : "0"}`;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stationary header glass refracting live content across tab and route transitions
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stationary header glass refracting live content across tab, route, and search-mode transitions
   useEffect(() => {
-    if (snapshot !== null) {
+    if (backdropPulseKey !== null) {
       pulseNativeGlassBackdrop(380);
     }
-  }, [snapshot]);
+  }, [backdropPulseKey]);
 
   return (
     <WorkspaceAppBarView
@@ -603,6 +609,16 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
   const { search, filter } = props;
   const inlineSearch = search?.inline === true;
   const searching = search?.active === true;
+  const wasSearchingRef = useRef(searching);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses the soft keyboard when an active hosted search field unmounts due to navigation or tab switch
+  useEffect(() => {
+    const wasSearching = wasSearchingRef.current;
+    wasSearchingRef.current = searching;
+    if (wasSearching && !searching) {
+      dismissKeyboardSafely();
+    }
+  }, [searching]);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
     props.actions ?? [],
     headerWidth >= 600,
@@ -752,7 +768,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
                 onPress={search.onClose}
               />
             )}
-            {search.field}
+            <GlassPanelDepthContext value={1}>{search.field}</GlassPanelDepthContext>
             {filterMenu}
             {props.trailing}
           </View>

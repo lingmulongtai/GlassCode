@@ -7,6 +7,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
@@ -82,6 +83,7 @@ export function ThreadFileNavigatorPane(props: {
       onPreviewFile={handlePreviewFile}
       onRefresh={entriesQuery.refresh}
       onSelectFile={(path) => {
+        dismissKeyboardSafely();
         entriesQuery.selectPath(path);
         props.onSelectFile(path);
       }}

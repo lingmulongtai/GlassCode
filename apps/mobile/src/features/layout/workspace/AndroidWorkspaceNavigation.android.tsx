@@ -1,10 +1,11 @@
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Dimensions, Keyboard, useWindowDimensions, View } from "react-native";
+import { Dimensions, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
+import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 import {
   useRegisterFloatingOverlayChrome,
   type FloatingChromeContribution,
@@ -158,7 +159,7 @@ export function AndroidWorkspaceNavigation(props: {
         actionColor={nativeArgbColor(colors["--color-primary"])}
         actionContentColor={nativeArgbColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
-          Keyboard.dismiss();
+          dismissKeyboardSafely();
           const tab = event.nativeEvent.tab as AndroidWorkspaceNavigationTab;
           if (root) {
             root.selectNavigationTab(tab, {
@@ -175,7 +176,7 @@ export function AndroidWorkspaceNavigation(props: {
           props.onSelect?.();
         }}
         onNewThread={() => {
-          Keyboard.dismiss();
+          dismissKeyboardSafely();
           props.onNewThread();
         }}
         onOverlayChange={(event) => props.onOverlayChange?.(event.nativeEvent.overlay)}
