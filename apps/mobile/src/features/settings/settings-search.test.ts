@@ -9,6 +9,11 @@ const SECTIONS = [
     rows: [
       { id: "account", label: "T3 Account" },
       { id: "SettingsEnvironments", label: "Environments" },
+      {
+        id: "SettingsMobileHost",
+        label: "This device",
+        description: "On-device AI, phone control, LAN sharing",
+      },
     ],
   },
   {
@@ -26,6 +31,17 @@ const SECTIONS = [
     rows: [
       { id: "SettingsProviderAccounts", label: "Provider accounts" },
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
+    ],
+  },
+  {
+    title: "System & advanced",
+    rows: [
+      {
+        id: "SettingsDevGlass",
+        label: "Dev glass tuning",
+        description: "Shader refraction and blur sliders",
+      },
+      { id: "SettingsAbout", label: "About", description: "Version and release notes" },
     ],
   },
 ];
@@ -52,9 +68,18 @@ describe("filterSettingsSections", () => {
     { query: "suggestion model", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "opening threads", expected: [["Interface", ["Chat"]]] },
+    { query: "composer defaults", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
     { query: "vpn", expected: [["Connections", ["Environments"]]] },
     { query: "tailscale prompt", expected: [["Connections", ["Environments"]]] },
+    { query: "phone control", expected: [["Connections", ["This device"]]] },
+    { query: "shared memory", expected: [["Connections", ["This device"]]] },
+    { query: "power mode", expected: [["Connections", ["This device"]]] },
+    { query: "openrouter", expected: [["Connections", ["This device"]]] },
+    { query: "local projects", expected: [["Connections", ["This device"]]] },
+    { query: "shader", expected: [["System & advanced", ["Dev glass tuning"]]] },
+    { query: "testflight", expected: [["System & advanced", ["About"]]] },
+    { query: "release notes", expected: [["System & advanced", ["About"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],

@@ -6,6 +6,7 @@ import { GlassSurface } from "../../../components/ui/GlassSurface";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
+import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
 import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
@@ -17,6 +18,7 @@ export function SettingsRow(props: {
   readonly disabled?: boolean;
   readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
+  readonly description?: string;
   readonly value?: string;
   readonly valueFontFamily?: string;
   readonly valuePosition?: "below" | "trailing";
@@ -40,12 +42,13 @@ export function SettingsRow(props: {
   const content = {
     icon: props.icon,
     label: props.label,
-    description: valueBelow ? props.value : undefined,
-    detail: valueBelow ? undefined : props.value,
+    description: props.description ?? (valueBelow ? props.value : undefined),
+    detail: props.description ? props.value : valueBelow ? undefined : props.value,
     detailFontFamily: props.valueFontFamily,
     disabled: props.disabled,
   };
   const onPress = () => {
+    dismissKeyboardSafely();
     if (props.target) {
       if (replacesDetail) openSettings(navigation, props.target);
       else pushSettingsPage(navigation, props.target);
@@ -60,7 +63,9 @@ export function SettingsRow(props: {
     const row = (
       <RowPressable
         accessibilityRole="button"
-        accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
+        accessibilityLabel={[props.label, props.description, props.value]
+          .filter(Boolean)
+          .join(", ")}
         accessibilityState={{ disabled: Boolean(props.disabled), selected }}
         disabled={props.disabled}
         onPress={onPress}

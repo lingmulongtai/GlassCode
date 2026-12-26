@@ -21,7 +21,9 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
-import { Platform, View } from "react-native";
+import { Keyboard, Platform, View } from "react-native";
+import { useHardwareBack } from "../../lib/backHandler";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +31,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { useAndroidSettingsStack } from "./android-settings-stack-context";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -85,8 +88,28 @@ export function SettingsListScreen(props: {
 }) {
   const gt = useGT();
   const workspace = useWorkspaceTabControls();
+  const settingsStack = useAndroidSettingsStack();
   const settingsQuery = useWorkspaceTabsSelector((state) => state.tabs.settings.query);
+  const settingsSearching =
+    useWorkspaceTabsSelector((state) => state.tabs.settings.searchMode !== "resting") ?? false;
   const environmentMenu = useSettingsEnvironmentMenu();
+  const hasDetailSubpage =
+    settingsStack.entries.filter((entry) => entry.name !== "Settings").length > 0;
+  const closeSearch = () => {
+    dismissKeyboardSafely();
+    workspace?.dispatch({ type: "cancel", tab: "settings" });
+  };
+  useHardwareBack(
+    Platform.OS === "android" &&
+      workspace !== null &&
+      settingsSearching &&
+      (!props.sidebar || !hasDetailSubpage),
+    () => {
+      if (Keyboard.isVisible()) dismissKeyboardSafely();
+      else closeSearch();
+      return true;
+    },
+  );
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-transparent">
@@ -98,10 +121,11 @@ export function SettingsListScreen(props: {
             workspace
               ? {
                   value: settingsQuery ?? "",
+                  active: settingsSearching,
                   onChangeText: (query) =>
                     workspace.dispatch({ type: "query", tab: "settings", query }),
                   onOpen: () => workspace.dispatch({ type: "search", tab: "settings" }),
-                  onClose: () => workspace.dispatch({ type: "cancel", tab: "settings" }),
+                  onClose: closeSearch,
                   placeholder: gt`Search settings`,
                 }
               : undefined
@@ -121,11 +145,37 @@ interface SettingsListSection {
   readonly rows: readonly SettingsListRow[];
 }
 
-function notificationsRow(label: string): SettingsListRow {
+function useSharedConnectionRows(): SettingsListRow[] {
+  const gt = useGT();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const mobileHost = useMobileHostState();
+  const environmentCount = Object.keys(savedConnectionsById).length;
+  const mobileHostStatus = !mobileHost.config.enabled
+    ? gt`Off`
+    : mobileHost.config.powerMode === "always_on"
+      ? gt`Always on`
+      : mobileHost.config.powerMode === "balanced"
+        ? gt`Balanced`
+        : gt`Foreground`;
+  return [
+    environmentsRow(gt`Environments`, gt`Connected computers and servers`, environmentCount),
+    thisDeviceRow(
+      gt`This device`,
+      gt`On-device AI, phone control, LAN sharing`,
+      mobileHostStatus,
+      mobileHost.config.deviceKind === "tablet",
+    ),
+    accessRow(gt`Sharing & access`, gt`Pairing links, QR codes, devices`, environmentCount),
+    notificationsRow(gt`Notifications`, gt`Push alerts, sounds, live activity`),
+  ];
+}
+
+function notificationsRow(label: string, description: string): SettingsListRow {
   return {
     id: "SettingsNotifications",
     icon: "bell.badge",
     label,
+    description,
     target: "SettingsNotifications",
   };
 }
@@ -134,8 +184,7 @@ function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  const mobileHost = useMobileHostState();
+  const sharedRows = useSharedConnectionRows();
   const accountLabel = !isLoaded
     ? gt`Checking`
     : !isSignedIn
@@ -153,66 +202,52 @@ function ConfiguredSettingsRouteScreen() {
           disabled: !isLoaded,
           onPress: openAccount,
         },
-        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-        thisDeviceRow(
-          gt`This device`,
-          mobileHost.config.enabled ? gt`Active` : gt`Off`,
-          mobileHost.config.deviceKind === "tablet",
-        ),
-        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
-        notificationsRow(gt`Notifications`),
+        ...sharedRows,
       ]}
     />
   );
 }
 
 function LocalSettingsRouteScreen() {
-  const gt = useGT();
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  const mobileHost = useMobileHostState();
-  return (
-    <SettingsList
-      connections={[
-        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-        thisDeviceRow(
-          gt`This device`,
-          mobileHost.config.enabled ? gt`Active` : gt`Off`,
-          mobileHost.config.deviceKind === "tablet",
-        ),
-        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
-        notificationsRow(gt`Notifications`),
-      ]}
-    />
-  );
+  const sharedRows = useSharedConnectionRows();
+  return <SettingsList connections={sharedRows} />;
 }
 
-function environmentsRow(label: string, count: number): SettingsListRow {
+function environmentsRow(label: string, description: string, count: number): SettingsListRow {
   return {
     id: "SettingsEnvironments",
     icon: "desktopcomputer",
     label,
+    description,
     value: `${count}`,
     valuePosition: "trailing",
     target: "SettingsEnvironments",
   };
 }
 
-function thisDeviceRow(label: string, value: string, isTablet: boolean): SettingsListRow {
+function thisDeviceRow(
+  label: string,
+  description: string,
+  value: string,
+  isTablet: boolean,
+): SettingsListRow {
   return {
     id: "SettingsMobileHost",
     icon: isTablet || (Platform.OS === "ios" && Platform.isPad) ? "ipad" : "iphone",
     label,
+    description,
     value,
     valuePosition: "trailing",
     target: "SettingsMobileHost",
   };
 }
 
-function accessRow(label: string, environmentCount: number): SettingsListRow {
+function accessRow(label: string, description: string, environmentCount: number): SettingsListRow {
   return {
     id: "SettingsAccess",
     icon: "person.2",
     label,
+    description,
     disabled: environmentCount === 0,
     target: "SettingsAccess",
   };
@@ -247,7 +282,11 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      { title: gt`Connections & devices`, rows: props.connections },
+      ...indexSections,
+    ],
     query,
     m,
   );
@@ -276,8 +315,20 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
+              {section.rows.map((row) => (
+                <SettingsRow
+                  key={row.id}
+                  disabled={row.disabled}
+                  icon={row.icon}
+                  label={row.label}
+                  description={row.description}
+                  value={row.value}
+                  valueFontFamily={row.valueFontFamily}
+                  valuePosition={row.valuePosition}
+                  target={row.target}
+                  fullScreenTarget={row.fullScreenTarget}
+                  onPress={row.onPress}
+                />
               ))}
             </SettingsSection>
           ))
@@ -326,36 +377,72 @@ function useSettingsIndexSections(): SettingsListSection[] {
     target: SettingsPageTarget,
     icon: SettingsListRow["icon"],
     label: string,
-    extra?: Pick<SettingsListRow, "disabled" | "value">,
-  ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
-  const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
-    page(target, icon, label, { disabled: noServerTargets });
-  // The same pages and groups as Settings on web, minus what mobile has no setting for.
+    description: string,
+    extra?: Pick<SettingsListRow, "disabled" | "value" | "valuePosition">,
+  ): SettingsListRow => ({ id: target, icon, label, description, target, ...extra });
+  const serverPage = (
+    target: SettingsPageTarget,
+    icon: SettingsListRow["icon"],
+    label: string,
+    description: string,
+  ) => page(target, icon, label, description, { disabled: noServerTargets });
   return [
     {
+      title: gt`Appearance & layout`,
       rows: [
-        page("SettingsOrganization", "gearshape", gt`General`),
-        page("SettingsAppearance", "paintbrush", gt`Appearance`),
+        page(
+          "SettingsAppearance",
+          "paintbrush",
+          gt`Appearance`,
+          gt`Theme, wallpaper, Liquid Glass, motion`,
+        ),
+        page(
+          "SettingsThreadRows",
+          "text.alignleft",
+          gt`Thread rows`,
+          gt`Card metadata, swipe actions`,
+        ),
+        page(
+          "SettingsNavigation",
+          "line.3.horizontal",
+          gt`Navigation tabs`,
+          gt`Tab order and visibility`,
+        ),
         ...(Platform.OS === "android"
-          ? [
-              page("SettingsWidgets", "square.grid.2x2", gt`Widgets`),
-              page("SettingsDevGlass", "slider.horizontal.3", gt`Dev glass tuning`),
-            ]
+          ? [page("SettingsWidgets", "square.grid.2x2", gt`Widgets`, gt`Home screen widgets`)]
           : []),
-        page("SettingsThreadRows", "text.alignleft", gt`Thread rows`),
-        page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
-        page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
-        page("SettingsKeyboard", "keyboard", gt`Keyboard`),
-        page("SettingsVoice", "mic", gt`Voice`),
+      ],
+    },
+    {
+      title: gt`Chat & input`,
+      rows: [
+        page(
+          "SettingsFollowUp",
+          "bubble.left.and.bubble.right",
+          gt`Chat`,
+          gt`Prompt suggestions, composer defaults`,
+        ),
+        page("SettingsVoice", "mic", gt`Voice`, gt`Dictation, local models, read aloud`),
+        page("SettingsKeyboard", "keyboard", gt`Keyboard`, gt`Return key, hardware shortcuts`),
       ],
     },
     {
       title: gt`Agents`,
       rows: [
-        serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        serverPage("SettingsThreads", "text.bubble", gt`Threads`),
-        page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
-        serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
+        serverPage(
+          "SettingsProviderAccounts",
+          "person.crop.circle",
+          gt`Providers`,
+          gt`Accounts, models, API keys`,
+        ),
+        serverPage("SettingsThreads", "text.bubble", gt`Threads`, gt`Behavior, defaults, review`),
+        serverPage(
+          "SettingsTools",
+          "wrench.and.screwdriver",
+          gt`Tools`,
+          gt`MCP servers & connectors`,
+        ),
+        page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`, gt`Recurring automations`),
       ],
     },
     {
@@ -365,20 +452,43 @@ function useSettingsIndexSections(): SettingsListSection[] {
           "SettingsProjectOverview",
           "folder",
           gt`Projects`,
-          selectedProjectKey !== null ? { value: projectLabel } : undefined,
+          gt`Workspaces and checkouts`,
+          selectedProjectKey !== null
+            ? { value: projectLabel, valuePosition: "trailing" }
+            : undefined,
         ),
         serverPage(
           "SettingsEnvironmentSourceControl",
           "arrow.triangle.branch",
           gt`Source control & issues`,
+          gt`Git, branches, pull requests`,
         ),
-        serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
+        serverPage(
+          "SettingsWorktrees",
+          "square.on.square",
+          gt`Worktrees`,
+          gt`Branch isolation and cleanup`,
+        ),
       ],
     },
     {
+      title: gt`System & advanced`,
       rows: [
+        page("SettingsOrganization", "gearshape", gt`General`, gt`Language, project grouping`),
+        page(
+          "SettingsClientStorage",
+          "internaldrive",
+          gt`Storage & cache`,
+          gt`Cached previews and downloads`,
+        ),
+        page("SettingsArchive", "archivebox", gt`Archive`, gt`Archived threads`),
         {
-          ...serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
+          ...serverPage(
+            "SettingsEnvironmentMaintenance",
+            "arrow.clockwise",
+            gt`Maintenance`,
+            gt`Diagnostics and server tools`,
+          ),
           terms:
             selectedProjectKey === null &&
             selectedTargets.some(
@@ -387,15 +497,24 @@ function useSettingsIndexSections(): SettingsListSection[] {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : [],
         },
-        page("SettingsClientStorage", "internaldrive", gt`Storage & cache`),
-        page("SettingsLabs", "flask", gt`Labs`),
+        ...(Platform.OS === "android"
+          ? [
+              page(
+                "SettingsDevGlass",
+                "slider.horizontal.3",
+                gt`Dev glass tuning`,
+                gt`Shader refraction and blur sliders`,
+              ),
+            ]
+          : []),
+        page("SettingsLabs", "flask", gt`Labs`, gt`Experimental features`),
         page(
           "SettingsAbout",
           "info.circle",
           gt`About`,
-          aboutBadge ? { value: aboutBadge } : undefined,
+          gt`Version and release notes`,
+          aboutBadge ? { value: aboutBadge, valuePosition: "trailing" } : undefined,
         ),
-        page("SettingsArchive", "archivebox", gt`Archive`),
       ],
     },
   ];

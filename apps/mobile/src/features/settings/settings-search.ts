@@ -28,6 +28,40 @@ const SETTINGS_SEARCH_TERMS = {
     "vpn",
     msg({ context: "settings search keyword" })`tailscale prompt`,
   ],
+  SettingsMobileHost: [
+    msg({ context: "settings search keyword" })`this device`,
+    msg({ context: "settings search keyword" })`mobile host`,
+    msg({ context: "settings search keyword" })`on-device`,
+    msg({ context: "settings search keyword" })`phone`,
+    msg({ context: "settings search keyword" })`tablet`,
+    msg({ context: "settings search keyword" })`power mode`,
+    msg({ context: "settings search keyword" })`battery`,
+    msg({ context: "settings search keyword" })`always on`,
+    msg({ context: "settings search keyword" })`balanced`,
+    msg({ context: "settings search keyword" })`foreground`,
+    msg({ context: "settings search keyword" })`notification`,
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`shared memory`,
+    msg({ context: "settings search keyword" })`custom instructions`,
+    msg({ context: "settings search keyword" })`subscription`,
+    "oauth",
+    "openai",
+    "chatgpt",
+    "claude",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "openrouter",
+    msg({ context: "settings search keyword" })`API key`,
+    msg({ context: "settings search keyword" })`phone control`,
+    msg({ context: "settings search keyword" })`accessibility`,
+    "lan",
+    "tailscale",
+    msg({ context: "settings search keyword" })`QR code`,
+    msg({ context: "settings search keyword" })`pairing`,
+    msg({ context: "settings search keyword" })`local projects`,
+  ],
   SettingsAccess: [
     msg({ context: "settings search keyword" })`pair`,
     msg({ context: "settings search keyword" })`pairing link`,
@@ -100,6 +134,13 @@ const SETTINGS_SEARCH_TERMS = {
     "frost",
     "dispersion",
     "specular",
+    msg({ context: "settings search keyword" })`shader`,
+    msg({ context: "settings search keyword" })`blur`,
+    msg({ context: "settings search keyword" })`sliders`,
+    msg({ context: "settings search keyword" })`rim`,
+    msg({ context: "settings search keyword" })`saturation`,
+    msg({ context: "settings search keyword" })`tint`,
+    msg({ context: "settings search keyword" })`developer`,
     msg({ context: "settings search keyword" })`animation speed`,
     msg({ context: "settings search keyword" })`glass tuning`,
   ],
@@ -282,6 +323,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`streaming haptics`,
     msg({ context: "settings search keyword" })`vibration`,
     msg({ context: "settings search keyword" })`vibrate`,
+    msg({ context: "settings search keyword" })`composer`,
+    msg({ context: "settings search keyword" })`composer defaults`,
+    msg({ context: "settings search keyword" })`image attachments`,
   ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,
@@ -363,7 +407,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`clear cache`,
   ],
   SettingsAbout: [
+    "glasscode",
+    "github",
+    "testflight",
+    "apk",
     msg({ context: "settings search keyword" })`version`,
+    msg({ context: "settings search keyword" })`build`,
+    msg({ context: "settings search keyword" })`update`,
+    msg({ context: "settings search keyword" })`check for update`,
     msg({ context: "settings search keyword" })`what's new`,
     msg({ context: "settings search keyword" })`changelog`,
     msg({ context: "settings search keyword" })`release notes`,
@@ -383,6 +434,7 @@ const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
 export interface SettingsSearchRow {
   readonly id: string;
   readonly label: string;
+  readonly description?: string;
   readonly terms?: readonly (string | Msg)[];
 }
 
@@ -392,8 +444,8 @@ export interface SettingsSearchSection<Row extends SettingsSearchRow> {
 }
 
 /**
- * Keeps the rows whose label, section, or page contents match `query`, in list order, and drops
- * sections left empty. Matching is the command palette's, so both searches agree.
+ * Keeps the rows whose label, description, section, or page contents match `query`, in list order,
+ * and drops sections left empty. Matching is the command palette's, so both searches agree.
  */
 export function filterSettingsSections<
   Row extends SettingsSearchRow,
@@ -410,6 +462,7 @@ export function filterSettingsSections<
             normalizedQuery,
             [
               row.label,
+              ...(row.description ? [row.description] : []),
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
               ...(row.terms ?? []).map((term) => resolve(term)),
