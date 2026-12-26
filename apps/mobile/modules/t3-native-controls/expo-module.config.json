@@ -16,7 +16,8 @@
       "expo.modules.t3nativecontrols.T3FoldPostureModule",
       "expo.modules.t3nativecontrols.T3SecretInputModule",
       "expo.modules.t3nativecontrols.T3EnergyGlowModule",
-      "expo.modules.t3nativecontrols.T3ActivityPillModule"
+      "expo.modules.t3nativecontrols.T3ActivityPillModule",
+      "expo.modules.t3nativecontrols.T3StoreUpdateModule"
     ]
   }
 }

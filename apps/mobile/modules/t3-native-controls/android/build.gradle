@@ -31,6 +31,7 @@ dependencies {
   implementation 'androidx.window:window:1.5.1'
   implementation 'androidx.core:core-ktx:1.15.0'
   implementation 'androidx.lifecycle:lifecycle-process:2.9.3'
+  implementation 'com.google.android.play:app-update:2.1.0'
   testImplementation 'junit:junit:4.13.2'
 }
 
