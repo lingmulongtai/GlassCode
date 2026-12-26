@@ -24,6 +24,13 @@ export function MobileHostSection() {
       ? "ipad"
       : "iphone";
   const dotColor = enabled ? (isDark ? "#34d399" : "#059669") : isDark ? "#71717a" : "#9ca3af";
+  const emeraldColor = isDark ? "#34d399" : "#059669";
+  const powerModeLabel =
+    host.config.powerMode === "always_on"
+      ? gt`Always on`
+      : host.config.powerMode === "balanced"
+        ? gt`Balanced`
+        : gt`Foreground`;
 
   const summaryParts: Array<string> = [];
   if (enabled) {
@@ -44,6 +51,8 @@ export function MobileHostSection() {
     if (Platform.OS === "android" && host.serverStatus.running) {
       const port = host.serverStatus.port || host.config.port;
       summaryParts.push(gt`LAN :${{ port }}`);
+    } else if (Platform.OS === "android" && host.lanPausedForBackground) {
+      summaryParts.push(gt`LAN paused`);
     }
   }
 
@@ -84,6 +93,30 @@ export function MobileHostSection() {
           >
             {host.config.deviceName}
           </Text>
+          {enabled ? (
+            <View
+              className="shrink-0 rounded-full px-2 py-0.5"
+              style={{
+                backgroundColor:
+                  host.config.powerMode === "always_on"
+                    ? isDark
+                      ? "rgba(52, 211, 153, 0.16)"
+                      : "rgba(5, 150, 105, 0.12)"
+                    : isDark
+                      ? "rgba(255, 255, 255, 0.10)"
+                      : "rgba(15, 23, 42, 0.08)",
+              }}
+            >
+              <Text
+                textRole="caption"
+                className="font-t3-semibold text-foreground-muted"
+                style={host.config.powerMode === "always_on" ? { color: emeraldColor } : undefined}
+                numberOfLines={1}
+              >
+                {powerModeLabel}
+              </Text>
+            </View>
+          ) : null}
         </View>
         <Text className="text-xs leading-relaxed text-foreground-muted" numberOfLines={2}>
           {statusLine}

@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Clipboard from "expo-clipboard";
@@ -10,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import {
   AppText as Text,
   AppTextInput,
@@ -26,6 +27,7 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { resetRootStack, rootStackState } from "../../lib/root-stack-reset";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -33,15 +35,24 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import type { TestMobileProviderConnectionResult } from "./llmStreamClient";
 import {
+  addMobileHostSharedMemory,
   cancelMobileHostProviderOAuth,
   completeMobileHostProviderOAuthCode,
+  createMobileHostLocalProject,
+  deleteMobileHostLocalProject,
+  deleteMobileHostSharedMemory,
   openMobileHostAccessibilitySettings,
+  openMobileHostNotificationSettings,
   refreshMobileHostRuntimeStatus,
   regenerateMobileHostPairingCode,
+  renameMobileHostLocalProject,
+  saveMobileHostCustomInstructions,
   saveMobileHostProviderConfig,
   setMobileHostEnabled,
   setMobileHostLanServerEnabled,
   setMobileHostPhoneAutomation,
+  setMobileHostPowerMode,
+  setMobileHostShowHostNotification,
   signOutMobileHostProviderOAuth,
   startMobileHostProviderOAuth,
   testMobileHostProvider,
@@ -50,8 +61,12 @@ import {
   type MobileHostActiveOAuthFlow,
   type MobileHostLanPairingUrl,
 } from "./mobileHostController";
+import { MOBILE_HOST_DEFAULT_PROJECT_ID } from "./mobileHostStore";
 import { QrCodeSvg } from "./QrCodeSvg";
 import {
+  MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH,
+  MAX_MOBILE_HOST_MEMORY_ENTRIES,
+  MAX_MOBILE_HOST_MEMORY_LENGTH,
   MOBILE_HOST_PROVIDER_IDS,
   MOBILE_HOST_PROVIDER_META,
   getMobileHostEffectiveAuthMode,
@@ -62,6 +77,7 @@ import {
   type MobileHostApprovalMode,
   type MobileHostAuthMode,
   type MobileHostDeviceKind,
+  type MobileHostPowerMode,
   type MobileHostProviderConfig,
   type MobileHostProviderId,
 } from "./types";
@@ -104,10 +120,20 @@ export function SettingsMobileHostRouteScreen() {
   const [deviceNameDraft, setDeviceNameDraft] = useState<string | null>(null);
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<MobileHostProviderId | null>(null);
+  const [instructionsDraft, setInstructionsDraft] = useState<string | null>(null);
+  const [savingInstructions, setSavingInstructions] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [addingMemory, setAddingMemory] = useState(false);
+  const [newProjectDraft, setNewProjectDraft] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState<ProjectId | null>(null);
+  const [editingProjectDraft, setEditingProjectDraft] = useState("");
+  const [renamingProject, setRenamingProject] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const portInputRef = useRef<TextInputInstance | null>(null);
+  const lastCommittedPortRef = useRef<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes native Accessibility, network, and server status when opening this settings screen
   useEffect(() => {
@@ -128,6 +154,10 @@ export function SettingsMobileHostRouteScreen() {
 
   const deviceNameValue = deviceNameDraft ?? host.config.deviceName;
   const portValue = portDraft ?? String(host.config.port);
+  const instructionsValue = instructionsDraft ?? host.config.customInstructions;
+  const instructionsDirty =
+    instructionsDraft !== null &&
+    instructionsDraft.trim() !== host.config.customInstructions.trim();
 
   const enabled = host.config.enabled;
   const isAndroid = Platform.OS === "android";
@@ -136,6 +166,27 @@ export function SettingsMobileHostRouteScreen() {
   const deviceIcon = host.config.deviceKind === "tablet" ? "ipad" : "iphone";
   const emeraldColor = isDark ? "#34d399" : "#059669";
   const amberColor = isDark ? "#fbbf24" : "#d97706";
+
+  const powerModeLabel =
+    host.config.powerMode === "always_on"
+      ? gt`Always on`
+      : host.config.powerMode === "balanced"
+        ? gt`Balanced`
+        : gt`Foreground`;
+
+  const powerModeDescription =
+    host.config.powerMode === "always_on"
+      ? gt`Keeps this device reachable as a background host like a PC, including remote chat, phone control, and remote System Monitor. Uses more battery.`
+      : host.config.powerMode === "balanced"
+        ? gt`Finishes active replies, then pauses background sharing and remote System Monitor while idle to save battery.`
+        : gt`Runs only while GlassCode is open on screen and pauses immediately in the background for maximum battery life.`;
+
+  const runningNotificationSubtitle =
+    host.config.powerMode === "foreground_only"
+      ? gt`Not shown in Foreground mode.`
+      : host.config.powerMode === "balanced"
+        ? gt`Off hides the running notification while in the foreground. Turn on to keep active background replies protected.`
+        : gt`Required by Android to keep Always on active in the background. Uses a silent minimal channel.`;
 
   const commitDeviceName = (rawValue: string) => {
     const trimmed = rawValue.trim();
@@ -149,9 +200,11 @@ export function SettingsMobileHostRouteScreen() {
   const commitPortChange = (rawValue: string) => {
     const parsed = parsePortNumber(rawValue, host.config.port);
     setPortDraft(null);
-    if (parsed !== host.config.port) {
-      void setMobileHostLanServerEnabled(host.config.remoteAccessEnabled || lanRunning, parsed);
+    if (parsed === host.config.port || lastCommittedPortRef.current === parsed) {
+      return;
     }
+    lastCommittedPortRef.current = parsed;
+    void setMobileHostLanServerEnabled(host.config.remoteAccessEnabled || lanRunning, parsed);
   };
 
   const handleCopyPairingUrl = (entry: MobileHostLanPairingUrl) => {
@@ -189,6 +242,104 @@ export function SettingsMobileHostRouteScreen() {
       confirmText: gt`Regenerate`,
       onConfirm: () => {
         void regenerateMobileHostPairingCode();
+      },
+    });
+  };
+
+  const handleSaveInstructions = () => {
+    if (savingInstructions) return;
+    dismissKeyboardSafely();
+    setSavingInstructions(true);
+    void saveMobileHostCustomInstructions(instructionsValue)
+      .then(() => {
+        if (!mountedRef.current) return;
+        setInstructionsDraft(null);
+      })
+      .finally(() => {
+        if (!mountedRef.current) return;
+        setSavingInstructions(false);
+      });
+  };
+
+  const handleAddMemory = () => {
+    const trimmed = memoryDraft.trim();
+    if (!trimmed || addingMemory) return;
+    dismissKeyboardSafely();
+    setAddingMemory(true);
+    void addMobileHostSharedMemory(trimmed)
+      .then((entry) => {
+        if (!mountedRef.current) return;
+        if (entry) {
+          setMemoryDraft("");
+        }
+      })
+      .finally(() => {
+        if (!mountedRef.current) return;
+        setAddingMemory(false);
+      });
+  };
+
+  const handleCreateProject = () => {
+    const trimmed = newProjectDraft.trim();
+    if (!trimmed || creatingProject) return;
+    dismissKeyboardSafely();
+    setCreatingProject(true);
+    void createMobileHostLocalProject(trimmed)
+      .then((project) => {
+        if (!mountedRef.current) return;
+        if (project) {
+          setNewProjectDraft("");
+        }
+      })
+      .finally(() => {
+        if (!mountedRef.current) return;
+        setCreatingProject(false);
+      });
+  };
+
+  const handleStartRenameProject = (projectId: ProjectId, currentTitle: string) => {
+    setEditingProjectId(projectId);
+    setEditingProjectDraft(currentTitle);
+  };
+
+  const handleCancelRenameProject = () => {
+    dismissKeyboardSafely();
+    setEditingProjectId(null);
+    setEditingProjectDraft("");
+  };
+
+  const handleSaveRenameProject = (projectId: ProjectId) => {
+    const trimmed = editingProjectDraft.trim();
+    if (!trimmed || renamingProject) return;
+    dismissKeyboardSafely();
+    setRenamingProject(true);
+    void renameMobileHostLocalProject(projectId, trimmed)
+      .then((updated) => {
+        if (!mountedRef.current) return;
+        if (updated) {
+          setEditingProjectId(null);
+          setEditingProjectDraft("");
+        }
+      })
+      .finally(() => {
+        if (!mountedRef.current) return;
+        setRenamingProject(false);
+      });
+  };
+
+  const handleDeleteProject = (projectId: ProjectId, title: string) => {
+    void Dialog.confirm({
+      title: gt`Delete ${{ project: title }}?`,
+      message: gt`This removes the local project from this device.`,
+      confirmText: gt`Delete`,
+      destructive: true,
+      onConfirm: () => {
+        if (editingProjectId === projectId) {
+          dismissKeyboardSafely();
+          setEditingProjectId(null);
+          setEditingProjectDraft("");
+        }
+        void deleteMobileHostLocalProject(projectId);
       },
     });
   };
@@ -273,6 +424,20 @@ export function SettingsMobileHostRouteScreen() {
           tone={host.configuredProviderCount > 0 ? "success" : "muted"}
           isDark={isDark}
         />
+        {enabled ? (
+          <StatusChip
+            icon={
+              host.config.powerMode === "always_on"
+                ? "bolt.fill"
+                : host.config.powerMode === "balanced"
+                  ? "gauge.medium"
+                  : deviceIcon
+            }
+            label={powerModeLabel}
+            tone={host.config.powerMode === "always_on" ? "success" : "muted"}
+            isDark={isDark}
+          />
+        ) : null}
         {isAndroid ? (
           <StatusChip
             icon={host.accessibilityEnabled ? "checkmark.shield" : "hand.raised"}
@@ -288,6 +453,8 @@ export function SettingsMobileHostRouteScreen() {
             tone="success"
             isDark={isDark}
           />
+        ) : isAndroid && host.lanPausedForBackground ? (
+          <StatusChip icon="pause.fill" label={gt`LAN paused`} tone="warning" isDark={isDark} />
         ) : null}
       </View>
 
@@ -369,6 +536,85 @@ export function SettingsMobileHostRouteScreen() {
           </View>
         </SettingsSection>
 
+        <SettingsSection title={gt`Power & background`} separated>
+          <View className="gap-2.5 px-4 py-3.5">
+            <Text textRole="body" className="text-foreground">
+              {gt`Power mode`}
+            </Text>
+            <SegmentedControl<MobileHostPowerMode>
+              variant="card"
+              size="compact"
+              selected={host.config.powerMode}
+              options={[
+                { value: "always_on", label: gt`Always on` },
+                { value: "balanced", label: gt`Balanced` },
+                { value: "foreground_only", label: gt`Foreground` },
+              ]}
+              onSelect={(mode) => {
+                void setMobileHostPowerMode(mode);
+              }}
+            />
+            <Text textRole="footnote" className="leading-relaxed text-foreground-muted">
+              {powerModeDescription}
+            </Text>
+          </View>
+          {isAndroid ? (
+            <SettingsSwitchRow
+              label={gt`Running notification`}
+              subtitle={runningNotificationSubtitle}
+              disabled={
+                host.busy ||
+                host.config.powerMode === "foreground_only" ||
+                host.config.powerMode === "always_on"
+              }
+              value={
+                host.config.powerMode === "foreground_only"
+                  ? false
+                  : host.config.powerMode === "always_on"
+                    ? true
+                    : host.config.showHostNotification
+              }
+              onValueChange={(next) => {
+                void setMobileHostShowHostNotification(next);
+              }}
+            />
+          ) : null}
+          {isAndroid && host.config.powerMode === "always_on" ? (
+            <View className="gap-2.5 px-4 py-3.5">
+              <View className="flex-row items-center gap-3">
+                <View className="size-6 items-center justify-center">
+                  <SymbolView
+                    name="bell.badge"
+                    size={19}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <Text textRole="body" className="text-foreground">
+                    {gt`Android notification channel`}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Open Android notification channel settings`}
+                  onPress={() => {
+                    void openMobileHostNotificationSettings();
+                  }}
+                  className="min-h-[34px] items-center justify-center rounded-full border border-border-subtle bg-subtle px-3.5 py-1.5 active:opacity-75"
+                >
+                  <Text textRole="caption" className="font-t3-semibold text-foreground">
+                    {gt`Open`}
+                  </Text>
+                </Pressable>
+              </View>
+              <Text textRole="footnote" className="leading-relaxed text-foreground-muted">
+                {gt`Turn off the channel in Android settings to hide the card completely while keeping Always on active.`}
+              </Text>
+            </View>
+          ) : null}
+        </SettingsSection>
+
         <SettingsSection
           title={gt`AI providers`}
           footer={gt`Connect AI subscriptions (ChatGPT, Claude, Copilot, SuperGrok, Kimi, OpenRouter) or direct API keys. Credentials stay encrypted on this device.`}
@@ -394,6 +640,251 @@ export function SettingsMobileHostRouteScreen() {
               }
             />
           ))}
+        </SettingsSection>
+
+        <SettingsSection
+          title={gt`Memory & instructions`}
+          footer={gt`Shared across every AI provider and model on this device. Models can also save and forget memories automatically while chatting.`}
+          separated
+        >
+          <View className="gap-2.5 px-4 py-3.5">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text textRole="body" className="text-foreground">
+                {gt`Custom instructions`}
+              </Text>
+              <Text textRole="caption" className="font-mono text-foreground-muted">
+                {`${instructionsValue.length}/${MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH}`}
+              </Text>
+            </View>
+            <AppTextInput
+              accessibilityLabel={gt`Custom instructions`}
+              multiline
+              numberOfLines={4}
+              maxLength={MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH}
+              placeholder={gt`Add instructions applied to every model on this device`}
+              value={instructionsValue}
+              editable={!savingInstructions}
+              onChangeText={setInstructionsDraft}
+              textAlignVertical="top"
+              className="min-h-28 py-3"
+            />
+            {instructionsDirty ? (
+              <View className="flex-row items-center gap-2 pt-0.5">
+                <Button
+                  size="compact"
+                  tone="primary"
+                  loading={savingInstructions}
+                  label={gt`Save`}
+                  onPress={handleSaveInstructions}
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View className="gap-3 px-4 py-3.5">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text textRole="body" className="text-foreground">
+                {gt`Shared memory`}
+              </Text>
+              <Text textRole="caption" className="font-mono text-foreground-muted">
+                {`${host.config.sharedMemory.length}/${MAX_MOBILE_HOST_MEMORY_ENTRIES}`}
+              </Text>
+            </View>
+
+            <View className="flex-row items-center gap-2">
+              <AppTextInput
+                accessibilityLabel={gt`Add shared memory`}
+                maxLength={MAX_MOBILE_HOST_MEMORY_LENGTH}
+                placeholder={gt`Add something every model should remember`}
+                value={memoryDraft}
+                editable={!addingMemory}
+                onChangeText={setMemoryDraft}
+                onSubmitEditing={handleAddMemory}
+                returnKeyType="done"
+                className="min-h-11 flex-1 py-2.5"
+              />
+              <Button
+                size="compact"
+                tone="primary"
+                disabled={memoryDraft.trim().length === 0 || addingMemory}
+                loading={addingMemory}
+                label={gt`Add`}
+                onPress={handleAddMemory}
+              />
+            </View>
+
+            {host.config.sharedMemory.length > 0 ? (
+              <View className="gap-2">
+                {host.config.sharedMemory.map((entry) => (
+                  <View
+                    key={entry.id}
+                    className="flex-row items-start gap-2.5 rounded-2xl border border-border-subtle bg-subtle px-3.5 py-2.5"
+                  >
+                    <Text
+                      textRole="footnote"
+                      className="min-w-0 flex-1 leading-relaxed text-foreground"
+                    >
+                      {entry.content}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Remove memory`}
+                      onPress={() => {
+                        void deleteMobileHostSharedMemory(entry.id);
+                      }}
+                      hitSlop={8}
+                      className="size-8 items-center justify-center rounded-full active:opacity-65"
+                    >
+                      <SymbolView
+                        name="trash"
+                        size={15}
+                        tintColorClassName="accent-foreground-muted"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text textRole="footnote" className="leading-relaxed text-foreground-muted">
+                {gt`No shared memories yet. Add preferences here or ask any model to remember something in chat.`}
+              </Text>
+            )}
+          </View>
+        </SettingsSection>
+
+        <SettingsSection
+          title={gt`Local projects`}
+          footer={gt`Organize standalone chats on this device without needing a computer.`}
+          separated
+        >
+          {host.projects.map((project) => {
+            const isDefault = project.id === MOBILE_HOST_DEFAULT_PROJECT_ID;
+            const isEditing = editingProjectId === project.id;
+            if (isEditing) {
+              return (
+                <View key={project.id} className="gap-2.5 px-4 py-3.5">
+                  <AppTextInput
+                    accessibilityLabel={gt`Rename ${{ project: project.title }}`}
+                    autoFocus
+                    maxLength={120}
+                    placeholder={gt`Project name`}
+                    value={editingProjectDraft}
+                    editable={!renamingProject}
+                    onChangeText={setEditingProjectDraft}
+                    onSubmitEditing={() => handleSaveRenameProject(project.id)}
+                    returnKeyType="done"
+                    className="min-h-11 py-2.5"
+                  />
+                  <View className="flex-row items-center gap-2">
+                    <Button
+                      size="compact"
+                      tone="primary"
+                      disabled={editingProjectDraft.trim().length === 0 || renamingProject}
+                      loading={renamingProject}
+                      label={gt`Save`}
+                      onPress={() => handleSaveRenameProject(project.id)}
+                    />
+                    <Button
+                      size="compact"
+                      tone="secondary"
+                      disabled={renamingProject}
+                      label={gt`Cancel`}
+                      onPress={handleCancelRenameProject}
+                    />
+                  </View>
+                </View>
+              );
+            }
+            return (
+              <View key={project.id} className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+                <View className="size-7 items-center justify-center rounded-lg bg-subtle">
+                  <SymbolView
+                    name="folder"
+                    size={16}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </View>
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  <Text
+                    textRole="body"
+                    className="min-w-0 flex-shrink text-foreground"
+                    numberOfLines={1}
+                  >
+                    {project.title}
+                  </Text>
+                  {isDefault ? (
+                    <View
+                      className="shrink-0 rounded-full px-2.5 py-0.5"
+                      style={{
+                        backgroundColor: isDark
+                          ? "rgba(255, 255, 255, 0.10)"
+                          : "rgba(15, 23, 42, 0.08)",
+                      }}
+                    >
+                      <Text textRole="caption" className="font-t3-semibold text-foreground-muted">
+                        {gt`Default`}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                {!isDefault ? (
+                  <View className="flex-row items-center gap-1">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Rename ${{ project: project.title }}`}
+                      onPress={() => handleStartRenameProject(project.id, project.title)}
+                      hitSlop={6}
+                      className="size-9 items-center justify-center rounded-full active:opacity-65"
+                    >
+                      <SymbolView
+                        name="pencil"
+                        size={16}
+                        tintColorClassName="accent-foreground-muted"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Delete ${{ project: project.title }}`}
+                      onPress={() => handleDeleteProject(project.id, project.title)}
+                      hitSlop={6}
+                      className="size-9 items-center justify-center rounded-full active:opacity-65"
+                    >
+                      <SymbolView
+                        name="trash"
+                        size={16}
+                        tintColorClassName="accent-danger-foreground"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+          <View className="flex-row items-center gap-2 px-4 py-3.5">
+            <AppTextInput
+              accessibilityLabel={gt`New local project name`}
+              maxLength={120}
+              placeholder={gt`New local project name`}
+              value={newProjectDraft}
+              editable={!creatingProject}
+              onChangeText={setNewProjectDraft}
+              onSubmitEditing={handleCreateProject}
+              returnKeyType="done"
+              className="min-h-11 flex-1 py-2.5"
+            />
+            <Button
+              size="compact"
+              tone="primary"
+              disabled={newProjectDraft.trim().length === 0 || creatingProject}
+              loading={creatingProject}
+              label={gt`Create`}
+              onPress={handleCreateProject}
+            />
+          </View>
         </SettingsSection>
 
         <SettingsSection title={gt`Phone control`} separated>
@@ -492,7 +983,7 @@ export function SettingsMobileHostRouteScreen() {
           title={gt`Share over LAN and Tailscale`}
           footer={
             isAndroid
-              ? gt`A persistent Android notification keeps the server active in the background and includes a quick Stop button.`
+              ? gt`Background availability and running notifications follow your Power & background mode above.`
               : undefined
           }
           separated
@@ -510,12 +1001,15 @@ export function SettingsMobileHostRouteScreen() {
                           other: part`${{ count: host.serverStatus.clientCount }} clients connected`,
                         },
                       )}`
-                    : gt`Let another phone, iPad, Mac, or PC pair with this device over Wi-Fi or Tailscale.`
+                    : host.lanPausedForBackground
+                      ? gt`Paused in the background to save battery. Resumes automatically when you return.`
+                      : gt`Let another phone, iPad, Mac, or PC pair with this device over Wi-Fi or Tailscale.`
                 }
                 disabled={host.busy}
                 value={lanRunning || host.config.remoteAccessEnabled}
                 onValueChange={(nextEnabled) => {
                   const targetPort = parsePortNumber(portValue, host.config.port);
+                  lastCommittedPortRef.current = targetPort;
                   setPortDraft(null);
                   void setMobileHostLanServerEnabled(nextEnabled, targetPort);
                 }}
@@ -545,7 +1039,10 @@ export function SettingsMobileHostRouteScreen() {
                   keyboardType="number-pad"
                   placeholder="3774"
                   value={portValue}
-                  onChangeText={setPortDraft}
+                  onChangeText={(next) => {
+                    lastCommittedPortRef.current = null;
+                    setPortDraft(next);
+                  }}
                   onSubmitEditing={(event) => commitPortChange(event.nativeEvent.text)}
                   onEndEditing={(event) => commitPortChange(event.nativeEvent.text)}
                   returnKeyType="done"
@@ -687,7 +1184,7 @@ export function SettingsMobileHostRouteScreen() {
 }
 
 function StatusChip(props: {
-  readonly icon: "key" | "checkmark.shield" | "hand.raised" | "wifi";
+  readonly icon: AppSymbolName;
   readonly label: string;
   readonly tone: "success" | "warning" | "muted";
   readonly isDark: boolean;
