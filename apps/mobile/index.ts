@@ -10,14 +10,16 @@ import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
 import { registerRootComponent } from "expo";
+import * as SplashScreen from "expo-splash-screen";
 import { createElement, useEffect, useState, type ComponentType } from "react";
-import { LogBox } from "react-native";
+import { LogBox, Text, View } from "react-native";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
 }
 
 let loadedApp: ComponentType | null = null;
+let loadAppError: Error | null = null;
 let loadAppPromise: Promise<ComponentType> | null = null;
 
 function loadApp(): ComponentType {
@@ -33,24 +35,65 @@ function loadApp(): ComponentType {
 }
 
 function startAppLoad(): Promise<ComponentType> {
-  loadAppPromise ??= waitForEarlyStartup().then(loadApp);
+  loadAppPromise ??= waitForEarlyStartup()
+    .then(loadApp)
+    .catch((error: unknown) => {
+      const resolved = error instanceof Error ? error : new Error(String(error));
+      loadAppError = resolved;
+      try {
+        SplashScreen.hide();
+      } catch {}
+      throw resolved;
+    });
   return loadAppPromise;
 }
 
-void startAppLoad();
+void startAppLoad().catch(() => {});
 
 function LaunchRoot() {
   const [App, setApp] = useState<ComponentType | null>(() => loadedApp);
+  const [startupError, setStartupError] = useState<Error | null>(() => loadAppError);
   useEffect(() => {
-    if (App !== null) return;
+    if (App !== null || startupError !== null) return;
     let active = true;
-    void startAppLoad().then((resolved) => {
-      if (active) setApp(() => resolved);
-    });
+    void startAppLoad().then(
+      (resolved) => {
+        if (active) setApp(() => resolved);
+      },
+      (error: unknown) => {
+        if (active) {
+          setStartupError(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+    );
     return () => {
       active = false;
     };
-  }, [App]);
+  }, [App, startupError]);
+  if (startupError !== null) {
+    return createElement(
+      View,
+      {
+        style: {
+          flex: 1,
+          backgroundColor: "#0B1020",
+          justifyContent: "center",
+          padding: 24,
+          gap: 12,
+        },
+      },
+      createElement(
+        Text,
+        { style: { color: "#FFFFFF", fontSize: 18, fontWeight: "700" } },
+        "GlassCode startup error",
+      ),
+      createElement(
+        Text,
+        { selectable: true, style: { color: "#CBD5E1", fontSize: 13 } },
+        startupError.message || String(startupError),
+      ),
+    );
+  }
   return App === null ? null : createElement(App);
 }
 

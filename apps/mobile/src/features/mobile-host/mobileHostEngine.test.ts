@@ -1487,8 +1487,10 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
     expect(reloaded.config.deviceName).toBe("Name 3");
     expect(maxConcurrentSecretReads).toBeGreaterThan(1);
 
-    // Verify crypto randomness refuses Math.random fallback when CSPRNG is absent.
+    // Verify ExpoCrypto JSI fallback works when globalThis.crypto is absent (Hermes on Android/iOS),
+    // and still refuses Math.random when no CSPRNG is available at all.
     const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    const originalExpoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "expo");
     const originalGetBuiltinModule = (
       globalThis.process as { getBuiltinModule?: unknown } | undefined
     )?.getBuiltinModule;
@@ -1501,10 +1503,41 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
       if (globalThis.process && "getBuiltinModule" in globalThis.process) {
         (globalThis.process as { getBuiltinModule?: unknown }).getBuiltinModule = undefined;
       }
+
+      let expoCryptoCalls = 0;
+      Object.defineProperty(globalThis, "expo", {
+        value: {
+          modules: {
+            ExpoCrypto: {
+              getRandomValues: (arr: Uint8Array) => {
+                expoCryptoCalls += 1;
+                for (let i = 0; i < arr.length; i += 1) arr[i] = (i * 37 + 11) & 0xff;
+                return arr;
+              },
+            },
+          },
+        },
+        configurable: true,
+        writable: true,
+      });
+      const expoToken = generateMobileHostSecretToken(16);
+      expect(expoToken).toMatch(/^[0-9a-f]{32}$/);
+      expect(expoCryptoCalls).toBe(1);
+
+      Object.defineProperty(globalThis, "expo", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
       expect(() => generateMobileHostSecretToken(16)).toThrow(/crypto\.getRandomValues/i);
     } finally {
       if (originalCryptoDescriptor) {
         Object.defineProperty(globalThis, "crypto", originalCryptoDescriptor);
+      }
+      if (originalExpoDescriptor) {
+        Object.defineProperty(globalThis, "expo", originalExpoDescriptor);
+      } else {
+        delete (globalThis as { expo?: unknown }).expo;
       }
       if (globalThis.process && originalGetBuiltinModule !== undefined) {
         (globalThis.process as { getBuiltinModule?: unknown }).getBuiltinModule =

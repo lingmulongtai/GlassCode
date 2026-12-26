@@ -547,12 +547,48 @@ function evaluatePenalty(modules: ReadonlyArray<ReadonlyArray<boolean>>): number
   return penalty;
 }
 
+function encodeUtf8Bytes(text: string): Uint8Array {
+  if (typeof TextEncoder === "function") {
+    return new TextEncoder().encode(text);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    let codePoint = text.charCodeAt(i);
+    if (codePoint >= 0xd800 && codePoint <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        codePoint = ((codePoint - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        i += 1;
+      }
+    }
+    if (codePoint <= 0x7f) {
+      out.push(codePoint);
+    } else if (codePoint <= 0x7ff) {
+      out.push(0xc0 | (codePoint >> 6), 0x80 | (codePoint & 0x3f));
+    } else if (codePoint <= 0xffff) {
+      out.push(
+        0xe0 | (codePoint >> 12),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f),
+      );
+    } else {
+      out.push(
+        0xf0 | (codePoint >> 18),
+        0x80 | ((codePoint >> 12) & 0x3f),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f),
+      );
+    }
+  }
+  return new Uint8Array(out);
+}
+
 export function encodeQrMatrix(
   text: string,
   options?: { readonly ecLevel?: QrErrorCorrectionLevel | undefined },
 ): QrMatrix {
   const ecLevel: QrErrorCorrectionLevel = options?.ecLevel ?? "M";
-  const bytes = new TextEncoder().encode(text);
+  const bytes = encodeUtf8Bytes(text);
   const version = selectVersion(bytes.length, ecLevel);
   const spec = VERSION_SPECS[ecLevel][version]!;
   const dataCodewords = encodeDataCodewords(bytes, version, totalDataCodewords(spec));

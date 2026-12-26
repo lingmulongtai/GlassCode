@@ -537,6 +537,21 @@ function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer
     globalThis.crypto.getRandomValues(bytes);
     return bytes;
   }
+  const expoCrypto = (
+    globalThis as {
+      readonly expo?: {
+        readonly modules?: {
+          readonly ExpoCrypto?: {
+            readonly getRandomValues?: (typedArray: Uint8Array) => unknown;
+          };
+        };
+      };
+    }
+  ).expo?.modules?.ExpoCrypto;
+  if (typeof expoCrypto?.getRandomValues === "function") {
+    expoCrypto.getRandomValues(bytes);
+    return bytes;
+  }
   const getBuiltinModule = (
     globalThis as {
       readonly process?: {

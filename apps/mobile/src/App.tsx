@@ -339,7 +339,14 @@ const appServiceDisposers = [
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
   }),
   installAppearanceRuntime(),
-  installMobileHostRuntime(),
+  (() => {
+    try {
+      return installMobileHostRuntime();
+    } catch (error) {
+      console.error("[MobileHost] Startup install failed:", error);
+      return () => {};
+    }
+  })(),
   installAgentThreadRowLayout(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
