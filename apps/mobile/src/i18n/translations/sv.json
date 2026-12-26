@@ -8488,6 +8488,8 @@
   "213e136195324792": "Generate real AI suggestions on mobile when the connected server does not send one (such as Antigravity on official T3 Code servers).",
   "92b2af7fb4eb192a": "Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Tap above to save a fast suggestion model on this computer, or keep Client-side AI fallback on.",
   "bef6827ed0953088": "Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Connect a fast provider such as Codex or Claude on this computer to enable suggestions.",
+  "576b1ec867d2d8bb": "Klientens AI-reserv kräver terminalbehörighet på den här datorn.",
+  "d29e542ff47aa194": "Klientens AI-reserv kräver en autentiserad Claude- eller Codex-CLI på den här datorn.",
   "e6f9940f1a8d0a18": ["Promptförslag · ", ["computer"]],
   "4c77b3be9f01284b": "Use recommended fast model",
   "0daf40a8fe5a436e": "Signed in · Turned off",

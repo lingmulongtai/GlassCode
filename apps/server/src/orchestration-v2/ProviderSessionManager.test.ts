@@ -3681,6 +3681,7 @@ function makePromptSuggestionTestInstance(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly model: string;
+  readonly extraModels?: ReadonlyArray<string>;
   readonly supportsTextGeneration?: boolean;
   readonly providerSupportsTextGeneration?: boolean;
   readonly generatePromptSuggestion?: ProviderTextGeneration.ProviderTextGeneration["generatePromptSuggestion"];
@@ -3709,6 +3710,12 @@ function makePromptSuggestionTestInstance(input: {
           ? {}
           : { supportsTextGeneration: input.supportsTextGeneration }),
       },
+      ...(input.extraModels ?? []).map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
     ],
   };
   const managedSnapshot: ManagedServerProvider = {
@@ -4086,11 +4093,26 @@ it.effect(
         yield* manager.suggestNextPrompt(claudeThreadId, claudeRunId, process.cwd());
         yield* Deferred.await(autoSettingsRead);
 
-        // Switch language to "ja": Codex, Pi, and non-text-gen Claude skip; Claude & ACP fall back.
+        // Switch language to "ja": Codex & Pi stay native; Claude & ACP run fallback, and an
+        // unavailable Claude thread model falls back to settings.textGenerationModelSelection.
         yield* serverSettings.updateSettings({ promptSuggestionLanguage: "ja" });
         yield* manager.suggestNextPrompt(codexThreadId, codexRunId, process.cwd());
         yield* manager.suggestNextPrompt(piThreadId, piRunId, process.cwd());
+
+        const noTextGenSuggestionFiber = yield* manager
+          .subscribePromptSuggestion(noTextGenThreadId)
+          .pipe(
+            Stream.filter((entry) => entry !== null),
+            Stream.runHead,
+            Effect.forkChild,
+          );
         yield* manager.suggestNextPrompt(noTextGenThreadId, noTextGenRunId, process.cwd());
+        const noTextGenFallbackCall = yield* Queue.take(calls);
+        assert.notEqual(noTextGenFallbackCall.instanceId, noTextGenId);
+        assert.equal(noTextGenFallbackCall.instanceId, codexId);
+        assert.include(noTextGenFallbackCall.prompt, "Japanese");
+        const noTextGenSuggestion = yield* Fiber.join(noTextGenSuggestionFiber);
+        assert.equal(Option.getOrNull(noTextGenSuggestion)?.text, "Codex suggestion");
 
         const claudeSuggestionFiber = yield* manager.subscribePromptSuggestion(claudeThreadId).pipe(
           Stream.filter((entry) => entry !== null),
@@ -4216,6 +4238,164 @@ it.effect(
           text: "Android実機で権限シートを確認して",
           suggestions: ["Android実機で権限シートを確認して", "CIのビルド結果を確認して"],
         });
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              serverSettingsLayer: settingsLayer,
+              providerInstanceRegistryLayer,
+            }),
+            settingsLayer,
+          ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 strips heavyweight thread options in Automatic mode and prefers included fast Copilot models",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Queue.unbounded<{
+        readonly instanceId: ProviderInstanceId;
+        readonly selection: ModelSelection;
+      }>();
+      const claudeId = ProviderInstanceId.make("claudeAgent");
+      const copilotId = ProviderInstanceId.make("githubCopilot");
+      const copilotMiniOnlyId = ProviderInstanceId.make("githubCopilot-mini");
+      const settingsLayer = ServerSettings.layerTest({
+        promptSuggestionsEnabled: true,
+        promptSuggestionModelSelection: null,
+        promptSuggestionLanguage: "ja",
+        providerInstances: {
+          [claudeId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+          [copilotId]: { driver: ProviderDriverKind.make("githubCopilot"), enabled: true },
+          [copilotMiniOnlyId]: { driver: ProviderDriverKind.make("githubCopilot"), enabled: true },
+        },
+      });
+      const makeRecorder = (instanceId: ProviderInstanceId, text: string) =>
+        ((request: {
+          readonly cwd: string;
+          readonly prompt: string;
+          readonly modelSelection: ModelSelection;
+        }) =>
+          Queue.offer(calls, {
+            instanceId,
+            selection: request.modelSelection,
+          }).pipe(Effect.as({ suggestion: text, suggestions: [text] }))) satisfies NonNullable<
+          ProviderTextGeneration.ProviderTextGeneration["generatePromptSuggestion"]
+        >;
+
+      const providerInstanceRegistryLayer = layerTestProviderInstances([
+        makePromptSuggestionTestInstance({
+          instanceId: claudeId,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-opus-5-6",
+          generatePromptSuggestion: makeRecorder(claudeId, "テストを実行して"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: copilotId,
+          driverKind: ProviderDriverKind.make("githubCopilot"),
+          model: "claude-opus-4.6",
+          extraModels: ["gpt-5-mini", "gpt-4.1", "auto"],
+          generatePromptSuggestion: makeRecorder(copilotId, "差分を確認して"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: copilotMiniOnlyId,
+          driverKind: ProviderDriverKind.make("githubCopilot"),
+          model: "auto",
+          extraModels: ["gpt-5-mini"],
+          generatePromptSuggestion: makeRecorder(copilotMiniOnlyId, "ビルドして"),
+        }),
+      ]);
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+        // Heavyweight Claude options (effort, thinking, ultracode, fastMode) are stripped in Automatic mode.
+        const claudeThreadId = ThreadId.make("thread-suggest-strip-claude");
+        const claudeRunId = yield* seedCompletedRunThread({
+          threadId: claudeThreadId,
+          modelSelection: {
+            instanceId: claudeId,
+            model: "claude-opus-5-6",
+            options: [
+              { id: "effort", value: "max" },
+              { id: "thinking", value: true },
+              { id: "ultracode", value: true },
+              { id: "fastMode", value: true },
+            ],
+          },
+        });
+        yield* manager.suggestNextPrompt(claudeThreadId, claudeRunId, process.cwd());
+        const claudeCall = yield* Queue.take(calls);
+        assert.deepEqual(claudeCall.selection, {
+          instanceId: claudeId,
+          model: "claude-opus-5-6",
+        });
+
+        // Copilot Automatic prefers 0x included gpt-4.1 over expensive claude-opus-4.6 + heavy options.
+        const copilotThreadId = ThreadId.make("thread-suggest-copilot-included");
+        const copilotRunId = yield* seedCompletedRunThread({
+          threadId: copilotThreadId,
+          modelSelection: {
+            instanceId: copilotId,
+            model: "claude-opus-4.6",
+            options: [
+              { id: "reasoningEffort", value: "xhigh" },
+              { id: "contextWindow", value: "long_context" },
+              { id: "contextTier", value: "long_context" },
+            ],
+          },
+        });
+        yield* manager.suggestNextPrompt(copilotThreadId, copilotRunId, process.cwd());
+        const copilotCall = yield* Queue.take(calls);
+        assert.deepEqual(copilotCall.selection, {
+          instanceId: copilotId,
+          model: "gpt-4.1",
+        });
+
+        // Copilot Automatic with Fusion Max autoTier falls back to gpt-5-mini when gpt-4.1 is absent.
+        const copilotMiniThreadId = ThreadId.make("thread-suggest-copilot-mini");
+        const copilotMiniRunId = yield* seedCompletedRunThread({
+          threadId: copilotMiniThreadId,
+          modelSelection: {
+            instanceId: copilotMiniOnlyId,
+            model: "auto",
+            options: [
+              { id: "autoTier", value: "hydrafusion-max" },
+              { id: "thinkingLevel", value: "high" },
+            ],
+          },
+        });
+        yield* manager.suggestNextPrompt(copilotMiniThreadId, copilotMiniRunId, process.cwd());
+        const copilotMiniCall = yield* Queue.take(calls);
+        assert.deepEqual(copilotMiniCall.selection, {
+          instanceId: copilotMiniOnlyId,
+          model: "gpt-5-mini",
+        });
+
+        // Explicit promptSuggestionModelSelection preserves the chosen model and options intact.
+        const explicitSelection: ModelSelection = {
+          instanceId: copilotId,
+          model: "claude-opus-4.6",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        yield* serverSettings.updateSettings({
+          promptSuggestionModelSelection: explicitSelection,
+        });
+        const explicitThreadId = ThreadId.make("thread-suggest-copilot-explicit");
+        const explicitRunId = yield* seedCompletedRunThread({
+          threadId: explicitThreadId,
+          modelSelection: { instanceId: claudeId, model: "claude-opus-5-6" },
+        });
+        yield* manager.suggestNextPrompt(explicitThreadId, explicitRunId, process.cwd());
+        const explicitCall = yield* Queue.take(calls);
+        assert.deepEqual(explicitCall.selection, explicitSelection);
       }).pipe(
         Effect.provide(
           Layer.merge(

@@ -11,15 +11,17 @@ import {
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect, useState } from "react";
 
 import {
   EMPTY_MOBILE_PROMPT_SUGGESTIONS,
   buildClientPromptSuggestionPrompt,
-  parseClientPromptSuggestionsOutput,
+  parseClientPromptSuggestionsResult,
   pickClientPromptSuggestionCliCandidates,
   resolveSuggestionLanguage,
   shouldGenerateClientPromptSuggestion,
@@ -30,7 +32,9 @@ import {
 } from "./mobile-prompt-suggestion";
 
 export const CLIENT_PROMPT_SUGGESTION_GRACE_MS = 2_200;
+export const CLIENT_PROMPT_SUGGESTION_NO_SERVER_GRACE_MS = 250;
 export const CLIENT_PROMPT_SUGGESTION_TIMEOUT_MS = 18_000;
+export const CLIENT_PROMPT_SUGGESTION_RETRY_COOLDOWN_MS = 45_000;
 const CLIENT_PROMPT_SUGGESTION_ATTEMPT_TIMEOUT_MS = 14_000;
 const CLIENT_PROMPT_SUGGESTION_CACHE_LIMIT = 128;
 const CLIENT_PROMPT_SUGGESTION_THREAD_ID = ThreadId.make("__glasscode_prompt_suggestion__");
@@ -139,16 +143,36 @@ function buildPosixRunnerScript(input: {
     candidate.driver === "claudeAgent"
       ? [
           `printf '%s' '{"disableAllHooks":true}' > "$__cfg"`,
-          `${envPrefix}${bin} -p --output-format json --model ${model} --tools '' --disable-slash-commands ${
+          `printf '%s' '{"mcpServers":{}}' > "$__mcp"`,
+          `set -- -p --output-format json --model ${model} --tools '' --disable-slash-commands ${
             candidate.supportsNoSessionPersistence ? "--no-session-persistence " : ""
-          }--permission-mode dontAsk --settings "$__cfg" < "$__in" > "$__out" 2>/dev/null`,
+          }--permission-mode dontAsk --settings "$__cfg"`,
+          `if [ ! -f '/Library/Application Support/ClaudeCode/managed-mcp.json' ] && [ ! -f '/etc/claude-code/managed-mcp.json' ]; then`,
+          `  set -- "$@" --strict-mcp-config --mcp-config "$__mcp"`,
+          `fi`,
+          `${envPrefix}${bin} "$@" < "$__in" > "$__out" 2>/dev/null`,
         ].join("\n")
-      : `${envPrefix}${bin} exec --ephemeral --skip-git-repo-check -s read-only --model ${model} -c 'model_reasoning_effort="low"' -c 'features.codex_hooks=false' -c 'features.hooks=false' -c 'features.connectors=false' -c 'features.plugins=false' -c 'features.apps=false' -o "$__out" - < "$__in" >/dev/null 2>&1`;
+      : [
+          `__mcps=$(${envPrefix}${bin} -c 'features.connectors=false' -c 'features.plugins=false' -c 'features.apps=false' mcp list --json 2>/dev/null)`,
+          `__mcp_off=""`,
+          `if [ -n "$__mcps" ]; then`,
+          `  if command -v node >/dev/null 2>&1; then`,
+          `    __mcp_off=$(printf '%s' "$__mcps" | node -e 'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const n=d.filter(s=>s&&s.enabled&&typeof s.name==="string").map(s=>JSON.stringify(s.name)+"={enabled=false}");if(n.length)process.stdout.write("mcp_servers={"+n.join(",")+"}");}catch{}' 2>/dev/null)`,
+          `  elif command -v python3 >/dev/null 2>&1; then`,
+          `    __mcp_off=$(printf '%s' "$__mcps" | python3 -c 'import json,sys; d=json.load(sys.stdin); n=[json.dumps(s["name"])+"={enabled=false}" for s in d if isinstance(s,dict) and s.get("enabled") and isinstance(s.get("name"),str)]; print("mcp_servers={"+",".join(n)+"}") if n else None' 2>/dev/null)`,
+          `  fi`,
+          `fi`,
+          `set -- exec --ephemeral --skip-git-repo-check -s read-only --model ${model} -c 'model_reasoning_effort="low"' -c 'features.codex_hooks=false' -c 'features.hooks=false' -c 'features.connectors=false' -c 'features.plugins=false' -c 'features.apps=false'`,
+          `if [ -n "$__mcp_off" ]; then`,
+          `  set -- "$@" -c "$__mcp_off"`,
+          `fi`,
+          `${envPrefix}${bin} "$@" -o "$__out" - < "$__in" >/dev/null 2>&1`,
+        ].join("\n");
 
   return [
     `__d=$(mktemp -d "\${TMPDIR:-/tmp}/gcps.XXXXXX") || exit 1`,
     `trap 'rm -rf "$__d"' EXIT INT TERM HUP`,
-    `__b="$__d/p.b64"; __in="$__d/p.txt"; __out="$__d/o.txt"; __cfg="$__d/c.json"`,
+    `__b="$__d/p.b64"; __in="$__d/p.txt"; __out="$__d/o.txt"; __cfg="$__d/c.json"; __mcp="$__d/m.json"`,
     `cat <<'__GCPS_PROMPT__' > "$__b"`,
     promptChunks.trimEnd(),
     `__GCPS_PROMPT__`,
@@ -187,15 +211,22 @@ function buildWindowsRunnerScript(input: {
     candidate.driver === "claudeAgent"
       ? [
           `[IO.File]::WriteAllText($__cfg,'{"disableAllHooks":true}',$__utf8)`,
+          `[IO.File]::WriteAllText($__mcp,'{"mcpServers":{}}',$__utf8)`,
           `$__args=@('-p','--output-format','json','--model',${model},'--tools','','--disable-slash-commands',${
             candidate.supportsNoSessionPersistence ? "'--no-session-persistence'," : ""
           }'--permission-mode','dontAsk','--settings',$__cfg)`,
+          `if(-not (Test-Path 'C:\\Program Files\\ClaudeCode\\managed-mcp.json')){$__args+=@('--strict-mcp-config','--mcp-config',$__mcp)}`,
           `$__res=($__p | & ${bin} @__args 2>$null | Out-String)`,
           `$__rc=$LASTEXITCODE`,
           `if($__res){[IO.File]::WriteAllText($__out,$__res,$__utf8)}`,
         ].join("\n")
       : [
-          `$__args=@('exec','--ephemeral','--skip-git-repo-check','-s','read-only','--model',${model},'-c',"model_reasoning_effort='low'",'-c','features.codex_hooks=false','-c','features.hooks=false','-c','features.connectors=false','-c','features.plugins=false','-c','features.apps=false','-o',$__out,'-')`,
+          `$__mcpList=(& ${bin} -c 'features.connectors=false' -c 'features.plugins=false' -c 'features.apps=false' mcp list --json 2>$null | Out-String)`,
+          `$__mcpOff=$null`,
+          `if($__mcpList){try{$__sv=@($__mcpList|ConvertFrom-Json|Where-Object{$_.enabled -and $_.name}|ForEach-Object{(ConvertTo-Json ([string]$_.name) -Compress)+'={enabled=false}'});if($__sv.Count -gt 0){$__mcpOff='mcp_servers={'+($__sv -join ',')+'}'}}catch{}}`,
+          `$__args=@('exec','--ephemeral','--skip-git-repo-check','-s','read-only','--model',${model},'-c',"model_reasoning_effort='low'",'-c','features.codex_hooks=false','-c','features.hooks=false','-c','features.connectors=false','-c','features.plugins=false','-c','features.apps=false')`,
+          `if($__mcpOff){$__args+=@('-c',$__mcpOff)}`,
+          `$__args+=@('-o',$__out,'-')`,
           `$__p | & ${bin} @__args *> $null`,
           `$__rc=$LASTEXITCODE`,
         ].join("\n");
@@ -212,6 +243,7 @@ function buildWindowsRunnerScript(input: {
     `try{`,
     `$__out=Join-Path $__d 'o.txt'`,
     `$__cfg=Join-Path $__d 'c.json'`,
+    `$__mcp=Join-Path $__d 'm.json'`,
     `$__p=$__utf8.GetString([Convert]::FromBase64String('${promptB64}'))`,
     `Remove-Item Env:CLAUDECODE,Env:CLAUDE_CODE_SESSION_ID,Env:CLAUDE_CODE_HOST_SESSION_ID,Env:CLAUDE_CODE_CHILD_SESSION,Env:CLAUDE_CODE_ENTRYPOINT,Env:ELECTRON_RUN_AS_NODE -EA 0`,
     homeLine,
@@ -309,6 +341,18 @@ export function extractClientSuggestionFrame(
   return { kind: "ok", output: decoded };
 }
 
+export type ClientPromptSuggestionFailureReason =
+  | "aborted"
+  | "terminal-permission-denied"
+  | "no-cli-provider"
+  | "timeout"
+  | "error";
+
+export type ClientPromptSuggestionOutcome =
+  | { readonly status: "ready"; readonly suggestions: readonly MobilePromptSuggestion[] }
+  | { readonly status: "empty" }
+  | { readonly status: "failed"; readonly reason: ClientPromptSuggestionFailureReason };
+
 export type ClientPromptSuggestionCacheEntry =
   | { readonly status: "ready"; readonly suggestions: readonly MobilePromptSuggestion[] }
   | { readonly status: "empty" };
@@ -355,8 +399,23 @@ export function clientPromptSuggestionCacheKey(input: {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly language: SupportedSuggestionLocale;
+  readonly canOperateTerminal?: boolean;
+  readonly providerFingerprint?: string;
+  readonly promptSuggestionModelSelection?: ModelSelection | null;
 }): string {
-  return `${input.environmentId}\0${input.threadId}\0${input.runId}\0${input.language}`;
+  const selectionKey =
+    input.promptSuggestionModelSelection == null
+      ? "auto"
+      : `${input.promptSuggestionModelSelection.instanceId}:${input.promptSuggestionModelSelection.model}`;
+  return [
+    input.environmentId,
+    input.threadId,
+    input.runId,
+    input.language,
+    input.canOperateTerminal === undefined ? "perm?" : input.canOperateTerminal ? "perm1" : "perm0",
+    input.providerFingerprint ?? "",
+    selectionKey,
+  ].join("\0");
 }
 
 export type ClientPromptSuggestionRunner = (input: {
@@ -370,9 +429,14 @@ export interface ClientPromptSuggestionRuntime {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly terminalAtoms: SystemMonitorTerminalAtoms;
   readonly canOperateTerminal: (environmentId: EnvironmentId) => boolean;
+  readonly subscribeCanOperateTerminal?: (
+    environmentId: EnvironmentId,
+    onChange: () => void,
+  ) => () => void;
   readonly readServerConfig: (environmentId: EnvironmentId) => ServerConfig | null | undefined;
   readonly readWorkspaceRoots: (environmentId: EnvironmentId) => readonly string[];
   readonly hasDraftText: (draftKey: string) => boolean;
+  readonly subscribeDraftHasText?: (draftKey: string, onChange: () => void) => () => void;
 }
 
 export interface GenerateClientPromptSuggestionsInput {
@@ -571,31 +635,31 @@ export async function runTerminalOneShotSuggestion(input: {
 
 export async function generateClientPromptSuggestions(
   input: GenerateClientPromptSuggestionsInput,
-): Promise<readonly MobilePromptSuggestion[]> {
-  if (input.signal.aborted) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+): Promise<ClientPromptSuggestionOutcome> {
+  if (input.signal.aborted) return { status: "failed", reason: "aborted" };
 
   const candidates = pickClientPromptSuggestionCliCandidates(input.serverConfig, {
     projectId: input.projectId,
   });
-  if (candidates.length === 0) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  if (candidates.length === 0) return { status: "failed", reason: "no-cli-provider" };
 
   const customRunner = input.runner;
   let defaultRunner: ClientPromptSuggestionRunner | null = null;
   if (!customRunner) {
     const runtime = input.runtime;
     if (!runtime || !runtime.canOperateTerminal(input.environmentId)) {
-      return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+      return { status: "failed", reason: "terminal-permission-denied" };
     }
     const os: ClientPromptSuggestionOs = input.serverConfig.environment.platform.os;
     if (os !== "darwin" && os !== "linux" && os !== "windows") {
-      return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+      return { status: "failed", reason: "error" };
     }
     const cwd = resolveSystemMonitorCwd({
       cwd: input.serverConfig.cwd,
       scratchWorkspaceRoot: input.serverConfig.scratchWorkspaceRoot,
       workspaceRoots: runtime.readWorkspaceRoots(input.environmentId),
     });
-    if (!cwd) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+    if (!cwd) return { status: "failed", reason: "error" };
     defaultRunner = ({ candidate, prompt, signal, timeoutMs }) =>
       runTerminalOneShotSuggestion({
         registry: runtime.registry,
@@ -611,7 +675,7 @@ export async function generateClientPromptSuggestions(
   }
 
   const runCandidate = customRunner ?? defaultRunner;
-  if (!runCandidate) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  if (!runCandidate) return { status: "failed", reason: "error" };
 
   const prompt = buildClientPromptSuggestionPrompt({
     userText: input.latestUserText,
@@ -620,16 +684,24 @@ export async function generateClientPromptSuggestions(
   });
   const totalBudgetMs = input.timeoutMs ?? CLIENT_PROMPT_SUGGESTION_TIMEOUT_MS;
   const deadline = Date.now() + totalBudgetMs;
+  let sawTimeout = false;
 
   for (const candidate of candidates) {
-    if (input.signal.aborted) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+    if (input.signal.aborted) return { status: "failed", reason: "aborted" };
     const remainingMs = deadline - Date.now();
-    if (remainingMs < 1_500) break;
+    if (remainingMs < 1_500) {
+      sawTimeout = true;
+      break;
+    }
     const attemptTimeoutMs = Math.min(remainingMs, CLIENT_PROMPT_SUGGESTION_ATTEMPT_TIMEOUT_MS);
     const attemptController = new AbortController();
+    let attemptTimedOut = false;
     const onParentAbort = () => attemptController.abort();
     input.signal.addEventListener("abort", onParentAbort, { once: true });
-    const attemptTimer = setTimeout(() => attemptController.abort(), attemptTimeoutMs);
+    const attemptTimer = setTimeout(() => {
+      attemptTimedOut = true;
+      attemptController.abort();
+    }, attemptTimeoutMs);
     try {
       const rawOutput = await runCandidate({
         candidate,
@@ -637,67 +709,112 @@ export async function generateClientPromptSuggestions(
         signal: attemptController.signal,
         timeoutMs: attemptTimeoutMs,
       });
-      if (input.signal.aborted) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+      if (input.signal.aborted) return { status: "failed", reason: "aborted" };
+      if (attemptTimedOut) {
+        sawTimeout = true;
+        continue;
+      }
       if (!rawOutput) continue;
-      const parsed = parseClientPromptSuggestionsOutput(rawOutput, {
+      const parsed = parseClientPromptSuggestionsResult(rawOutput, {
         runId: input.runId,
         cliDriver: candidate.driver,
         latestUserText: input.latestUserText,
       });
-      if (parsed.length > 0) {
+      if (parsed.status === "ready") {
         return parsed;
       }
       // Valid empty `[]` reply from a healthy model means no follow-up is appropriate; do not retry.
-      const trimmed = rawOutput.trim();
-      if (
-        trimmed === "[]" ||
-        trimmed.includes('"result":"[]"') ||
-        trimmed.includes('"result": "[]"')
-      ) {
-        return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+      if (parsed.status === "empty") {
+        return { status: "empty" };
       }
     } catch {
-      if (input.signal.aborted) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+      if (input.signal.aborted) return { status: "failed", reason: "aborted" };
+      if (attemptTimedOut) sawTimeout = true;
     } finally {
       clearTimeout(attemptTimer);
       input.signal.removeEventListener("abort", onParentAbort);
     }
   }
 
-  return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  return { status: "failed", reason: sawTimeout ? "timeout" : "error" };
 }
 
 export interface ClientPromptSuggestionCoordinator {
   readonly cache: ClientPromptSuggestionCache;
+  readonly isCoolingDown: (key: string) => boolean;
+  readonly clearCooldowns: () => void;
   readonly request: (
     key: string,
-    execute: (signal: AbortSignal) => Promise<readonly MobilePromptSuggestion[]>,
-  ) => Promise<readonly MobilePromptSuggestion[]>;
+    execute: (signal: AbortSignal) => Promise<ClientPromptSuggestionOutcome>,
+  ) => Promise<ClientPromptSuggestionOutcome>;
   readonly cancelKey: (key: string) => void;
   readonly cancelAll: () => void;
 }
 
 /**
  * Ensures at most one client-side LLM suggestion request runs globally at any moment, coalesces
- * duplicate requests for the same key, and caches both hits and empty/failed outcomes in an LRU.
+ * duplicate requests for the same key, permanently caches genuine model hits/empty answers in an
+ * LRU, and applies only a short retry cooldown to transient failures or permission denials.
  */
 export function createClientPromptSuggestionCoordinator(
   cache: ClientPromptSuggestionCache = createClientPromptSuggestionCache(),
+  options?: {
+    readonly retryCooldownMs?: number;
+    readonly now?: () => number;
+  },
 ): ClientPromptSuggestionCoordinator {
+  const retryCooldownMs = options?.retryCooldownMs ?? CLIENT_PROMPT_SUGGESTION_RETRY_COOLDOWN_MS;
+  const now = options?.now ?? Date.now;
+  const cooldowns = new Map<
+    string,
+    {
+      readonly reason: Exclude<ClientPromptSuggestionFailureReason, "aborted">;
+      readonly expiresAt: number;
+    }
+  >();
   let active: {
     readonly key: string;
     readonly controller: AbortController;
-    readonly promise: Promise<readonly MobilePromptSuggestion[]>;
+    readonly promise: Promise<ClientPromptSuggestionOutcome>;
   } | null = null;
+
+  const readActiveCooldown = (key: string) => {
+    const entry = cooldowns.get(key);
+    if (entry === undefined) return undefined;
+    if (now() >= entry.expiresAt) {
+      cooldowns.delete(key);
+      return undefined;
+    }
+    return entry;
+  };
+
+  const setCooldown = (
+    key: string,
+    reason: Exclude<ClientPromptSuggestionFailureReason, "aborted">,
+  ) => {
+    cooldowns.delete(key);
+    cooldowns.set(key, { reason, expiresAt: now() + retryCooldownMs });
+    while (cooldowns.size > CLIENT_PROMPT_SUGGESTION_CACHE_LIMIT) {
+      const oldest = cooldowns.keys().next().value;
+      if (oldest === undefined) break;
+      cooldowns.delete(oldest);
+    }
+  };
 
   return {
     cache,
+    isCoolingDown: (key) => readActiveCooldown(key) !== undefined,
+    clearCooldowns: () => {
+      cooldowns.clear();
+    },
     request: (key, execute) => {
       const cached = cache.get(key);
       if (cached !== undefined) {
-        return Promise.resolve(
-          cached.status === "ready" ? cached.suggestions : EMPTY_MOBILE_PROMPT_SUGGESTIONS,
-        );
+        return Promise.resolve(cached);
+      }
+      const cooling = readActiveCooldown(key);
+      if (cooling !== undefined) {
+        return Promise.resolve({ status: "failed", reason: cooling.reason });
       }
       if (active !== null && active.key === key && !active.controller.signal.aborted) {
         return active.promise;
@@ -708,20 +825,27 @@ export function createClientPromptSuggestionCoordinator(
       }
       const controller = new AbortController();
       const promise = execute(controller.signal)
-        .then((suggestions) => {
-          if (!controller.signal.aborted) {
-            cache.set(
-              key,
-              suggestions.length > 0 ? { status: "ready", suggestions } : { status: "empty" },
-            );
+        .then((outcome): ClientPromptSuggestionOutcome => {
+          if (outcome.status === "ready" || outcome.status === "empty") {
+            if (controller.signal.aborted) {
+              return { status: "failed", reason: "aborted" };
+            }
+            cooldowns.delete(key);
+            cache.set(key, outcome);
+            return outcome;
           }
-          return suggestions;
+          if (controller.signal.aborted || outcome.reason === "aborted") {
+            return { status: "failed", reason: "aborted" };
+          }
+          setCooldown(key, outcome.reason);
+          return outcome;
         })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            cache.set(key, { status: "empty" });
+        .catch((): ClientPromptSuggestionOutcome => {
+          if (controller.signal.aborted) {
+            return { status: "failed", reason: "aborted" };
           }
-          return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+          setCooldown(key, "error");
+          return { status: "failed", reason: "error" };
         })
         .finally(() => {
           if (active?.controller === controller) {
@@ -746,9 +870,61 @@ export function createClientPromptSuggestionCoordinator(
 
 const sharedCoordinator = createClientPromptSuggestionCoordinator();
 
+export function startClientPromptSuggestionAttempt(input: {
+  readonly coordinator: ClientPromptSuggestionCoordinator;
+  readonly cacheKey: string;
+  readonly graceMs: number;
+  readonly draftKey: string | null;
+  readonly runtime: Pick<ClientPromptSuggestionRuntime, "hasDraftText" | "subscribeDraftHasText">;
+  readonly execute: (signal: AbortSignal) => Promise<ClientPromptSuggestionOutcome>;
+  readonly onResolved: (suggestions: readonly MobilePromptSuggestion[]) => void;
+}): () => void {
+  let cancelled = false;
+  let started = false;
+  let unsubscribeDraft: (() => void) | null = null;
+
+  const trigger = () => {
+    if (cancelled || started) return;
+    if (input.draftKey !== null && input.runtime.hasDraftText(input.draftKey)) {
+      if (unsubscribeDraft === null && input.runtime.subscribeDraftHasText !== undefined) {
+        const draftKey = input.draftKey;
+        unsubscribeDraft = input.runtime.subscribeDraftHasText(draftKey, () => {
+          if (cancelled || started) return;
+          if (!input.runtime.hasDraftText(draftKey)) {
+            unsubscribeDraft?.();
+            unsubscribeDraft = null;
+            trigger();
+          }
+        });
+      }
+      return;
+    }
+    started = true;
+    unsubscribeDraft?.();
+    unsubscribeDraft = null;
+    void input.coordinator.request(input.cacheKey, input.execute).then((outcome) => {
+      if (cancelled) return;
+      input.onResolved(
+        outcome.status === "ready" ? outcome.suggestions : EMPTY_MOBILE_PROMPT_SUGGESTIONS,
+      );
+    });
+  };
+
+  const graceTimer = setTimeout(trigger, input.graceMs);
+
+  return () => {
+    cancelled = true;
+    clearTimeout(graceTimer);
+    unsubscribeDraft?.();
+    unsubscribeDraft = null;
+    input.coordinator.cancelKey(input.cacheKey);
+  };
+}
+
 export interface UseMobilePromptSuggestionsInput {
   readonly enabled: boolean;
   readonly clientFallbackEnabled: boolean;
+  readonly expectServerPrediction?: boolean;
   readonly connected: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
@@ -760,6 +936,8 @@ export interface UseMobilePromptSuggestionsInput {
   } | null;
   readonly hasServerPrediction: boolean;
   readonly hasServerConfig: boolean;
+  readonly providerFingerprint: string;
+  readonly promptSuggestionModelSelection: ModelSelection | null;
   readonly latestUserText: string | null;
   readonly latestUserIsAutomated: boolean;
   readonly latestAssistantText: string | null;
@@ -776,6 +954,58 @@ export function useMobilePromptSuggestions(
     readonly key: string;
     readonly suggestions: readonly MobilePromptSuggestion[];
   } | null>(null);
+  const [terminalPermissionState, setTerminalPermissionState] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly allowed: boolean;
+  } | null>(null);
+  const [draftHasTextState, setDraftHasTextState] = useState<{
+    readonly draftKey: string;
+    readonly hasText: boolean;
+  } | null>(null);
+
+  const canOperateTerminal =
+    input.environmentId === null
+      ? false
+      : terminalPermissionState?.environmentId === input.environmentId
+        ? terminalPermissionState.allowed
+        : input.runtime.canOperateTerminal(input.environmentId);
+
+  const hasDraftText =
+    input.composerDraftKey === null
+      ? false
+      : draftHasTextState?.draftKey === input.composerDraftKey
+        ? draftHasTextState.hasText
+        : input.runtime.hasDraftText(input.composerDraftKey);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to external session scope store so gaining terminal permission invalidates the suggestion cache immediately
+  useEffect(() => {
+    const environmentId = input.environmentId;
+    const subscribe = input.runtime.subscribeCanOperateTerminal;
+    if (environmentId === null || subscribe === undefined) return;
+    return subscribe(environmentId, () => {
+      const allowed = input.runtime.canOperateTerminal(environmentId);
+      setTerminalPermissionState((previous) =>
+        previous?.environmentId === environmentId && previous.allowed === allowed
+          ? previous
+          : { environmentId, allowed },
+      );
+    });
+  }, [input.environmentId, input.runtime]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to external draft text emptiness so clearing a draft after the grace window re-triggers suggestion generation
+  useEffect(() => {
+    const draftKey = input.composerDraftKey;
+    const subscribe = input.runtime.subscribeDraftHasText;
+    if (draftKey === null || subscribe === undefined) return;
+    return subscribe(draftKey, () => {
+      const hasText = input.runtime.hasDraftText(draftKey);
+      setDraftHasTextState((previous) =>
+        previous?.draftKey === draftKey && previous.hasText === hasText
+          ? previous
+          : { draftKey, hasText },
+      );
+    });
+  }, [input.composerDraftKey, input.runtime]);
 
   const latestRunId = input.latestRun?.runId ?? null;
   const latestRunStatus = input.latestRun?.status ?? null;
@@ -791,6 +1021,9 @@ export function useMobilePromptSuggestions(
           threadId: input.threadId,
           runId: latestRunId,
           language: resolvedLanguage,
+          canOperateTerminal,
+          providerFingerprint: input.providerFingerprint,
+          promptSuggestionModelSelection: input.promptSuggestionModelSelection,
         })
       : null;
 
@@ -802,13 +1035,15 @@ export function useMobilePromptSuggestions(
     input.connected &&
     !input.hasServerPrediction &&
     input.hasServerConfig &&
+    canOperateTerminal &&
+    input.providerFingerprint !== "none" &&
     input.environmentId !== null &&
     input.threadId !== null &&
     latestRunId !== null &&
     shouldGenerateClientPromptSuggestion({
       runStatus: latestRunStatus,
       isDelegatedThread: input.isDelegatedThread,
-      hasDraftText: false,
+      hasDraftText,
       latestUserText: input.latestUserText,
       latestAssistantText: input.latestAssistantText,
       latestUserIsAutomated: input.latestUserIsAutomated,
@@ -835,49 +1070,47 @@ export function useMobilePromptSuggestions(
     const runId = latestRunId;
     const latestUserText = input.latestUserText;
     const latestAssistantText = input.latestAssistantText;
-    const draftKey = input.composerDraftKey;
     const runtime = input.runtime;
-    let cancelled = false;
+    const graceMs =
+      input.expectServerPrediction === false
+        ? CLIENT_PROMPT_SUGGESTION_NO_SERVER_GRACE_MS
+        : CLIENT_PROMPT_SUGGESTION_GRACE_MS;
 
-    const graceTimer = setTimeout(() => {
-      if (cancelled) return;
-      if (draftKey !== null && runtime.hasDraftText(draftKey)) {
-        return;
-      }
-      const serverConfig = runtime.readServerConfig(environmentId);
-      if (!serverConfig) return;
-      void sharedCoordinator
-        .request(cacheKey, (signal) =>
-          generateClientPromptSuggestions({
-            environmentId,
-            threadId,
-            projectId,
-            runId,
-            serverConfig,
-            latestUserText,
-            latestAssistantText,
-            language: resolvedLanguage,
-            signal,
-            runtime,
-          }),
-        )
-        .then((suggestions) => {
-          if (cancelled) return;
-          setResolved({ key: cacheKey, suggestions });
+    return startClientPromptSuggestionAttempt({
+      coordinator: sharedCoordinator,
+      cacheKey,
+      graceMs,
+      draftKey: input.composerDraftKey,
+      runtime,
+      execute: (signal) => {
+        const serverConfig = runtime.readServerConfig(environmentId);
+        if (!serverConfig) {
+          return Promise.resolve({ status: "failed", reason: "error" });
+        }
+        return generateClientPromptSuggestions({
+          environmentId,
+          threadId,
+          projectId,
+          runId,
+          serverConfig,
+          latestUserText,
+          latestAssistantText,
+          language: resolvedLanguage,
+          signal,
+          runtime,
         });
-    }, CLIENT_PROMPT_SUGGESTION_GRACE_MS);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(graceTimer);
-      sharedCoordinator.cancelKey(cacheKey);
-    };
+      },
+      onResolved: (suggestions) => {
+        setResolved({ key: cacheKey, suggestions });
+      },
+    });
   }, [
     cacheKey,
     gatePassed,
     hasCachedEntry,
     input.composerDraftKey,
     input.environmentId,
+    input.expectServerPrediction,
     input.latestAssistantText,
     input.latestUserText,
     input.projectId,

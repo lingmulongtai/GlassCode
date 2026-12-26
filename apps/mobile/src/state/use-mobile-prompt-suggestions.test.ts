@@ -7,11 +7,15 @@ import {
   type SystemMonitorTerminalAtoms,
   type TerminalBufferState,
 } from "@t3tools/client-runtime/state/terminal";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
+  CLIENT_PROMPT_SUGGESTION_GRACE_MS,
+  CLIENT_PROMPT_SUGGESTION_NO_SERVER_GRACE_MS,
   buildClientSuggestionTerminalPlan,
   clientPromptSuggestionCacheKey,
   createClientPromptSuggestionCache,
@@ -21,6 +25,8 @@ import {
   extractClientSuggestionFrame,
   generateClientPromptSuggestions,
   runTerminalOneShotSuggestion,
+  startClientPromptSuggestionAttempt,
+  type ClientPromptSuggestionOutcome,
 } from "./use-mobile-prompt-suggestions";
 
 const envId = EnvironmentId.make("env-mac");
@@ -121,11 +127,24 @@ describe("terminal one-shot plan & frame extraction", () => {
     const decodedScript = decodeUtf8Base64(b64Chunks);
     expect(decodedScript).toContain("--no-session-persistence");
     expect(decodedScript).toContain("--tools ''");
+    expect(decodedScript).toContain("--strict-mcp-config --mcp-config");
+    expect(decodedScript).toContain('{"mcpServers":{}}');
+    expect(decodedScript).toContain("managed-mcp.json");
     expect(decodedScript).toContain("unset CLAUDECODE");
     expect(decodedScript).toContain("trap 'rm -rf \"$__d\"' EXIT");
+
+    const codexPosixPlan = buildClientSuggestionTerminalPlan({
+      os: "linux",
+      candidate: codexCandidate,
+      prompt: "Suggest next prompt",
+      nonce: "cdx12345",
+    });
+    const decodedCodexPosix = decodeUtf8Base64(codexPosixPlan!.bodyChunks.slice(1, -2).join(""));
+    expect(decodedCodexPosix).toContain("mcp list --json");
+    expect(decodedCodexPosix).toContain("mcp_servers={");
   });
 
-  it("builds Windows PowerShell plans with UTF-8 encoding and safe quoting", () => {
+  it("builds Windows PowerShell plans with UTF-8 encoding, MCP isolation, and safe quoting", () => {
     const plan = buildClientSuggestionTerminalPlan({
       os: "windows",
       candidate: codexCandidate,
@@ -142,6 +161,18 @@ describe("terminal one-shot plan & frame extraction", () => {
     expect(decodedScript).toContain("CODEX_HOME='/Users/dev/.codex'");
     expect(decodedScript).toContain("'--ephemeral'");
     expect(decodedScript).toContain("model_reasoning_effort='low'");
+    expect(decodedScript).toContain("mcp list --json");
+    expect(decodedScript).toContain("mcp_servers={");
+
+    const claudeWinPlan = buildClientSuggestionTerminalPlan({
+      os: "windows",
+      candidate: claudeCandidate,
+      prompt: "Suggest next prompt",
+      nonce: "win54321",
+    });
+    const decodedClaudeWin = decodeUtf8Base64(claudeWinPlan!.bodyChunks.slice(0, -2).join(""));
+    expect(decodedClaudeWin).toContain("'--strict-mcp-config','--mcp-config',$__mcp");
+    expect(decodedClaudeWin).toContain('{"mcpServers":{}}');
   });
 
   it("rejects unsupported OS or unsafe shell characters in binary/model/homePath", () => {
@@ -225,33 +256,57 @@ describe("LRU cache and global single-in-flight coordinator", () => {
     expect(cache.peek(k3)?.status).toBe("empty");
   });
 
-  it("coalesces duplicate keys, aborts prior in-flight work on switch, and negative-caches failures", async () => {
+  it("includes permission, provider fingerprint, and suggestion model selection in cache keys", () => {
+    const base = {
+      environmentId: envId,
+      threadId,
+      runId,
+      language: "ja" as const,
+      canOperateTerminal: false,
+      providerFingerprint: "none",
+      promptSuggestionModelSelection: null,
+    };
+    const deniedKey = clientPromptSuggestionCacheKey(base);
+    const grantedKey = clientPromptSuggestionCacheKey({ ...base, canOperateTerminal: true });
+    const readyProviderKey = clientPromptSuggestionCacheKey({
+      ...base,
+      canOperateTerminal: true,
+      providerFingerprint: "claudeAgent:claudeAgent:haiku:claude:",
+    });
+    const explicitModelKey = clientPromptSuggestionCacheKey({
+      ...base,
+      canOperateTerminal: true,
+      providerFingerprint: "claudeAgent:claudeAgent:claude-sonnet-4-6:claude:",
+      promptSuggestionModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      },
+    });
+    expect(new Set([deniedKey, grantedKey, readyProviderKey, explicitModelKey]).size).toBe(4);
+  });
+
+  it("coalesces duplicate keys, aborts prior work, caches genuine empty permanently, and only cooldown-throttles transient failures", async () => {
+    let nowMs = 10_000;
     const coordinator = createClientPromptSuggestionCoordinator(
       createClientPromptSuggestionCache(16),
+      { retryCooldownMs: 30_000, now: () => nowMs },
     );
     let abortedFirst = false;
     let firstRuns = 0;
-    let resolveSecond!: (
-      value: readonly {
-        readonly runId: RunId;
-        readonly source: "provider";
-        readonly origin: "client";
-        readonly text: string;
-      }[],
-    ) => void;
+    let resolveSecond!: (value: ClientPromptSuggestionOutcome) => void;
 
     const p1 = coordinator.request("k1", (signal) => {
       firstRuns += 1;
       return new Promise((resolve) => {
         signal.addEventListener("abort", () => {
           abortedFirst = true;
-          resolve([]);
+          resolve({ status: "failed", reason: "aborted" });
         });
       });
     });
     const p1Dup = coordinator.request("k1", async () => {
       firstRuns += 1;
-      return [];
+      return { status: "empty" };
     });
     expect(firstRuns).toBe(1);
     expect(p1Dup).toBe(p1);
@@ -264,30 +319,188 @@ describe("LRU cache and global single-in-flight coordinator", () => {
         }),
     );
     expect(abortedFirst).toBe(true);
-    await p1;
-    // Aborted request must NOT poison the cache for k1.
+    expect(await p1).toEqual({ status: "failed", reason: "aborted" });
+    // Aborted request must NOT poison the cache or cooldown for k1.
     expect(coordinator.cache.peek("k1")).toBeUndefined();
+    expect(coordinator.isCoolingDown("k1")).toBe(false);
 
     const k2Result = [
       { runId, source: "provider" as const, origin: "client" as const, text: "Check logs" },
     ];
-    resolveSecond(k2Result);
-    expect(await p2).toEqual(k2Result);
+    resolveSecond({ status: "ready", suggestions: k2Result });
+    expect(await p2).toEqual({ status: "ready", suggestions: k2Result });
     expect(coordinator.cache.peek("k2")).toEqual({ status: "ready", suggestions: k2Result });
 
+    // Genuine model-returned empty IS permanently cached in the LRU.
+    let emptyRuns = 0;
+    expect(
+      await coordinator.request("k-empty", async () => {
+        emptyRuns += 1;
+        return { status: "empty" };
+      }),
+    ).toEqual({ status: "empty" });
+    expect(coordinator.cache.peek("k-empty")).toEqual({ status: "empty" });
+    nowMs += 120_000;
+    expect(
+      await coordinator.request("k-empty", async () => {
+        emptyRuns += 1;
+        return { status: "ready", suggestions: k2Result };
+      }),
+    ).toEqual({ status: "empty" });
+    expect(emptyRuns).toBe(1);
+
+    // Transient failures and thrown errors stay out of the permanent LRU and retry after cooldown.
     let failingRuns = 0;
-    const failed = await coordinator.request("k-fail", async () => {
+    const denied = await coordinator.request("k-perm", async () => {
       failingRuns += 1;
+      return { status: "failed", reason: "terminal-permission-denied" };
+    });
+    expect(denied).toEqual({ status: "failed", reason: "terminal-permission-denied" });
+    expect(coordinator.cache.peek("k-perm")).toBeUndefined();
+    expect(coordinator.isCoolingDown("k-perm")).toBe(true);
+
+    // Within cooldown window: does not re-execute.
+    nowMs += 15_000;
+    const stillCooling = await coordinator.request("k-perm", async () => {
+      failingRuns += 1;
+      return { status: "ready", suggestions: k2Result };
+    });
+    expect(stillCooling).toEqual({ status: "failed", reason: "terminal-permission-denied" });
+    expect(failingRuns).toBe(1);
+
+    // After cooldown expires: retries and succeeds cleanly.
+    nowMs += 20_000;
+    expect(coordinator.isCoolingDown("k-perm")).toBe(false);
+    const recovered = await coordinator.request("k-perm", async () => {
+      failingRuns += 1;
+      return { status: "ready", suggestions: k2Result };
+    });
+    expect(recovered).toEqual({ status: "ready", suggestions: k2Result });
+    expect(failingRuns).toBe(2);
+    expect(coordinator.cache.peek("k-perm")).toEqual({ status: "ready", suggestions: k2Result });
+
+    // Unexpected thrown error also goes to short cooldown, not permanent LRU.
+    let throwRuns = 0;
+    const thrown = await coordinator.request("k-throw", async () => {
+      throwRuns += 1;
       throw new Error("cli unavailable");
     });
-    expect(failed).toEqual([]);
-    expect(coordinator.cache.peek("k-fail")).toEqual({ status: "empty" });
-    // Subsequent call hits negative cache without re-running.
-    await coordinator.request("k-fail", async () => {
-      failingRuns += 1;
-      return k2Result;
-    });
-    expect(failingRuns).toBe(1);
+    expect(thrown).toEqual({ status: "failed", reason: "error" });
+    expect(coordinator.cache.peek("k-throw")).toBeUndefined();
+    expect(coordinator.isCoolingDown("k-throw")).toBe(true);
+    nowMs += 31_000;
+    expect(
+      await coordinator.request("k-throw", async () => {
+        throwRuns += 1;
+        return { status: "ready", suggestions: k2Result };
+      }),
+    ).toEqual({ status: "ready", suggestions: k2Result });
+    expect(throwRuns).toBe(2);
+  });
+});
+
+describe("draft-clearing retry after grace window", () => {
+  it("re-triggers generation when composer draft transitions from non-empty to empty after the grace timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const coordinator = createClientPromptSuggestionCoordinator(
+        createClientPromptSuggestionCache(16),
+      );
+      let draftText = "WIP note";
+      const listeners = new Set<() => void>();
+      const setDraftText = (next: string) => {
+        draftText = next;
+        for (const listener of listeners) listener();
+      };
+      let executeCalls = 0;
+      const delivered: Array<readonly { readonly text: string }[]> = [];
+      const expectedSuggestions = [
+        { runId, source: "provider" as const, origin: "client" as const, text: "Run the tests" },
+      ];
+
+      const stop = startClientPromptSuggestionAttempt({
+        coordinator,
+        cacheKey: "draft-retry-key",
+        graceMs: CLIENT_PROMPT_SUGGESTION_GRACE_MS,
+        draftKey: "env-mac:thread-1",
+        runtime: {
+          hasDraftText: () => draftText.trim().length > 0,
+          subscribeDraftHasText: (_draftKey, onChange) => {
+            listeners.add(onChange);
+            return () => {
+              listeners.delete(onChange);
+            };
+          },
+        },
+        execute: async () => {
+          executeCalls += 1;
+          return { status: "ready", suggestions: expectedSuggestions };
+        },
+        onResolved: (suggestions) => {
+          delivered.push(suggestions);
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(CLIENT_PROMPT_SUGGESTION_GRACE_MS + 500);
+      expect(executeCalls).toBe(0);
+      expect(delivered).toEqual([]);
+
+      // Clearing the draft after t=2.2s immediately triggers generation instead of staying dropped.
+      setDraftText("");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(executeCalls).toBe(1);
+      expect(delivered).toEqual([expectedSuggestions]);
+      expect(listeners.size).toBe(0);
+
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans up draft listener without running if cancelled before the draft clears", async () => {
+    vi.useFakeTimers();
+    try {
+      const coordinator = createClientPromptSuggestionCoordinator(
+        createClientPromptSuggestionCache(16),
+      );
+      let draftText = "Draft";
+      const listeners = new Set<() => void>();
+      let executeCalls = 0;
+
+      const stop = startClientPromptSuggestionAttempt({
+        coordinator,
+        cacheKey: "draft-cancel-key",
+        graceMs: CLIENT_PROMPT_SUGGESTION_NO_SERVER_GRACE_MS,
+        draftKey: "env-mac:thread-1",
+        runtime: {
+          hasDraftText: () => draftText.trim().length > 0,
+          subscribeDraftHasText: (_draftKey, onChange) => {
+            listeners.add(onChange);
+            return () => {
+              listeners.delete(onChange);
+            };
+          },
+        },
+        execute: async () => {
+          executeCalls += 1;
+          return { status: "empty" };
+        },
+        onResolved: () => {},
+      });
+
+      await vi.advanceTimersByTimeAsync(CLIENT_PROMPT_SUGGESTION_NO_SERVER_GRACE_MS);
+      expect(listeners.size).toBe(1);
+      stop();
+      expect(listeners.size).toBe(0);
+
+      draftText = "";
+      for (const listener of listeners) listener();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(executeCalls).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -322,13 +535,16 @@ describe("generateClientPromptSuggestions cascade", () => {
       },
     });
     expect(tried).toEqual(["claudeAgent", "codex"]);
-    expect(results).toEqual([
-      { runId, source: "provider", origin: "client", text: "テストとビルドを実行して" },
-      { runId, source: "provider", origin: "client", text: "変更差分を要約して" },
-    ]);
+    expect(results).toEqual({
+      status: "ready",
+      suggestions: [
+        { runId, source: "provider", origin: "client", text: "テストとビルドを実行して" },
+        { runId, source: "provider", origin: "client", text: "変更差分を要約して" },
+      ],
+    });
   });
 
-  it("stops immediately without falling back to canned templates when a model returns [] or all fail", async () => {
+  it("distinguishes genuine model empty [] from transient errors, timeouts, missing permission, and missing CLI providers", async () => {
     const triedEmpty: string[] = [];
     const emptyReply = await generateClientPromptSuggestions({
       environmentId: envId,
@@ -346,7 +562,7 @@ describe("generateClientPromptSuggestions cascade", () => {
       },
     });
     expect(triedEmpty).toEqual(["claudeAgent"]);
-    expect(emptyReply).toEqual([]);
+    expect(emptyReply).toEqual({ status: "empty" });
 
     const allFailed = await generateClientPromptSuggestions({
       environmentId: envId,
@@ -360,10 +576,49 @@ describe("generateClientPromptSuggestions cascade", () => {
       signal: new AbortController().signal,
       runner: async () => null,
     });
-    expect(allFailed).toEqual([]);
+    expect(allFailed).toEqual({ status: "failed", reason: "error" });
+
+    const permissionDenied = await generateClientPromptSuggestions({
+      environmentId: envId,
+      threadId,
+      projectId,
+      runId,
+      serverConfig: makeConfig([claude]),
+      latestUserText: "Fix tests",
+      latestAssistantText: "Fixed the test assertions. Want to run the full suite?",
+      language: "en",
+      signal: new AbortController().signal,
+      runtime: {
+        registry: AtomRegistry.make(),
+        terminalAtoms: {} as SystemMonitorTerminalAtoms,
+        canOperateTerminal: () => false,
+        readServerConfig: () => makeConfig([claude]),
+        readWorkspaceRoots: () => [],
+        hasDraftText: () => false,
+      },
+    });
+    expect(permissionDenied).toEqual({ status: "failed", reason: "terminal-permission-denied" });
+
+    const timedOut = await generateClientPromptSuggestions({
+      environmentId: envId,
+      threadId,
+      projectId,
+      runId,
+      serverConfig: makeConfig([claude]),
+      latestUserText: "Fix tests",
+      latestAssistantText: "Fixed the test assertions. Want to run the full suite?",
+      language: "en",
+      signal: new AbortController().signal,
+      timeoutMs: 1_550,
+      runner: ({ signal }) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve(null), { once: true });
+        }),
+    });
+    expect(timedOut).toEqual({ status: "failed", reason: "timeout" });
   });
 
-  it("returns empty immediately when aborted or no CLI providers are ready", async () => {
+  it("returns typed aborted or no-cli-provider failures immediately when aborted or no CLI providers are ready", async () => {
     const controller = new AbortController();
     controller.abort();
     expect(
@@ -379,7 +634,7 @@ describe("generateClientPromptSuggestions cascade", () => {
         signal: controller.signal,
         runner: async () => '["Should never run"]',
       }),
-    ).toEqual([]);
+    ).toEqual({ status: "failed", reason: "aborted" });
 
     expect(
       await generateClientPromptSuggestions({
@@ -394,7 +649,7 @@ describe("generateClientPromptSuggestions cascade", () => {
         signal: new AbortController().signal,
         runner: async () => '["Should never run"]',
       }),
-    ).toEqual([]);
+    ).toEqual({ status: "failed", reason: "no-cli-provider" });
   });
 });
 

@@ -19,7 +19,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
-import { readEnvironmentScope, usePreparedConnection } from "./session";
+import * as sessionState from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -35,8 +35,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   EMPTY_MOBILE_PROMPT_SUGGESTIONS,
+  clientPromptSuggestionProviderFingerprint,
   mobilePromptSuggestions,
   resolveEffectivePromptSuggestionLanguage,
+  resolveSuggestionTargetRun,
 } from "./mobile-prompt-suggestion";
 import {
   useMobilePromptSuggestions,
@@ -116,6 +118,7 @@ import {
   clearComposerDraft,
   clearComposerDraftContent,
   composerContextImportsAtom,
+  composerDraftsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
   mergeComposerDraftContent,
@@ -186,7 +189,18 @@ const MOBILE_CLIENT_PROMPT_SUGGESTION_RUNTIME: ClientPromptSuggestionRuntime = {
   registry: appAtomRegistry,
   terminalAtoms: terminalEnvironment,
   canOperateTerminal: (environmentId) =>
-    readEnvironmentScope(environmentId, AuthTerminalOperateScope),
+    sessionState.readEnvironmentScope(environmentId, AuthTerminalOperateScope),
+  subscribeCanOperateTerminal: (environmentId, onChange) => {
+    const sessionAtoms = (sessionState as Partial<typeof sessionState>).environmentSession;
+    if (!sessionAtoms) return () => {};
+    let previous = sessionState.readEnvironmentScope(environmentId, AuthTerminalOperateScope);
+    return appAtomRegistry.subscribe(sessionAtoms.sessionStateAtom(environmentId), () => {
+      const next = sessionState.readEnvironmentScope(environmentId, AuthTerminalOperateScope);
+      if (next === previous) return;
+      previous = next;
+      onChange();
+    });
+  },
   readServerConfig: (environmentId) =>
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
   readWorkspaceRoots: (environmentId) =>
@@ -194,6 +208,15 @@ const MOBILE_CLIENT_PROMPT_SUGGESTION_RUNTIME: ClientPromptSuggestionRuntime = {
       .get(environmentProjects.environmentProjectsAtom(environmentId))
       .map((project) => project.workspaceRoot),
   hasDraftText: (draftKey) => getComposerDraftSnapshot(draftKey).text.trim().length > 0,
+  subscribeDraftHasText: (draftKey, onChange) => {
+    let previous = getComposerDraftSnapshot(draftKey).text.trim().length > 0;
+    return appAtomRegistry.subscribe(composerDraftsAtom, (drafts) => {
+      const next = (drafts[draftKey]?.text ?? "").trim().length > 0;
+      if (next === previous) return;
+      previous = next;
+      onChange();
+    });
+  },
 };
 
 const selectRuntime = (structure: ThreadStructure | null) =>
@@ -318,7 +341,7 @@ export function useThreadComposerState(input: {
     selectedThreadDetailRef,
     selectedEnvironmentRuntime,
   } = useThreadSelection();
-  const selectedPreparedConnection = usePreparedConnection(
+  const selectedPreparedConnection = sessionState.usePreparedConnection(
     selectedThreadShell?.environmentId ?? null,
   );
   const directUploadRoute = isDirectUploadConnection(
@@ -572,10 +595,9 @@ export function useThreadComposerState(input: {
       : null;
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const latestRun = selectedThread?.latestRun ?? null;
+  const serverPromptSuggestionsEnabled = serverConfig?.settings?.promptSuggestionsEnabled === true;
   const promptSuggestionQuery = useEnvironmentQuery(
-    selectedThread &&
-      latestRun !== null &&
-      serverConfig?.settings?.promptSuggestionsEnabled === true
+    selectedThread && latestRun !== null && serverPromptSuggestionsEnabled
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },
@@ -584,8 +606,7 @@ export function useThreadComposerState(input: {
   );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
-  const canOfferPromptSuggestions =
-    serverConfig?.settings?.promptSuggestionsEnabled === true &&
+  const canShowComposerSuggestions =
     !selectedThreadDetailBehindShell &&
     !activeThreadBusy &&
     selectedThreadQueuedMessages.length === 0 &&
@@ -593,17 +614,16 @@ export function useThreadComposerState(input: {
     !isCompacting &&
     queuedRunEdit === null &&
     selectedDraft.freshContext !== true;
-  const serverPromptPrediction = canOfferPromptSuggestions
-    ? offeredPromptSuggestion(
-        promptSuggestionQuery.data,
-        latestRun,
-        selectedThreadProjection?.projection.runs ?? [],
-      )
-    : null;
+  const projectionRuns = selectedThreadProjection?.projection.runs ?? [];
+  const serverPromptPrediction =
+    serverPromptSuggestionsEnabled && canShowComposerSuggestions
+      ? offeredPromptSuggestion(promptSuggestionQuery.data, latestRun, projectionRuns)
+      : null;
   const serverPromptSuggestions = mobilePromptSuggestions({ prediction: serverPromptPrediction });
+  const suggestionTargetRun = resolveSuggestionTargetRun(latestRun, projectionRuns);
   const latestRunMessages =
-    latestRun !== null && selectedThreadMessages !== undefined
-      ? selectedThreadMessages.filter((message) => message.runId === latestRun.runId)
+    suggestionTargetRun !== null && selectedThreadMessages !== undefined
+      ? selectedThreadMessages.filter((message) => message.runId === suggestionTargetRun.runId)
       : undefined;
   const latestRunUserMessage = latestRunMessages?.findLast((message) => message.role === "user");
   const latestRunAssistantMessage = latestRunMessages?.findLast(
@@ -616,9 +636,14 @@ export function useThreadComposerState(input: {
     localPreference: savedPreferences?.promptSuggestionLanguage,
     serverPreference: serverConfig?.settings?.promptSuggestionLanguage,
   });
+  const clientSuggestionProviderFingerprint = clientPromptSuggestionProviderFingerprint(
+    serverConfig,
+    { projectId: selectedThread?.projectId ?? null },
+  );
   const clientPromptSuggestions = useMobilePromptSuggestions({
-    enabled: canOfferPromptSuggestions,
+    enabled: canShowComposerSuggestions,
     clientFallbackEnabled: savedPreferences?.clientPromptSuggestionsEnabled !== false,
+    expectServerPrediction: serverPromptSuggestionsEnabled,
     connected: selectedEnvironmentRuntime?.connectionState === "connected",
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
@@ -631,9 +656,11 @@ export function useThreadComposerState(input: {
             : {}),
         })
       : false,
-    latestRun,
+    latestRun: suggestionTargetRun,
     hasServerPrediction: serverPromptSuggestions.length > 0,
     hasServerConfig: serverConfig != null,
+    providerFingerprint: clientSuggestionProviderFingerprint,
+    promptSuggestionModelSelection: serverConfig?.settings?.promptSuggestionModelSelection ?? null,
     latestUserText: latestRunUserMessage?.text ?? null,
     latestUserIsAutomated:
       latestRunUserMessage !== undefined &&
@@ -647,7 +674,7 @@ export function useThreadComposerState(input: {
     composerDraftKey,
     runtime: MOBILE_CLIENT_PROMPT_SUGGESTION_RUNTIME,
   });
-  const promptSuggestions = !canOfferPromptSuggestions
+  const promptSuggestions = !canShowComposerSuggestions
     ? EMPTY_MOBILE_PROMPT_SUGGESTIONS
     : serverPromptSuggestions.length > 0
       ? serverPromptSuggestions
@@ -804,7 +831,10 @@ export function useThreadComposerState(input: {
     if (
       selectedThreadShell &&
       selectedEnvironmentRuntime?.connectionState === "connected" &&
-      !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
+      !sessionState.readEnvironmentScope(
+        selectedThreadShell.environmentId,
+        AuthOrchestrationOperateScope,
+      )
     )
       return null;
     if (!selectedThreadShell) {
@@ -994,7 +1024,12 @@ export function useThreadComposerState(input: {
         ? parseCodexFeedbackCommand(text)
         : null;
     if (feedbackCommand) {
-      if (!readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))
+      if (
+        !sessionState.readEnvironmentScope(
+          selectedThreadShell.environmentId,
+          AuthOrchestrationOperateScope,
+        )
+      )
         return null;
       if (thread.activeProviderThreadId === null) {
         Dialog.alert(
@@ -1144,7 +1179,10 @@ export function useThreadComposerState(input: {
       !selectedThreadShell ||
       selectedThreadCreation !== null ||
       (selectedEnvironmentRuntime?.connectionState === "connected" &&
-        !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))
+        !sessionState.readEnvironmentScope(
+          selectedThreadShell.environmentId,
+          AuthOrchestrationOperateScope,
+        ))
     ) {
       return null;
     }

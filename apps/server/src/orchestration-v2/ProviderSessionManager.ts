@@ -35,10 +35,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-} from "@t3tools/contracts/server";
+import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
   resolveProjectProviderInstanceEnabled,
@@ -167,6 +164,61 @@ const DRIVERS_HONORING_SUGGESTION_LANGUAGE: ReadonlySet<ProviderDriverKind> = ne
   ProviderDriverKind.make("codex"),
   ProviderDriverKind.make("pi"),
 ]);
+const COPILOT_DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
+const COPILOT_FAST_INCLUDED_SUGGESTION_MODELS: ReadonlyArray<string> = [
+  "gpt-4.1",
+  "gpt-5-mini",
+  "gpt-4o",
+];
+/** Heavyweight per-thread model options stripped when Automatic mode generates prompt suggestions. */
+const AUTOMATIC_SUGGESTION_STRIPPED_OPTIONS: ReadonlySet<string> = new Set([
+  "reasoningEffort",
+  "effort",
+  "thinking",
+  "thinkingLevel",
+  "thinking_level",
+  "contextWindow",
+  "contextTier",
+  "autoTier",
+  "ultracode",
+  "fastMode",
+  "serviceTier",
+  "variant",
+  "agent",
+]);
+
+function stripHeavyweightPromptSuggestionOptions(selection: ModelSelection): ModelSelection {
+  if (selection.options === undefined || selection.options.length === 0) {
+    return { instanceId: selection.instanceId, model: selection.model };
+  }
+  const kept = selection.options.filter(
+    (option) => !AUTOMATIC_SUGGESTION_STRIPPED_OPTIONS.has(option.id),
+  );
+  return kept.length > 0
+    ? { instanceId: selection.instanceId, model: selection.model, options: kept }
+    : { instanceId: selection.instanceId, model: selection.model };
+}
+
+function pickCopilotFastIncludedSuggestionModel(
+  snapshot: {
+    readonly models: ReadonlyArray<{
+      readonly slug: string;
+      readonly supportsTextGeneration?: boolean | undefined;
+    }>;
+  } & Parameters<typeof exhaustedUsageWindow>[0],
+  now: number,
+): string | null {
+  for (const preferredSlug of COPILOT_FAST_INCLUDED_SUGGESTION_MODELS) {
+    const match = snapshot.models.find(
+      (candidate) =>
+        candidate.slug.toLowerCase() === preferredSlug &&
+        candidate.supportsTextGeneration !== false &&
+        !exhaustedUsageWindow(snapshot, now, candidate.slug),
+    );
+    if (match !== undefined) return match.slug;
+  }
+  return null;
+}
 const encodeSuggestionContext = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ user: Schema.String, assistant: Schema.String })),
 );
@@ -780,19 +832,14 @@ export const layerWithOptions = (
                 exhaustedUsageWindow(snapshot, now, candidate.model)
               )
                 return null;
-              return { instance: candidateInstance, selection: candidate };
+              return { instance: candidateInstance, selection: candidate, snapshot };
             });
             let resolved = yield* resolveUsableSelection(
               configuredSelection ?? thread.modelSelection,
             );
-            if (
-              resolved === null &&
-              configuredSelection == null &&
-              (threadInstance === undefined ||
-                !DRIVERS_WITH_NATIVE_PROMPT_SUGGESTIONS.has(threadInstance.driverKind))
-            ) {
-              // Providers without native prompt suggestions (such as Antigravity with global hooks
-              // or MCP servers) fall back to the server's text-generation model or any ready provider.
+            if (resolved === null && configuredSelection == null) {
+              // Fall back to the server's text-generation model or any ready provider when the
+              // thread's own model cannot generate prompt suggestions here.
               resolved = yield* resolveUsableSelection(settings.textGenerationModelSelection);
               if (resolved === null) {
                 const liveInstances = yield* instances.value.listInstances;
@@ -835,11 +882,22 @@ export const layerWithOptions = (
                 }
                 if (resolved === null) {
                   for (const entry of liveSnapshots) {
-                    const model = entry.snapshot.models.find(
-                      (candidate) =>
-                        candidate.supportsTextGeneration !== false &&
-                        canUseFallbackModel(entry, candidate.slug),
-                    );
+                    const preferredCopilotSlug =
+                      entry.instance.driverKind === COPILOT_DRIVER_KIND
+                        ? pickCopilotFastIncludedSuggestionModel(entry.snapshot, now)
+                        : null;
+                    const model =
+                      (preferredCopilotSlug !== null &&
+                      canUseFallbackModel(entry, preferredCopilotSlug)
+                        ? entry.snapshot.models.find(
+                            (candidate) => candidate.slug === preferredCopilotSlug,
+                          )
+                        : undefined) ??
+                      entry.snapshot.models.find(
+                        (candidate) =>
+                          candidate.supportsTextGeneration !== false &&
+                          canUseFallbackModel(entry, candidate.slug),
+                      );
                     if (model !== undefined) {
                       resolved = {
                         instance: entry.instance,
@@ -847,6 +905,7 @@ export const layerWithOptions = (
                           instanceId: entry.instance.instanceId,
                           model: model.slug,
                         },
+                        snapshot: entry.snapshot,
                       };
                       break;
                     }
@@ -859,7 +918,20 @@ export const layerWithOptions = (
             if (resolved === null || generatePromptSuggestion === undefined) {
               return;
             }
-            const { selection } = resolved;
+            const selection = (() => {
+              if (configuredSelection != null) return resolved.selection;
+              const lightweight = stripHeavyweightPromptSuggestionOptions(resolved.selection);
+              if (resolved.instance.driverKind === COPILOT_DRIVER_KIND) {
+                const includedModel = pickCopilotFastIncludedSuggestionModel(
+                  resolved.snapshot,
+                  now,
+                );
+                if (includedModel !== null) {
+                  return { instanceId: lightweight.instanceId, model: includedModel };
+                }
+              }
+              return lightweight;
+            })();
             const context = yield* encodeSuggestionContext({
               user: user.text.slice(-4000),
               assistant: reply.text.slice(-8000),

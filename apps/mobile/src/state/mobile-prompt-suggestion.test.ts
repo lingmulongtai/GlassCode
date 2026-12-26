@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -7,16 +8,19 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   SUPPORTED_SUGGESTION_LOCALES,
   buildClientPromptSuggestionPrompt,
+  clientPromptSuggestionProviderFingerprint,
   detectConversationLanguage,
   hasAntigravityProvider,
   isMobilePromptSuggestionLanguage,
   mobilePromptSuggestions,
   normalizeSuggestionLocale,
   parseClientPromptSuggestionsOutput,
+  parseClientPromptSuggestionsResult,
   pickClientPromptSuggestionCliCandidates,
   pickRecommendedPromptSuggestionModel,
   resolveEffectivePromptSuggestionLanguage,
   resolveSuggestionLanguage,
+  resolveSuggestionTargetRun,
   shouldGenerateClientPromptSuggestion,
   toServerPromptSuggestionLanguage,
 } from "./mobile-prompt-suggestion";
@@ -138,6 +142,18 @@ describe("prompt suggestion language helpers", () => {
         localPreference: "ja",
         serverPreference: "auto",
       }),
+    ).toBe("ja");
+    expect(
+      resolveEffectivePromptSuggestionLanguage({
+        localPreference: "auto",
+        serverPreference: "ko",
+      }),
+    ).toBe("ko");
+    expect(
+      resolveEffectivePromptSuggestionLanguage({
+        localPreference: "auto",
+        serverPreference: "auto",
+      }),
     ).toBe("auto");
     expect(
       resolveEffectivePromptSuggestionLanguage({
@@ -207,6 +223,91 @@ describe("mobilePromptSuggestions", () => {
 
   it("returns empty rather than canned static strings when no server prediction exists", () => {
     expect(mobilePromptSuggestions({ prediction: null })).toEqual([]);
+  });
+});
+
+describe("resolveSuggestionTargetRun", () => {
+  const makeRun = (
+    id: string,
+    ordinal: number,
+    status: OrchestrationV2Run["status"],
+    startedAt: string | null = `2026-12-26T00:0${ordinal}:00.000Z`,
+  ): OrchestrationV2Run =>
+    ({
+      id: RunId.make(id),
+      ordinal,
+      status,
+      startedAt,
+      requestedAt: `2026-12-26T00:0${ordinal}:00.000Z`,
+      completedAt: status === "completed" ? `2026-12-26T00:0${ordinal}:30.000Z` : null,
+    }) as unknown as OrchestrationV2Run;
+
+  it("returns the latest completed run directly when not steered or rolled back", () => {
+    const r1 = makeRun("r1", 1, "completed");
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: r1.id, status: r1.status, startedAt: "2026-12-26T00:01:00.000Z" },
+        [r1],
+      ),
+    ).toEqual({ runId: r1.id, status: "completed" });
+  });
+
+  it("skips never-started cancelled steer runs and rolled-back runs to the last kept completed run", () => {
+    const r1 = makeRun("r1", 1, "completed");
+    const r2 = makeRun("r2", 2, "completed");
+    const steerCancelled = makeRun("r3", 3, "cancelled", null);
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: steerCancelled.id, status: "cancelled", startedAt: null },
+        [r1, r2, steerCancelled],
+      ),
+    ).toEqual({ runId: r2.id, status: "completed" });
+
+    const rolledBack = makeRun("r2-rb", 2, "rolled_back");
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: rolledBack.id, status: "rolled_back", startedAt: "2026-12-26T00:02:00.000Z" },
+        [r1, rolledBack],
+      ),
+    ).toEqual({ runId: r1.id, status: "completed" });
+
+    const steerAfterRollback = makeRun("r3-steer", 3, "cancelled", null);
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: steerAfterRollback.id, status: "cancelled", startedAt: null },
+        [r1, rolledBack, steerAfterRollback],
+      ),
+    ).toEqual({ runId: r1.id, status: "completed" });
+  });
+
+  it("returns null while projection detail lags behind a skipped latestRun and does not skip started cancelled or failed runs", () => {
+    const r1 = makeRun("r1", 1, "completed");
+    expect(
+      resolveSuggestionTargetRun(
+        {
+          runId: RunId.make("r2-unseen"),
+          status: "rolled_back",
+          startedAt: "2026-12-26T00:02:00Z",
+        },
+        [r1],
+      ),
+    ).toBeNull();
+
+    const startedCancelled = makeRun("r2-stop", 2, "cancelled", "2026-12-26T00:02:00.000Z");
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: startedCancelled.id, status: "cancelled", startedAt: "2026-12-26T00:02:00.000Z" },
+        [r1, startedCancelled],
+      ),
+    ).toEqual({ runId: startedCancelled.id, status: "cancelled" });
+
+    const failed = makeRun("r2-fail", 2, "failed");
+    expect(
+      resolveSuggestionTargetRun(
+        { runId: failed.id, status: "failed", startedAt: "2026-12-26T00:02:00.000Z" },
+        [r1, failed],
+      ),
+    ).toEqual({ runId: failed.id, status: "failed" });
   });
 });
 
@@ -454,6 +555,75 @@ describe("recommended suggestion model and CLI candidate selection", () => {
     );
     expect(pickRecommendedPromptSuggestionModel(config, { nowMs })?.driver).toBe("codex");
   });
+
+  it("honors explicit promptSuggestionModelSelection for claudeAgent instead of forcing haiku", () => {
+    const withExplicitClaude = makeServerConfig([claude, codex], {
+      promptSuggestionModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+    });
+    expect(
+      pickClientPromptSuggestionCliCandidates(withExplicitClaude, { nowMs: 1_000 })[0],
+    ).toMatchObject({
+      driver: "claudeAgent",
+      model: "claude-opus-5-5",
+    });
+
+    const withExplicitUnlistedClaude = makeServerConfig([claude], {
+      promptSuggestionModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      },
+    });
+    expect(
+      pickClientPromptSuggestionCliCandidates(withExplicitUnlistedClaude, { nowMs: 1_000 })[0]
+        ?.model,
+    ).toBe("claude-sonnet-4-6");
+
+    const claudeWithNonTextGen = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: [
+        {
+          slug: "claude-no-textgen",
+          name: "No TextGen",
+          isCustom: false,
+          supportsTextGeneration: false,
+          capabilities: null,
+        },
+        ...claude.models,
+      ],
+    });
+    const nonTextGenSelected = makeServerConfig([claudeWithNonTextGen], {
+      promptSuggestionModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-no-textgen",
+      },
+    });
+    expect(
+      pickClientPromptSuggestionCliCandidates(nonTextGenSelected, { nowMs: 1_000 })[0]?.model,
+    ).toBe("haiku");
+  });
+
+  it("changes provider fingerprint when providers or promptSuggestionModelSelection change", () => {
+    const emptyFingerprint = clientPromptSuggestionProviderFingerprint(makeServerConfig([]));
+    const readyFingerprint = clientPromptSuggestionProviderFingerprint(makeServerConfig([claude]), {
+      nowMs: 1_000,
+    });
+    const explicitModelFingerprint = clientPromptSuggestionProviderFingerprint(
+      makeServerConfig([claude], {
+        promptSuggestionModelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-5-5",
+        },
+      }),
+      { nowMs: 1_000 },
+    );
+    expect(emptyFingerprint).toBe("none");
+    expect(readyFingerprint).not.toBe(emptyFingerprint);
+    expect(explicitModelFingerprint).not.toBe(readyFingerprint);
+  });
 });
 
 describe("client prompt suggestion prompt & output parsing", () => {
@@ -529,5 +699,31 @@ describe("client prompt suggestion prompt & output parsing", () => {
 
     expect(parseClientPromptSuggestionsOutput("[]", { runId })).toEqual([]);
     expect(parseClientPromptSuggestionsOutput("Not valid json at all", { runId })).toEqual([]);
+
+    expect(parseClientPromptSuggestionsResult("[]", { runId })).toEqual({ status: "empty" });
+    expect(parseClientPromptSuggestionsResult("```json\n[]\n```", { runId })).toEqual({
+      status: "empty",
+    });
+    expect(parseClientPromptSuggestionsResult('{"suggestions": []}', { runId })).toEqual({
+      status: "empty",
+    });
+    expect(
+      parseClientPromptSuggestionsResult(
+        JSON.stringify({ type: "result", is_error: false, result: "[]" }),
+        { runId, cliDriver: "claudeAgent" },
+      ),
+    ).toEqual({ status: "empty" });
+    expect(
+      parseClientPromptSuggestionsResult(
+        JSON.stringify({ type: "result", is_error: true, result: "rate limited" }),
+        { runId, cliDriver: "claudeAgent" },
+      ),
+    ).toEqual({ status: "invalid" });
+    expect(parseClientPromptSuggestionsResult("Not valid json at all", { runId })).toEqual({
+      status: "invalid",
+    });
+    expect(parseClientPromptSuggestionsResult('["Here are 3 suggestions:"]', { runId })).toEqual({
+      status: "invalid",
+    });
   });
 });

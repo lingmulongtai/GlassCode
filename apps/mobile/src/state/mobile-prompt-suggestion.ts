@@ -5,7 +5,10 @@ import {
   PROVIDER_DISPLAY_NAMES,
 } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2PromptSuggestion,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderAvailable,
@@ -19,6 +22,7 @@ import {
   type PromptSuggestionLanguage,
 } from "@t3tools/contracts/settings";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
@@ -168,10 +172,58 @@ export function resolveEffectivePromptSuggestionLanguage(input: {
   if (input.localPreference === "app") {
     return "app";
   }
-  if (input.serverPreference !== undefined) {
+  if (input.serverPreference !== undefined && input.serverPreference !== "auto") {
     return input.serverPreference;
   }
-  return input.localPreference ?? "auto";
+  if (input.localPreference !== undefined && input.localPreference !== "auto") {
+    return input.localPreference;
+  }
+  return input.serverPreference ?? input.localPreference ?? "auto";
+}
+
+/**
+ * Resolves the kept run that prompt suggestions apply to, skipping never-started cancelled steer
+ * runs and rolled-back runs in the same way `offeredPromptSuggestion` does.
+ */
+export function resolveSuggestionTargetRun(
+  latestRun:
+    | {
+        readonly runId: RunId;
+        readonly status: OrchestrationV2Run["status"];
+        readonly startedAt: string | null;
+      }
+    | null
+    | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): { readonly runId: RunId; readonly status: OrchestrationV2Run["status"] } | null {
+  if (latestRun == null) return null;
+  const latestExecutedKeptRun = () => {
+    const run = latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"));
+    return run === null ? null : { runId: run.id, status: run.status };
+  };
+  let resolved: { readonly runId: RunId; readonly status: OrchestrationV2Run["status"] } | null;
+  if (latestRun.status === "cancelled" && latestRun.startedAt === null) {
+    const run = latestExecutedRun(runs);
+    resolved =
+      run === null
+        ? null
+        : run.status === "rolled_back"
+          ? latestExecutedKeptRun()
+          : { runId: run.id, status: run.status };
+  } else if (latestRun.status === "rolled_back") {
+    resolved = latestExecutedKeptRun();
+  } else {
+    resolved = { runId: latestRun.runId, status: latestRun.status };
+  }
+  const skippedUnseenRun =
+    resolved?.runId !== latestRun.runId &&
+    !runs.some(
+      (candidate) =>
+        candidate.id === latestRun.runId &&
+        (candidate.status === "rolled_back" ||
+          (candidate.status === "cancelled" && candidate.startedAt === null)),
+    );
+  return skippedUnseenRun ? null : resolved;
 }
 
 export interface MobilePromptSuggestionsInput {
@@ -366,7 +418,7 @@ function readProviderInstanceStringConfig(
   instanceId: ProviderInstanceId,
   field: "binaryPath" | "homePath",
 ): string | null {
-  const rawConfig = config.settings.providerInstances[instanceId]?.config;
+  const rawConfig = config.settings?.providerInstances?.[instanceId]?.config;
   if (typeof rawConfig !== "object" || rawConfig === null || !(field in rawConfig)) return null;
   const value = (rawConfig as Record<string, unknown>)[field];
   if (typeof value !== "string") return null;
@@ -381,14 +433,28 @@ function pickFastCliModelForProvider(
   preferredModel: string | null,
 ): string | null {
   if (provider.driver === "claudeAgent") {
+    const preferredEntry = preferredModel
+      ? provider.models.find((model) => model.slug === preferredModel)
+      : undefined;
+    if (
+      preferredEntry !== undefined &&
+      preferredEntry.supportsTextGeneration !== false &&
+      SAFE_MODEL_SLUG_PATTERN.test(preferredEntry.slug) &&
+      !exhaustedUsageWindow(provider, nowMs, preferredEntry.slug)
+    ) {
+      return preferredEntry.slug;
+    }
+    if (
+      preferredModel !== null &&
+      preferredEntry === undefined &&
+      !provider.auth.endpoint &&
+      SAFE_MODEL_SLUG_PATTERN.test(preferredModel) &&
+      !exhaustedUsageWindow(provider, nowMs, preferredModel)
+    ) {
+      return preferredModel;
+    }
     if (provider.auth.endpoint) {
       const customCandidate =
-        provider.models.find(
-          (model) =>
-            model.slug === preferredModel &&
-            model.supportsTextGeneration !== false &&
-            !exhaustedUsageWindow(provider, nowMs, model.slug),
-        ) ??
         provider.models.find(
           (model) =>
             model.supportsTextGeneration !== false &&
@@ -446,7 +512,7 @@ export function pickClientPromptSuggestionCliCandidates(
     readonly nowMs?: number;
   },
 ): readonly ClientPromptSuggestionCliCandidate[] {
-  if (!config) return [];
+  if (!config?.settings || !Array.isArray(config.providers)) return [];
   const nowMs = options?.nowMs ?? Date.now();
   const projectId = options?.projectId ?? null;
   const configuredSelection = config.settings.promptSuggestionModelSelection;
@@ -468,7 +534,9 @@ export function pickClientPromptSuggestionCliCandidates(
       continue;
     }
     const preferredModel =
-      configuredSelection?.instanceId === provider.instanceId ? configuredSelection.model : null;
+      configuredSelection != null && configuredSelection.instanceId === provider.instanceId
+        ? configuredSelection.model
+        : null;
     const model = pickFastCliModelForProvider(provider, nowMs, preferredModel);
     if (!model) continue;
 
@@ -481,10 +549,10 @@ export function pickClientPromptSuggestionCliCandidates(
       !UNSAFE_SHELL_VALUE_PATTERN.test(provider.runtimePaths.homePath)
         ? provider.runtimePaths.homePath
         : null);
-    const version = provider.installedVersion ?? provider.version;
+    const version = provider.installedVersion ?? provider.version ?? null;
     const supportsNoSessionPersistence =
       cliDriver !== "claudeAgent" ||
-      version === null ||
+      typeof version !== "string" ||
       parseSemver(version) === null ||
       compareSemverVersions(version, "2.0.63") >= 0;
 
@@ -513,6 +581,23 @@ export function pickClientPromptSuggestionCliCandidates(
     deduped.push(value);
   }
   return deduped;
+}
+
+export function clientPromptSuggestionProviderFingerprint(
+  config: ServerConfig | null | undefined,
+  options?: {
+    readonly projectId?: ProjectId | null;
+    readonly nowMs?: number;
+  },
+): string {
+  const candidates = pickClientPromptSuggestionCliCandidates(config, options);
+  if (candidates.length === 0) return "none";
+  return candidates
+    .map(
+      (candidate) =>
+        `${candidate.driver}:${candidate.instanceId}:${candidate.model}:${candidate.binaryPath}:${candidate.homePath ?? ""}`,
+    )
+    .join("|");
 }
 
 export function buildClientPromptSuggestionPrompt(input: {
@@ -660,27 +745,32 @@ function sanitizeClientSuggestionCandidate(
   return stripped;
 }
 
+export type ParsedClientPromptSuggestions =
+  | { readonly status: "ready"; readonly suggestions: readonly MobilePromptSuggestion[] }
+  | { readonly status: "empty" }
+  | { readonly status: "invalid" };
+
 /**
- * Parses real LLM output (JSON string array, `{ suggestions }` object, or Claude `--output-format json`
- * envelope), filtering meta-chatter and capping at 3 clean, deduplicated suggestions.
+ * Parses real LLM output while distinguishing genuine empty `[]` responses from malformed or
+ * error outputs so callers only negative-cache genuine empty answers.
  */
-export function parseClientPromptSuggestionsOutput(
+export function parseClientPromptSuggestionsResult(
   rawOutput: string,
   options: {
     readonly runId: RunId;
     readonly cliDriver?: ClientPromptSuggestionCliDriver;
     readonly latestUserText?: string | null;
   },
-): readonly MobilePromptSuggestion[] {
+): ParsedClientPromptSuggestions {
   const trimmedRaw = rawOutput.trim();
-  if (!trimmedRaw) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  if (!trimmedRaw) return { status: "invalid" };
 
   let text = trimmedRaw;
   if (options.cliDriver === "claudeAgent") {
     const unwrapped = unwrapClaudeCliOutput(trimmedRaw);
-    if (!unwrapped.ok) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+    if (!unwrapped.ok) return { status: "invalid" };
     text = unwrapped.text.trim();
-    if (!text) return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+    if (!text) return { status: "invalid" };
   }
 
   const unfenced = stripMarkdownCodeFence(text);
@@ -698,7 +788,7 @@ export function parseClientPromptSuggestionsOutput(
     }
   }
   if (candidates === null) {
-    return EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+    return { status: "invalid" };
   }
 
   const seen = new Set<string>();
@@ -718,5 +808,24 @@ export function parseClientPromptSuggestionsOutput(
     if (results.length >= MAX_MOBILE_PROMPT_SUGGESTIONS) break;
   }
 
-  return results.length > 0 ? results : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  if (results.length > 0) {
+    return { status: "ready", suggestions: results };
+  }
+  return candidates.length === 0 ? { status: "empty" } : { status: "invalid" };
+}
+
+/**
+ * Parses real LLM output (JSON string array, `{ suggestions }` object, or Claude `--output-format json`
+ * envelope), filtering meta-chatter and capping at 3 clean, deduplicated suggestions.
+ */
+export function parseClientPromptSuggestionsOutput(
+  rawOutput: string,
+  options: {
+    readonly runId: RunId;
+    readonly cliDriver?: ClientPromptSuggestionCliDriver;
+    readonly latestUserText?: string | null;
+  },
+): readonly MobilePromptSuggestion[] {
+  const parsed = parseClientPromptSuggestionsResult(rawOutput, options);
+  return parsed.status === "ready" ? parsed.suggestions : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
 }

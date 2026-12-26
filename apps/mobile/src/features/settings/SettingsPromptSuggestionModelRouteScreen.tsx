@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { nativeLanguageName } from "@t3tools/client-runtime/locales";
+import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
 import type { PromptSuggestionLanguage } from "@t3tools/contracts/settings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
 import { Platform, View } from "react-native";
 
@@ -22,6 +23,7 @@ import { useEnvironmentServerConfig, useServerConfigs } from "../../state/entiti
 import { useEnvironments } from "../../state/environments";
 import {
   hasAntigravityProvider,
+  pickClientPromptSuggestionCliCandidates,
   pickRecommendedPromptSuggestionModel,
   resolveEffectivePromptSuggestionLanguage,
   toServerPromptSuggestionLanguage,
@@ -30,6 +32,7 @@ import {
 } from "../../state/mobile-prompt-suggestion";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   sameModelSelection,
@@ -336,6 +339,10 @@ export function PromptSuggestionSection(props: {
     clientFallbackEnabled,
     setClientFallbackEnabled,
   } = useClientPromptSuggestionsPreference();
+  const canOperateTerminalDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthTerminalOperateScope,
+  );
   const chosen = config?.settings.promptSuggestionModelSelection;
   const supportsServerSettings = Boolean(config && chosen !== undefined);
   if (!supportsServerSettings && !props.showLanguageRow) return null;
@@ -347,6 +354,9 @@ export function PromptSuggestionSection(props: {
       sameModelSelection(chosen, option.selection),
     );
   const hasAntigravity = hasAntigravityProvider(config);
+  const hasClientCliCandidate = config
+    ? pickClientPromptSuggestionCliCandidates(config).length > 0
+    : true;
   const recommended =
     supportsServerSettings && enabled && chosen === null && hasAntigravity
       ? pickRecommendedPromptSuggestionModel(config)
@@ -357,12 +367,23 @@ export function PromptSuggestionSection(props: {
         ? gt`Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Tap above to save a fast suggestion model on this computer, or keep Client-side AI fallback on.`
         : gt`Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Connect a fast provider such as Codex or Claude on this computer to enable suggestions.`
       : undefined;
+  const fallbackStatusNote = clientFallbackEnabled
+    ? canOperateTerminalDenied
+      ? gt`Client-side AI fallback needs terminal permission on this computer.`
+      : config && !hasClientCliCandidate && !(antigravityAutomaticFooter && !recommended)
+        ? gt`Client-side AI fallback requires an authenticated Claude or Codex CLI on this computer.`
+        : undefined
+    : undefined;
+  const footer =
+    antigravityAutomaticFooter && fallbackStatusNote
+      ? `${antigravityAutomaticFooter} ${fallbackStatusNote}`
+      : (antigravityAutomaticFooter ?? fallbackStatusNote);
   const title = props.showComputerInTitle
     ? gt`Prompt suggestions · ${{ computer: props.label }}`
     : gt`Prompt suggestions`;
 
   return (
-    <SettingsSection title={title} footer={antigravityAutomaticFooter}>
+    <SettingsSection title={title} footer={footer}>
       {supportsServerSettings && config ? (
         <SettingsSwitchRow
           icon="text.bubble"
