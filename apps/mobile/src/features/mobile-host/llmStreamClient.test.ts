@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { streamMobileLlmCompletion, testMobileProviderConnection } from "./llmStreamClient";
+import {
+  createLazyExpoFetchResolver,
+  streamMobileLlmCompletion,
+  testMobileProviderConnection,
+  usesMaxCompletionTokens,
+} from "./llmStreamClient";
 
 function makeSseStreamResponse(chunks: ReadonlyArray<string>, status = 200): Response {
   const encoder = new TextEncoder();
@@ -349,6 +354,156 @@ describe("llmStreamClient", () => {
     expect(failResult.ok).toBe(false);
     if (!failResult.ok) {
       expect(failResult.error).toContain("Incorrect API key");
+    }
+  });
+
+  it("sends max_completion_tokens for OpenAI reasoning/GPT-5 models, max_tokens for legacy models, and omits stream_options for custom servers", async () => {
+    expect(usesMaxCompletionTokens("openai", "gpt-5.4")).toBe(true);
+    expect(usesMaxCompletionTokens("openai", "GPT-5.4-mini")).toBe(true);
+    expect(usesMaxCompletionTokens("openai", "o1-preview")).toBe(true);
+    expect(usesMaxCompletionTokens("openai", "o3-mini")).toBe(true);
+    expect(usesMaxCompletionTokens("openai", "o4-mini")).toBe(true);
+    expect(usesMaxCompletionTokens("openai", "gpt-4.1")).toBe(false);
+    expect(usesMaxCompletionTokens("openrouter", "openai/gpt-5.4")).toBe(false);
+    expect(usesMaxCompletionTokens("custom", "gpt-5")).toBe(false);
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const capturingFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return makeSseStreamResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+      ]);
+    }) as typeof fetch;
+
+    await testMobileProviderConnection({
+      provider: "openai",
+      apiKey: "sk-test",
+      model: "o4-mini",
+      fetchFn: capturingFetch,
+    });
+    await testMobileProviderConnection({
+      provider: "openai",
+      apiKey: "sk-test",
+      model: "gpt-4.1",
+      fetchFn: capturingFetch,
+    });
+    await testMobileProviderConnection({
+      provider: "custom",
+      apiKey: "",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      model: "local-llama",
+      fetchFn: capturingFetch,
+    });
+
+    expect(capturedBodies[0]?.max_completion_tokens).toBe(64);
+    expect(capturedBodies[0]?.max_tokens).toBeUndefined();
+    expect(capturedBodies[0]?.stream_options).toEqual({ include_usage: true });
+
+    expect(capturedBodies[1]?.max_tokens).toBe(16);
+    expect(capturedBodies[1]?.max_completion_tokens).toBeUndefined();
+    expect(capturedBodies[1]?.stream_options).toEqual({ include_usage: true });
+
+    expect(capturedBodies[2]?.max_tokens).toBe(16);
+    expect(capturedBodies[2]?.max_completion_tokens).toBeUndefined();
+    expect(capturedBodies[2]?.stream_options).toBeUndefined();
+  });
+
+  it("normalizes Gemini custom baseUrl with trailing /v1beta to avoid duplicated path segments", async () => {
+    const capturedUrls: Array<string> = [];
+    const capturingFetch = (async (input: RequestInfo | URL) => {
+      capturedUrls.push(String(input));
+      return makeSseStreamResponse([
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+        })}\n\n`,
+      ]);
+    }) as typeof fetch;
+
+    for (const baseUrl of [
+      "https://generativelanguage.googleapis.com/v1beta",
+      "https://generativelanguage.googleapis.com/v1beta/",
+      "https://proxy.example.com/gemini/v1beta/",
+    ]) {
+      await streamMobileLlmCompletion({
+        provider: "gemini",
+        apiKey: "gm-key",
+        baseUrl,
+        model: "gemini-2.5-flash",
+        systemPrompt: "",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        fetchFn: capturingFetch,
+      });
+    }
+
+    expect(capturedUrls).toEqual([
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+      "https://proxy.example.com/gemini/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+    ]);
+  });
+
+  it("lazily resolves and caches expo/fetch when available and falls back to globalThis.fetch otherwise", async () => {
+    const originalFetch = globalThis.fetch;
+    const globalCalls: Array<string> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      globalCalls.push(String(input));
+      return makeSseStreamResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "from-global" } }] })}\n\ndata: [DONE]\n\n`,
+      ]);
+    }) as typeof fetch;
+
+    try {
+      const fallbackResult = await streamMobileLlmCompletion({
+        provider: "custom",
+        apiKey: "",
+        baseUrl: "http://127.0.0.1:8080/v1",
+        model: "local-model",
+        systemPrompt: "",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      });
+      expect(fallbackResult.text).toBe("from-global");
+      expect(globalCalls).toEqual(["http://127.0.0.1:8080/v1/chat/completions"]);
+
+      let loadCount = 0;
+      const expoCalls: Array<string> = [];
+      const fakeExpoFetch = (async (input: RequestInfo | URL) => {
+        expoCalls.push(String(input));
+        return makeSseStreamResponse([
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "from-expo" } }] })}\n\ndata: [DONE]\n\n`,
+        ]);
+      }) as typeof fetch;
+
+      const resolveExpo = createLazyExpoFetchResolver(async () => {
+        loadCount += 1;
+        return { fetch: fakeExpoFetch };
+      });
+      const resolvedFirst = await resolveExpo();
+      const resolvedSecond = await resolveExpo();
+      expect(loadCount).toBe(1);
+      expect(resolvedFirst).toBe(fakeExpoFetch);
+      expect(resolvedSecond).toBe(fakeExpoFetch);
+
+      const expoResult = await streamMobileLlmCompletion({
+        provider: "openai",
+        apiKey: "sk-expo",
+        model: "gpt-5.4",
+        systemPrompt: "",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        fetchFn: resolvedFirst,
+      });
+      expect(expoResult.text).toBe("from-expo");
+      expect(expoCalls).toEqual(["https://api.openai.com/v1/chat/completions"]);
+
+      let failingLoadCount = 0;
+      const resolveUnavailable = createLazyExpoFetchResolver(async () => {
+        failingLoadCount += 1;
+        throw new Error("ExpoFetchModule unavailable");
+      });
+      expect(await resolveUnavailable()).toBe(globalThis.fetch);
+      expect(await resolveUnavailable()).toBe(globalThis.fetch);
+      expect(failingLoadCount).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

@@ -60,10 +60,13 @@ import {
 export const MOBILE_HOST_DEFAULT_PROJECT_ID = ProjectId.make("project:mobile-workspace");
 export const MOBILE_HOST_DEFAULT_WORKSPACE_ROOT = "/device";
 const MAX_SCREENSHOT_ASSETS = 24;
+const MAX_ATTACHMENT_ASSETS = 64;
+const MAX_REMOTE_ACCESS_TOKENS = 64;
 
 const STATE_STORAGE_KEY = "mobile-host-state.json";
 const CONFIG_STORAGE_KEY = "mobile-host-config.json";
 const SECRET_KEY_PREFIX = "t3code.mobile-host.";
+const REMOTE_ACCESS_TOKENS_SECRET_KEY = "remote-access-tokens";
 
 export interface MobileHostPersistenceAdapter {
   readonly readText: (key: string) => Promise<string | null>;
@@ -112,9 +115,22 @@ export function createExpoMobileHostPersistence(): MobileHostPersistenceAdapter 
     },
     writeText: async (key, value) => {
       const { File } = await import("expo-file-system");
-      const file = new File(await getDirectory(), encodeURIComponent(key));
-      file.create({ intermediates: true, overwrite: true });
-      await file.write(value);
+      const dir = await getDirectory();
+      const encodedName = encodeURIComponent(key);
+      const targetFile = new File(dir, encodedName);
+      const tempFile = new File(dir, `${encodedName}.${generateMobileHostUuid()}.tmp`);
+      tempFile.create({ intermediates: true, overwrite: true });
+      try {
+        await tempFile.write(value);
+        await tempFile.move(targetFile, { overwrite: true });
+      } catch (error) {
+        try {
+          if (tempFile.exists) tempFile.delete();
+        } catch {
+          // Best-effort cleanup of temp file.
+        }
+        throw error;
+      }
     },
     readSecret: async (key) => {
       try {
@@ -137,10 +153,20 @@ export function createExpoMobileHostPersistence(): MobileHostPersistenceAdapter 
 
 export interface StoredScreenshotAsset {
   readonly assetId: string;
+  readonly toolItemId?: string | undefined;
   readonly mimeType: string;
   readonly base64: string;
   readonly width?: number | undefined;
   readonly height?: number | undefined;
+  readonly createdAtMs: number;
+}
+
+export interface StoredChatAttachmentAsset {
+  readonly attachmentId: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly base64: string;
+  readonly sizeBytes: number;
   readonly createdAtMs: number;
 }
 
@@ -267,6 +293,15 @@ export class MobileHostStore {
   readonly #projects = new Map<ProjectId, Project>();
   readonly #threads = new Map<ThreadId, MobileHostThreadRecord>();
   readonly #screenshots = new Map<string, StoredScreenshotAsset>();
+  readonly #screenshotsByToolItemId = new Map<string, string>();
+  readonly #attachments = new Map<string, StoredChatAttachmentAsset>();
+  readonly #remoteAccessTokens = new Set<string>();
+
+  #saveInFlight: Promise<void> | null = null;
+  readonly #savePendingWaiters: Array<{
+    readonly resolve: () => void;
+    readonly reject: (error: unknown) => void;
+  }> = [];
 
   readonly #shellListeners = new Set<MobileHostShellListener>();
   readonly #threadListeners = new Map<ThreadId, Set<MobileHostThreadListener>>();
@@ -348,23 +383,57 @@ export class MobileHostStore {
   }
 
   async load(): Promise<void> {
-    const rawConfig = await this.#persistence.readText(CONFIG_STORAGE_KEY);
+    const [rawConfig, rawState] = await Promise.all([
+      this.#persistence.readText(CONFIG_STORAGE_KEY),
+      this.#persistence.readText(STATE_STORAGE_KEY),
+    ]);
+
     if (rawConfig) {
       try {
         const parsed = JSON.parse(rawConfig) as Partial<PersistedPublicConfigFile>;
-        const pairingCode =
-          (await this.#persistence.readSecret("pairing-code")) ?? this.#config.pairingCode;
-        const loopbackToken =
-          (await this.#persistence.readSecret("loopback-token")) ?? this.#config.loopbackToken;
-        const accessToken =
-          (await this.#persistence.readSecret("access-token")) ?? this.#config.accessToken;
+        const [
+          savedPairingCode,
+          savedLoopbackToken,
+          savedAccessToken,
+          rawRemoteTokens,
+          ...savedProviderKeys
+        ] = await Promise.all([
+          this.#persistence.readSecret("pairing-code"),
+          this.#persistence.readSecret("loopback-token"),
+          this.#persistence.readSecret("access-token"),
+          this.#persistence.readSecret(REMOTE_ACCESS_TOKENS_SECRET_KEY),
+          ...MOBILE_HOST_PROVIDER_IDS.map((id) =>
+            this.#persistence.readSecret(`provider-key.${id}`),
+          ),
+        ]);
+
+        const pairingCode = savedPairingCode ?? this.#config.pairingCode;
+        const loopbackToken = savedLoopbackToken ?? this.#config.loopbackToken;
+        const accessToken = savedAccessToken ?? this.#config.accessToken;
+
+        this.#remoteAccessTokens.clear();
+        if (rawRemoteTokens) {
+          try {
+            const parsedTokens: unknown = JSON.parse(rawRemoteTokens);
+            if (Array.isArray(parsedTokens)) {
+              for (const token of parsedTokens) {
+                if (typeof token === "string" && token.trim().length > 0) {
+                  this.#remoteAccessTokens.add(token.trim());
+                }
+              }
+            }
+          } catch {
+            // Ignore malformed persisted remote token list.
+          }
+        }
 
         const providers: Record<MobileHostProviderId, MobileHostProviderConfig> = {
           ...this.#config.providers,
         };
-        for (const id of MOBILE_HOST_PROVIDER_IDS) {
+        for (let index = 0; index < MOBILE_HOST_PROVIDER_IDS.length; index += 1) {
+          const id = MOBILE_HOST_PROVIDER_IDS[index]!;
           const savedProvider = parsed.providers?.[id];
-          const savedKey = (await this.#persistence.readSecret(`provider-key.${id}`)) ?? "";
+          const savedKey = savedProviderKeys[index] ?? "";
           providers[id] = {
             ...providers[id],
             enabled: savedProvider?.enabled ?? providers[id].enabled,
@@ -398,7 +467,6 @@ export class MobileHostStore {
       }
     }
 
-    const rawState = await this.#persistence.readText(STATE_STORAGE_KEY);
     if (rawState) {
       try {
         const parsed = JSON.parse(rawState) as Partial<PersistedStateFile>;
@@ -473,8 +541,45 @@ export class MobileHostStore {
     this.#ensureDefaultProject();
   }
 
-  async save(): Promise<void> {
+  save(): Promise<void> {
+    if (this.#saveInFlight !== null) {
+      return new Promise<void>((resolve, reject) => {
+        this.#savePendingWaiters.push({ resolve, reject });
+      });
+    }
+
+    const firstPass = this.#writeSnapshot();
+    const drainLoop = (async () => {
+      try {
+        await firstPass;
+      } catch {
+        // Error is propagated to the first caller via `firstPass` directly.
+      }
+      while (this.#savePendingWaiters.length > 0) {
+        const batch = this.#savePendingWaiters.splice(0);
+        try {
+          await this.#writeSnapshot();
+          for (const waiter of batch) {
+            waiter.resolve();
+          }
+        } catch (error) {
+          for (const waiter of batch) {
+            waiter.reject(error);
+          }
+        }
+      }
+    })().finally(() => {
+      this.#saveInFlight = null;
+    });
+
+    this.#saveInFlight = drainLoop;
+    return firstPass;
+  }
+
+  async #writeSnapshot(): Promise<void> {
     const publicProviders = {} as PersistedPublicConfigFile["providers"];
+    const secretOps: Array<Promise<void>> = [];
+
     for (const id of MOBILE_HOST_PROVIDER_IDS) {
       const cfg = this.#config.providers[id];
       publicProviders[id] = {
@@ -483,15 +588,29 @@ export class MobileHostStore {
         customModel: cfg.customModel,
       };
       if (cfg.apiKey.trim().length > 0) {
-        await this.#persistence.writeSecret(`provider-key.${id}`, cfg.apiKey);
+        secretOps.push(this.#persistence.writeSecret(`provider-key.${id}`, cfg.apiKey));
       } else {
-        await this.#persistence.deleteSecret(`provider-key.${id}`).catch(() => undefined);
+        secretOps.push(this.#persistence.deleteSecret(`provider-key.${id}`).catch(() => undefined));
       }
     }
 
-    await this.#persistence.writeSecret("pairing-code", this.#config.pairingCode);
-    await this.#persistence.writeSecret("loopback-token", this.#config.loopbackToken);
-    await this.#persistence.writeSecret("access-token", this.#config.accessToken);
+    secretOps.push(
+      this.#persistence.writeSecret("pairing-code", this.#config.pairingCode),
+      this.#persistence.writeSecret("loopback-token", this.#config.loopbackToken),
+      this.#persistence.writeSecret("access-token", this.#config.accessToken),
+    );
+    if (this.#remoteAccessTokens.size > 0) {
+      secretOps.push(
+        this.#persistence.writeSecret(
+          REMOTE_ACCESS_TOKENS_SECRET_KEY,
+          JSON.stringify([...this.#remoteAccessTokens]),
+        ),
+      );
+    } else {
+      secretOps.push(
+        this.#persistence.deleteSecret(REMOTE_ACCESS_TOKENS_SECRET_KEY).catch(() => undefined),
+      );
+    }
 
     const publicConfig: PersistedPublicConfigFile = {
       version: 1,
@@ -506,7 +625,6 @@ export class MobileHostStore {
       approvalMode: this.#config.approvalMode,
       providers: publicProviders,
     };
-    await this.#persistence.writeText(CONFIG_STORAGE_KEY, JSON.stringify(publicConfig));
 
     const encodeThread = Schema.encodeSync(threadCodec);
     const encodeRun = Schema.encodeSync(runCodec);
@@ -524,7 +642,7 @@ export class MobileHostStore {
         runtimeRequests: record.runtimeRequests.map((rq) => encodeRuntimeRequest(rq)),
         messages: record.messages.map((m) => encodeMessage(m)),
         turnItems: record.turnItems.map((i) => encodeTurnItem(i)),
-        llmMessages: record.llmMessages,
+        llmMessages: [...record.llmMessages],
         nextOrdinal: record.nextOrdinal,
       });
     }
@@ -537,7 +655,36 @@ export class MobileHostStore {
       threads: serializedThreads,
       environmentIcon: this.#serverSettings.environmentIcon,
     };
+
+    await Promise.all(secretOps);
+    await this.#persistence.writeText(CONFIG_STORAGE_KEY, JSON.stringify(publicConfig));
     await this.#persistence.writeText(STATE_STORAGE_KEY, JSON.stringify(stateFile));
+  }
+
+  getRemoteAccessTokens(): ReadonlySet<string> {
+    return this.#remoteAccessTokens;
+  }
+
+  addRemoteAccessToken(token: string): void {
+    const trimmed = token.trim();
+    if (!trimmed) return;
+    this.#remoteAccessTokens.delete(trimmed);
+    this.#remoteAccessTokens.add(trimmed);
+    while (this.#remoteAccessTokens.size > MAX_REMOTE_ACCESS_TOKENS) {
+      const oldest = this.#remoteAccessTokens.values().next().value;
+      if (oldest === undefined) break;
+      this.#remoteAccessTokens.delete(oldest);
+    }
+  }
+
+  revokeRemoteAccessToken(token: string): boolean {
+    return this.#remoteAccessTokens.delete(token.trim());
+  }
+
+  clearRemoteAccessTokens(): number {
+    const count = this.#remoteAccessTokens.size;
+    this.#remoteAccessTokens.clear();
+    return count;
   }
 
   updateConfig(updater: (current: MobileHostConfig) => MobileHostConfig): MobileHostConfig {
@@ -620,20 +767,33 @@ export class MobileHostStore {
     readonly mimeType: string;
     readonly width?: number | undefined;
     readonly height?: number | undefined;
+    readonly toolItemId?: string | undefined;
   }): { readonly assetId: string; readonly relativeUrl: string } {
     const assetId = `shot_${generateMobileHostUuid().replace(/-/g, "")}`;
-    this.#screenshots.set(assetId, {
+    const entry: StoredScreenshotAsset = {
       assetId,
+      ...(input.toolItemId !== undefined ? { toolItemId: input.toolItemId } : {}),
       base64: input.base64,
       mimeType: input.mimeType || "image/jpeg",
       width: input.width,
       height: input.height,
       createdAtMs: this.#now(),
-    });
+    };
+    this.#screenshots.set(assetId, entry);
+    if (input.toolItemId !== undefined) {
+      this.#screenshotsByToolItemId.set(input.toolItemId, assetId);
+    }
     while (this.#screenshots.size > MAX_SCREENSHOT_ASSETS) {
       const oldestKey = this.#screenshots.keys().next().value;
       if (oldestKey === undefined) break;
+      const evicted = this.#screenshots.get(oldestKey);
       this.#screenshots.delete(oldestKey);
+      if (
+        evicted?.toolItemId !== undefined &&
+        this.#screenshotsByToolItemId.get(evicted.toolItemId) === oldestKey
+      ) {
+        this.#screenshotsByToolItemId.delete(evicted.toolItemId);
+      }
     }
     return {
       assetId,
@@ -641,13 +801,85 @@ export class MobileHostStore {
     };
   }
 
-  getScreenshotAsset(assetId: string): StoredScreenshotAsset | undefined {
-    const found = this.#screenshots.get(assetId);
+  getScreenshotAsset(idOrToolItemId: string): StoredScreenshotAsset | undefined {
+    const resolvedId = this.#screenshots.has(idOrToolItemId)
+      ? idOrToolItemId
+      : this.#screenshotsByToolItemId.get(idOrToolItemId);
+    if (resolvedId === undefined) return undefined;
+    const found = this.#screenshots.get(resolvedId);
     if (!found) return undefined;
     // Touch LRU order.
-    this.#screenshots.delete(assetId);
-    this.#screenshots.set(assetId, found);
+    this.#screenshots.delete(resolvedId);
+    this.#screenshots.set(resolvedId, found);
     return found;
+  }
+
+  saveAttachmentAsset(input: {
+    readonly attachmentId: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly base64: string;
+    readonly sizeBytes: number;
+  }): StoredChatAttachmentAsset {
+    const entry: StoredChatAttachmentAsset = {
+      attachmentId: input.attachmentId,
+      name: input.name,
+      mimeType: input.mimeType,
+      base64: input.base64,
+      sizeBytes: input.sizeBytes,
+      createdAtMs: this.#now(),
+    };
+    this.#attachments.delete(input.attachmentId);
+    this.#attachments.set(input.attachmentId, entry);
+    while (this.#attachments.size > MAX_ATTACHMENT_ASSETS) {
+      const oldestKey = this.#attachments.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.#attachments.delete(oldestKey);
+    }
+    return entry;
+  }
+
+  getAttachmentAsset(attachmentId: string): StoredChatAttachmentAsset | undefined {
+    const found = this.#attachments.get(attachmentId);
+    if (!found) return undefined;
+    this.#attachments.delete(attachmentId);
+    this.#attachments.set(attachmentId, found);
+    return found;
+  }
+
+  getStoredAsset(idOrToolItemId: string):
+    | {
+        readonly assetId: string;
+        readonly mimeType: string;
+        readonly base64: string;
+        readonly fileName: string;
+        readonly width?: number | undefined;
+        readonly height?: number | undefined;
+      }
+    | undefined {
+    const screenshot = this.getScreenshotAsset(idOrToolItemId);
+    if (screenshot) {
+      const ext = screenshot.mimeType.includes("png") ? "png" : "jpg";
+      return {
+        assetId: screenshot.assetId,
+        mimeType: screenshot.mimeType,
+        base64: screenshot.base64,
+        fileName: `screenshot.${ext}`,
+        width: screenshot.width,
+        height: screenshot.height,
+      };
+    }
+    const attachment = this.getAttachmentAsset(idOrToolItemId);
+    if (attachment) {
+      const safeFileName = attachment.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "attachment.bin";
+      return {
+        assetId: attachment.attachmentId,
+        mimeType: attachment.mimeType,
+        base64: attachment.base64,
+        fileName: safeFileName,
+      };
+    }
+    return undefined;
   }
 
   listProjects(): ReadonlyArray<Project> {

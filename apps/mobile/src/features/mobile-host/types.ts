@@ -241,6 +241,8 @@ export interface MobileHostHttpRequestEvent {
   readonly query: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  readonly bodyBase64?: string | undefined;
+  readonly remoteAddress?: string | undefined;
 }
 
 export interface MobileHostWsOpenEvent {
@@ -437,6 +439,8 @@ export interface MobileHostHttpRequest {
   readonly query: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  readonly bodyBase64?: string | undefined;
+  readonly remoteAddress?: string | undefined;
   readonly isLoopback?: boolean | undefined;
 }
 
@@ -533,10 +537,25 @@ function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer
     globalThis.crypto.getRandomValues(bytes);
     return bytes;
   }
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Math.floor(Math.random() * 256);
+  const getBuiltinModule = (
+    globalThis as {
+      readonly process?: {
+        readonly getBuiltinModule?: (id: string) => unknown;
+      };
+    }
+  ).process?.getBuiltinModule;
+  if (typeof getBuiltinModule === "function") {
+    const nodeCrypto = getBuiltinModule("node:crypto") as
+      | { readonly randomFillSync?: (buf: Uint8Array) => Uint8Array }
+      | undefined;
+    if (typeof nodeCrypto?.randomFillSync === "function") {
+      nodeCrypto.randomFillSync(bytes);
+      return bytes;
+    }
   }
-  return bytes;
+  throw new Error(
+    "Cryptographically secure random number generator (crypto.getRandomValues) is unavailable.",
+  );
 }
 
 export function generateMobileHostUuid(): string {

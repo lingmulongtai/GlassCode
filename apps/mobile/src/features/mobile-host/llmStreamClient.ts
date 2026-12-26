@@ -99,9 +99,54 @@ function trimTrailingSlashes(url: string): string {
 
 function resolveProviderBaseUrl(provider: MobileHostProviderId, baseUrl?: string): string {
   const candidate = baseUrl?.trim();
-  if (candidate) return trimTrailingSlashes(candidate);
-  return MOBILE_HOST_PROVIDER_META[provider].defaultBaseUrl;
+  const resolved = candidate
+    ? trimTrailingSlashes(candidate)
+    : MOBILE_HOST_PROVIDER_META[provider].defaultBaseUrl;
+  if (provider === "gemini") {
+    return trimTrailingSlashes(resolved.replace(/\/v1beta$/i, ""));
+  }
+  return resolved;
 }
+
+export function usesMaxCompletionTokens(provider: MobileHostProviderId, model: string): boolean {
+  if (provider !== "openai") return false;
+  const normalized = model.trim().toLowerCase();
+  return (
+    normalized.startsWith("o1") ||
+    normalized.startsWith("o3") ||
+    normalized.startsWith("o4") ||
+    normalized.startsWith("gpt-5")
+  );
+}
+
+export function createLazyExpoFetchResolver(
+  loadExpoFetch: () => Promise<{ readonly fetch?: unknown }> = () => import("expo/fetch"),
+): () => Promise<typeof fetch> {
+  let cachedExpoFetch: typeof fetch | null | undefined;
+  let loadingExpoFetch: Promise<typeof fetch | null> | null = null;
+
+  return async () => {
+    if (cachedExpoFetch !== undefined) {
+      return cachedExpoFetch ?? globalThis.fetch;
+    }
+    if (loadingExpoFetch === null) {
+      // expo/fetch provides true ReadableStream streaming on React Native; fall back in Node/Vitest.
+      loadingExpoFetch = loadExpoFetch()
+        .then((mod) =>
+          typeof mod.fetch === "function" ? (mod.fetch as unknown as typeof fetch) : null,
+        )
+        .catch(() => null)
+        .then((resolved) => {
+          cachedExpoFetch = resolved;
+          loadingExpoFetch = null;
+          return resolved;
+        });
+    }
+    return (await loadingExpoFetch) ?? globalThis.fetch;
+  };
+}
+
+const resolveDefaultFetch = createLazyExpoFetchResolver();
 
 interface SseEvent {
   readonly event: string | undefined;
@@ -524,12 +569,20 @@ async function streamOpenAiCompatibleCompletion(
     headers["X-Title"] = "GlassCode Mobile Host";
   }
 
+  const includeUsage = input.provider === "openai" || input.provider === "openrouter";
+  const maxTokensField =
+    input.maxTokens === undefined
+      ? {}
+      : usesMaxCompletionTokens(input.provider, input.model)
+        ? { max_completion_tokens: input.maxTokens }
+        : { max_tokens: input.maxTokens };
+
   const body: Record<string, unknown> = {
     model: input.model,
     messages: buildOpenAiMessages(input.systemPrompt, input.messages),
     stream: true,
-    stream_options: { include_usage: true },
-    ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
+    ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+    ...maxTokensField,
     ...(input.tools && input.tools.length > 0
       ? {
           tools: input.tools.map((tool) => ({
@@ -883,7 +936,7 @@ async function streamAnthropicCompletion(
 export async function streamMobileLlmCompletion(
   input: StreamMobileLlmCompletionInput,
 ): Promise<MobileLlmStreamResult> {
-  const fetchFn = input.fetchFn ?? globalThis.fetch;
+  const fetchFn = input.fetchFn ?? (await resolveDefaultFetch());
   switch (input.provider) {
     case "gemini":
       return streamGeminiCompletion(input, fetchFn);
@@ -908,7 +961,7 @@ export async function testMobileProviderConnection(
       model: input.model,
       systemPrompt: "Reply with a single word: ok",
       messages: [{ role: "user", content: [{ type: "text", text: "ok" }] }],
-      maxTokens: 8,
+      maxTokens: usesMaxCompletionTokens(input.provider, input.model) ? 64 : 16,
       signal: input.signal,
       fetchFn: input.fetchFn,
     });

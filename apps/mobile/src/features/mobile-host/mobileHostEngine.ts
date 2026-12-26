@@ -21,6 +21,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type {
+  ChatAttachment,
+  ChatImageAttachment,
+  PersistChatAttachmentsInput,
+} from "@t3tools/contracts/chatAttachment";
 import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -29,6 +34,14 @@ import {
   EnvironmentAuthInvalidError,
   EnvironmentResourceNotFoundError,
 } from "@t3tools/contracts/environmentHttp";
+import type {
+  VcsBranchStatus,
+  VcsListRefsResult,
+  VcsRefreshStatusResult,
+  VcsStatusLocalResult,
+  VcsStatusStreamEvent,
+} from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
@@ -50,9 +63,12 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ProjectMutationError,
+  ProjectReadFileError,
   ProjectSnapshot,
   type Project,
   type ProjectMutation,
+  type ProjectReadFileInput,
+  type ProjectReadFileResult,
 } from "@t3tools/contracts/project";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -60,6 +76,7 @@ import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
@@ -73,7 +90,11 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 
-import { streamMobileLlmCompletion, type MobileLlmUsage } from "./llmStreamClient";
+import {
+  streamMobileLlmCompletion,
+  type MobileLlmContentPart,
+  type MobileLlmUsage,
+} from "./llmStreamClient";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
   MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
@@ -95,6 +116,7 @@ import {
   MOBILE_HOST_PROVIDER_META,
   MOBILE_HOST_SERVER_VERSION,
   buildMobileHostPairingUrl,
+  generateMobileHostPairingCode,
   generateMobileHostSecretToken,
   generateMobileHostUuid,
   isMobileHostProviderConfigured,
@@ -113,9 +135,97 @@ import {
 
 const ACCESS_TOKEN_TTL_SECONDS = 31_536_000;
 const WS_TICKET_TTL_MS = 5 * 60_000;
+const MEDIA_TICKET_TTL_MS = 30 * 60_000;
+const OAUTH_RATE_LIMIT_WINDOW_MS = 60_000;
+const OAUTH_RATE_LIMIT_MAX_FAILURES = 10;
+const OAUTH_RATE_LIMIT_LOCKOUT_MS = 60_000;
 const DEFAULT_MAX_AGENT_STEPS = 16;
 const GRANTED_SCOPE_STRING = "orchestration:read orchestration:operate settings:write";
 const GRANTED_SCOPES = AuthStandardClientScopes;
+
+export function constantTimeEqual(a: string, b: string): boolean {
+  const lenA = a.length;
+  const lenB = b.length;
+  const maxLen = Math.max(lenA, lenB);
+  let diff = lenA ^ lenB;
+  for (let index = 0; index < maxLen; index += 1) {
+    const codeA = index < lenA ? a.charCodeAt(index) : 0;
+    const codeB = index < lenB ? b.charCodeAt(index) : 0;
+    diff |= codeA ^ codeB;
+  }
+  return diff === 0;
+}
+
+function isTaggedErrorValue(error: unknown): error is { readonly _tag: string } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    typeof (error as { readonly _tag?: unknown })._tag === "string"
+  );
+}
+
+function decodeBase64ToUtf8(base64: string): string {
+  if (typeof globalThis.atob === "function") {
+    const binary = globalThis.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  return Buffer.from(base64, "base64").toString("utf8");
+}
+
+function extractRequestTextBody(request: MobileHostHttpRequest): string {
+  if (request.body.length > 0) return request.body;
+  if (typeof request.bodyBase64 === "string" && request.bodyBase64.length > 0) {
+    try {
+      return decodeBase64ToUtf8(request.bodyBase64);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function parseImageDataUrl(
+  dataUrl: string,
+  fallbackMimeType?: string,
+): { readonly mimeType: string; readonly base64Data: string } | null {
+  const match = /^data:([^;,]+);base64,(.+)$/is.exec(dataUrl.trim());
+  if (match) {
+    const mimeType = match[1]!.trim().toLowerCase();
+    const base64Data = match[2]!.trim();
+    if (mimeType.startsWith("image/") && base64Data.length > 0) {
+      return { mimeType, base64Data };
+    }
+    return null;
+  }
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex >= 0 && fallbackMimeType?.toLowerCase().startsWith("image/")) {
+    const base64Data = dataUrl.slice(commaIndex + 1).trim();
+    if (base64Data.length > 0) {
+      return { mimeType: fallbackMimeType.toLowerCase(), base64Data };
+    }
+  }
+  return null;
+}
+
+function createNonRepoVcsLocalStatus(): VcsStatusLocalResult {
+  return {
+    isRepo: false,
+    hasPrimaryRemote: false,
+    isDefaultRef: false,
+    refName: null,
+    hasWorkingTreeChanges: false,
+    workingTree: {
+      files: [],
+      insertions: 0,
+      deletions: 0,
+    },
+  };
+}
 
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "access-control-allow-origin": "*",
@@ -224,12 +334,28 @@ interface PendingApprovalEntry {
 interface ActiveTurnControl {
   readonly runId: OrchestrationV2Run["id"];
   readonly abortController: AbortController;
-  readonly completion: Promise<void>;
+  completion: Promise<void>;
+  suppressQueueDrain: boolean;
+}
+
+interface QueuedTurnMessage {
+  readonly messageId: OrchestrationV2ConversationMessage["id"];
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly modelSelection?: ModelSelection | undefined;
+  readonly createdBy: "user" | "agent" | "system";
+  readonly creationSource: "web" | "mobile" | "mcp" | "provider" | "server";
 }
 
 interface WsTicketEntry {
   readonly expiresAtMs: number;
   readonly use: string | undefined;
+  readonly isLoopback: boolean;
+}
+
+interface OAuthRateLimitBucket {
+  failureTimestamps: Array<number>;
+  lockedUntilMs: number;
 }
 
 export interface MobileHostEngineOptions {
@@ -297,7 +423,7 @@ function extractQueryParams(req: MobileHostHttpRequest): URLSearchParams {
 export class MobileHostEngine {
   readonly store: MobileHostStore;
   readonly #automationBackend: PhoneAutomationBackend | undefined;
-  readonly #fetchFn: typeof fetch;
+  readonly #fetchFn: typeof fetch | undefined;
   readonly #maxAgentSteps: number;
   readonly #now: () => number;
   readonly #getNetworkInfo: (() => Promise<MobileHostNetworkInfo>) | undefined;
@@ -309,32 +435,114 @@ export class MobileHostEngine {
   readonly #wsTickets = new Map<string, WsTicketEntry>();
   readonly #wsClients = new Map<string, WsClientConnection>();
   readonly #activeTurns = new Map<ThreadId, ActiveTurnControl>();
+  readonly #pendingMessages = new Map<ThreadId, Array<QueuedTurnMessage>>();
   readonly #pendingApprovals = new Map<RuntimeRequestId, PendingApprovalEntry>();
+  readonly #oauthRateLimits = new Map<string, OAuthRateLimitBucket>();
   readonly #configPushSubscriptions = new Set<() => void>();
   readonly #unsubConfigStore: () => void;
 
+  #directEndpoints: ReadonlyArray<ServerDirectEndpoint> = [];
   #disposed = false;
   #lastError: string | null = null;
 
   constructor(options: MobileHostEngineOptions) {
     this.store = options.store;
     this.#automationBackend = options.automationBackend;
-    this.#fetchFn = options.fetchFn ?? globalThis.fetch;
+    this.#fetchFn = options.fetchFn;
     this.#maxAgentSteps = options.maxAgentSteps ?? DEFAULT_MAX_AGENT_STEPS;
     this.#now = options.now ?? (() => Date.now());
     this.#getNetworkInfo = options.getNetworkInfo;
     this.#getServerStatus = options.getServerStatus;
     this.#unsubConfigStore = this.store.subscribeConfig(() => {
-      for (const notify of this.#configPushSubscriptions) {
-        notify();
-      }
+      this.#broadcastConfigUpdate();
     });
+  }
+
+  #broadcastConfigUpdate(): void {
+    for (const notify of this.#configPushSubscriptions) {
+      notify();
+    }
+  }
+
+  setDirectEndpoints(
+    endpoints: ReadonlyArray<{ readonly kind: "lan" | "tailnet"; readonly httpBaseUrl: string }>,
+  ): void {
+    const normalized: Array<ServerDirectEndpoint> = [];
+    for (const entry of endpoints) {
+      const httpBaseUrl = entry.httpBaseUrl.trim();
+      if (httpBaseUrl.length === 0) continue;
+      normalized.push({ kind: entry.kind, httpBaseUrl });
+    }
+    const unchanged =
+      normalized.length === this.#directEndpoints.length &&
+      normalized.every(
+        (entry, index) =>
+          entry.kind === this.#directEndpoints[index]?.kind &&
+          entry.httpBaseUrl === this.#directEndpoints[index]?.httpBaseUrl,
+      );
+    if (unchanged) return;
+    this.#directEndpoints = normalized;
+    this.#broadcastConfigUpdate();
+  }
+
+  async revokeRemoteClients(options?: {
+    readonly rotatePairingCode?: boolean | undefined;
+  }): Promise<void> {
+    this.store.clearRemoteAccessTokens();
+    for (const [ticket, entry] of this.#wsTickets.entries()) {
+      if (!entry.isLoopback) {
+        this.#wsTickets.delete(ticket);
+      }
+    }
+    const remoteClientIds: Array<string> = [];
+    for (const [clientId, client] of this.#wsClients.entries()) {
+      if (client.meta.isLoopback !== true) {
+        remoteClientIds.push(clientId);
+      }
+    }
+    for (const clientId of remoteClientIds) {
+      const client = this.#wsClients.get(clientId);
+      if (!client) continue;
+      this.handleWsClose(clientId);
+      client.meta.close(4401, "Session revoked");
+    }
+    if (options?.rotatePairingCode === true) {
+      const nextCode = generateMobileHostPairingCode();
+      this.store.updateConfig((current) => ({
+        ...current,
+        pairingCode: nextCode,
+      }));
+    }
+    await this.store.save().catch(() => undefined);
+  }
+
+  getAssetDataUri(idOrToolItemId: string): string | null {
+    const asset = this.store.getStoredAsset(idOrToolItemId);
+    if (!asset) return null;
+    return `data:${asset.mimeType};base64,${asset.base64}`;
+  }
+
+  resolveLoopbackAssetDataUri(urlOrPath: string): string | null {
+    let pathname = urlOrPath;
+    try {
+      pathname = new URL(urlOrPath, "http://127.0.0.1").pathname;
+    } catch {
+      pathname = urlOrPath;
+    }
+    const match = /^\/api\/assets\/([^/]+)/.exec(pathname);
+    if (!match) return null;
+    const rawSegment = decodeURIComponent(match[1]!);
+    const dotIndex = rawSegment.indexOf(".");
+    const assetId = dotIndex >= 0 ? rawSegment.slice(0, dotIndex) : rawSegment;
+    return this.getAssetDataUri(assetId);
   }
 
   dispose(): void {
     this.#disposed = true;
     this.#unsubConfigStore();
+    this.#pendingMessages.clear();
     for (const control of this.#activeTurns.values()) {
+      control.suppressQueueDrain = true;
       control.abortController.abort();
     }
     this.#activeTurns.clear();
@@ -533,6 +741,7 @@ export class MobileHostEngine {
       issues: [],
       providers: this.#buildServerProviders(),
       availableEditors: [],
+      ...(this.#directEndpoints.length > 0 ? { directEndpoints: this.#directEndpoints } : {}),
       observability: {
         logsDirectoryPath: "/device/logs",
         localTracingEnabled: false,
@@ -547,24 +756,73 @@ export class MobileHostEngine {
     };
   }
 
-  #isValidAccessToken(token: string | undefined): boolean {
+  #isValidAccessToken(token: string | undefined, isLoopback: boolean): boolean {
     if (!token) return false;
     const trimmed = token.trim();
     if (!trimmed) return false;
     const config = this.store.config;
-    return trimmed === config.accessToken || trimmed === config.loopbackToken;
+    let matched = isLoopback && constantTimeEqual(trimmed, config.loopbackToken);
+    for (const remoteToken of this.store.getRemoteAccessTokens()) {
+      if (constantTimeEqual(trimmed, remoteToken)) {
+        matched = true;
+      }
+    }
+    return matched;
   }
 
-  #isValidBootstrapCredential(credential: string | undefined): boolean {
+  #isValidBootstrapCredential(credential: string | undefined, isLoopback: boolean): boolean {
     if (!credential) return false;
     const trimmed = credential.trim();
     if (!trimmed) return false;
     const config = this.store.config;
-    return (
-      trimmed === config.pairingCode ||
-      trimmed === config.loopbackToken ||
-      trimmed === config.accessToken
+    const matchesPairingCode = constantTimeEqual(trimmed, config.pairingCode);
+    const matchesLoopback = isLoopback && constantTimeEqual(trimmed, config.loopbackToken);
+    return matchesPairingCode || matchesLoopback;
+  }
+
+  #checkOAuthRateLimit(bucketKey: string): MobileHostHttpResponse | null {
+    const now = this.#now();
+    const bucket = this.#oauthRateLimits.get(bucketKey);
+    if (!bucket) return null;
+    bucket.failureTimestamps = bucket.failureTimestamps.filter(
+      (ts) => now - ts < OAUTH_RATE_LIMIT_WINDOW_MS,
     );
+    if (bucket.lockedUntilMs > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((bucket.lockedUntilMs - now) / 1000));
+      return jsonResponse(
+        429,
+        {
+          code: "rate_limited",
+          error: "Too many failed authentication attempts. Try again later.",
+          retryAfterSeconds,
+        },
+        { "retry-after": String(retryAfterSeconds) },
+      );
+    }
+    if (bucket.failureTimestamps.length === 0 && bucket.lockedUntilMs <= now) {
+      this.#oauthRateLimits.delete(bucketKey);
+    }
+    return null;
+  }
+
+  #recordOAuthFailure(bucketKey: string): void {
+    const now = this.#now();
+    let bucket = this.#oauthRateLimits.get(bucketKey);
+    if (!bucket) {
+      bucket = { failureTimestamps: [], lockedUntilMs: 0 };
+      this.#oauthRateLimits.set(bucketKey, bucket);
+    }
+    bucket.failureTimestamps = bucket.failureTimestamps.filter(
+      (ts) => now - ts < OAUTH_RATE_LIMIT_WINDOW_MS,
+    );
+    bucket.failureTimestamps.push(now);
+    if (bucket.failureTimestamps.length >= OAUTH_RATE_LIMIT_MAX_FAILURES) {
+      bucket.lockedUntilMs = now + OAUTH_RATE_LIMIT_LOCKOUT_MS;
+    }
+  }
+
+  #clearOAuthFailures(bucketKey: string): void {
+    this.#oauthRateLimits.delete(bucketKey);
   }
 
   #extractBearerToken(headers: Readonly<Record<string, string>>): string | undefined {
@@ -574,28 +832,54 @@ export class MobileHostEngine {
     return match ? match[1]!.trim() : undefined;
   }
 
-  #issueWsTicket(use?: string): { readonly ticket: string; readonly expiresAt: DateTime.Utc } {
+  #issueWsTicket(
+    use: string | undefined,
+    isLoopback: boolean,
+    ttlMs = use === "media" ? MEDIA_TICKET_TTL_MS : WS_TICKET_TTL_MS,
+  ): { readonly ticket: string; readonly expiresAt: DateTime.Utc } {
     this.#pruneExpiredTickets();
     const ticket = `wst_${generateMobileHostSecretToken(24)}`;
-    const expiresAtMs = this.#now() + WS_TICKET_TTL_MS;
-    this.#wsTickets.set(ticket, { expiresAtMs, use });
+    const expiresAtMs = this.#now() + ttlMs;
+    this.#wsTickets.set(ticket, { expiresAtMs, use, isLoopback });
     return {
       ticket,
       expiresAt: nowDateTimeUtc(expiresAtMs),
     };
   }
 
-  #validateWsTicket(ticket: string | null | undefined, consume: boolean): boolean {
+  #validateWsTicket(
+    ticket: string | null | undefined,
+    options: {
+      readonly consume: boolean;
+      readonly requiredUse?: "media" | "rpc" | undefined;
+    },
+  ): boolean {
     if (!ticket) return false;
+    const trimmed = ticket.trim();
+    if (!trimmed) return false;
     this.#pruneExpiredTickets();
-    const entry = this.#wsTickets.get(ticket);
-    if (!entry) return false;
-    if (entry.expiresAtMs <= this.#now()) {
-      this.#wsTickets.delete(ticket);
+    const now = this.#now();
+    let matchedKey: string | undefined;
+    let matchedEntry: WsTicketEntry | undefined;
+    for (const [key, entry] of this.#wsTickets.entries()) {
+      if (constantTimeEqual(trimmed, key)) {
+        matchedKey = key;
+        matchedEntry = entry;
+      }
+    }
+    if (!matchedEntry || matchedKey === undefined) return false;
+    if (matchedEntry.expiresAtMs <= now) {
+      this.#wsTickets.delete(matchedKey);
       return false;
     }
-    if (consume && entry.use !== "media") {
-      this.#wsTickets.delete(ticket);
+    if (options.requiredUse === "media" && matchedEntry.use !== "media") {
+      return false;
+    }
+    if (options.requiredUse === "rpc" && matchedEntry.use === "media") {
+      return false;
+    }
+    if (options.consume && matchedEntry.use !== "media") {
+      this.#wsTickets.delete(matchedKey);
     }
     return true;
   }
@@ -620,10 +904,15 @@ export class MobileHostEngine {
     return jsonResponse(401, encodeAuthInvalidErrorJson(err));
   }
 
-  #requireHttpBearer(headers: Readonly<Record<string, string>>): MobileHostHttpResponse | null {
+  #requireHttpBearer(
+    headers: Readonly<Record<string, string>>,
+    isLoopback: boolean,
+  ): MobileHostHttpResponse | null {
     const token = this.#extractBearerToken(headers);
     if (!token) return this.#unauthorizedResponse("missing_credential");
-    if (!this.#isValidAccessToken(token)) return this.#unauthorizedResponse("invalid_credential");
+    if (!this.#isValidAccessToken(token, isLoopback)) {
+      return this.#unauthorizedResponse("invalid_credential");
+    }
     return null;
   }
 
@@ -631,6 +920,7 @@ export class MobileHostEngine {
     const method = request.method.toUpperCase();
     const headers = normalizeHeaders(request.headers);
     const path = request.path.replace(/\/+$/, "") || "/";
+    const isLoopback = request.isLoopback === true;
 
     if (method === "OPTIONS") {
       return {
@@ -647,35 +937,55 @@ export class MobileHostEngine {
 
     // 2. OAuth2 token exchange (pairing code or loopback token -> bearer access token)
     if (method === "POST" && path === "/oauth/token") {
+      const rateLimitBucket = request.remoteAddress?.trim() || "remote";
+      if (!isLoopback) {
+        const limited = this.#checkOAuthRateLimit(rateLimitBucket);
+        if (limited) return limited;
+      }
+
       const contentType = headers["content-type"] ?? "";
+      const bodyText = extractRequestTextBody(request);
       let subjectToken: string | undefined;
       let requestedScope: string | undefined;
 
       if (contentType.includes("application/json")) {
         try {
-          const parsed: unknown = JSON.parse(request.body || "{}");
+          const parsed: unknown = JSON.parse(bodyText || "{}");
           if (isRecord(parsed)) {
             if (typeof parsed.subject_token === "string") subjectToken = parsed.subject_token;
             if (typeof parsed.scope === "string") requestedScope = parsed.scope;
           }
         } catch {
+          if (!isLoopback) this.#recordOAuthFailure(rateLimitBucket);
           return this.#unauthorizedResponse("invalid_credential");
         }
       } else {
-        const params = new URLSearchParams(request.body || "");
+        const params = new URLSearchParams(bodyText || "");
         subjectToken = params.get("subject_token") ?? undefined;
         requestedScope = params.get("scope") ?? undefined;
       }
 
       if (!subjectToken || !subjectToken.trim()) {
+        if (!isLoopback) this.#recordOAuthFailure(rateLimitBucket);
         return this.#unauthorizedResponse("missing_credential");
       }
-      if (!this.#isValidBootstrapCredential(subjectToken)) {
+      if (!this.#isValidBootstrapCredential(subjectToken, isLoopback)) {
+        if (!isLoopback) this.#recordOAuthFailure(rateLimitBucket);
         return this.#unauthorizedResponse("invalid_credential");
       }
 
+      let accessToken: string;
+      if (isLoopback) {
+        accessToken = this.store.config.loopbackToken;
+      } else {
+        this.#clearOAuthFailures(rateLimitBucket);
+        accessToken = `mht_${generateMobileHostSecretToken(32)}`;
+        this.store.addRemoteAccessToken(accessToken);
+        await this.store.save().catch(() => undefined);
+      }
+
       const result = encodeAuthAccessTokenJson({
-        access_token: this.store.config.accessToken,
+        access_token: accessToken,
         issued_token_type: AuthAccessTokenType,
         token_type: "Bearer",
         expires_in: ACCESS_TOKEN_TTL_SECONDS,
@@ -687,7 +997,7 @@ export class MobileHostEngine {
     // 3. Auth session state
     if (method === "GET" && path === "/api/auth/session") {
       const token = this.#extractBearerToken(headers);
-      const authenticated = this.#isValidAccessToken(token);
+      const authenticated = this.#isValidAccessToken(token, isLoopback);
       const session: AuthSessionState = authenticated
         ? {
             authenticated: true,
@@ -709,13 +1019,13 @@ export class MobileHostEngine {
       method === "POST" &&
       (path === "/api/auth/websocket-ticket" || path.startsWith("/api/auth/websocket-ticket/"))
     ) {
-      const authFailure = this.#requireHttpBearer(headers);
+      const authFailure = this.#requireHttpBearer(headers, isLoopback);
       if (authFailure) return authFailure;
       const use =
         path === "/api/auth/websocket-ticket"
           ? undefined
           : path.slice("/api/auth/websocket-ticket/".length);
-      const issued = this.#issueWsTicket(use);
+      const issued = this.#issueWsTicket(use, isLoopback);
       return jsonResponse(
         200,
         encodeWsTicketJson({
@@ -730,7 +1040,7 @@ export class MobileHostEngine {
       method === "GET" &&
       (path === "/api/orchestration/shell" || path === "/api/orchestration-v2/shell")
     ) {
-      const authFailure = this.#requireHttpBearer(headers);
+      const authFailure = this.#requireHttpBearer(headers, isLoopback);
       if (authFailure) return authFailure;
       return jsonResponse(200, encodeShellHttpSnapshotJson(this.store.getShellSnapshot()));
     }
@@ -739,7 +1049,7 @@ export class MobileHostEngine {
     const threadMatch =
       /^\/api\/orchestration(?:-v2)?\/threads\/([^/]+)(?:\/(bounded|transcript))?$/.exec(path);
     if (method === "GET" && threadMatch) {
-      const authFailure = this.#requireHttpBearer(headers);
+      const authFailure = this.#requireHttpBearer(headers, isLoopback);
       if (authFailure) return authFailure;
       const threadId = ThreadId.make(decodeURIComponent(threadMatch[1]!));
       const suffix = threadMatch[2];
@@ -801,7 +1111,7 @@ export class MobileHostEngine {
 
     // 7. Projects HTTP snapshot
     if (method === "GET" && path === "/api/projects") {
-      const authFailure = this.#requireHttpBearer(headers);
+      const authFailure = this.#requireHttpBearer(headers, isLoopback);
       if (authFailure) return authFailure;
       return jsonResponse(
         200,
@@ -812,23 +1122,25 @@ export class MobileHostEngine {
       );
     }
 
-    // 8. Captured screenshot assets
+    // 8. Captured screenshot and attachment assets
     const assetMatch = /^\/api\/assets\/([^/]+)(?:\/([^/]+))?$/.exec(path);
     if (method === "GET" && assetMatch) {
       const query = extractQueryParams(request);
+      const rawSegment = decodeURIComponent(assetMatch[1]!);
+      const dotIndex = rawSegment.indexOf(".");
+      const assetId = dotIndex >= 0 ? rawSegment.slice(0, dotIndex) : rawSegment;
+      const embeddedTicket = dotIndex >= 0 ? rawSegment.slice(dotIndex + 1) : null;
       const token = this.#extractBearerToken(headers);
-      const ticket = query.get("wsTicket") ?? query.get("ticket");
+      const ticket = embeddedTicket ?? query.get("wsTicket") ?? query.get("ticket");
       const authorized =
-        request.isLoopback === true ||
-        this.#isValidAccessToken(token) ||
-        this.#validateWsTicket(ticket, false);
+        this.#isValidAccessToken(token, isLoopback) ||
+        this.#validateWsTicket(ticket, { consume: false, requiredUse: "media" });
       if (!authorized) {
         return this.#unauthorizedResponse(
           token || ticket ? "invalid_credential" : "missing_credential",
         );
       }
-      const assetId = decodeURIComponent(assetMatch[1]!);
-      const asset = this.store.getScreenshotAsset(assetId);
+      const asset = this.store.getStoredAsset(assetId);
       if (!asset) {
         return jsonResponse(404, { error: "Asset not found" });
       }
@@ -857,8 +1169,11 @@ export class MobileHostEngine {
     const headers = normalizeHeaders(meta.headers);
     const bearer = this.#extractBearerToken(headers);
     const wsTicket = query.get("wsTicket") ?? query.get("ticket");
+    const isLoopback = meta.isLoopback === true;
 
-    const authorized = this.#validateWsTicket(wsTicket, true) || this.#isValidAccessToken(bearer);
+    const authorized =
+      this.#validateWsTicket(wsTicket, { consume: true, requiredUse: "rpc" }) ||
+      this.#isValidAccessToken(bearer, isLoopback);
 
     if (!authorized) {
       meta.close(4401, "Unauthorized");
@@ -1042,10 +1357,24 @@ export class MobileHostEngine {
       ended = true;
       client.streams.delete(key);
       cleanup();
+      let encodedExit: unknown;
+      if (isTaggedErrorValue(error)) {
+        try {
+          encodedExit = codec.encodeExit(Exit.fail(error));
+        } catch {
+          encodedExit = codec.encodeExit(
+            Exit.die(error instanceof Error ? error.message : String(error)),
+          );
+        }
+      } else {
+        encodedExit = codec.encodeExit(
+          Exit.die(error instanceof Error ? error.message : String(error)),
+        );
+      }
       this.#sendFrame(client, {
         _tag: "Exit",
         requestId,
-        exit: codec.encodeExit(Exit.die(error instanceof Error ? error.message : String(error))),
+        exit: encodedExit,
       });
     };
 
@@ -1130,7 +1459,7 @@ export class MobileHostEngine {
     }
 
     try {
-      const exit = await this.#handleUnaryRpc(tag, payload);
+      const exit = await this.#handleUnaryRpc(tag, payload, client.meta.isLoopback === true);
       if (!isNotification) {
         this.#sendFrame(client, {
           _tag: "Exit",
@@ -1315,7 +1644,26 @@ export class MobileHostEngine {
       }
 
       case WS_METHODS.subscribeDiscoveredLocalServers: {
-        sender.push({ servers: [] });
+        sender.push({ servers: [], scannedAt: new Date(this.#now()).toISOString() });
+        return;
+      }
+
+      case WS_METHODS.subscribeVcsStatus: {
+        const snapshot: VcsStatusStreamEvent = {
+          _tag: "snapshot",
+          local: createNonRepoVcsLocalStatus(),
+          remote: null,
+        };
+        sender.push(snapshot);
+        return;
+      }
+
+      case WS_METHODS.subscribeVcsBranch: {
+        const status: VcsBranchStatus = {
+          refName: null,
+          isRepo: false,
+        };
+        sender.push(status);
         return;
       }
 
@@ -1355,7 +1703,11 @@ export class MobileHostEngine {
     }
   }
 
-  async #handleUnaryRpc(tag: string, payload: unknown): Promise<Exit.Exit<unknown, unknown>> {
+  async #handleUnaryRpc(
+    tag: string,
+    payload: unknown,
+    isLoopback: boolean,
+  ): Promise<Exit.Exit<unknown, unknown>> {
     switch (tag) {
       case WS_METHODS.serverProbe:
         return Exit.succeed({ serverTime: new Date(this.#now()).toISOString() });
@@ -1465,6 +1817,57 @@ export class MobileHostEngine {
       case WS_METHODS.projectsListEntries:
         return Exit.succeed({ entries: [], truncated: false });
 
+      case WS_METHODS.projectsReadFile: {
+        const input = payload as ProjectReadFileInput;
+        if (input.allowMissing === true) {
+          const missingResult: ProjectReadFileResult = {
+            relativePath: input.relativePath,
+            contents: "",
+            byteLength: 0,
+            truncated: false,
+            exists: false,
+          };
+          return Exit.succeed(missingResult);
+        }
+        return Exit.fail(
+          new ProjectReadFileError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            failure: "operation_failed",
+            operation: "open",
+            cause: Object.assign(new Error(`ENOENT: file not found: ${input.relativePath}`), {
+              code: "ENOENT",
+            }),
+          }),
+        );
+      }
+
+      case WS_METHODS.vcsListRefs: {
+        const result: VcsListRefsResult = {
+          isAtRepositoryRoot: false,
+          refs: [],
+          isRepo: false,
+          hasPrimaryRemote: false,
+          nextCursor: null,
+          totalCount: 0,
+        };
+        return Exit.succeed(result);
+      }
+
+      case WS_METHODS.vcsRefreshStatus: {
+        const result: VcsRefreshStatusResult = {
+          ...createNonRepoVcsLocalStatus(),
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        };
+        return Exit.succeed(result);
+      }
+
+      case WS_METHODS.vcsRefreshBranch:
+        return Exit.void;
+
       case WS_METHODS.projectsEnsureScratch:
         return Exit.succeed({ projectId: MOBILE_HOST_DEFAULT_PROJECT_ID });
 
@@ -1494,12 +1897,13 @@ export class MobileHostEngine {
       case WS_METHODS.assetsCreateUrl:
         return this.#handleAssetsCreateUrl(
           payload as { readonly resource: Record<string, unknown> },
+          isLoopback,
         );
 
       case WS_METHODS.assetsCreateUrls: {
         const input = payload as { readonly resources: ReadonlyArray<Record<string, unknown>> };
         const results = input.resources.map((resource) => {
-          const single = this.#resolveAssetUrl(resource);
+          const single = this.#resolveAssetUrl(resource, isLoopback);
           if (single !== null) {
             return { ok: true as const, value: single };
           }
@@ -1509,6 +1913,33 @@ export class MobileHostEngine {
           };
         });
         return Exit.succeed(decodeAssetCreateUrlsResult({ results }));
+      }
+
+      case WS_METHODS.assetsPersistChatAttachments: {
+        const input = payload as PersistChatAttachmentsInput;
+        const persisted: Array<ChatImageAttachment> = [];
+        for (const upload of input.attachments) {
+          const parsed = parseImageDataUrl(upload.dataUrl, upload.mimeType);
+          const id = upload.id ?? `att_${generateMobileHostUuid().replace(/-/g, "")}`;
+          if (parsed) {
+            this.store.saveAttachmentAsset({
+              attachmentId: id,
+              name: upload.name,
+              mimeType: parsed.mimeType,
+              base64: parsed.base64Data,
+              sizeBytes: upload.sizeBytes,
+            });
+          }
+          persisted.push({
+            type: "image",
+            id,
+            name: upload.name,
+            mimeType: parsed?.mimeType ?? upload.mimeType,
+            sizeBytes: upload.sizeBytes,
+            ...(upload.source !== undefined ? { source: upload.source } : {}),
+          });
+        }
+        return Exit.succeed({ attachments: persisted });
       }
 
       case ORCHESTRATION_V2_WS_METHODS.getThreadProjection: {
@@ -1642,33 +2073,42 @@ export class MobileHostEngine {
     }
   }
 
-  #resolveAssetUrl(resource: Record<string, unknown>): AssetCreateUrlResult | null {
+  #resolveAssetUrl(
+    resource: Record<string, unknown>,
+    isLoopback: boolean,
+  ): AssetCreateUrlResult | null {
     const tag = resource._tag;
     let candidateId: string | undefined;
     if (tag === "attachment" && typeof resource.attachmentId === "string") {
       candidateId = resource.attachmentId;
     } else if (tag === "media-file" && typeof resource.path === "string") {
       const match = /\/api\/assets\/([^/]+)/.exec(resource.path);
-      candidateId = match ? match[1] : resource.path;
+      const rawSegment = match ? match[1]! : resource.path;
+      const dotIndex = rawSegment.indexOf(".");
+      candidateId = dotIndex >= 0 ? rawSegment.slice(0, dotIndex) : rawSegment;
     } else if (tag === "tool-output-image" && typeof resource.itemId === "string") {
       candidateId = resource.itemId;
     }
     if (!candidateId) return null;
-    const asset = this.store.getScreenshotAsset(candidateId);
+    const asset = this.store.getStoredAsset(candidateId);
     if (!asset) return null;
+    const mediaTicket = this.#issueWsTicket("media", isLoopback, MEDIA_TICKET_TTL_MS);
     return {
-      relativeUrl: `/api/assets/${asset.assetId}/screenshot.jpg`,
-      expiresAt: this.#now() + 30 * 60_000,
+      // Embed the signed media ticket inside the path token segment so AssetCreateUrlResult's pattern passes.
+      relativeUrl: `/api/assets/${asset.assetId}.${mediaTicket.ticket}/${asset.fileName}`,
+      expiresAt: this.#now() + MEDIA_TICKET_TTL_MS,
+      fileRevision: asset.assetId,
       ...(asset.width !== undefined && asset.height !== undefined
         ? { imageDimensions: { width: asset.width, height: asset.height } }
         : {}),
     };
   }
 
-  #handleAssetsCreateUrl(input: {
-    readonly resource: Record<string, unknown>;
-  }): Exit.Exit<unknown, unknown> {
-    const resolved = this.#resolveAssetUrl(input.resource);
+  #handleAssetsCreateUrl(
+    input: { readonly resource: Record<string, unknown> },
+    isLoopback: boolean,
+  ): Exit.Exit<unknown, unknown> {
+    const resolved = this.#resolveAssetUrl(input.resource, isLoopback);
     if (resolved !== null) {
       return Exit.succeed(resolved);
     }
@@ -1849,6 +2289,7 @@ export class MobileHostEngine {
       const started = this.#startAgentTurn(record, {
         messageId: input.initialMessage.messageId ?? this.#ids.messageId(),
         text: input.initialMessage.text,
+        attachments: input.initialMessage.attachments,
         createdBy: "user",
         creationSource: input.creationSource ?? "mobile",
       });
@@ -1898,6 +2339,24 @@ export class MobileHostEngine {
       case "message.dispatch": {
         const record = this.store.getThreadRecord(command.threadId);
         if (!record) return failCommand(`Thread ${command.threadId} not found.`);
+        const isInterruptingDispatch =
+          command.dispatchMode.type === "restart_active" ||
+          command.dispatchMode.type === "steer_active";
+
+        if (this.#activeTurns.has(record.thread.id) && !isInterruptingDispatch) {
+          const queue = this.#pendingMessages.get(record.thread.id) ?? [];
+          queue.push({
+            messageId: command.messageId,
+            text: command.text,
+            attachments: command.attachments,
+            modelSelection: command.modelSelection,
+            createdBy: command.createdBy,
+            creationSource: command.creationSource,
+          });
+          this.#pendingMessages.set(record.thread.id, queue);
+          return Exit.succeed({ sequence: this.store.sequence });
+        }
+
         if (command.modelSelection) {
           record.thread = {
             ...record.thread,
@@ -1906,15 +2365,15 @@ export class MobileHostEngine {
             updatedAt: this.store.getNowUtc(),
           };
         }
-        if (
-          command.dispatchMode.type === "restart_active" ||
-          command.dispatchMode.type === "steer_active"
-        ) {
-          this.#abortActiveTurn(record.thread.id, "Restarted by new message");
+        if (isInterruptingDispatch) {
+          this.#abortActiveTurn(record.thread.id, "Restarted by new message", {
+            clearQueue: false,
+          });
         }
         const started = this.#startAgentTurn(record, {
           messageId: command.messageId,
           text: command.text,
+          attachments: command.attachments,
           createdBy: command.createdBy,
           creationSource: command.creationSource,
         });
@@ -2200,9 +2659,20 @@ export class MobileHostEngine {
     }
   }
 
-  #abortActiveTurn(threadId: ThreadId, reason: string): number {
+  #abortActiveTurn(
+    threadId: ThreadId,
+    reason: string,
+    options?: { readonly clearQueue?: boolean | undefined },
+  ): number {
+    const clearQueue = options?.clearQueue !== false;
+    if (clearQueue) {
+      this.#pendingMessages.delete(threadId);
+    }
     const active = this.#activeTurns.get(threadId);
     if (active) {
+      if (clearQueue) {
+        active.suppressQueueDrain = true;
+      }
       active.abortController.abort(new Error(reason));
     }
     for (const [requestId, pending] of this.#pendingApprovals.entries()) {
@@ -2212,6 +2682,74 @@ export class MobileHostEngine {
       }
     }
     return this.store.sequence;
+  }
+
+  #drainNextQueuedMessage(threadId: ThreadId): void {
+    if (this.#disposed || this.#activeTurns.has(threadId)) return;
+    const queue = this.#pendingMessages.get(threadId);
+    if (!queue || queue.length === 0) return;
+    const record = this.store.getThreadRecord(threadId);
+    if (!record) {
+      this.#pendingMessages.delete(threadId);
+      return;
+    }
+    const next = queue.shift()!;
+    if (queue.length === 0) {
+      this.#pendingMessages.delete(threadId);
+    }
+    if (next.modelSelection) {
+      record.thread = {
+        ...record.thread,
+        providerInstanceId: next.modelSelection.instanceId,
+        modelSelection: next.modelSelection,
+        updatedAt: this.store.getNowUtc(),
+      };
+    }
+    this.#startAgentTurn(record, {
+      messageId: next.messageId,
+      text: next.text,
+      attachments: next.attachments,
+      createdBy: next.createdBy,
+      creationSource: next.creationSource,
+    });
+  }
+
+  #buildUserLlmContent(
+    text: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ): ReadonlyArray<MobileLlmContentPart> {
+    const parts: Array<MobileLlmContentPart> = [];
+    if (text.length > 0) {
+      parts.push({ type: "text", text });
+    }
+    for (const attachment of attachments) {
+      const maybeDataUrl = (attachment as { readonly dataUrl?: unknown }).dataUrl;
+      if (typeof maybeDataUrl === "string") {
+        const parsed = parseImageDataUrl(maybeDataUrl, attachment.mimeType);
+        if (parsed) {
+          parts.push({
+            type: "image",
+            mimeType: parsed.mimeType,
+            base64Data: parsed.base64Data,
+          });
+          continue;
+        }
+      }
+      if (attachment.type === "image" || attachment.mimeType.toLowerCase().startsWith("image/")) {
+        const stored = this.store.getStoredAsset(attachment.id);
+        if (stored && stored.mimeType.toLowerCase().startsWith("image/")) {
+          parts.push({
+            type: "image",
+            mimeType: stored.mimeType,
+            base64Data: stored.base64,
+          });
+        }
+      }
+    }
+    if (parts.length === 0) {
+      parts.push({ type: "text", text });
+    }
+    return parts;
   }
 
   #resolveSelectedProvider(record: MobileHostThreadRecord): {
@@ -2237,6 +2775,7 @@ export class MobileHostEngine {
     input: {
       readonly messageId: OrchestrationV2ConversationMessage["id"];
       readonly text: string;
+      readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
       readonly createdBy: "user" | "agent" | "system";
       readonly creationSource: "web" | "mobile" | "mcp" | "provider" | "server";
     },
@@ -2247,6 +2786,7 @@ export class MobileHostEngine {
     const providerThreadId = record.thread.activeProviderThreadId ?? this.#ids.providerThreadId();
     const providerTurnId = this.#ids.providerTurnId();
     const runOrdinal = record.runs.length + 1;
+    const attachments = input.attachments ? [...input.attachments] : [];
 
     const run: OrchestrationV2Run = {
       id: runId,
@@ -2288,7 +2828,7 @@ export class MobileHostEngine {
       nodeId,
       role: "user",
       text: input.text,
-      attachments: [],
+      attachments,
       streaming: false,
       createdBy: input.createdBy,
       creationSource: input.creationSource,
@@ -2318,13 +2858,13 @@ export class MobileHostEngine {
       messageId: input.messageId,
       inputIntent: "turn_start",
       text: input.text,
-      attachments: [],
+      attachments,
     };
     record.turnItems.push(userItem);
 
     record.llmMessages.push({
       role: "user",
-      content: [{ type: "text", text: input.text }],
+      content: this.#buildUserLlmContent(input.text, attachments),
     });
 
     const shouldAutoTitle =
@@ -2386,7 +2926,13 @@ export class MobileHostEngine {
     });
 
     const abortController = new AbortController();
-    const completion = this.#runAgentTurnLoop({
+    const control: ActiveTurnControl = {
+      runId,
+      abortController,
+      completion: Promise.resolve(),
+      suppressQueueDrain: false,
+    };
+    control.completion = this.#runAgentTurnLoop({
       record,
       run,
       providerTurn,
@@ -2397,22 +2943,22 @@ export class MobileHostEngine {
       const current = this.#activeTurns.get(record.thread.id);
       if (current?.runId === runId) {
         this.#activeTurns.delete(record.thread.id);
+        if (!control.suppressQueueDrain) {
+          this.#drainNextQueuedMessage(record.thread.id);
+        }
       }
     });
 
-    this.#activeTurns.set(record.thread.id, {
-      runId,
-      abortController,
-      completion,
-    });
+    this.#activeTurns.set(record.thread.id, control);
 
     return { runId, sequence };
   }
 
-  /** Wait for an active turn on a thread (useful for tests & clean shutdown). */
+  /** Wait for an active turn (and any queued follow-up turns) on a thread. */
   async waitForActiveTurn(threadId: ThreadId): Promise<void> {
-    const active = this.#activeTurns.get(threadId);
-    if (active) {
+    for (;;) {
+      const active = this.#activeTurns.get(threadId);
+      if (!active) return;
       await active.completion;
     }
   }
@@ -2609,7 +3155,7 @@ export class MobileHostEngine {
           messages: record.llmMessages,
           tools,
           signal: abortController.signal,
-          fetchFn: this.#fetchFn,
+          ...(this.#fetchFn !== undefined ? { fetchFn: this.#fetchFn } : {}),
           onTextDelta: (delta) => {
             if (!delta || abortController.signal.aborted) return;
             const at = this.store.getNowUtc();
@@ -2850,7 +3396,7 @@ export class MobileHostEngine {
             this.#automationBackend,
             toolCall.name,
             toolCall.arguments,
-            (shot) => this.store.saveScreenshotAsset(shot),
+            (shot) => this.store.saveScreenshotAsset({ ...shot, toolItemId }),
           );
 
           const toolEndAt = this.store.getNowUtc();

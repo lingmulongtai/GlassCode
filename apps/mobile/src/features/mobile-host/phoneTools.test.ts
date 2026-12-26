@@ -1,6 +1,8 @@
+import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  BLOCKED_PHONE_URL_SCHEMES,
   PHONE_TOOL_DEFINITIONS,
   PHONE_TOOL_NAMES,
   buildMobileHostSystemPrompt,
@@ -106,6 +108,121 @@ describe("phoneTools", () => {
         threadRuntimeMode: "full-access",
       }).requiresApproval,
     ).toBe(true);
+
+    // Benign http/https URLs auto-allow, sensitive http/https URLs and all custom schemes require approval.
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_open_url",
+        args: { url: "https://example.com/docs" },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(false);
+
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_open_url",
+        args: { url: "https://shop.example.com/checkout" },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(true);
+
+    for (const customUrl of [
+      "mailto:hello@example.com",
+      "geo:35.6812,139.7671",
+      "myapp://profile",
+      "intent:#Intent;package=com.android.settings;end",
+    ]) {
+      expect(
+        classifyPhoneToolApproval({
+          toolName: "phone_open_url",
+          args: { url: customUrl },
+          approvalMode: "smart",
+          threadRuntimeMode: "full-access",
+        }).requiresApproval,
+      ).toBe(true);
+    }
+
+    // Raw coordinate tap/long-press without an explicit benign reason requires approval in smart mode.
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_tap",
+        args: { x: 100, y: 200 },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(true);
+
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_tap",
+        args: { x: 100, y: 200, reason: "   " },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(true);
+
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_long_press",
+        args: { x: 100, y: 200 },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(true);
+
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_long_press",
+        args: { x: 100, y: 200, reason: "Show copy menu" },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(false);
+
+    expect(
+      classifyPhoneToolApproval({
+        toolName: "phone_long_press",
+        args: { x: 100, y: 200, reason: "Delete selected message" },
+        approvalMode: "smart",
+        threadRuntimeMode: "full-access",
+      }).requiresApproval,
+    ).toBe(true);
+  });
+
+  it("blocks dangerous URL schemes outright in executePhoneTool without calling backend", async () => {
+    const openedUrls: Array<string> = [];
+    const backend = createFakeAutomationBackend({
+      openPhoneUrl: async (url) => {
+        openedUrls.push(url);
+        return { ok: true, detail: "opened" };
+      },
+    });
+
+    const blockedSamples = [
+      "intent:#Intent;action=android.intent.action.VIEW;end",
+      "file:///etc/hosts",
+      "content://contacts/people/1",
+      "package:com.android.settings",
+      "javascript:alert(1)",
+      "  JavaScript:alert(2)",
+      "data:text/html,<script>alert(1)</script>",
+    ];
+    expect(BLOCKED_PHONE_URL_SCHEMES.size).toBe(6);
+
+    for (const url of blockedSamples) {
+      const res = await executePhoneTool(backend, "phone_open_url", { url });
+      expect(res.ok).toBe(false);
+      expect(String(res.output.error ?? "")).toContain("Blocked URL scheme");
+    }
+    expect(openedUrls).toEqual([]);
+
+    const allowed = await executePhoneTool(backend, "phone_open_url", {
+      url: "https://example.com",
+    });
+    expect(allowed.ok).toBe(true);
+    expect(openedUrls).toEqual(["https://example.com"]);
   });
 
   it("always requires approval when approvalMode is always or threadRuntimeMode is approval-required", () => {
@@ -155,6 +272,7 @@ describe("phoneTools", () => {
     expect(shotResult.assetId).toBe("shot_1");
     expect(shotResult.relativeUrl).toBe("/api/assets/shot_1/screenshot.jpg");
     expect(shotResult.imageBase64).toBe("ZmFrZS1qcGVn");
+    expect(toolOutputImages(shotResult.output)).toEqual([{ mimeType: "image/jpeg" }]);
     expect(savedShots).toEqual([{ base64: "ZmFrZS1qcGVn", mimeType: "image/jpeg" }]);
 
     const throwingBackend = createFakeAutomationBackend({
@@ -181,6 +299,7 @@ describe("phoneTools", () => {
     });
     expect(androidPrompt).toContain("Pixel 9");
     expect(androidPrompt).toContain("phone_get_screen_tree");
+    expect(androidPrompt).toContain("phone_click_node");
     expect(androidPrompt).not.toContain("\u2014");
 
     const iosPrompt = buildMobileHostSystemPrompt({

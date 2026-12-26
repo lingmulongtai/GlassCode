@@ -26,6 +26,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { resolveLoopbackMobileHostAssetDataUri } from "../features/mobile-host/mobileHostTransport";
 import { useDeadlinePassed } from "../lib/clock";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
@@ -37,6 +38,10 @@ import { useEnvironmentQuery } from "./query";
 import { useAtomQueryRunner } from "./use-atom-query-runner";
 
 export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
+
+function rewriteMobileHostLoopbackUrl(url: string): string {
+  return resolveLoopbackMobileHostAssetDataUri(url) ?? url;
+}
 
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
 
@@ -222,11 +227,14 @@ function useDerivedAssetUrlState(
     hideExpired || (shared._tag === "Failure" && result.waiting)
       ? ({ _tag: "Loading" } as const)
       : shared;
-  return deriveAssetUrlState({
+  const derived = deriveAssetUrlState({
     connectionPhase,
     requiresConnection,
     shared: effectiveShared,
   });
+  if (derived._tag !== "Success") return derived;
+  const rewrittenUrl = rewriteMobileHostLoopbackUrl(derived.url);
+  return rewrittenUrl === derived.url ? derived : { ...derived, url: rewrittenUrl };
 }
 
 export function useAssetUrl(
@@ -264,7 +272,9 @@ export function useRefreshAssetUrlSuccess(
       await createUrl({ environmentId, input: { resource } }),
       httpBaseUrl,
     );
-    return state._tag === "Success" ? state : null;
+    if (state._tag !== "Success") return null;
+    const rewrittenUrl = rewriteMobileHostLoopbackUrl(state.url);
+    return rewrittenUrl === state.url ? state : { ...state, url: rewrittenUrl };
   };
 }
 
@@ -305,7 +315,7 @@ export async function resolveCachedOrFreshAssetUrl(
       const state = assetUrlStateFromResult(cached, initialConnection.value.httpBaseUrl);
       if (state._tag === "Success") {
         return {
-          url: state.url,
+          url: rewriteMobileHostLoopbackUrl(state.url),
           expiresAt: state.expiresAt,
           ...(state.fileRevision !== undefined ? { fileRevision: state.fileRevision } : {}),
         };
@@ -332,7 +342,7 @@ export async function resolveCachedOrFreshAssetUrl(
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success"
     ? {
-        url: state.url,
+        url: rewriteMobileHostLoopbackUrl(state.url),
         expiresAt: state.expiresAt,
         ...(state.fileRevision !== undefined ? { fileRevision: state.fileRevision } : {}),
       }

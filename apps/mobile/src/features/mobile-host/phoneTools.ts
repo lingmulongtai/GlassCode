@@ -285,6 +285,22 @@ function splitIdentifierWords(value: string): string {
 
 const SENSITIVE_EN_PATTERN = new RegExp(`\\b(${SENSITIVE_EN_KEYWORDS.join("|")})\\b`, "i");
 
+export const BLOCKED_PHONE_URL_SCHEMES: ReadonlySet<string> = new Set([
+  "intent:",
+  "file:",
+  "content:",
+  "package:",
+  "javascript:",
+  "data:",
+]);
+
+function extractUrlScheme(rawUrl: string): string | null {
+  // Strip leading whitespace and ASCII control chars so obfuscated schemes cannot bypass checks.
+  const cleaned = rawUrl.replace(/^[\u0000-\u0020]+/, "");
+  const match = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned);
+  return match ? `${match[1]!.toLowerCase()}:` : null;
+}
+
 function findSensitiveKeyword(args: Record<string, unknown>): string | null {
   const candidates: Array<string> = [];
   for (const key of ["text", "reason", "url", "app", "resourceId", "nodeId"]) {
@@ -417,6 +433,44 @@ export function classifyPhoneToolApproval(input: {
   }
 
   if (input.approvalMode === "smart") {
+    if (input.toolName === "phone_open_url") {
+      const url = readStringArg(input.args, "url") ?? "";
+      const scheme = extractUrlScheme(url);
+      if (scheme === null) {
+        return {
+          requiresApproval: true,
+          summary,
+          riskReason: "URL does not include a recognized scheme.",
+        };
+      }
+      if (BLOCKED_PHONE_URL_SCHEMES.has(scheme)) {
+        return {
+          requiresApproval: true,
+          summary,
+          riskReason: `Blocked URL scheme "${scheme}" is not permitted.`,
+        };
+      }
+      if (scheme !== "http:" && scheme !== "https:") {
+        return {
+          requiresApproval: true,
+          summary,
+          riskReason: `Custom URL scheme "${scheme}" requires confirmation.`,
+        };
+      }
+    }
+
+    if (input.toolName === "phone_tap" || input.toolName === "phone_long_press") {
+      const reason = readStringArg(input.args, "reason");
+      if (!reason) {
+        return {
+          requiresApproval: true,
+          summary,
+          riskReason:
+            "Raw screen coordinate action without an explicit reason requires confirmation.",
+        };
+      }
+    }
+
     const matched = findSensitiveKeyword(input.args);
     if (matched !== null) {
       return {
@@ -529,6 +583,7 @@ export async function executePhoneTool(
         const output: Record<string, unknown> = {
           ok: true,
           mimeType,
+          content: [{ type: "image", mimeType }],
           ...(shot.width !== undefined ? { width: shot.width } : {}),
           ...(shot.height !== undefined ? { height: shot.height } : {}),
           ...(saved !== undefined
@@ -678,6 +733,23 @@ export async function executePhoneTool(
           const output = { ok: false, error: "phone_open_url requires a non-empty url." };
           return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
         }
+        const scheme = extractUrlScheme(url);
+        if (scheme === null) {
+          const output = {
+            ok: false,
+            error: "phone_open_url requires a valid URL with an explicit scheme.",
+            url,
+          };
+          return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
+        }
+        if (BLOCKED_PHONE_URL_SCHEMES.has(scheme)) {
+          const output = {
+            ok: false,
+            error: `Blocked URL scheme "${scheme}" is not permitted.`,
+            url,
+          };
+          return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
+        }
         const res = await backend.openPhoneUrl(url);
         const output: Record<string, unknown> = { ...res, url };
         return { ok: res.ok, summary, output, textForLlm: JSON.stringify(output) };
@@ -719,7 +791,8 @@ export function buildMobileHostSystemPrompt(input: {
       "",
       "Device automation rules:",
       "- Always inspect the current screen first with phone_get_screen_tree or phone_take_screenshot before tapping coordinates or clicking elements.",
-      "- Never guess screen coordinates blindly; prefer phone_click_node with a verified nodeId or visible text when available.",
+      "- Strongly prefer phone_click_node using a verified nodeId from phone_get_screen_tree (or visible text/resourceId) over raw coordinate phone_tap or phone_long_press.",
+      "- Never guess screen coordinates blindly. When raw coordinate phone_tap or phone_long_press is unavoidable, always include a clear, specific reason explaining what is at those coordinates (raw coordinate actions without a reason require user approval).",
       "- Before irreversible or sensitive actions (sending messages, posting, purchases, payments, deletions, uninstalling, calling), include a clear reason in the tool arguments and summarize what you intend to do.",
       "- After performing UI actions, verify the result on screen before claiming the task is complete.",
       input.accessibilityEnabled

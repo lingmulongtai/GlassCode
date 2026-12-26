@@ -18,7 +18,10 @@ export type NativeMobileHostModuleCompatibility =
     ? true
     : never;
 
+const BOOTSTRAP_WAIT_TIMEOUT_MS = 5_000;
+
 let activeMobileHostEngine: MobileHostEngine | null = null;
+let mobileHostBootstrapPromise: Promise<void> | null = null;
 
 export function setActiveMobileHostEngine(engine: MobileHostEngine | null): void {
   activeMobileHostEngine = engine;
@@ -26,6 +29,39 @@ export function setActiveMobileHostEngine(engine: MobileHostEngine | null): void
 
 export function getActiveMobileHostEngine(): MobileHostEngine | null {
   return activeMobileHostEngine;
+}
+
+export function setMobileHostBootstrapPromise(promise: Promise<void> | null): void {
+  mobileHostBootstrapPromise = promise;
+}
+
+async function awaitMobileHostEngine(
+  timeoutMs = BOOTSTRAP_WAIT_TIMEOUT_MS,
+): Promise<MobileHostEngine | null> {
+  if (activeMobileHostEngine !== null) {
+    return activeMobileHostEngine;
+  }
+  const pending = mobileHostBootstrapPromise;
+  if (pending === null) {
+    return null;
+  }
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timerId = setTimeout(resolve, timeoutMs);
+  });
+  try {
+    await Promise.race([pending.catch(() => undefined), timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+  }
+  return activeMobileHostEngine;
+}
+
+export function resolveLoopbackMobileHostAssetDataUri(url: string): string | null {
+  if (!isMobileHostLoopbackUrl(url)) return null;
+  return activeMobileHostEngine?.resolveLoopbackAssetDataUri(url) ?? null;
 }
 
 export function isMobileHostLoopbackUrl(url: string): boolean {
@@ -134,7 +170,7 @@ export function createMobileHostFetch(baseFetch: typeof fetch): typeof fetch {
       return baseFetch(input, init);
     }
 
-    const engine = activeMobileHostEngine;
+    const engine = activeMobileHostEngine ?? (await awaitMobileHostEngine());
     if (!engine) {
       return new Response(JSON.stringify({ error: "On-device Mobile Host is not running." }), {
         status: 503,
@@ -202,7 +238,7 @@ export class MobileHostLoopbackWebSocket implements Socket.WebSocketLike {
   onerror: ((event: LoopbackWsEvent) => void) | null = null;
 
   readonly #clientId: string;
-  readonly #engine: MobileHostEngine | null;
+  #engine: MobileHostEngine | null;
   readonly #listeners = new Map<
     LoopbackWsEventType,
     Array<{ readonly listener: LoopbackWsListener; readonly once: boolean }>
@@ -213,7 +249,11 @@ export class MobileHostLoopbackWebSocket implements Socket.WebSocketLike {
     this.#clientId = `loopback:${generateMobileHostUuid()}`;
     this.#engine = activeMobileHostEngine;
 
-    queueMicrotask(() => {
+    const connect = async (): Promise<void> => {
+      if (this.readyState !== MobileHostLoopbackWebSocket.CONNECTING) return;
+      if (!this.#engine) {
+        this.#engine = await awaitMobileHostEngine();
+      }
       if (this.readyState !== MobileHostLoopbackWebSocket.CONNECTING) return;
       if (!this.#engine) {
         this.#finishClose(1006, "Mobile Host engine is not active", false);
@@ -243,6 +283,10 @@ export class MobileHostLoopbackWebSocket implements Socket.WebSocketLike {
       }
       this.readyState = MobileHostLoopbackWebSocket.OPEN;
       this.#dispatch("open", { type: "open" });
+    };
+
+    queueMicrotask(() => {
+      void connect();
     });
   }
 
@@ -419,6 +463,10 @@ function bindBridgeToEngine(engine: MobileHostEngine, bridge: NativeMobileHostBr
         ? event.query
         : `?${event.query}`
       : "";
+    const bodyBase64 =
+      typeof event.bodyBase64 === "string" && event.bodyBase64.length > 0
+        ? event.bodyBase64
+        : undefined;
     const req: MobileHostHttpRequest = {
       method: event.method,
       url: `http://127.0.0.1${event.path}${querySuffix}`,
@@ -426,6 +474,8 @@ function bindBridgeToEngine(engine: MobileHostEngine, bridge: NativeMobileHostBr
       query: event.query,
       headers: event.headers,
       body: event.body,
+      ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+      ...(event.remoteAddress !== undefined ? { remoteAddress: event.remoteAddress } : {}),
       isLoopback: false,
     };
 
@@ -497,22 +547,10 @@ function bindBridgeToEngine(engine: MobileHostEngine, bridge: NativeMobileHostBr
   };
 }
 
-export function bindNativeMobileHostBridge(
+export async function bindNativeMobileHostBridge(
   engine: MobileHostEngine,
   bridge?: NativeMobileHostBridge,
-): () => void {
-  if (bridge !== undefined) {
-    return bindBridgeToEngine(engine, bridge);
-  }
-  let disposed = false;
-  let unbindInner: (() => void) | undefined;
-  void import("../../native/mobileHost").then((nativeBridge) => {
-    if (disposed) return;
-    unbindInner = bindBridgeToEngine(engine, nativeBridge);
-  });
-  return () => {
-    disposed = true;
-    unbindInner?.();
-    unbindInner = undefined;
-  };
+): Promise<() => void> {
+  const resolvedBridge = bridge ?? (await import("../../native/mobileHost"));
+  return bindBridgeToEngine(engine, resolvedBridge);
 }

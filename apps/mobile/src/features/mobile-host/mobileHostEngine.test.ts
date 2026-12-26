@@ -12,7 +12,11 @@ import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RpcSession from "../../../../../packages/client-runtime/src/rpc/session.ts";
 import { CommandId, MessageId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -26,11 +30,13 @@ import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 import { afterEach } from "vite-plus/test";
 
-import { MobileHostEngine } from "./mobileHostEngine";
+import { MobileHostEngine, constantTimeEqual } from "./mobileHostEngine";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
+  MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
   MobileHostStore,
   createMemoryMobileHostPersistence,
+  type MobileHostPersistenceAdapter,
 } from "./mobileHostStore";
 import {
   bindNativeMobileHostBridge,
@@ -38,13 +44,16 @@ import {
   createMobileHostFetch,
   createMobileHostWebSocketConstructor,
   isMobileHostLoopbackUrl,
+  resolveLoopbackMobileHostAssetDataUri,
   setActiveMobileHostEngine,
+  setMobileHostBootstrapPromise,
   type NativeMobileHostModuleCompatibility,
 } from "./mobileHostTransport";
 import {
   MOBILE_HOST_LOOPBACK_ORIGIN,
   MOBILE_HOST_LOOPBACK_WS_ORIGIN,
   createDefaultMobileHostConfig,
+  generateMobileHostSecretToken,
   mobileHostProviderInstanceId,
   type MobileHostHttpRequestEvent,
   type MobileHostWsCloseEvent,
@@ -55,6 +64,8 @@ import {
 } from "./types";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
+const isProjectReadFileError = Schema.is(ProjectReadFileError);
+const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 
 function makeSseStreamResponse(chunks: ReadonlyArray<string>): Response {
   const encoder = new TextEncoder();
@@ -111,6 +122,7 @@ function createFakePhoneBackend(clickedCalls: Array<unknown>): PhoneAutomationBa
 }
 
 afterEach(() => {
+  setMobileHostBootstrapPromise(null);
   setActiveMobileHostEngine(null);
 });
 
@@ -230,12 +242,12 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
           );
           expect(isEnvironmentAuthInvalidError(badAuth)).toBe(true);
 
-          // 3. Valid pairing code issues Bearer access token
+          // 3. Valid pairing code on loopback issues dedicated loopback token
           const token = yield* bootstrapRemoteBearerSession({
             httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
             credential: config.pairingCode,
           });
-          expect(token.access_token).toBe(config.accessToken);
+          expect(token.access_token).toBe(config.loopbackToken);
           expect(token.token_type).toBe("Bearer");
 
           // 4. Verify session state
@@ -492,7 +504,7 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
             port: 3774,
           }),
         };
-        const unbind = bindNativeMobileHostBridge(engine, fakeBridge);
+        const unbind = yield* Effect.promise(() => bindNativeMobileHostBridge(engine, fakeBridge));
         httpListener!({
           requestId: "req-1",
           method: "GET",
@@ -626,4 +638,878 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
         );
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "awaits cold-start bootstrap promise on loopback HTTP and WebSocket before returning 503/1006",
+    () =>
+      Effect.gen(function* () {
+        const config = createDefaultMobileHostConfig({
+          deviceName: "Cold Boot Phone",
+          providers: { openai: { enabled: true, apiKey: "sk-cold" } },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+        });
+        const engine = new MobileHostEngine({ store });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+
+        let finishBootstrap!: () => void;
+        const bootstrapGate = new Promise<void>((resolve) => {
+          finishBootstrap = resolve;
+        });
+        setMobileHostBootstrapPromise(bootstrapGate);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+
+        // Issue both HTTP discovery and loopback WS open BEFORE active engine is set.
+        const httpPromise = loopbackFetch(
+          `${MOBILE_HOST_LOOPBACK_ORIGIN}/.well-known/t3/environment`,
+        );
+        const ws = wsCtor(`${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`, {
+          headers: { authorization: `Bearer ${config.loopbackToken}` },
+        });
+        const wsOpened = new Promise<boolean>((resolve) => {
+          ws.addEventListener("open", () => resolve(true));
+          ws.addEventListener("close", () => resolve(false));
+        });
+
+        // Simulate async bootstrap finishing and registering the active engine.
+        setActiveMobileHostEngine(engine);
+        finishBootstrap();
+        setMobileHostBootstrapPromise(null);
+
+        const [httpRes, didOpen] = yield* Effect.promise(() =>
+          Promise.all([httpPromise, wsOpened]),
+        );
+        expect(httpRes.status).toBe(200);
+        const body = (yield* Effect.promise(() => httpRes.json())) as { label: string };
+        expect(body.label).toBe("Cold Boot Phone");
+        expect(didOpen).toBe(true);
+        ws.close();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fixes RPC contracts (discovered servers, VCS non-repo, readFile, typed stream failure), queues concurrent messages, and broadcasts directEndpoints",
+    () =>
+      Effect.gen(function* () {
+        let llmCalls = 0;
+        let releaseFirstTurn!: () => void;
+        const firstTurnGate = new Promise<void>((resolve) => {
+          releaseFirstTurn = resolve;
+        });
+        const observedPrompts: Array<string> = [];
+
+        const fakeLlmFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          llmCalls += 1;
+          const callIdx = llmCalls;
+          const reqBody = JSON.parse(String(init?.body ?? "{}")) as {
+            messages: Array<{ role: string; content: unknown }>;
+          };
+          const lastUser = [...reqBody.messages].reverse().find((m) => m.role === "user");
+          observedPrompts.push(JSON.stringify(lastUser?.content));
+          if (callIdx === 1) {
+            await firstTurnGate;
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({ choices: [{ delta: { content: "First reply" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+          return makeSseStreamResponse([
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "Second reply" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+          ]);
+        }) as typeof fetch;
+
+        const config = createDefaultMobileHostConfig({
+          providers: { openai: { enabled: true, apiKey: "sk-rpc" } },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+        });
+        const engine = new MobileHostEngine({ store, fetchFn: fakeLlmFetch });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // 1. subscribeDiscoveredLocalServers includes required scannedAt timestamp
+          const discovered = yield* session.client[WS_METHODS.subscribeDiscoveredLocalServers](
+            {},
+          ).pipe(Stream.take(1), Stream.runCollect);
+          const firstDiscovered = [...discovered][0];
+          expect(firstDiscovered?.servers).toEqual([]);
+          expect(typeof firstDiscovered?.scannedAt).toBe("string");
+          expect(firstDiscovered!.scannedAt.length).toBeGreaterThan(0);
+
+          // 2. subscribeVcsStatus emits valid non-repo snapshot & stays open
+          const vcsEvents = yield* session.client[WS_METHODS.subscribeVcsStatus]({
+            cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+          }).pipe(Stream.take(1), Stream.runCollect);
+          const firstVcs = [...vcsEvents][0];
+          expect(firstVcs?._tag).toBe("snapshot");
+          if (firstVcs?._tag === "snapshot") {
+            expect(firstVcs.local.isRepo).toBe(false);
+            expect(firstVcs.local.refName).toBeNull();
+            expect(firstVcs.remote).toBeNull();
+          }
+
+          // 3. vcs.listRefs returns valid non-repo VcsListRefsResult
+          const refs = yield* session.client[WS_METHODS.vcsListRefs]({
+            cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+          });
+          expect(refs).toEqual({
+            isAtRepositoryRoot: false,
+            refs: [],
+            isRepo: false,
+            hasPrimaryRemote: false,
+            nextCursor: null,
+            totalCount: 0,
+          });
+
+          // 4. projects.readFile returns typed ProjectReadFileError (not EnvironmentAuthorizationError)
+          const readErr = yield* Effect.flip(
+            session.client[WS_METHODS.projectsReadFile]({
+              cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+              relativePath: "missing.txt",
+            }),
+          );
+          expect(isProjectReadFileError(readErr)).toBe(true);
+
+          const optionalRead = yield* session.client[WS_METHODS.projectsReadFile]({
+            cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+            relativePath: "t3.json",
+            allowMissing: true,
+          });
+          expect(optionalRead.exists).toBe(false);
+
+          // 5. subscribeThread on unknown thread fails with typed OrchestrationV2GetThreadProjectionError (Exit.fail, not Exit.die)
+          const streamFailure = yield* Effect.flip(
+            session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+              threadId: ThreadId.make("thread:does-not-exist"),
+            }).pipe(Stream.runCollect),
+          );
+          expect(isThreadProjectionError(streamFailure)).toBe(true);
+
+          // 6. directEndpoints update broadcasts on subscribeServerConfig
+          const configDeferred =
+            yield* Deferred.make<
+              ReadonlyArray<{ readonly kind: "lan" | "tailnet"; readonly httpBaseUrl: string }>
+            >();
+          const configFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({}).pipe(
+            Stream.runForEach((event) => {
+              if (event.type === "snapshot" && (event.config.directEndpoints?.length ?? 0) > 0) {
+                return Deferred.succeed(configDeferred, event.config.directEndpoints!).pipe(
+                  Effect.asVoid,
+                );
+              }
+              return Effect.void;
+            }),
+            Effect.forkScoped,
+          );
+          engine.setDirectEndpoints([
+            { kind: "tailnet", httpBaseUrl: "http://100.64.0.9:3774" },
+            { kind: "lan", httpBaseUrl: "http://192.168.1.9:3774" },
+          ]);
+          const broadcastEndpoints = yield* Deferred.await(configDeferred);
+          expect(broadcastEndpoints).toEqual([
+            { kind: "tailnet", httpBaseUrl: "http://100.64.0.9:3774" },
+            { kind: "lan", httpBaseUrl: "http://192.168.1.9:3774" },
+          ]);
+          yield* Fiber.interrupt(configFiber);
+
+          // 7. Concurrent message.dispatch queues follow-up message instead of overlapping active turn
+          const threadId = ThreadId.make("thread:queue-1");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:q-launch"),
+            threadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Queue test",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:q-1"),
+              text: "First message",
+              attachments: [],
+            },
+          });
+
+          // Dispatch second message while first turn is still blocked on firstTurnGate.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:q-2"),
+            threadId,
+            messageId: MessageId.make("msg:q-2"),
+            text: "Second queued message",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+
+          expect(llmCalls).toBe(1);
+          releaseFirstTurn();
+          yield* Effect.promise(() => engine.waitForActiveTurn(threadId));
+
+          expect(llmCalls).toBe(2);
+          const proj = yield* session.client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+            threadId,
+          });
+          expect(proj.runs).toHaveLength(2);
+          expect(proj.runs.every((r) => r.status === "completed")).toBe(true);
+          expect(proj.messages.filter((m) => m.role === "assistant").map((m) => m.text)).toEqual([
+            "First reply",
+            "Second reply",
+          ]);
+          expect(observedPrompts[0]).toContain("First message");
+          expect(observedPrompts[1]).toContain("Second queued message");
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "indexes screenshots by toolItemId, resolves tool-output-image assets, persists user image attachments, and forwards multimodal images to LLM",
+    () =>
+      Effect.gen(function* () {
+        const capturedUserMessages: Array<unknown> = [];
+        let callIdx = 0;
+        const fakeLlmFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          callIdx += 1;
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            messages: Array<{ role: string; content: unknown }>;
+          };
+          if (callIdx === 1) {
+            capturedUserMessages.push(body.messages.find((m) => m.role === "user")?.content);
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "call_ss_1",
+                          type: "function",
+                          function: { name: "phone_take_screenshot", arguments: "{}" },
+                        },
+                      ],
+                    },
+                    finish_reason: "tool_calls",
+                  },
+                ],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+          return makeSseStreamResponse([
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: { content: "Saw your image and took a screenshot." },
+                  finish_reason: "stop",
+                },
+              ],
+            })}\n\ndata: [DONE]\n\n`,
+          ]);
+        }) as typeof fetch;
+
+        const config = createDefaultMobileHostConfig({
+          platform: "android",
+          phoneAutomationEnabled: true,
+          providers: { openai: { enabled: true, apiKey: "sk-vision" } },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+        });
+        const engine = new MobileHostEngine({
+          store,
+          automationBackend: createFakePhoneBackend([]),
+          fetchFn: fakeLlmFetch,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          const threadId = ThreadId.make("thread:vision-1");
+          const msgId = MessageId.make("msg:vision-1");
+          const imageBytes = Buffer.from("user-png-bytes").toString("base64");
+          const persisted = yield* session.client[WS_METHODS.assetsPersistChatAttachments]({
+            threadId,
+            messageId: msgId,
+            attachments: [
+              {
+                type: "image",
+                name: "photo.png",
+                mimeType: "image/png",
+                sizeBytes: 14,
+                dataUrl: `data:image/png;base64,${imageBytes}`,
+              },
+            ],
+          });
+          expect(persisted.attachments).toHaveLength(1);
+
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:vision-launch"),
+            threadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Vision test",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: msgId,
+              text: "Describe this photo and screenshot",
+              attachments: persisted.attachments,
+            },
+          });
+
+          yield* Effect.promise(() => engine.waitForActiveTurn(threadId));
+
+          // Verify user message preserved attachment AND LLM received multimodal image_url part.
+          const proj = yield* session.client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+            threadId,
+          });
+          const userMsg = proj.messages.find((m) => m.role === "user");
+          expect(userMsg?.attachments).toHaveLength(1);
+          expect(userMsg?.attachments[0]?.name).toBe("photo.png");
+
+          expect(capturedUserMessages[0]).toEqual([
+            { type: "text", text: "Describe this photo and screenshot" },
+            {
+              type: "image_url",
+              image_url: { url: `data:image/png;base64,${imageBytes}` },
+            },
+          ]);
+
+          // Verify screenshot is indexed by toolItemId and resolves via assets.createUrl tool-output-image.
+          const shotItem = proj.turnItems.find(
+            (i) => i.type === "dynamic_tool" && i.toolName === "phone_take_screenshot",
+          );
+          expect(shotItem).toBeDefined();
+          expect(store.getScreenshotAsset(shotItem!.id)?.base64).toBe(
+            Buffer.from("fake-jpeg-bytes").toString("base64"),
+          );
+
+          const assetUrl = yield* session.client[WS_METHODS.assetsCreateUrl]({
+            resource: {
+              _tag: "tool-output-image",
+              threadId,
+              itemId: shotItem!.id,
+              index: 0,
+            },
+          });
+          expect(assetUrl.relativeUrl).toMatch(
+            /^\/api\/assets\/shot_[^/]+\.wst_[^/]+\/screenshot\.jpg$/,
+          );
+
+          // Embedded media ticket authorizes GET /api/assets/... without Bearer header.
+          const unauthenticatedSignedRes = yield* Effect.promise(() =>
+            engine.handleHttpRequest({
+              method: "GET",
+              url: `http://192.168.1.42:3774${assetUrl.relativeUrl}`,
+              path: assetUrl.relativeUrl,
+              query: "",
+              headers: {},
+              body: "",
+              isLoopback: false,
+            }),
+          );
+          expect(unauthenticatedSignedRes.status).toBe(200);
+          expect(unauthenticatedSignedRes.body).toBe(
+            Buffer.from("fake-jpeg-bytes").toString("base64"),
+          );
+
+          // Loopback inline data URI resolver returns base64 image without TCP loopback fetch.
+          expect(
+            resolveLoopbackMobileHostAssetDataUri(
+              `${MOBILE_HOST_LOOPBACK_ORIGIN}${assetUrl.relativeUrl}`,
+            ),
+          ).toBe(`data:image/jpeg;base64,${Buffer.from("fake-jpeg-bytes").toString("base64")}`);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "hardens remote auth: isolates loopbackToken, issues unique revocable tokens, enforces OAuth rate limiting, gates media tickets, and forwards bodyBase64",
+    () =>
+      Effect.gen(function* () {
+        expect(constantTimeEqual("abc", "abc")).toBe(true);
+        expect(constantTimeEqual("abc", "abd")).toBe(false);
+        expect(constantTimeEqual("abc", "abcd")).toBe(false);
+
+        let clockMs = 1_700_000_000_000;
+        const persistence = createMemoryMobileHostPersistence();
+        const config = createDefaultMobileHostConfig();
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence,
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({ store, now: () => clockMs });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+
+        // 1. Remote request MUST reject loopbackToken on /oauth/token, Bearer routes, and WS open.
+        const remoteLoopbackBootstrap = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/oauth/token",
+            path: "/oauth/token",
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subject_token: config.loopbackToken }),
+            remoteAddress: "192.168.1.50",
+            isLoopback: false,
+          }),
+        );
+        expect(remoteLoopbackBootstrap.status).toBe(401);
+
+        const remoteLoopbackBearer = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: "http://192.168.1.42:3774/api/projects",
+            path: "/api/projects",
+            query: "",
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            body: "",
+            remoteAddress: "192.168.1.50",
+            isLoopback: false,
+          }),
+        );
+        expect(remoteLoopbackBearer.status).toBe(401);
+
+        let remoteWsClosedCode: number | undefined;
+        const remoteLoopbackWsAccepted = engine.handleWsOpen("remote-bad", {
+          url: "ws://192.168.1.42:3774/ws",
+          headers: { authorization: `Bearer ${config.loopbackToken}` },
+          isLoopback: false,
+          send: () => undefined,
+          close: (code) => {
+            remoteWsClosedCode = code;
+          },
+        });
+        expect(remoteLoopbackWsAccepted).toBe(false);
+        expect(remoteWsClosedCode).toBe(4401);
+
+        // 2. Remote pairing issues unique per-client tokens (and supports bodyBase64 via native bridge).
+        let httpListener: ((e: MobileHostHttpRequestEvent) => void) | null = null;
+        const bridgeResDeferred = yield* Deferred.make<{ status: number; body: string }>();
+        const fakeBridge: NativeMobileHostBridge = {
+          isNativeMobileHostAvailable: () => true,
+          startNativeMobileHostServer: async (port) => ({ running: true, port, clientCount: 0 }),
+          stopNativeMobileHostServer: async () => undefined,
+          getNativeMobileHostServerStatus: async () => ({
+            running: true,
+            port: 3774,
+            clientCount: 0,
+          }),
+          respondNativeMobileHostHttp: (_id, status, _headers, body) => {
+            Deferred.doneUnsafe(bridgeResDeferred, Exit.succeed({ status, body }));
+          },
+          sendNativeMobileHostWsMessage: () => undefined,
+          closeNativeMobileHostWsClient: () => undefined,
+          subscribeNativeMobileHostHttpRequest: (listener) => {
+            httpListener = listener;
+            return { remove: () => undefined };
+          },
+          subscribeNativeMobileHostWsOpen: () => ({ remove: () => undefined }),
+          subscribeNativeMobileHostWsMessage: () => ({ remove: () => undefined }),
+          subscribeNativeMobileHostWsClose: () => ({ remove: () => undefined }),
+          getNativeMobileHostNetworkInfo: async () => ({
+            lanAddresses: [],
+            tailscaleAddresses: [],
+            port: 3774,
+          }),
+        };
+        const unbind = yield* Effect.promise(() => bindNativeMobileHostBridge(engine, fakeBridge));
+        const oauthPayload = JSON.stringify({ subject_token: config.pairingCode });
+        httpListener!({
+          requestId: "req-b64",
+          method: "POST",
+          path: "/oauth/token",
+          query: "",
+          headers: { "content-type": "application/json" },
+          body: "",
+          bodyBase64: Buffer.from(oauthPayload, "utf8").toString("base64"),
+          remoteAddress: "192.168.1.60",
+        });
+        const bridgeOAuthRes = yield* Deferred.await(bridgeResDeferred);
+        unbind();
+        expect(bridgeOAuthRes.status).toBe(200);
+        const token1 = (JSON.parse(bridgeOAuthRes.body) as { access_token: string }).access_token;
+
+        const secondOAuthRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/oauth/token",
+            path: "/oauth/token",
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: oauthPayload,
+            remoteAddress: "192.168.1.61",
+            isLoopback: false,
+          }),
+        );
+        expect(secondOAuthRes.status).toBe(200);
+        const token2 = (JSON.parse(secondOAuthRes.body) as { access_token: string }).access_token;
+        expect(token1).not.toBe(token2);
+        expect(token1).not.toBe(config.loopbackToken);
+
+        // Verify persisted remote tokens survive store reload.
+        const reloaded = new MobileHostStore({ persistence });
+        yield* Effect.promise(() => reloaded.load());
+        expect(reloaded.getRemoteAccessTokens().has(token1)).toBe(true);
+        expect(reloaded.getRemoteAccessTokens().has(token2)).toBe(true);
+
+        // 3. Asset route rejects "rpc" ticket and accepts "media" ticket.
+        const savedShot = store.saveScreenshotAsset({
+          base64: Buffer.from("img").toString("base64"),
+          mimeType: "image/jpeg",
+        });
+        const rpcTicketRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/api/auth/websocket-ticket/rpc",
+            path: "/api/auth/websocket-ticket/rpc",
+            query: "",
+            headers: { authorization: `Bearer ${token1}` },
+            body: "",
+            isLoopback: false,
+          }),
+        );
+        const rpcTicket = (JSON.parse(rpcTicketRes.body) as { ticket: string }).ticket;
+
+        const mediaTicketRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/api/auth/websocket-ticket/media",
+            path: "/api/auth/websocket-ticket/media",
+            query: "",
+            headers: { authorization: `Bearer ${token1}` },
+            body: "",
+            isLoopback: false,
+          }),
+        );
+        const mediaTicket = (JSON.parse(mediaTicketRes.body) as { ticket: string }).ticket;
+
+        const assetWithRpcTicket = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: `http://192.168.1.42:3774${savedShot.relativeUrl}?ticket=${encodeURIComponent(rpcTicket)}`,
+            path: savedShot.relativeUrl,
+            query: `?ticket=${encodeURIComponent(rpcTicket)}`,
+            headers: {},
+            body: "",
+            isLoopback: false,
+          }),
+        );
+        expect(assetWithRpcTicket.status).toBe(401);
+
+        const assetWithMediaTicket = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: `http://192.168.1.42:3774${savedShot.relativeUrl}?ticket=${encodeURIComponent(mediaTicket)}`,
+            path: savedShot.relativeUrl,
+            query: `?ticket=${encodeURIComponent(mediaTicket)}`,
+            headers: {},
+            body: "",
+            isLoopback: false,
+          }),
+        );
+        expect(assetWithMediaTicket.status).toBe(200);
+
+        // WS open rejects "media" tickets.
+        const wsWithMediaTicket = engine.handleWsOpen("media-on-ws", {
+          url: `ws://192.168.1.42:3774/ws?wsTicket=${encodeURIComponent(mediaTicket)}`,
+          isLoopback: false,
+          send: () => undefined,
+          close: () => undefined,
+        });
+        expect(wsWithMediaTicket).toBe(false);
+
+        // 4. revokeRemoteClients invalidates remote tokens and closes remote WS while keeping loopback alive.
+        let remoteRevokedCloseCode: number | undefined;
+        let loopbackClosed = false;
+        expect(
+          engine.handleWsOpen("remote-live", {
+            url: "ws://192.168.1.42:3774/ws",
+            headers: { authorization: `Bearer ${token1}` },
+            isLoopback: false,
+            send: () => undefined,
+            close: (code) => {
+              remoteRevokedCloseCode = code;
+            },
+          }),
+        ).toBe(true);
+        expect(
+          engine.handleWsOpen("loopback-live", {
+            url: "ws://127.0.0.1:37799/ws",
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: () => undefined,
+            close: () => {
+              loopbackClosed = true;
+            },
+          }),
+        ).toBe(true);
+
+        yield* Effect.promise(() => engine.revokeRemoteClients());
+        expect(remoteRevokedCloseCode).toBe(4401);
+        expect(loopbackClosed).toBe(false);
+
+        const revokedCheck = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: "http://192.168.1.42:3774/api/projects",
+            path: "/api/projects",
+            query: "",
+            headers: { authorization: `Bearer ${token1}` },
+            body: "",
+            isLoopback: false,
+          }),
+        );
+        expect(revokedCheck.status).toBe(401);
+
+        const loopbackStillValid = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: `${MOBILE_HOST_LOOPBACK_ORIGIN}/api/projects`,
+            path: "/api/projects",
+            query: "",
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            body: "",
+            isLoopback: true,
+          }),
+        );
+        expect(loopbackStillValid.status).toBe(200);
+
+        // 5. Sliding-window rate limit locks out remote /oauth/token after 10 failures for 60s.
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const failRes = yield* Effect.promise(() =>
+            engine.handleHttpRequest({
+              method: "POST",
+              url: "http://192.168.1.42:3774/oauth/token",
+              path: "/oauth/token",
+              query: "",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ subject_token: "WRONG-CODE" }),
+              remoteAddress: "192.168.1.99",
+              isLoopback: false,
+            }),
+          );
+          expect(failRes.status).toBe(401);
+        }
+
+        const lockedOutRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/oauth/token",
+            path: "/oauth/token",
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subject_token: config.pairingCode }),
+            remoteAddress: "192.168.1.99",
+            isLoopback: false,
+          }),
+        );
+        expect(lockedOutRes.status).toBe(429);
+        expect(Number(lockedOutRes.headers["retry-after"])).toBeGreaterThan(0);
+
+        // Advance clock past 60s lockout window and confirm recovery.
+        clockMs += 61_000;
+        const unlockedRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/oauth/token",
+            path: "/oauth/token",
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subject_token: config.pairingCode }),
+            remoteAddress: "192.168.1.99",
+            isLoopback: false,
+          }),
+        );
+        expect(unlockedRes.status).toBe(200);
+      }).pipe(Effect.scoped),
+  );
+
+  it("serializes concurrent store.save() calls, parallelizes SecureStore reads, and refuses non-crypto randomness", async () => {
+    const texts = new Map<string, string>();
+    const secrets = new Map<string, string>();
+    let activeWriteCount = 0;
+    let maxConcurrentWrites = 0;
+    let stateWriteCalls = 0;
+    let releaseFirstWrite!: () => void;
+    const firstWriteGate = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+
+    let activeSecretReads = 0;
+    let maxConcurrentSecretReads = 0;
+
+    const instrumentedPersistence: MobileHostPersistenceAdapter = {
+      readText: async (key) => texts.get(key) ?? null,
+      writeText: async (key, value) => {
+        activeWriteCount += 1;
+        maxConcurrentWrites = Math.max(maxConcurrentWrites, activeWriteCount);
+        try {
+          if (key === "mobile-host-state.json") {
+            stateWriteCalls += 1;
+            if (stateWriteCalls === 1) {
+              await firstWriteGate;
+            }
+          }
+          texts.set(key, value);
+        } finally {
+          activeWriteCount -= 1;
+        }
+      },
+      readSecret: async (key) => {
+        activeSecretReads += 1;
+        maxConcurrentSecretReads = Math.max(maxConcurrentSecretReads, activeSecretReads);
+        await Promise.resolve();
+        try {
+          return secrets.get(key) ?? null;
+        } finally {
+          activeSecretReads -= 1;
+        }
+      },
+      writeSecret: async (key, value) => {
+        secrets.set(key, value);
+      },
+      deleteSecret: async (key) => {
+        secrets.delete(key);
+      },
+    };
+
+    const store = new MobileHostStore({
+      initialConfig: createDefaultMobileHostConfig({
+        deviceName: "Name 1",
+        providers: { openai: { enabled: true, apiKey: "sk-1" } },
+      }),
+      persistence: instrumentedPersistence,
+    });
+
+    // Launch 3 concurrent saves while mutating deviceName; coalescing queue must serialize writes and persist final state.
+    const save1 = store.save();
+    store.updateConfig((c) => ({ ...c, deviceName: "Name 2" }));
+    const save2 = store.save();
+    store.updateConfig((c) => ({ ...c, deviceName: "Name 3" }));
+    const save3 = store.save();
+
+    releaseFirstWrite();
+    await Promise.all([save1, save2, save3]);
+
+    expect(maxConcurrentWrites).toBe(1);
+    expect(stateWriteCalls).toBe(2);
+
+    // Reloading reads secrets in parallel and sees the newest "Name 3" config.
+    const reloaded = new MobileHostStore({ persistence: instrumentedPersistence });
+    await reloaded.load();
+    expect(reloaded.config.deviceName).toBe("Name 3");
+    expect(maxConcurrentSecretReads).toBeGreaterThan(1);
+
+    // Verify crypto randomness refuses Math.random fallback when CSPRNG is absent.
+    const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    const originalGetBuiltinModule = (
+      globalThis.process as { getBuiltinModule?: unknown } | undefined
+    )?.getBuiltinModule;
+    try {
+      Object.defineProperty(globalThis, "crypto", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      if (globalThis.process && "getBuiltinModule" in globalThis.process) {
+        (globalThis.process as { getBuiltinModule?: unknown }).getBuiltinModule = undefined;
+      }
+      expect(() => generateMobileHostSecretToken(16)).toThrow(/crypto\.getRandomValues/i);
+    } finally {
+      if (originalCryptoDescriptor) {
+        Object.defineProperty(globalThis, "crypto", originalCryptoDescriptor);
+      }
+      if (globalThis.process && originalGetBuiltinModule !== undefined) {
+        (globalThis.process as { getBuiltinModule?: unknown }).getBuiltinModule =
+          originalGetBuiltinModule;
+      }
+    }
+  });
 });
