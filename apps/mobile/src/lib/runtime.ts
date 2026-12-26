@@ -7,6 +7,7 @@ import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as Dpop from "../features/cloud/dpop";
 import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
+import { createMobileHostFetch } from "../features/mobile-host/mobileHostTransport";
 import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
@@ -19,7 +20,7 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+const layerHttpClient = layerRemoteHttpClient(createMobileHostFetch(fetch));
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>

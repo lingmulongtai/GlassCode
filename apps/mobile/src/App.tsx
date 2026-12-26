@@ -1,4 +1,5 @@
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
+import { installMobileHostRuntime } from "./features/mobile-host/mobileHostController";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import Constants from "expo-constants";
@@ -338,6 +339,7 @@ const appServiceDisposers = [
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
   }),
   installAppearanceRuntime(),
+  installMobileHostRuntime(),
   installAgentThreadRowLayout(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),

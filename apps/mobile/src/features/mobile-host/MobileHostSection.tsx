@@ -1,0 +1,153 @@
+import { useNavigation } from "@react-navigation/native";
+import { part, plural, useGT } from "gt-react-native";
+import { Platform, Pressable, View } from "react-native";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { pushSettingsPage } from "../settings/settings-navigation";
+import { setMobileHostEnabled, useMobileHostState } from "./mobileHostController";
+
+export { UseThisDeviceCard } from "./UseThisDeviceCard";
+
+export function MobileHostSection() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const host = useMobileHostState();
+  const isDark = useAppearancePreferences().themeAppearance === "dark";
+  const enabled = host.config.enabled;
+  const deviceIcon =
+    host.config.deviceKind === "tablet" || (Platform.OS === "ios" && Platform.isPad)
+      ? "ipad"
+      : "iphone";
+  const dotColor = enabled ? (isDark ? "#34d399" : "#059669") : isDark ? "#71717a" : "#9ca3af";
+
+  const summaryParts: Array<string> = [];
+  if (enabled) {
+    summaryParts.push(gt`On-device chat`);
+    if (host.configuredProviderCount > 0) {
+      summaryParts.push(
+        gt`${plural(
+          { count: host.configuredProviderCount },
+          {
+            one: part`${{ count: host.configuredProviderCount }} provider`,
+            other: part`${{ count: host.configuredProviderCount }} providers`,
+          },
+        )}`,
+      );
+    } else {
+      summaryParts.push(gt`Add API key`);
+    }
+    if (Platform.OS === "android" && host.serverStatus.running) {
+      const port = host.serverStatus.port || host.config.port;
+      summaryParts.push(gt`LAN :${{ port }}`);
+    }
+  }
+
+  const statusLine = enabled
+    ? summaryParts.join(" · ")
+    : gt`Run chats and phone control directly on this device without a PC`;
+
+  const openConfig = () => {
+    pushSettingsPage(navigation, "SettingsMobileHost");
+  };
+
+  const cardBody = (
+    <View className="flex-row items-center gap-3 px-4 py-3.5">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Configure ${{ device: host.config.deviceName }}`}
+        onPress={openConfig}
+        className="min-w-0 flex-1 gap-0.5 active:opacity-70"
+      >
+        <View className="flex-row items-center gap-2">
+          <View
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: dotColor,
+            }}
+          />
+          <SymbolView
+            name={deviceIcon}
+            size={15}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+          <Text
+            className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
+            numberOfLines={1}
+          >
+            {host.config.deviceName}
+          </Text>
+        </View>
+        <Text className="text-xs leading-relaxed text-foreground-muted" numberOfLines={2}>
+          {statusLine}
+        </Text>
+        {host.error ? (
+          <Text className="text-xs text-danger-foreground" numberOfLines={2}>
+            {host.error}
+          </Text>
+        ) : null}
+      </Pressable>
+
+      <ThemedSwitch
+        accessibilityLabel={gt`Enable on-device hosting`}
+        disabled={host.busy}
+        style={{ alignSelf: "center" }}
+        value={enabled}
+        onValueChange={(next) => {
+          void setMobileHostEnabled(next);
+        }}
+      />
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Configure this device`}
+        onPress={openConfig}
+        className="min-h-11 min-w-9 items-center justify-center active:opacity-65"
+      >
+        <SymbolView
+          name="chevron.right"
+          size={15}
+          tintColorClassName="accent-chevron"
+          type="monochrome"
+          weight="semibold"
+        />
+      </Pressable>
+    </View>
+  );
+
+  return (
+    <View collapsable={false} className="gap-3">
+      <View className="px-1">
+        <Text
+          className="text-sm font-t3-bold text-foreground-muted"
+          style={androidWallpaperTextShadow(isDark)}
+        >
+          {gt`This device`.toUpperCase()}
+        </Text>
+      </View>
+      {Platform.OS === "android" || Platform.OS === "ios" ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={26}
+          blurRadius={16}
+          refraction={0.18}
+          className="overflow-hidden"
+        >
+          {cardBody}
+        </GlassSurface>
+      ) : (
+        <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+          {cardBody}
+        </View>
+      )}
+    </View>
+  );
+}

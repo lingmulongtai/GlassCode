@@ -21,6 +21,8 @@ import { resetRootStack } from "../../lib/root-stack-reset";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { environmentCatalog } from "../../connection/catalog";
 import { accountSheetPresentedAtom, openAccount } from "../layout/account-presentation";
+import { setMobileHostEnabled } from "../mobile-host/mobileHostController";
+import { pushSettingsPage } from "../settings/settings-navigation";
 
 // Backgrounds match the native splash and the edges of the welcome artwork.
 const palettes = {
@@ -46,6 +48,7 @@ export function WelcomeRouteScreen() {
   const insets = useSafeAreaInsets();
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
+  const useThisDevice = gt`Use this device (no PC)`;
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
@@ -159,6 +162,24 @@ export function WelcomeRouteScreen() {
               style={{ fontSize: 15, color: colors.muted, textDecorationColor: colors.underline }}
             >
               {pair}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={useThisDevice}
+            accessibilityHint={gt`Run chats directly on this device with your own API keys`}
+            onPress={() => {
+              pushSettingsPage(navigation, "SettingsMobileHost");
+              void setMobileHostEnabled(true);
+            }}
+            className="min-h-[46px] w-full flex-row items-center justify-center gap-2 px-4 py-2 active:opacity-70"
+          >
+            <SymbolView name="iphone" size={15} tintColor={colors.muted} type="monochrome" />
+            <Text
+              className="text-center underline"
+              style={{ fontSize: 15, color: colors.muted, textDecorationColor: colors.underline }}
+            >
+              {useThisDevice}
             </Text>
           </Pressable>
         </WelcomeIntro>

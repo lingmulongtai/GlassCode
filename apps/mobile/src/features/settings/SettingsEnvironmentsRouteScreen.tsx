@@ -13,6 +13,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 
 import { SettingsScreen } from "./components/SettingsScreen";
 import { EnvironmentFleetUpdatesSection } from "./EnvironmentFleetUpdatesSection";
+import { MobileHostSection } from "../mobile-host/MobileHostSection";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -150,6 +151,9 @@ export function SettingsEnvironmentsRouteScreen() {
           connectedEnvironments={connectedEnvironments}
           onOpenEnvironment={openEnvironment}
         />
+        <View collapsable={false} className="mb-5">
+          <MobileHostSection />
+        </View>
         {pinnedEnvironments.length > 0 ? (
           <View collapsable={false} className="mb-5 gap-3">
             <View className="px-1">

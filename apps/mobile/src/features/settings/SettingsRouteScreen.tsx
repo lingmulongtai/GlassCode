@@ -39,6 +39,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGlassCodeAutoUpdate } from "../updates/glasscode-auto-updater";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
@@ -134,6 +135,7 @@ function ConfiguredSettingsRouteScreen() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const mobileHost = useMobileHostState();
   const accountLabel = !isLoaded
     ? gt`Checking`
     : !isSignedIn
@@ -152,6 +154,11 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        thisDeviceRow(
+          gt`This device`,
+          mobileHost.config.enabled ? gt`Active` : gt`Off`,
+          mobileHost.config.deviceKind === "tablet",
+        ),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         notificationsRow(gt`Notifications`),
       ]}
@@ -162,10 +169,16 @@ function ConfiguredSettingsRouteScreen() {
 function LocalSettingsRouteScreen() {
   const gt = useGT();
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const mobileHost = useMobileHostState();
   return (
     <SettingsList
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        thisDeviceRow(
+          gt`This device`,
+          mobileHost.config.enabled ? gt`Active` : gt`Off`,
+          mobileHost.config.deviceKind === "tablet",
+        ),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         notificationsRow(gt`Notifications`),
       ]}
@@ -181,6 +194,17 @@ function environmentsRow(label: string, count: number): SettingsListRow {
     value: `${count}`,
     valuePosition: "trailing",
     target: "SettingsEnvironments",
+  };
+}
+
+function thisDeviceRow(label: string, value: string, isTablet: boolean): SettingsListRow {
+  return {
+    id: "SettingsMobileHost",
+    icon: isTablet || (Platform.OS === "ios" && Platform.isPad) ? "ipad" : "iphone",
+    label,
+    value,
+    valuePosition: "trailing",
+    target: "SettingsMobileHost",
   };
 }
 

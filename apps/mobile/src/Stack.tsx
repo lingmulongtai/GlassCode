@@ -143,6 +143,7 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsMobileHostRouteScreen } from "./features/mobile-host/SettingsMobileHostRouteScreen";
 import { SettingsChatDefaultComputerRouteScreen } from "./features/settings/SettingsChatDefaultComputerRouteScreen";
 import { SettingsChatDefaultModelRouteScreen } from "./features/settings/SettingsChatDefaultModelRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
@@ -219,6 +220,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsMobileHost: msg("This device"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
   SettingsAccessClient: msg("Client"),
@@ -322,6 +324,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsMobileHost: createNativeStackScreen({
+    screen: SettingsMobileHostRouteScreen,
+    linking: "settings/this-device",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({

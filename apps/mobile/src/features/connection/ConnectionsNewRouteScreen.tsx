@@ -39,6 +39,7 @@ import {
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
+import { UseThisDeviceCard } from "../mobile-host/UseThisDeviceCard";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { openAccount } from "../layout/account-presentation";
 
@@ -397,6 +398,7 @@ function PairingForm({
             </View>
           </View>
 
+          {!routeFor ? <UseThisDeviceCard /> : null}
           {account === "signed-in" ? <T3ConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>

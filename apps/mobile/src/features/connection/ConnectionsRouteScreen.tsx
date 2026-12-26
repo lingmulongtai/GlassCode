@@ -16,6 +16,7 @@ import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { TailscalePromptSettings } from "./TailscalePromptSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
+import { MobileHostSection } from "../mobile-host/MobileHostSection";
 
 export function ConnectionsRouteScreen() {
   const gt = useGT();
@@ -73,6 +74,7 @@ export function ConnectionsRouteScreen() {
         }}
       >
         <View collapsable={false} className="gap-5">
+          <MobileHostSection />
           {pinnedEnvironments.length > 0 ? (
             <View collapsable={false} className="gap-3">
               <View className="px-1">

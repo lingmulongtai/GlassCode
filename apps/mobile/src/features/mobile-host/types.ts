@@ -482,11 +482,50 @@ export function resolveMobileHostProviderModels(
   if (config.models !== undefined && config.models.length > 0) {
     return config.models;
   }
-  if (config.id === "custom" && config.customModel?.trim()) {
-    const slug = config.customModel.trim();
-    return [{ slug, name: slug, shortName: slug, isDefault: true, supportsVision: true }];
+  const trimmedCustom = config.customModel?.trim();
+  if (config.id === "custom") {
+    if (trimmedCustom) {
+      return [
+        {
+          slug: trimmedCustom,
+          name: trimmedCustom,
+          shortName: trimmedCustom,
+          isDefault: true,
+          supportsVision: true,
+        },
+      ];
+    }
+    return MOBILE_HOST_MODEL_PRESETS.custom;
   }
-  return MOBILE_HOST_MODEL_PRESETS[config.id];
+  const presets = MOBILE_HOST_MODEL_PRESETS[config.id];
+  if (!trimmedCustom) {
+    return presets;
+  }
+  const matchesPreset = presets.some((preset) => preset.slug === trimmedCustom);
+  if (matchesPreset) {
+    return presets.map((preset) => ({
+      ...preset,
+      isDefault: preset.slug === trimmedCustom,
+    }));
+  }
+  return [
+    {
+      slug: trimmedCustom,
+      name: trimmedCustom,
+      shortName: trimmedCustom,
+      isDefault: true,
+      supportsVision: true,
+    },
+    ...presets.map((preset) => ({
+      ...preset,
+      isDefault: false,
+    })),
+  ];
+}
+
+export function getMobileHostSelectedModelSlug(config: MobileHostProviderConfig): string {
+  const models = resolveMobileHostProviderModels(config);
+  return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? "";
 }
 
 function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
