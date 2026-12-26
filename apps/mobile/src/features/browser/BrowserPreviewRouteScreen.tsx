@@ -57,9 +57,10 @@ function BrowserUnavailableScreen({ onClose }: { readonly onClose: () => void })
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   return (
     <View
-      className="flex-1 bg-sheet"
+      className={isGlassPlatform ? "flex-1 bg-transparent" : "flex-1 bg-sheet"}
       style={{ paddingTop: contentTopInset, paddingBottom: insets.bottom }}
     >
       <SheetHeader

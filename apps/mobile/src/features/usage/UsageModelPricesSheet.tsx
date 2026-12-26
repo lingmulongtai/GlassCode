@@ -5,7 +5,8 @@ import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import type { ModelTotals } from "@t3tools/shared/usageMerge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
@@ -502,7 +503,9 @@ function EnvironmentTargetSelector(props: {
             onPress={props.onSelectAll}
             className={cn(
               "min-h-9 flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-70",
-              allSelected ? "border-primary bg-primary/15" : "border-border-subtle bg-card",
+              allSelected
+                ? "border-primary bg-primary/15"
+                : "border-border-subtle bg-card android:bg-subtle ios:bg-subtle",
               disabled && "opacity-50",
             )}
           >
@@ -538,7 +541,7 @@ function EnvironmentTargetSelector(props: {
                   ? isUnavailable
                     ? "border-border bg-subtle"
                     : "border-primary bg-primary/15"
-                  : "border-border-subtle bg-card",
+                  : "border-border-subtle bg-card android:bg-subtle ios:bg-subtle",
                 disabled && "opacity-50",
               )}
             >
@@ -1219,7 +1222,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
                       ) : null
                     }
                   />
-                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card">
+                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card android:bg-subtle ios:bg-subtle">
                     {suggestedModels.map((item, index) => {
                       const isChecked = !deselectedSuggestions.has(item.model.model);
                       const actionSummary = formatSuggestionSummary(item.suggestion, locale, m);
@@ -1344,7 +1347,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
                       suggestedModels.length > 0 ? gt`Other unpriced models` : gt`Unpriced models`
                     }
                   />
-                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card">
+                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card android:bg-subtle ios:bg-subtle">
                     {otherUnpricedModels.map((model, index) => {
                       const tokenText = formatTokens(model.totalTokens, locale);
                       return (
@@ -1398,7 +1401,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
               <View className="gap-2">
                 <SectionLabel title={gt`Custom prices & mappings`} />
                 {customModels.length > 0 ? (
-                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card">
+                  <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card android:bg-subtle ios:bg-subtle">
                     {customModels.map((modelId, index) => {
                       const matched = modelByName.get(modelId);
                       const status = describeModelPricing(selectedTargets, modelId);
@@ -1470,7 +1473,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
                       fromOverview: true,
                     })
                   }
-                  className="flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3.5 py-3 active:opacity-70"
+                  className="flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3.5 py-3 active:opacity-70 android:bg-subtle ios:bg-subtle"
                 >
                   <SymbolView name="plus" size={16} tintColorClassName="accent-primary-text" />
                   <Text className="flex-1 text-sm font-t3-medium text-primary-text">
@@ -1533,7 +1536,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
                   />
                 </View>
               ) : (
-                <View className="flex-row items-center gap-3 rounded-2xl border border-border-subtle bg-card px-3.5 py-3">
+                <View className="flex-row items-center gap-3 rounded-2xl border border-border-subtle bg-card px-3.5 py-3 android:bg-subtle ios:bg-subtle">
                   {resolvedEditorProvider !== undefined ? (
                     <ProviderIcon provider={providerIconKey(resolvedEditorProvider)} size={20} />
                   ) : (
@@ -1698,7 +1701,7 @@ export function UsageModelPricesSheet(props: UsageModelPricesSheetProps) {
                   {quickPickAliasModels.length > 0 ? (
                     <View className="gap-2">
                       <SectionLabel title={gt`Priced models`} />
-                      <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card">
+                      <View className="overflow-hidden rounded-2xl border border-border-subtle bg-card android:bg-subtle ios:bg-subtle">
                         {quickPickAliasModels.map((candidate, index) => {
                           const isPicked = effectiveAliasInput.trim() === candidate.model;
                           return (

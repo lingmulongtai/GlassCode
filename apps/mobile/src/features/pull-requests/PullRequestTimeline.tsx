@@ -39,13 +39,14 @@ function TimelineEvent(props: {
   children: ReactNode;
 }) {
   const { themeVariables: colors } = useAppearancePreferences();
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   return (
     <PullRequestEntryRow
       leading={
         <>
           <View
             className={
-              Platform.OS === "android" || Platform.OS === "ios"
+              isGlassPlatform
                 ? "absolute top-8 bottom-0 w-px bg-border-subtle"
                 : "absolute top-0 bottom-0 w-px bg-border-subtle"
             }
@@ -104,7 +105,7 @@ function TimelineComment({
   const messages = useMessages();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
@@ -117,7 +118,7 @@ function TimelineComment({
     hasBody && long ? (
       <PullRequestBodyToggle
         expanded={expanded}
-        fadeColor={isAndroid ? undefined : colors["--color-grouped-card"]}
+        fadeColor={isGlassPlatform ? undefined : colors["--color-grouped-card"]}
         onPress={() => setExpanded(!expanded)}
       />
     ) : null;
@@ -182,7 +183,7 @@ function TimelineComment({
         </Text>
       ) : null}
       {hasBody ? (
-        isAndroid ? (
+        isGlassPlatform ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="wallpaper"
@@ -247,6 +248,7 @@ export function pullRequestTimelineRows(
   newestFirst: boolean,
   resolve: MessageResolver,
 ) {
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   const linkTarget = parsePullRequestAnchor(params.navigationUrl);
   const threads = pullRequestConversationThreads(activity);
   const discussionIds = new Set(
@@ -272,147 +274,103 @@ export function pullRequestTimelineRows(
           />
         ),
       })),
-    ...threads.map((thread) => ({
-      key: `discussion:${thread.id}`,
-      date: thread.comments[0]?.createdAt ?? "",
-      content: (
-        <TimelineEvent icon="text.bubble" tone={thread.isResolved ? "success" : undefined}>
-          <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-            <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
-            <Text className="flex-1 text-sm">
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> started a discussion</Text>
-              </T>
-            </Text>
-            {thread.comments[0] ? (
-              <Text className="text-2xs text-foreground-tertiary">
-                <RelativeTime timestamp={thread.comments[0].createdAt} />
+    ...threads.map((thread) => {
+      const discussionAccessibilityLabel =
+        thread.path === null
+          ? thread.isResolved
+            ? resolve(msg("Open resolved discussion in the overview"))
+            : resolve(msg("Open unresolved discussion in the overview"))
+          : thread.isResolved
+            ? resolve(msg`Open resolved discussion in ${{ path: thread.path }}`)
+            : resolve(msg`Open unresolved discussion in ${{ path: thread.path }}`);
+      const openDiscussion = () =>
+        navigation.navigate("PullRequestDiscussion", {
+          ...params,
+          discussionId: thread.id,
+        });
+      const discussionBody = (
+        <>
+          <View className="flex-row items-center gap-2">
+            {thread.path === null ? (
+              <Text className="flex-1 text-xs">
+                <T>Overview</T>
               </Text>
-            ) : null}
+            ) : (
+              <>
+                <SymbolView name="doc.text" size={14} tintColorClassName="accent-icon-muted" />
+                <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
+                  {thread.path}
+                  {thread.line ? `:${thread.line}` : ""}
+                </Text>
+              </>
+            )}
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           </View>
-          {Platform.OS === "android" || Platform.OS === "ios" ? (
-            <GlassSurface
-              tuningGroup="containers"
-              backdropChannel="wallpaper"
-              cornerRadius={16}
-              blurRadius={16}
-              refraction={0.18}
-            >
+          <Text className="text-xs text-foreground-muted">
+            {thread.isResolved
+              ? resolve(msg({ context: "review thread state" })`Resolved`)
+              : resolve(msg({ context: "review thread state" })`Unresolved`)}
+            {thread.isOutdated
+              ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
+              : ""}{" "}
+            · {discussionCommentCountLabel(thread.commentCount ?? thread.comments.length, resolve)}
+          </Text>
+        </>
+      );
+
+      return {
+        key: `discussion:${thread.id}`,
+        date: thread.comments[0]?.createdAt ?? "",
+        content: (
+          <TimelineEvent icon="text.bubble" tone={thread.isResolved ? "success" : undefined}>
+            <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
+              <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
+              <Text className="flex-1 text-sm">
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> started a discussion</Text>
+                </T>
+              </Text>
+              {thread.comments[0] ? (
+                <Text className="text-2xs text-foreground-tertiary">
+                  <RelativeTime timestamp={thread.comments[0].createdAt} />
+                </Text>
+              ) : null}
+            </View>
+            {isGlassPlatform ? (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                cornerRadius={16}
+                blurRadius={16}
+                refraction={0.18}
+                className="overflow-hidden"
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={discussionAccessibilityLabel}
+                  onPress={openDiscussion}
+                  className="gap-2 p-3 active:opacity-70"
+                >
+                  {discussionBody}
+                </Pressable>
+              </GlassSurface>
+            ) : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={
-                  thread.path === null
-                    ? thread.isResolved
-                      ? resolve(msg("Open resolved discussion in the overview"))
-                      : resolve(msg("Open unresolved discussion in the overview"))
-                    : thread.isResolved
-                      ? resolve(msg`Open resolved discussion in ${{ path: thread.path }}`)
-                      : resolve(msg`Open unresolved discussion in ${{ path: thread.path }}`)
-                }
-                onPress={() =>
-                  navigation.navigate("PullRequestDiscussion", {
-                    ...params,
-                    discussionId: thread.id,
-                  })
-                }
-                className="gap-2 p-3 active:opacity-70"
+                accessibilityLabel={discussionAccessibilityLabel}
+                onPress={openDiscussion}
+                className="gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
               >
-                <View className="flex-row items-center gap-2">
-                  {thread.path === null ? (
-                    <Text className="flex-1 text-xs">
-                      <T>Overview</T>
-                    </Text>
-                  ) : (
-                    <>
-                      <SymbolView
-                        name="doc.text"
-                        size={14}
-                        tintColorClassName="accent-icon-muted"
-                      />
-                      <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
-                        {thread.path}
-                        {thread.line ? `:${thread.line}` : ""}
-                      </Text>
-                    </>
-                  )}
-                  <SymbolView
-                    name="chevron.right"
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                </View>
-                <Text className="text-xs text-foreground-muted">
-                  {thread.isResolved
-                    ? resolve(msg({ context: "review thread state" })`Resolved`)
-                    : resolve(msg({ context: "review thread state" })`Unresolved`)}
-                  {thread.isOutdated
-                    ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
-                    : ""}{" "}
-                  ·{" "}
-                  {discussionCommentCountLabel(
-                    thread.commentCount ?? thread.comments.length,
-                    resolve,
-                  )}
-                </Text>
+                {discussionBody}
               </Pressable>
-            </GlassSurface>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                thread.path === null
-                  ? thread.isResolved
-                    ? resolve(msg("Open resolved discussion in the overview"))
-                    : resolve(msg("Open unresolved discussion in the overview"))
-                  : thread.isResolved
-                    ? resolve(msg`Open resolved discussion in ${{ path: thread.path }}`)
-                    : resolve(msg`Open unresolved discussion in ${{ path: thread.path }}`)
-              }
-              onPress={() =>
-                navigation.navigate("PullRequestDiscussion", {
-                  ...params,
-                  discussionId: thread.id,
-                })
-              }
-              className="gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-            >
-              <View className="flex-row items-center gap-2">
-                {thread.path === null ? (
-                  <Text className="flex-1 text-xs">
-                    <T>Overview</T>
-                  </Text>
-                ) : (
-                  <>
-                    <SymbolView name="doc.text" size={14} tintColorClassName="accent-icon-muted" />
-                    <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
-                      {thread.path}
-                      {thread.line ? `:${thread.line}` : ""}
-                    </Text>
-                  </>
-                )}
-                <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-              </View>
-              <Text className="text-xs text-foreground-muted">
-                {thread.isResolved
-                  ? resolve(msg({ context: "review thread state" })`Resolved`)
-                  : resolve(msg({ context: "review thread state" })`Unresolved`)}
-                {thread.isOutdated
-                  ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
-                  : ""}{" "}
-                ·{" "}
-                {discussionCommentCountLabel(
-                  thread.commentCount ?? thread.comments.length,
-                  resolve,
-                )}
-              </Text>
-            </Pressable>
-          )}
-        </TimelineEvent>
-      ),
-    })),
+            )}
+          </TimelineEvent>
+        ),
+      };
+    }),
     ...activity.commits.map((commit) => ({
       key: `commit:${commit.oid}`,
       date: commit.committedDate,

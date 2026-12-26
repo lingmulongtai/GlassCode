@@ -297,7 +297,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         }
       >
         {!target ? (
-          <View className="rounded-[22px] border border-border bg-card px-4 py-5">
+          <View className="rounded-[22px] border border-border bg-card px-4 py-5 android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle">
             <Text className="text-base font-t3-bold text-foreground">
               <T>No selection</T>
             </Text>
@@ -320,7 +320,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
               </Text>
             </View>
 
-            <View className="overflow-hidden rounded-[22px] border border-border bg-card">
+            <View className="overflow-hidden rounded-[22px] border border-border bg-card android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle">
               <ScrollView
                 horizontal
                 bounces={false}
@@ -344,7 +344,12 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       return (
                         <View
                           key={line.id}
-                          className={cn("flex-row items-start", changeTone(line.change))}
+                          className={cn(
+                            "flex-row items-start",
+                            changeTone(line.change),
+                            line.change === "context" &&
+                              "android:bg-transparent ios:bg-transparent",
+                          )}
                           style={{ height: codeSurface.rowHeight }}
                         >
                           <ReviewChangeBar change={line.change} height={codeSurface.rowHeight} />
@@ -372,7 +377,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
               <Text className="text-sm font-t3-bold text-foreground">
                 <T context="noun, field label">Comment</T>
               </Text>
-              <View className="min-h-[132px] flex-1 overflow-hidden rounded-[20px] border border-border bg-card">
+              <View className="min-h-[132px] flex-1 overflow-hidden rounded-[20px] border border-border bg-card android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle">
                 <View className="min-h-0 flex-1 px-4 pt-3.5">
                   <TextInputWrapper onPaste={handleNativePaste} style={{ flex: 1, minHeight: 0 }}>
                     <TextInput
