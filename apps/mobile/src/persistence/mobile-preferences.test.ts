@@ -450,6 +450,25 @@ describe("mobile voice preferences persistence", () => {
     }),
   );
 
+  it.effect("persists and sanitizes clientPromptSuggestionsEnabled", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({ clientPromptSuggestionsEnabled: false });
+      expect(yield* store.load).toEqual({ clientPromptSuggestionsEnabled: false });
+
+      yield* store.savePatch({ clientPromptSuggestionsEnabled: true });
+      expect(yield* store.load).toEqual({ clientPromptSuggestionsEnabled: true });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          clientPromptSuggestionsEnabled: "on",
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
+
   it.effect(
     "caches sanitized preferences in memory and skips redundant fallback deletes after cleanup",
     () =>

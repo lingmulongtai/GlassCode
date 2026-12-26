@@ -13,6 +13,7 @@ import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
 import { Platform, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -23,6 +24,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig, useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import {
+  hasAntigravityProvider,
+  pickRecommendedPromptSuggestionModel,
   resolveEffectivePromptSuggestionLanguage,
   toServerPromptSuggestionLanguage,
   type MobilePromptSuggestionLanguage,
@@ -142,6 +145,9 @@ export function SettingsPromptSuggestionModelRouteScreen({
     null,
   );
 
+  const hasAntigravity = hasAntigravityProvider(config);
+  const recommended = pickRecommendedPromptSuggestionModel(config);
+
   const choose = (selection: ModelSelection | null) => {
     if (canUpdate && chosen !== undefined) {
       void updateSettings({
@@ -160,7 +166,15 @@ export function SettingsPromptSuggestionModelRouteScreen({
       selected={chosen ?? null}
       defaultOption={{
         label: gt`Automatic`,
-        footer: gt`Automatic uses the chat provider when it supports text generation, or falls back to another ready text-generation model on this machine. Choosing a specific model sends it the latest request and reply after each turn.`,
+        ...(hasAntigravity
+          ? {
+              description: gt`Official T3 Code servers skip Antigravity suggestions on Automatic.`,
+            }
+          : {}),
+        footer:
+          hasAntigravity && recommended
+            ? gt`Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Pick a fast model like ${{ model: `${recommended.providerLabel} · ${recommended.label}` }} to enable server-side suggestions for Antigravity chats.`
+            : gt`Automatic uses the chat provider when it supports text generation, or falls back to another ready text-generation model on this machine. Choosing a specific model sends it the latest request and reply after each turn.`,
       }}
       emptyDetail={gt`Connect a provider on this environment first.`}
       onSelect={choose}
@@ -267,9 +281,27 @@ export function SettingsPromptSuggestionLanguageRouteScreen() {
   );
 }
 
+function useClientPromptSuggestionsPreference() {
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const clientFallbackEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.clientPromptSuggestionsEnabled !== false
+    : true;
+  const setClientFallbackEnabled = (value: boolean) => {
+    void savePreferences({ clientPromptSuggestionsEnabled: value });
+  };
+  return { preferencesReady, clientFallbackEnabled, setClientFallbackEnabled };
+}
+
 export function PromptSuggestionLanguageSection() {
   const gt = useGT();
   const { preferencesReady, preference } = usePromptSuggestionLanguagePreference();
+  const {
+    preferencesReady: fallbackReady,
+    clientFallbackEnabled,
+    setClientFallbackEnabled,
+  } = useClientPromptSuggestionsPreference();
   return (
     <SettingsSection title={gt`Prompt suggestions`}>
       <SettingsRow
@@ -278,6 +310,14 @@ export function PromptSuggestionLanguageSection() {
         value={formatSuggestionLanguageLabel(preference, gt)}
         target="SettingsPromptSuggestionLanguage"
         disabled={!preferencesReady}
+      />
+      <SettingsSwitchRow
+        icon="bolt.circle"
+        label={gt`Client-side AI fallback`}
+        subtitle={gt`Generate real AI suggestions on mobile when the connected server does not send one (such as Antigravity on official T3 Code servers).`}
+        value={clientFallbackEnabled}
+        disabled={!fallbackReady}
+        onValueChange={setClientFallbackEnabled}
       />
     </SettingsSection>
   );
@@ -294,6 +334,11 @@ export function PromptSuggestionSection(props: {
   const { environmentId } = props;
   const { config, canUpdate, updateSettings } = useSuggestionSettings(environmentId);
   const { preferencesReady, preference } = usePromptSuggestionLanguagePreference(environmentId);
+  const {
+    preferencesReady: fallbackReady,
+    clientFallbackEnabled,
+    setClientFallbackEnabled,
+  } = useClientPromptSuggestionsPreference();
   const chosen = config?.settings.promptSuggestionModelSelection;
   const supportsServerSettings = Boolean(config && chosen !== undefined);
   if (!supportsServerSettings && !props.showLanguageRow) return null;
@@ -304,12 +349,23 @@ export function PromptSuggestionSection(props: {
     buildModelOptions(config, chosen, undefined, null).find((option) =>
       sameModelSelection(chosen, option.selection),
     );
+  const hasAntigravity = hasAntigravityProvider(config);
+  const recommended =
+    supportsServerSettings && enabled && chosen === null && hasAntigravity
+      ? pickRecommendedPromptSuggestionModel(config)
+      : null;
+  const antigravityAutomaticFooter =
+    supportsServerSettings && enabled && chosen === null && hasAntigravity
+      ? recommended
+        ? gt`Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Tap above to save a fast suggestion model on this computer, or keep Client-side AI fallback on.`
+        : gt`Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Connect a fast provider such as Codex or Claude on this computer to enable suggestions.`
+      : undefined;
   const title = props.showComputerInTitle
     ? gt`Prompt suggestions · ${{ computer: props.label }}`
     : gt`Prompt suggestions`;
 
   return (
-    <SettingsSection title={title}>
+    <SettingsSection title={title} footer={antigravityAutomaticFooter}>
       {supportsServerSettings && config ? (
         <SettingsSwitchRow
           icon="text.bubble"
@@ -325,13 +381,23 @@ export function PromptSuggestionSection(props: {
         />
       ) : null}
       {props.showLanguageRow ? (
-        <SettingsRow
-          icon="globe"
-          label={gt`Suggestion language`}
-          value={formatSuggestionLanguageLabel(preference, gt)}
-          target="SettingsPromptSuggestionLanguage"
-          disabled={!preferencesReady}
-        />
+        <>
+          <SettingsRow
+            icon="globe"
+            label={gt`Suggestion language`}
+            value={formatSuggestionLanguageLabel(preference, gt)}
+            target="SettingsPromptSuggestionLanguage"
+            disabled={!preferencesReady}
+          />
+          <SettingsSwitchRow
+            icon="bolt.circle"
+            label={gt`Client-side AI fallback`}
+            subtitle={gt`Generate real AI suggestions on mobile when the connected server does not send one (such as Antigravity on official T3 Code servers).`}
+            value={clientFallbackEnabled}
+            disabled={!fallbackReady}
+            onValueChange={setClientFallbackEnabled}
+          />
+        </>
       ) : null}
       {supportsServerSettings && enabled ? (
         <ListRow
@@ -344,6 +410,19 @@ export function PromptSuggestionSection(props: {
           }
           disabled={!canUpdate}
           onPress={() => navigation.navigate("SettingsPromptSuggestionModel", { environmentId })}
+        />
+      ) : null}
+      {recommended && canUpdate ? (
+        <ListActionRow
+          icon="bolt.circle"
+          label={gt`Use recommended fast model`}
+          description={`${recommended.providerLabel} · ${recommended.label}`}
+          onPress={() => {
+            void updateSettings({
+              environmentId,
+              input: { patch: { promptSuggestionModelSelection: recommended.selection } },
+            });
+          }}
         />
       ) : null}
     </SettingsSection>

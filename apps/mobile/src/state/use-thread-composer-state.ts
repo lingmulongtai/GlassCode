@@ -4,7 +4,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope, usePreparedConnection } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
@@ -22,7 +22,15 @@ import {
 import {
   EMPTY_MOBILE_PROMPT_SUGGESTIONS,
   mobilePromptSuggestions,
+  resolveEffectivePromptSuggestionLanguage,
 } from "./mobile-prompt-suggestion";
+import {
+  useMobilePromptSuggestions,
+  type ClientPromptSuggestionRuntime,
+} from "./use-mobile-prompt-suggestions";
+import { environmentProjects } from "./projects";
+import { serverEnvironment } from "./server";
+import { terminalEnvironment } from "./terminal";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
@@ -41,6 +49,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isDelegatedAppThread,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -136,7 +145,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import {
   useSelectedQuietThreadStructure,
@@ -164,6 +173,20 @@ const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
 );
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
+
+const MOBILE_CLIENT_PROMPT_SUGGESTION_RUNTIME: ClientPromptSuggestionRuntime = {
+  registry: appAtomRegistry,
+  terminalAtoms: terminalEnvironment,
+  canOperateTerminal: (environmentId) =>
+    readEnvironmentScope(environmentId, AuthTerminalOperateScope),
+  readServerConfig: (environmentId) =>
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  readWorkspaceRoots: (environmentId) =>
+    appAtomRegistry
+      .get(environmentProjects.environmentProjectsAtom(environmentId))
+      .map((project) => project.workspaceRoot),
+  hasDraftText: (draftKey) => getComposerDraftSnapshot(draftKey).text.trim().length > 0,
+};
 
 export function appendReviewCommentToDraft(
   input: {
@@ -259,6 +282,7 @@ export function useThreadComposerState(input: {
       ?.tailscalePeer,
   );
   const resolve = useMessages();
+  const appLocale = useLocale();
   const selectedThreadProjection = useSelectedQuietThreadStructure();
   const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
@@ -502,23 +526,74 @@ export function useThreadComposerState(input: {
   );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
-  const promptSuggestions =
-    serverConfig?.settings?.promptSuggestionsEnabled !== true ||
-    selectedThreadDetailBehindShell ||
-    activeThreadBusy ||
-    selectedThreadQueuedMessages.length > 0 ||
-    selectedThreadPendingAcknowledgedMessages.length > 0 ||
-    isCompacting ||
-    queuedRunEdit !== null ||
-    selectedDraft.freshContext === true
-      ? EMPTY_MOBILE_PROMPT_SUGGESTIONS
-      : mobilePromptSuggestions({
-          prediction: offeredPromptSuggestion(
-            promptSuggestionQuery.data,
-            latestRun,
-            selectedThreadProjection?.projection.runs ?? [],
-          ),
-        });
+  const canOfferPromptSuggestions =
+    serverConfig?.settings?.promptSuggestionsEnabled === true &&
+    !selectedThreadDetailBehindShell &&
+    !activeThreadBusy &&
+    selectedThreadQueuedMessages.length === 0 &&
+    selectedThreadPendingAcknowledgedMessages.length === 0 &&
+    !isCompacting &&
+    queuedRunEdit === null &&
+    selectedDraft.freshContext !== true;
+  const serverPromptPrediction = canOfferPromptSuggestions
+    ? offeredPromptSuggestion(
+        promptSuggestionQuery.data,
+        latestRun,
+        selectedThreadProjection?.projection.runs ?? [],
+      )
+    : null;
+  const serverPromptSuggestions = mobilePromptSuggestions({ prediction: serverPromptPrediction });
+  const latestRunMessages =
+    latestRun !== null && selectedThreadMessages !== undefined
+      ? selectedThreadMessages.filter((message) => message.runId === latestRun.runId)
+      : undefined;
+  const latestRunUserMessage = latestRunMessages?.findLast((message) => message.role === "user");
+  const latestRunAssistantMessage = latestRunMessages?.findLast(
+    (message) => message.role === "assistant" && !message.streaming,
+  );
+  const savedPreferences = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value
+    : undefined;
+  const effectiveSuggestionLanguage = resolveEffectivePromptSuggestionLanguage({
+    localPreference: savedPreferences?.promptSuggestionLanguage,
+    serverPreference: serverConfig?.settings?.promptSuggestionLanguage,
+  });
+  const clientPromptSuggestions = useMobilePromptSuggestions({
+    enabled: canOfferPromptSuggestions,
+    clientFallbackEnabled: savedPreferences?.clientPromptSuggestionsEnabled !== false,
+    connected: selectedEnvironmentRuntime?.connectionState === "connected",
+    environmentId: selectedThread?.environmentId ?? null,
+    threadId: selectedThread?.id ?? null,
+    projectId: selectedThread?.projectId ?? null,
+    isDelegatedThread: selectedThread
+      ? isDelegatedAppThread({
+          lineage: selectedThread.lineage,
+          ...(selectedThread.delegatedFrom != null
+            ? { delegatedFrom: selectedThread.delegatedFrom }
+            : {}),
+        })
+      : false,
+    latestRun,
+    hasServerPrediction: serverPromptSuggestions.length > 0,
+    hasServerConfig: serverConfig != null,
+    latestUserText: latestRunUserMessage?.text ?? null,
+    latestUserIsAutomated:
+      latestRunUserMessage !== undefined &&
+      (latestRunUserMessage.createdBy !== "user" ||
+        latestRunUserMessage.scheduledTaskId !== undefined ||
+        latestRunUserMessage.notification !== undefined ||
+        latestRunUserMessage.idleCompaction !== undefined),
+    latestAssistantText: latestRunAssistantMessage?.text ?? null,
+    languagePreference: effectiveSuggestionLanguage,
+    appLocale,
+    composerDraftKey,
+    runtime: MOBILE_CLIENT_PROMPT_SUGGESTION_RUNTIME,
+  });
+  const promptSuggestions = !canOfferPromptSuggestions
+    ? EMPTY_MOBILE_PROMPT_SUGGESTIONS
+    : serverPromptSuggestions.length > 0
+      ? serverPromptSuggestions
+      : clientPromptSuggestions;
   const promptSuggestion = promptSuggestions[0] ?? null;
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =

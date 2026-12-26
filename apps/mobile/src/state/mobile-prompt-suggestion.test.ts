@@ -1,18 +1,87 @@
-import { RunId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  type ServerConfig,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   SUPPORTED_SUGGESTION_LOCALES,
+  buildClientPromptSuggestionPrompt,
   detectConversationLanguage,
+  hasAntigravityProvider,
   isMobilePromptSuggestionLanguage,
   mobilePromptSuggestions,
   normalizeSuggestionLocale,
+  parseClientPromptSuggestionsOutput,
+  pickClientPromptSuggestionCliCandidates,
+  pickRecommendedPromptSuggestionModel,
   resolveEffectivePromptSuggestionLanguage,
   resolveSuggestionLanguage,
+  shouldGenerateClientPromptSuggestion,
   toServerPromptSuggestionLanguage,
 } from "./mobile-prompt-suggestion";
 
 const runId = RunId.make("current");
+
+function makeProvider(
+  overrides: Omit<Partial<ServerProvider>, "instanceId" | "driver"> & {
+    readonly instanceId: string;
+    readonly driver: string;
+  },
+): ServerProvider {
+  const { instanceId, driver, ...rest } = overrides;
+  return {
+    enabled: true,
+    installed: true,
+    version: "2.1.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-26T00:00:00.000Z",
+    availability: "available",
+    supportsTextGeneration: true,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...rest,
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+  } as ServerProvider;
+}
+
+function makeServerConfig(
+  providers: ReadonlyArray<ServerProvider>,
+  settingsOverrides?: Partial<ServerConfig["settings"]>,
+): ServerConfig {
+  return {
+    environment: {
+      environmentId: EnvironmentId.make("env-1"),
+      label: "MacBook",
+      platform: { os: "darwin", arch: "arm64" },
+      serverVersion: "0.2.0",
+      capabilities: {
+        fileAttachments: {},
+        sideChats: true,
+        freshContext: true,
+      },
+    },
+    cwd: "/workspace/app",
+    keybindingsConfigPath: "/tmp/keybindings.json",
+    keybindings: [],
+    issues: [],
+    providers: [...providers],
+    availableEditors: [],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      ...settingsOverrides,
+    },
+  } as unknown as ServerConfig;
+}
 
 describe("prompt suggestion language helpers", () => {
   it("normalizes locale variants and falls back to en", () => {
@@ -144,5 +213,327 @@ describe("mobilePromptSuggestions", () => {
 
   it("returns empty rather than canned static strings when no server prediction exists", () => {
     expect(mobilePromptSuggestions({ prediction: null })).toEqual([]);
+  });
+});
+
+describe("shouldGenerateClientPromptSuggestion", () => {
+  it("skips non-completed runs, delegated threads, non-empty drafts, and automated prompts", () => {
+    const base = {
+      runStatus: "completed",
+      isDelegatedThread: false,
+      hasDraftText: false,
+      latestUserText: "Refactor the parser",
+      latestAssistantText:
+        "I refactored the parser and updated the unit tests. Would you like me to commit this?",
+    };
+    expect(shouldGenerateClientPromptSuggestion(base)).toBe(true);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, runStatus: "running" })).toBe(false);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, runStatus: "failed" })).toBe(false);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, runStatus: "cancelled" })).toBe(false);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, isDelegatedThread: true })).toBe(false);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, hasDraftText: true })).toBe(false);
+    expect(shouldGenerateClientPromptSuggestion({ ...base, latestUserIsAutomated: true })).toBe(
+      false,
+    );
+    expect(shouldGenerateClientPromptSuggestion({ ...base, latestUserText: "/compact" })).toBe(
+      false,
+    );
+    expect(shouldGenerateClientPromptSuggestion({ ...base, latestAssistantText: "   " })).toBe(
+      false,
+    );
+  });
+
+  it("skips trivial conversation closings and tiny replies without continuation cues", () => {
+    const closingReplies = [
+      "どういたしまして！",
+      "了解しました。",
+      "承知いたしました",
+      "You're welcome!",
+      "Got it.",
+      "Thanks!",
+      "OK",
+      "Done.",
+    ];
+    for (const latestAssistantText of closingReplies) {
+      expect(
+        shouldGenerateClientPromptSuggestion({
+          runStatus: "completed",
+          isDelegatedThread: false,
+          hasDraftText: false,
+          latestUserText: "ありがとう",
+          latestAssistantText,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("allows short replies that ask a question or offer a next step", () => {
+    expect(
+      shouldGenerateClientPromptSuggestion({
+        runStatus: "completed",
+        isDelegatedThread: false,
+        hasDraftText: false,
+        latestUserText: "直った？",
+        latestAssistantText: "コミットしますか？",
+      }),
+    ).toBe(true);
+    expect(
+      shouldGenerateClientPromptSuggestion({
+        runStatus: "completed",
+        isDelegatedThread: false,
+        hasDraftText: false,
+        latestUserText: "Run tests",
+        latestAssistantText: "Tests failed with 1 error.",
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("recommended suggestion model and CLI candidate selection", () => {
+  const antigravity = makeProvider({
+    instanceId: "antigravity",
+    driver: "antigravity",
+    displayName: "Antigravity",
+    supportsTextGeneration: false,
+    models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null }],
+  });
+  const claude = makeProvider({
+    instanceId: "claudeAgent",
+    driver: "claudeAgent",
+    displayName: "Claude",
+    version: "2.1.40",
+    models: [
+      {
+        slug: "claude-opus-5-5",
+        name: "Claude Opus",
+        isCustom: false,
+        isDefault: true,
+        capabilities: null,
+      },
+      {
+        slug: "claude-haiku-5-5",
+        name: "Claude Haiku",
+        shortName: "Haiku",
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+  });
+  const codex = makeProvider({
+    instanceId: "codex",
+    driver: "codex",
+    displayName: "Codex",
+    models: [
+      {
+        slug: "gpt-6.3-astra",
+        name: "GPT-6.3 Astra",
+        isCustom: false,
+        isDefault: true,
+        capabilities: null,
+      },
+      {
+        slug: "gpt-6-luna",
+        name: "GPT-6 Luna",
+        shortName: "Luna",
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+  });
+
+  it("detects enabled available Antigravity providers", () => {
+    expect(hasAntigravityProvider(makeServerConfig([antigravity]))).toBe(true);
+    expect(hasAntigravityProvider(makeServerConfig([claude, codex]))).toBe(false);
+    expect(hasAntigravityProvider(makeServerConfig([{ ...antigravity, enabled: false }]))).toBe(
+      false,
+    );
+  });
+
+  it("recommends a fast non-Antigravity text-generation model for official servers", () => {
+    const config = makeServerConfig([antigravity, claude, codex]);
+    const recommended = pickRecommendedPromptSuggestionModel(config, { nowMs: 1_000 });
+    expect(recommended).toEqual({
+      selection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
+      label: "Luna",
+      providerLabel: "Codex",
+      driver: "codex",
+    });
+
+    const claudeOnly = makeServerConfig([antigravity, claude]);
+    expect(pickRecommendedPromptSuggestionModel(claudeOnly, { nowMs: 1_000 })).toEqual({
+      selection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-haiku-5-5" },
+      label: "Haiku",
+      providerLabel: "Claude",
+      driver: "claudeAgent",
+    });
+
+    expect(pickRecommendedPromptSuggestionModel(makeServerConfig([antigravity]))).toBeNull();
+  });
+
+  it("orders ready one-shot CLI candidates with Haiku first and respects project overrides and binary config", () => {
+    const projectId = ProjectId.make("proj-1");
+    const config = makeServerConfig([antigravity, codex, claude], {
+      providerInstances: {
+        [ProviderInstanceId.make("claudeAgent")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: { binaryPath: "/opt/homebrew/bin/claude", homePath: "/Users/dev/.claude" },
+        },
+        [ProviderInstanceId.make("codex")]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { binaryPath: "/opt/homebrew/bin/codex" },
+        },
+      },
+    });
+
+    const candidates = pickClientPromptSuggestionCliCandidates(config, {
+      projectId,
+      nowMs: 1_000,
+    });
+    expect(candidates).toEqual([
+      {
+        driver: "claudeAgent",
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        binaryPath: "/opt/homebrew/bin/claude",
+        homePath: "/Users/dev/.claude",
+        model: "haiku",
+        supportsNoSessionPersistence: true,
+      },
+      {
+        driver: "codex",
+        instanceId: ProviderInstanceId.make("codex"),
+        binaryPath: "/opt/homebrew/bin/codex",
+        homePath: null,
+        model: "gpt-6-luna",
+        supportsNoSessionPersistence: true,
+      },
+    ]);
+
+    const oldClaude = makeServerConfig([
+      { ...claude, version: "2.0.50", auth: { status: "authenticated" } },
+    ]);
+    expect(
+      pickClientPromptSuggestionCliCandidates(oldClaude, { nowMs: 1_000 })[0]
+        ?.supportsNoSessionPersistence,
+    ).toBe(false);
+
+    const disabledInProject = makeServerConfig([claude, codex], {
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: { enabled: false },
+          },
+        },
+      },
+    });
+    expect(
+      pickClientPromptSuggestionCliCandidates(disabledInProject, {
+        projectId,
+        nowMs: 1_000,
+      }).map((candidate) => candidate.driver),
+    ).toEqual(["codex"]);
+  });
+
+  it("skips providers with exhausted usage windows", () => {
+    const exhaustedClaude = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: claude.models,
+      usageLimits: {
+        checkedAt: "2026-12-26T00:00:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "5h",
+            usedPercent: 100,
+            resetsAt: "2026-12-26T05:00:00.000Z",
+          },
+        ],
+      },
+    });
+    const config = makeServerConfig([exhaustedClaude, codex]);
+    const nowMs = Date.parse("2026-12-26T01:00:00.000Z");
+    expect(pickClientPromptSuggestionCliCandidates(config, { nowMs }).map((c) => c.driver)).toEqual(
+      ["codex"],
+    );
+    expect(pickRecommendedPromptSuggestionModel(config, { nowMs })?.driver).toBe("codex");
+  });
+});
+
+describe("client prompt suggestion prompt & output parsing", () => {
+  it("builds a language-specific prompt requesting a strict JSON array", () => {
+    const prompt = buildClientPromptSuggestionPrompt({
+      userText: "Androidのビルド直して",
+      assistantText: "Gradle設定を修正しました。ビルドを実行しますか？",
+      language: "ja",
+    });
+    expect(prompt).toContain("Japanese (日本語)");
+    expect(prompt).toContain("Androidのビルド直して");
+    expect(prompt).toContain("raw JSON array of strings");
+  });
+
+  it("parses raw JSON arrays, markdown-fenced JSON, Claude envelopes, and filters chatter", () => {
+    expect(
+      parseClientPromptSuggestionsOutput(
+        '```json\n["ビルドを実行して確認して", "差分をまとめて", "ビルドを実行して確認して", "コミットして", "4つ目は切り捨て"]\n```',
+        { runId },
+      ),
+    ).toEqual([
+      { runId, source: "provider", origin: "client", text: "ビルドを実行して確認して" },
+      { runId, source: "provider", origin: "client", text: "差分をまとめて" },
+      { runId, source: "provider", origin: "client", text: "コミットして" },
+    ]);
+
+    const claudeEnvelope = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: 'Here you go: ["Run the mobile test suite", "Check the git diff"]',
+    });
+    expect(
+      parseClientPromptSuggestionsOutput(claudeEnvelope, {
+        runId,
+        cliDriver: "claudeAgent",
+      }),
+    ).toEqual([
+      { runId, source: "provider", origin: "client", text: "Run the mobile test suite" },
+      { runId, source: "provider", origin: "client", text: "Check the git diff" },
+    ]);
+
+    const claudeError = JSON.stringify({
+      type: "result",
+      is_error: true,
+      result: '["Should not appear"]',
+    });
+    expect(
+      parseClientPromptSuggestionsOutput(claudeError, {
+        runId,
+        cliDriver: "claudeAgent",
+      }),
+    ).toEqual([]);
+  });
+
+  it("filters meta-chatter, automated notifications, user echoes, and oversized entries", () => {
+    const raw = JSON.stringify([
+      "Here are 3 suggestions:",
+      "Delegated task completed",
+      "Update on pull request #42: checks passed",
+      "Fix the bug",
+      "a".repeat(121),
+      "Verify on Android emulator",
+    ]);
+    expect(
+      parseClientPromptSuggestionsOutput(raw, {
+        runId,
+        latestUserText: "Fix the bug",
+      }),
+    ).toEqual([
+      { runId, source: "provider", origin: "client", text: "Verify on Android emulator" },
+    ]);
+
+    expect(parseClientPromptSuggestionsOutput("[]", { runId })).toEqual([]);
+    expect(parseClientPromptSuggestionsOutput("Not valid json at all", { runId })).toEqual([]);
   });
 });

@@ -302,6 +302,8 @@ export interface Preferences {
   readonly language?: string;
   /** Preferred language for prompt suggestions; unset defaults to `"auto"` (match conversation). */
   readonly promptSuggestionLanguage?: MobilePromptSuggestionLanguage;
+  /** Unset means on: generate real AI prompt suggestions on mobile when the connected server does not emit one. */
+  readonly clientPromptSuggestionsEnabled?: boolean;
   readonly speechLanguage?: VoiceSpeechLanguage;
   readonly deviceSpeechModelId?: string | null;
   readonly speechSilenceFiltering?: boolean;
@@ -476,6 +478,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     resizeImageAttachments?: boolean;
     language?: string;
     promptSuggestionLanguage?: MobilePromptSuggestionLanguage;
+    clientPromptSuggestionsEnabled?: boolean;
     speechLanguage?: VoiceSpeechLanguage;
     deviceSpeechModelId?: string | null;
     speechSilenceFiltering?: boolean;
@@ -787,6 +790,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.language === "string") preferences.language = parsed.language;
   if (isMobilePromptSuggestionLanguage(parsed.promptSuggestionLanguage)) {
     preferences.promptSuggestionLanguage = parsed.promptSuggestionLanguage;
+  }
+  if (typeof parsed.clientPromptSuggestionsEnabled === "boolean") {
+    preferences.clientPromptSuggestionsEnabled = parsed.clientPromptSuggestionsEnabled;
   }
   if (isVoiceSpeechLanguage(parsed.speechLanguage)) {
     preferences.speechLanguage = parsed.speechLanguage;
