@@ -228,6 +228,17 @@ export function ThreadHeader(props: {
           });
         },
       },
+      {
+        id: "thread-usage",
+        title: gt({ context: "menu item for per-thread token usage" })`Usage`,
+        icon: "chart.bar.xaxis",
+        onPress: () => {
+          navigation.navigate("ThreadUsage", {
+            environmentId: EnvironmentId.make(galleryEnvironmentId),
+            threadId: ThreadId.make(galleryThreadId),
+          });
+        },
+      },
     );
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);

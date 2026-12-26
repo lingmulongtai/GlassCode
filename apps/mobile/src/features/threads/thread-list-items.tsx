@@ -992,12 +992,13 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (folderKey: string) => void;
+  readonly onLongPress?: ((scope: HomeProjectScope) => void) | undefined;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
   readonly onDeleteAllInFolder?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   const gt = useGT();
-  const { scope, targetProject, onNewThreadInProject, onDeleteAllInFolder } = props;
+  const { scope, targetProject, onNewThreadInProject, onDeleteAllInFolder, onLongPress } = props;
   const project = scope.representative;
   const isTemporaryFolder = isTemporaryChatScope(scope);
   const folderTitle = isTemporaryFolder
@@ -1028,14 +1029,24 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
       <Pressable
         accessibilityLabel={folderLabel}
+        accessibilityHint={onLongPress ? gt`Long press for project usage and actions.` : undefined}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
         className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
         disabled={props.disabled}
+        delayLongPress={320}
         onPress={() => {
           void Haptics.selectionAsync();
           props.onToggle(scope.key);
         }}
+        onLongPress={
+          onLongPress
+            ? () => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onLongPress(scope);
+              }
+            : undefined
+        }
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         {isTemporaryFolder ? (
@@ -1489,6 +1500,7 @@ export function renderThreadListProjectFolderRow(input: {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onDeleteAllInFolder?: ((scope: HomeProjectScope) => void) | undefined;
   readonly onToggle: (folderKey: string) => void;
+  readonly onLongPress?: ((scope: HomeProjectScope) => void) | undefined;
   readonly onToggleShowAll: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
 }) {
@@ -1514,6 +1526,7 @@ export function renderThreadListProjectFolderRow(input: {
       dot={input.item.dot}
       disabled={input.item.disabled}
       onToggle={input.onToggle}
+      onLongPress={input.onLongPress}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
       onDeleteAllInFolder={input.onDeleteAllInFolder}

@@ -1,4 +1,5 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -180,6 +181,7 @@ export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
 
 function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
+  const navigation = useNavigation();
   const rememberSearch = useRememberThreadSearch();
   const [searchActive, setSearchActive] = useState(false);
   const rowLayout = useThreadRowLayout();
@@ -908,6 +910,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               ? () => threadListActions.confirmDeleteThreads(temporaryThreads)
               : undefined,
           onToggle: handleToggleProjectFolder,
+          onLongPress: (scope) => {
+            navigation.navigate("ProjectManage", {
+              folderKey: scope.key,
+              title: formatProjectScopeLabel(scope),
+              environmentIds: [...new Set(scope.projectRefs.map((ref) => ref.environmentId))],
+              projectRefs: scope.projectRefs.map((ref) => ({
+                environmentId: ref.environmentId,
+                projectId: ref.projectId,
+              })),
+            });
+          },
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });

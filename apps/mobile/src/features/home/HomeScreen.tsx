@@ -1,4 +1,5 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -284,6 +285,7 @@ function renderHomeScrollView(props: ScrollViewProps) {
 
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
+  const navigation = useNavigation();
   const rowLayout = useThreadRowLayout();
   const threadSwipes = useThreadSwipes();
   const m = useMessages();
@@ -942,6 +944,17 @@ export function HomeScreen(props: HomeScreenProps) {
             ? () => confirmDeleteThreads(temporaryThreads)
             : undefined,
         onToggle: handleToggleProjectFolder,
+        onLongPress: (scope) => {
+          navigation.navigate("ProjectManage", {
+            folderKey: scope.key,
+            title: formatProjectScopeLabel(scope),
+            environmentIds: [...new Set(scope.projectRefs.map((ref) => ref.environmentId))],
+            projectRefs: scope.projectRefs.map((ref) => ({
+              environmentId: ref.environmentId,
+              projectId: ref.projectId,
+            })),
+          });
+        },
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });

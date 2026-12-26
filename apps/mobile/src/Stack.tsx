@@ -85,6 +85,8 @@ import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { ThreadArtifactsSheet } from "./features/threads/ThreadArtifactsSheet";
 import { ThreadOverviewSheet } from "./features/threads/ThreadOverviewSheet";
+import { ThreadUsageSheet } from "./features/threads/ThreadUsageSheet";
+import { ProjectManageSheet } from "./features/threads/ProjectManageSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -939,6 +941,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadOverview: createNativeStackScreen({
       screen: ThreadOverviewSheet,
+      options: sheetRoute({ detent: 0.88, androidMaxDetent: 0.95 }),
+    }),
+    ThreadUsage: createNativeStackScreen({
+      screen: ThreadUsageSheet,
+      options: sheetRoute({ detent: 0.85, androidMaxDetent: 0.95 }),
+    }),
+    ProjectManage: createNativeStackScreen({
+      screen: ProjectManageSheet,
       options: sheetRoute({ detent: 0.88, androidMaxDetent: 0.95 }),
     }),
     ThreadGroupEdit: createNativeStackScreen({
