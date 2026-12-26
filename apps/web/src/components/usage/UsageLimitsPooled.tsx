@@ -190,13 +190,16 @@ function WindowKindIcon({ kind }: { readonly kind: LimitPoolWindow["kind"] }) {
 function WebTokenEstimatePill({
   estimate,
   locale,
+  overageAllowed = false,
 }: {
   readonly estimate: LimitWindowTokenEstimate;
   readonly locale: string;
+  readonly overageAllowed?: boolean;
 }) {
   const gt = useGT();
   const isBlocked = Boolean(estimate.blockedByWeekly);
   const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const isDanger = isBlocked || (estimate.estimatedRemainingTokens === 0 && !overageAllowed);
   const countText =
     estimate.estimatedRemainingTokens === 0
       ? "0"
@@ -216,9 +219,11 @@ function WebTokenEstimatePill({
     <span
       className={cn(
         "inline-flex w-fit max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs tabular-nums",
-        isZero
+        isDanger
           ? "border-destructive/25 bg-destructive/10 text-error-foreground"
-          : "border-info/25 bg-info/10 text-muted-foreground",
+          : isZero
+            ? "border-border/60 bg-muted text-muted-foreground"
+            : "border-info/25 bg-info/10 text-muted-foreground",
       )}
     >
       {isBlocked ? (
@@ -227,13 +232,19 @@ function WebTokenEstimatePill({
         <ZapIcon
           className={cn(
             "size-3 shrink-0",
-            isZero ? "text-error-foreground" : "text-info-foreground",
+            isDanger
+              ? "text-error-foreground"
+              : isZero
+                ? "text-muted-foreground"
+                : "text-info-foreground",
           )}
           aria-hidden
         />
       )}
       <span className="min-w-0 truncate">
-        <span className={cn("font-semibold", isZero ? "text-error-foreground" : "text-foreground")}>
+        <span
+          className={cn("font-semibold", isDanger ? "text-error-foreground" : "text-foreground")}
+        >
           {countText}
         </span>{" "}
         <span>{gt({ context: "abbreviated token unit" })`tok`}</span>
@@ -246,13 +257,16 @@ function WebTokenEstimatePill({
 function SegmentEstimateSection({
   estimate,
   locale,
+  overageAllowed = false,
 }: {
   readonly estimate: LimitWindowTokenEstimate;
   readonly locale: string;
+  readonly overageAllowed?: boolean;
 }) {
   const gt = useGT();
   const isBlocked = Boolean(estimate.blockedByWeekly);
   const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const isDanger = isBlocked || (estimate.estimatedRemainingTokens === 0 && !overageAllowed);
   const remainingCount =
     estimate.estimatedRemainingTokens === 0
       ? "0"
@@ -294,7 +308,11 @@ function SegmentEstimateSection({
             <ZapIcon
               className={cn(
                 "size-3 shrink-0",
-                isZero ? "text-error-foreground" : "text-info-foreground",
+                isDanger
+                  ? "text-error-foreground"
+                  : isZero
+                    ? "text-muted-foreground"
+                    : "text-info-foreground",
               )}
               aria-hidden
             />
@@ -319,7 +337,7 @@ function SegmentEstimateSection({
           <span
             className={cn(
               "text-lg font-semibold",
-              isZero ? "text-error-foreground" : "text-foreground",
+              isDanger ? "text-error-foreground" : "text-foreground",
             )}
           >
             {remainingCount}
@@ -491,7 +509,13 @@ function SegmentPopover({
           </Row>
         ) : null}
       </dl>
-      {estimate ? <SegmentEstimateSection estimate={estimate} locale={locale} /> : null}
+      {estimate ? (
+        <SegmentEstimateSection
+          estimate={estimate}
+          locale={locale}
+          overageAllowed={window.overageAllowed === true}
+        />
+      ) : null}
       {choices.length > 0 && redeem ? (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
           {choices.map((choice) => (
@@ -968,7 +992,10 @@ function PoolWindowCard({
   const locale = useLocale();
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
-  const isDangerQuota = pool.remainingPercent <= 10;
+  const overageAllowed =
+    pool.members.length > 0 &&
+    pool.members.every((member) => member.window.overageAllowed === true);
+  const isDangerQuota = pool.remainingPercent <= 10 && !overageAllowed;
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-1.5">
@@ -1010,7 +1037,13 @@ function PoolWindowCard({
             </T>
           </span>
         ) : null}
-        {estimate ? <WebTokenEstimatePill estimate={estimate} locale={locale} /> : null}
+        {estimate ? (
+          <WebTokenEstimatePill
+            estimate={estimate}
+            locale={locale}
+            overageAllowed={overageAllowed}
+          />
+        ) : null}
       </div>
       <PoolBar
         pool={pool}

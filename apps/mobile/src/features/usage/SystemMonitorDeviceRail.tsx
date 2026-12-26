@@ -61,10 +61,13 @@ export interface SystemMonitorDeviceRailProps {
   readonly testID?: string;
 }
 
+const DEVICE_RAIL_LIFT_SPRING = { damping: 20, stiffness: 320 } as const;
+
 function createDeviceRailScrubGesture(params: {
   readonly itemCountSv: SharedValue<number>;
   readonly rowHeightSv: SharedValue<number>;
   readonly reduceMotionSv: SharedValue<boolean>;
+  readonly animationSpeedSv: SharedValue<number>;
   readonly isScrubbingSv: SharedValue<boolean>;
   readonly dragPosition: SharedValue<number | null>;
   readonly lift: SharedValue<number>;
@@ -78,6 +81,7 @@ function createDeviceRailScrubGesture(params: {
     itemCountSv,
     rowHeightSv,
     reduceMotionSv,
+    animationSpeedSv,
     isScrubbingSv,
     dragPosition,
     lift,
@@ -98,7 +102,11 @@ function createDeviceRailScrubGesture(params: {
       const slot = Math.round(clamped);
       isScrubbingSv.set(true);
       dragPosition.set(clamped);
-      lift.set(reduceMotionSv.get() ? 0 : withSpring(1, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotionSv.get()
+          ? 0
+          : withSpring(1, scaleSpringConfig(DEVICE_RAIL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(slot);
       runOnJS(onScrubStart)(slot);
     })
@@ -119,7 +127,11 @@ function createDeviceRailScrubGesture(params: {
       isScrubbingSv.set(false);
       const finalSlot = resolveVerticalRailSlot(event.y, rowHeightSv.get(), itemCountSv.get());
       dragPosition.set(null);
-      lift.set(reduceMotionSv.get() ? 0 : withSpring(0, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotionSv.get()
+          ? 0
+          : withSpring(0, scaleSpringConfig(DEVICE_RAIL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(-1);
       runOnJS(onScrubCommit)(finalSlot);
     })
@@ -128,7 +140,11 @@ function createDeviceRailScrubGesture(params: {
       if (!isScrubbingSv.get()) return;
       isScrubbingSv.set(false);
       dragPosition.set(null);
-      lift.set(reduceMotionSv.get() ? 0 : withSpring(0, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotionSv.get()
+          ? 0
+          : withSpring(0, scaleSpringConfig(DEVICE_RAIL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(-1);
       runOnJS(onScrubCancel)();
     });
@@ -300,6 +316,7 @@ export function SystemMonitorDeviceRail(props: SystemMonitorDeviceRailProps) {
       itemCountSv,
       rowHeightSv,
       reduceMotionSv,
+      animationSpeedSv,
       isScrubbingSv,
       dragPosition,
       lift,

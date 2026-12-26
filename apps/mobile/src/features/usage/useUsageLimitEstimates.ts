@@ -122,7 +122,12 @@ export function useUsageLimitEstimates(input: {
   const hourlyAnchorMs =
     now > 0 ? Math.ceil(now / HOURLY_ANCHOR_STEP_MS) * HOURLY_ANCHOR_STEP_MS : 0;
   const hourlyWindow = makeUsageSummaryWindowAt(1, hourlyAnchorMs, "hour");
-  const dailyWindow = makeUsageSummaryWindowAt(30, now, "day");
+  const dailyWindowDays = pools.some((pool) =>
+    pool.windows.some((poolWindow) => poolWindow.kind === "monthly"),
+  )
+    ? 32
+    : 30;
+  const dailyWindow = makeUsageSummaryWindowAt(dailyWindowDays, now, "day");
 
   const hourlyUsage = useUsage(
     hourlyWindow,

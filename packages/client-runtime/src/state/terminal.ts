@@ -22,6 +22,7 @@ import {
   type SystemMonitorOs,
   type SystemMonitorSample,
 } from "@t3tools/shared/systemMonitor";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -40,7 +41,12 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
+import {
+  isAuthorizationFailure,
+  subscribe,
+  subscribeDynamicWithInput,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
 import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
@@ -711,6 +717,28 @@ export interface SystemMonitorState {
   readonly samples: readonly SystemMonitorSample[];
   /** Bucketed history points (up to 184 days), oldest first. */
   readonly history: readonly SystemMonitorHistoryPoint[];
+  readonly permissionDenied?: boolean;
+}
+
+function isTerminalAuthorizationFailure(cause: Cause.Cause<unknown>): boolean {
+  if (isAuthorizationFailure(cause)) return true;
+  const squashed = Cause.squash(cause);
+  if (typeof squashed === "object" && squashed !== null) {
+    const record = squashed as Record<string, unknown>;
+    if (
+      record._tag === "EnvironmentAuthorizationError" ||
+      record.name === "EnvironmentAuthorizationError" ||
+      typeof record.requiredScope === "string" ||
+      record.status === 403
+    ) {
+      return true;
+    }
+  }
+  const message =
+    squashed instanceof Error ? squashed.message : typeof squashed === "string" ? squashed : "";
+  return /\b(?:forbidden|unauthorized|missing scope|requires?\s+terminal:operate|permission denied)\b/i.test(
+    message,
+  );
 }
 
 export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = {
@@ -864,7 +892,7 @@ export function resolveSystemMonitorCwd(input: {
 
 const monitorDelay = (ms: number) =>
   new Promise<void>((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off - Imperative ConPTY pacing runs outside an Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Imperative ConPTY pacing runs outside an Effect runtime.
     setTimeout(resolve, ms);
   });
 
@@ -905,7 +933,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
   const getNow =
     input.now ??
     (() => {
-      // @effect-diagnostics-next-line globalDate:off - Imperative session history pruning runs outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-date -- Imperative session history pruning runs outside an Effect runtime.
       return Date.now();
     });
   let disposed = false;
@@ -938,7 +966,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
     const delayMs =
       RECONNECT_BACKOFF_MS[Math.min(reconnectFailures, RECONNECT_BACKOFF_MS.length - 1)]!;
     reconnectFailures += 1;
-    // @effect-diagnostics-next-line globalTimers:off - Session cleanup owns and clears this reconnect backoff timer.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Session cleanup owns and clears this reconnect backoff timer.
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (!disposed) void runAttempt(true);
@@ -1009,7 +1037,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
 
     const resetWatchdog = () => {
       if (watchdogTimer !== null) clearTimeout(watchdogTimer);
-      // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this watchdog timer.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Attempt cleanup owns and clears this watchdog timer.
       watchdogTimer = setTimeout(() => {
         watchdogTimer = null;
         if (disposed || attemptDisposed) return;
@@ -1020,7 +1048,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
 
     const resetDeadline = (ms: number) => {
       if (deadlineTimer !== null) clearTimeout(deadlineTimer);
-      // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this sample deadline timer.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Attempt cleanup owns and clears this sample deadline timer.
       deadlineTimer = setTimeout(() => {
         deadlineTimer = null;
         if (disposed || attemptDisposed || attemptReceivedSample) return;
@@ -1112,16 +1140,29 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
       return;
     }
     if (opened._tag !== "Success") {
+      if (isTerminalAuthorizationFailure(opened.cause)) {
+        cleanupAttempt(true);
+        input.onUpdate((current) => ({
+          ...current,
+          status: "error",
+          phase: "opening",
+          progress: null,
+          permissionDenied: true,
+        }));
+        return;
+      }
       if (!everLive) input.onUpdate((current) => ({ ...current, status: "error" }));
       // The environment may still be connecting, so keep trying while someone is watching.
       scheduleReconnect(false);
       return;
     }
     input.onUpdate((current) =>
-      current.status === "error" ? { ...current, status: "starting" } : current,
+      current.status === "error" || current.permissionDenied
+        ? { ...current, status: "starting", permissionDenied: false }
+        : current,
     );
 
-    // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this shell readiness timer.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Attempt cleanup owns and clears this shell readiness timer.
     shellFallbackTimer = setTimeout(() => resolveShellReady?.(), SHELL_READY_FALLBACK_MS);
 
     const observeAtom = input.terminalAtoms.observe({
@@ -1213,6 +1254,17 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
     );
     if (disposed || attemptDisposed) return;
     if (probeWrite._tag !== "Success") {
+      if (isTerminalAuthorizationFailure(probeWrite.cause)) {
+        cleanupAttempt(true);
+        input.onUpdate((current) => ({
+          ...current,
+          status: "error",
+          phase: "opening",
+          progress: null,
+          permissionDenied: true,
+        }));
+        return;
+      }
       if (everLive) {
         scheduleReconnect(false);
       } else {
@@ -1228,7 +1280,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
     }
 
     resetDeadline(FIRST_SAMPLE_TIMEOUT_MS);
-    // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this probe retry timer.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Attempt cleanup owns and clears this probe retry timer.
     probeRetryTimer = setTimeout(() => {
       probeRetryTimer = null;
       if (disposed || attemptDisposed || attemptReceivedSample || installStarted) return;
@@ -1296,7 +1348,7 @@ export function createSystemMonitorRegistry(options?: {
   const getNow =
     options?.now ??
     (() => {
-      // @effect-diagnostics-next-line globalDate:off - Imperative registry cache pruning runs outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-date -- Imperative registry cache pruning runs outside an Effect runtime.
       return Date.now();
     });
   const entries = new Map<EnvironmentId, SystemMonitorRegistryEntry>();
@@ -1431,7 +1483,7 @@ export function createSystemMonitorRegistry(options?: {
           stopSession(current);
           return;
         }
-        // @effect-diagnostics-next-line globalTimers:off - Sticky session linger timer is cleared on re-subscribe or disposeAll.
+        // oxlint-disable-next-line effecttsgo/global-timers -- Sticky session linger timer is cleared on re-subscribe or disposeAll.
         current.lingerTimer = setTimeout(() => {
           current.lingerTimer = null;
           if (current.subscribers.size === 0) {

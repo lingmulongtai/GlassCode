@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -13,6 +14,7 @@ import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT } from "gt-react-native";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -38,7 +40,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
+import { environmentSession, sessionHasScope } from "../../state/session";
 import {
   canStartLoadingEnvironmentThread,
   environmentThreadDetails,
@@ -486,33 +488,56 @@ export function ProjectManageSheet({ route }: StaticScreenProps<ProjectManageRou
     return aggregateProjectTokenUsage({ threads: inputs, topThreadsLimit: 5 });
   }, [now, projectThreads, rateMap, resolvedTurnsByKey]);
 
+  const scopedEnvironmentIds = useMemo(() => {
+    const ids = new Set<EnvironmentId>(environmentIds);
+    for (const project of memberProjects) ids.add(project.environmentId);
+    for (const thread of projectThreads) ids.add(thread.environmentId);
+    return [...ids];
+  }, [environmentIds, memberProjects, projectThreads]);
+
+  const operateScopeStateAtom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const granted = new Set<EnvironmentId>();
+        const denied = new Set<EnvironmentId>();
+        for (const environmentId of scopedEnvironmentIds) {
+          const result = get(environmentSession.sessionStateAtom(environmentId));
+          if (sessionHasScope(result, AuthOrchestrationOperateScope)) {
+            granted.add(environmentId);
+          }
+          if (sessionDeniesScope(result, AuthOrchestrationOperateScope)) {
+            denied.add(environmentId);
+          }
+        }
+        return { granted, denied };
+      }),
+    [scopedEnvironmentIds],
+  );
+  const operateScopeState = useAtomValue(operateScopeStateAtom);
+
   const targetNewChatProject = useMemo(
     () =>
       memberProjects.find(
         (project) =>
-          project.archivedAt == null &&
-          readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope),
+          project.archivedAt == null && operateScopeState.granted.has(project.environmentId),
       ) ?? null,
-    [memberProjects],
+    [memberProjects, operateScopeState.granted],
   );
 
   const inactiveSettleableThreads = useMemo(
     () =>
       selectInactiveThreadsToSettle(projectThreads, now).filter(
-        (thread) =>
-          !readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope),
+        (thread) => !operateScopeState.denied.has(thread.environmentId),
       ),
-    [now, projectThreads],
+    [now, operateScopeState.denied, projectThreads],
   );
 
   const deletableTemporaryThreads = useMemo(
     () =>
       isTemporaryFolder
-        ? projectThreads.filter((thread) =>
-            readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
-          )
+        ? projectThreads.filter((thread) => operateScopeState.granted.has(thread.environmentId))
         : [],
-    [isTemporaryFolder, projectThreads],
+    [isTemporaryFolder, operateScopeState.granted, projectThreads],
   );
 
   const isCollapsed = isTemporaryFolder

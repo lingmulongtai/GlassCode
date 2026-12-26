@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
@@ -173,9 +174,11 @@ export function ThreadUsageSheet({ route }: StaticScreenProps<ThreadUsageRoutePa
       threadShell?.modelSelection.instanceId ??
       detail?.projection.thread.modelSelection.instanceId ??
       null;
-    if (instanceId === null || !serverConfig) return null;
+    if (instanceId === null) return null;
     return (
-      serverConfig.providers.find((provider) => provider.instanceId === instanceId)?.driver ?? null
+      serverConfig?.providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+      serverConfig?.settings.providerInstances[instanceId]?.driver ??
+      (isProviderDriverKind(instanceId) ? instanceId : null)
     );
   }, [
     detail?.projection.thread.modelSelection.instanceId,

@@ -27,6 +27,8 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -49,6 +51,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const gt = useGT();
   const messages = useMessages();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const isAndroid = Platform.OS === "android";
   const initialReveal = resolveUsageCardInitialReveal({
     isAndroid,
@@ -60,10 +63,10 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the Usage access card smoothly on Android mount without a blank opacity-0 frame
   useLayoutEffect(() => {
     if (!isAndroid) return;
-    pulseNativeGlassBackdrop(360);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
     revealOpacity.set(
       withTiming(1, {
-        duration: reduceMotion ? 130 : 170,
+        duration: scaleAnimationDuration(reduceMotion ? 130 : 170, animationSpeed),
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.Never,
       }),
@@ -71,13 +74,15 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     if (reduceMotion) {
       revealTranslateY.set(0);
     } else {
-      revealTranslateY.set(withSpring(0, USAGE_CARD_REVEAL_SPRING));
+      revealTranslateY.set(
+        withSpring(0, scaleSpringConfig(USAGE_CARD_REVEAL_SPRING, animationSpeed)),
+      );
     }
     return () => {
       cancelAnimation(revealOpacity);
       cancelAnimation(revealTranslateY);
     };
-  }, [isAndroid, reduceMotion, revealOpacity, revealTranslateY]);
+  }, [animationSpeed, isAndroid, reduceMotion, revealOpacity, revealTranslateY]);
 
   const revealStyle = useAnimatedStyle(() => ({
     opacity: revealOpacity.value,

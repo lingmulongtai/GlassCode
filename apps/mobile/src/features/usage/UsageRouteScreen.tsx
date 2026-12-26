@@ -40,7 +40,7 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Platform,
   Pressable,
@@ -50,6 +50,7 @@ import {
 } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import * as Reanimated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
@@ -69,7 +70,9 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
@@ -146,6 +149,19 @@ const WIDE_CHART_HEIGHT = 260;
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
+const HAS_REANIMATED_WORKLET_HOOKS = (() => {
+  try {
+    return (
+      typeof Reanimated.useSharedValue === "function" &&
+      typeof Reanimated.useAnimatedStyle === "function" &&
+      typeof Reanimated.withTiming === "function" &&
+      typeof Reanimated.withDelay === "function" &&
+      typeof Reanimated.cancelAnimation === "function"
+    );
+  } catch {
+    return false;
+  }
+})();
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 export interface UsageRouteParams {
@@ -294,6 +310,7 @@ function UsageScreen(props: {
   };
   const isFocused = useIsFocused();
   const appActive = useAppActive();
+  const animationSpeed = useAppAnimationSpeed();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && tabActive && view === "limits" && !headerOnly,
@@ -651,7 +668,9 @@ function UsageScreen(props: {
               entering={
                 Platform.OS === "android"
                   ? undefined
-                  : FadeIn.duration(160).reduceMotion(ReduceMotion.System)
+                  : FadeIn.duration(scaleAnimationDuration(160, animationSpeed)).reduceMotion(
+                      ReduceMotion.System,
+                    )
               }
               className="gap-4"
             >
@@ -975,11 +994,7 @@ function WrappedBanner({
           <T>See your year across connected machines</T>
         </Text>
       </View>
-      <SymbolView
-        name="chevron.right"
-        size={13}
-        tintColorClassName="accent-foreground-tertiary"
-      />
+      <SymbolView name="chevron.right" size={13} tintColorClassName="accent-foreground-tertiary" />
     </>
   );
 
@@ -1017,6 +1032,51 @@ function WrappedBanner({
   );
 }
 
+function AnimatedUsageUpdatingBody({
+  dimmed,
+  reduceMotion,
+  fadeMs,
+  delayMs,
+  children,
+}: {
+  readonly dimmed: boolean;
+  readonly reduceMotion: boolean;
+  readonly fadeMs: number;
+  readonly delayMs: number;
+  readonly children: ReactNode;
+}) {
+  const opacity = Reanimated.useSharedValue(dimmed ? 0.5 : 1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates usage content opacity during refreshes via Reanimated scaled by app animation speed
+  useEffect(() => {
+    const target = dimmed ? 0.5 : 1;
+    if (reduceMotion) {
+      opacity.set(target);
+      return;
+    }
+    const timing = Reanimated.withTiming(target, {
+      duration: fadeMs,
+      easing: Reanimated.Easing.out(Reanimated.Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+    // The delay keeps a quick refresh from flashing the content.
+    opacity.set(dimmed ? Reanimated.withDelay(delayMs, timing) : timing);
+    return () => {
+      Reanimated.cancelAnimation(opacity);
+    };
+  }, [delayMs, dimmed, fadeMs, opacity, reduceMotion]);
+
+  const animatedStyle = Reanimated.useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  return (
+    <Animated.View style={animatedStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
+      {children}
+    </Animated.View>
+  );
+}
+
 function UsageUpdating({
   dimmed,
   label,
@@ -1027,22 +1087,33 @@ function UsageUpdating({
   readonly children: ReactNode;
 }) {
   const reduceMotion = useReduceMotionEnabled();
-  // The delay keeps a quick refresh from flashing the content.
-  const dimStyle = {
-    opacity: dimmed ? 0.5 : 1,
-    transitionProperty: "opacity",
-    transitionDuration: reduceMotion ? 0 : 150,
-    transitionDelay: dimmed ? 150 : 0,
-  } as const;
+  const animationSpeed = useAppAnimationSpeed();
+  const fadeMs = scaleAnimationDuration(150, animationSpeed);
+  const delayMs = scaleAnimationDuration(150, animationSpeed);
 
   return (
     <View>
-      <Animated.View style={dimStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
-        {children}
-      </Animated.View>
+      {HAS_REANIMATED_WORKLET_HOOKS ? (
+        <AnimatedUsageUpdatingBody
+          dimmed={dimmed}
+          reduceMotion={reduceMotion}
+          fadeMs={fadeMs}
+          delayMs={delayMs}
+        >
+          {children}
+        </AnimatedUsageUpdatingBody>
+      ) : (
+        <View
+          style={{ opacity: dimmed ? 0.5 : 1 }}
+          className="gap-6"
+          accessibilityState={{ busy: dimmed }}
+        >
+          {children}
+        </View>
+      )}
       {label !== null ? (
         <Animated.View
-          entering={FadeIn.delay(150).duration(150).reduceMotion(ReduceMotion.System)}
+          entering={FadeIn.delay(delayMs).duration(fadeMs).reduceMotion(ReduceMotion.System)}
           accessibilityLiveRegion="polite"
           pointerEvents="none"
           className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
@@ -1620,6 +1691,55 @@ const BreakdownSection = memo(function BreakdownSection(props: {
   );
 });
 
+function AnimatedShareBarSegment({
+  width,
+  marginLeft,
+  color,
+  reduceMotion,
+  durationMs,
+}: {
+  readonly width: number;
+  readonly marginLeft: number;
+  readonly color: string;
+  readonly reduceMotion: boolean;
+  readonly durationMs: number;
+}) {
+  const animatedWidth = Reanimated.useSharedValue(width);
+  const animatedMarginLeft = Reanimated.useSharedValue(marginLeft);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates share-bar segment geometry via Reanimated scaled by app animation speed
+  useEffect(() => {
+    if (reduceMotion) {
+      animatedWidth.set(width);
+      animatedMarginLeft.set(marginLeft);
+      return;
+    }
+    const config = {
+      duration: durationMs,
+      easing: Reanimated.Easing.out(Reanimated.Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    };
+    animatedWidth.set(Reanimated.withTiming(width, config));
+    animatedMarginLeft.set(Reanimated.withTiming(marginLeft, config));
+    return () => {
+      Reanimated.cancelAnimation(animatedWidth);
+      Reanimated.cancelAnimation(animatedMarginLeft);
+    };
+  }, [animatedMarginLeft, animatedWidth, durationMs, marginLeft, reduceMotion, width]);
+
+  const segmentStyle = Reanimated.useAnimatedStyle(() => ({
+    width: animatedWidth.value,
+    marginLeft: animatedMarginLeft.value,
+  }));
+
+  return (
+    <Animated.View
+      className="h-full rounded-sm"
+      style={[{ backgroundColor: color }, segmentStyle]}
+    />
+  );
+}
+
 function ShareBar(props: {
   readonly metric: UsageChartMetric;
   readonly label: string;
@@ -1629,6 +1749,8 @@ function ShareBar(props: {
 }) {
   const locale = useFormattingLocale();
   const reduceMotion = useReduceMotionEnabled();
+  const animationSpeed = useAppAnimationSpeed();
+  const segmentDurationMs = scaleAnimationDuration(280, animationSpeed);
   const [trackWidth, setTrackWidth] = useState(0);
   const visible = props.segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
@@ -1667,17 +1789,23 @@ function ShareBar(props: {
               const segmentWidth = widths[index] ?? 0;
               const marginLeft =
                 segmentWidth > 0 && firstPositiveIndex >= 0 && index > firstPositiveIndex ? 2 : 0;
-              return (
-                <Animated.View
+              return HAS_REANIMATED_WORKLET_HOOKS ? (
+                <AnimatedShareBarSegment
+                  key={segment.label}
+                  width={segmentWidth}
+                  marginLeft={marginLeft}
+                  color={segment.color}
+                  reduceMotion={reduceMotion}
+                  durationMs={segmentDurationMs}
+                />
+              ) : (
+                <View
                   key={segment.label}
                   className="h-full rounded-sm"
                   style={{
                     width: segmentWidth,
                     marginLeft,
                     backgroundColor: segment.color,
-                    transitionProperty: ["width", "marginLeft"],
-                    transitionDuration: reduceMotion ? 0 : 280,
-                    transitionTimingFunction: "ease-out",
                   }}
                 />
               );

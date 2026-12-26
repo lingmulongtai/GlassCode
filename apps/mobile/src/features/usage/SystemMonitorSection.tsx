@@ -113,19 +113,21 @@ export function SystemMonitorSection(props: {
   const chosen = selection.chosen;
   const setChosen = (nextId: SystemMonitorTarget | null) =>
     setSelection({ initial: props.initialEnvironmentId, chosen: nextId });
-  const selectedEnvironment =
-    chosen === CLIENT_DEVICE_TARGET_ID
-      ? null
-      : (props.environments.find((environment) => environment.environmentId === chosen) ??
-        props.environments.find((environment) => environment.isConnected) ??
-        props.environments[0] ??
-        null);
+  const chosenEnvironment =
+    chosen !== null && chosen !== CLIENT_DEVICE_TARGET_ID
+      ? (props.environments.find((environment) => environment.environmentId === chosen) ?? null)
+      : null;
+  const connectedEnvironment =
+    props.environments.find((environment) => environment.isConnected) ?? null;
+  const wantsClientDevice =
+    chosen === CLIENT_DEVICE_TARGET_ID ||
+    (chosenEnvironment === null && connectedEnvironment === null);
   const monitorActive = props.active && appActive;
-  const deviceMonitor = useDeviceSystemMonitor(
-    monitorActive && (chosen === CLIENT_DEVICE_TARGET_ID || selectedEnvironment === null),
-  );
-  const viewingClientDevice =
-    deviceMonitor.supported && (chosen === CLIENT_DEVICE_TARGET_ID || selectedEnvironment === null);
+  const deviceMonitor = useDeviceSystemMonitor(monitorActive && wantsClientDevice);
+  const viewingClientDevice = deviceMonitor.supported && wantsClientDevice;
+  const selectedEnvironment = viewingClientDevice
+    ? null
+    : (chosenEnvironment ?? connectedEnvironment ?? props.environments[0] ?? null);
   const environmentId = viewingClientDevice ? null : (selectedEnvironment?.environmentId ?? null);
   const targetKey: string = viewingClientDevice
     ? CLIENT_DEVICE_TARGET_ID
@@ -261,7 +263,12 @@ export function SystemMonitorSection(props: {
       return (
         <View className="gap-4">
           {picker}
-          <MonitorCard>
+          <MonitorCard className={monitorState.permissionDenied ? "gap-1" : undefined}>
+            {monitorState.permissionDenied ? (
+              <Text className="text-base font-t3-medium text-foreground">
+                {gt`Permission required`}
+              </Text>
+            ) : null}
             <Text className="text-base text-foreground-muted">{message}</Text>
           </MonitorCard>
         </View>

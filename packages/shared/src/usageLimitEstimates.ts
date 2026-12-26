@@ -126,6 +126,11 @@ export interface LimitPoolEstimatesResult {
   readonly observations: readonly LimitCalibrationObservation[];
 }
 
+// Copilot monthly quotas meter request multipliers (0x/1x/3x), not linear token budgets.
+function supportsLinearTokenEstimation(driver: ProviderDriverKind | string): boolean {
+  return driver !== "githubCopilot";
+}
+
 export function driverToUsageProvider(
   driver: ProviderDriverKind | string,
 ): UsageProviderKind | null {
@@ -218,7 +223,12 @@ function windowStartMillis(
 export function poolsNeedHourlyUsage(pools: readonly LimitPool[], nowMs: number): boolean {
   const cutoffMs = nowMs - DAY_MS;
   for (const pool of pools) {
-    if (driverToUsageProvider(pool.driver) === null) continue;
+    if (
+      !supportsLinearTokenEstimation(pool.driver) ||
+      driverToUsageProvider(pool.driver) === null
+    ) {
+      continue;
+    }
     for (const poolWindow of pool.windows) {
       for (const member of poolWindow.members) {
         const startMs = windowStartMillis(member.window, nowMs);
@@ -232,7 +242,12 @@ export function poolsNeedHourlyUsage(pools: readonly LimitPool[], nowMs: number)
 export function poolsNeedDailyUsage(pools: readonly LimitPool[], nowMs: number): boolean {
   const cutoffMs = nowMs - DAY_MS;
   for (const pool of pools) {
-    if (driverToUsageProvider(pool.driver) === null) continue;
+    if (
+      !supportsLinearTokenEstimation(pool.driver) ||
+      driverToUsageProvider(pool.driver) === null
+    ) {
+      continue;
+    }
     for (const poolWindow of pool.windows) {
       for (const member of poolWindow.members) {
         const startMs = windowStartMillis(member.window, nowMs);
@@ -650,6 +665,9 @@ export function estimateLimitWindowTokens(input: {
   readonly estimate: LimitWindowTokenEstimate | null;
   readonly observation: LimitCalibrationObservation | null;
 } {
+  if (input.driver !== undefined && !supportsLinearTokenEstimation(input.driver)) {
+    return { estimate: null, observation: null };
+  }
   const clampedUsed = Math.max(0, Math.min(100, input.usedPercent));
   const remainingPct = Math.max(0, 100 - clampedUsed);
   const windowTokens = Math.max(0, input.windowTokens);
@@ -1081,6 +1099,7 @@ export function estimateLimitPools(input: {
   const observations: LimitCalibrationObservation[] = [];
 
   for (const pool of input.pools) {
+    if (!supportsLinearTokenEstimation(pool.driver)) continue;
     const provider = driverToUsageProvider(pool.driver);
     if (provider === null) continue;
 

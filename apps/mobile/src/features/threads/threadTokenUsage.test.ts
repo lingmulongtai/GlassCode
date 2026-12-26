@@ -116,9 +116,15 @@ describe("threadTokenUsage", () => {
       expect(canonicalizeModelSlug("gpt-5.2(high)")).toBe("gpt-5.2");
       expect(canonicalizeModelSlug("openai.gpt-5.4-codex-medium")).toBe("gpt-5.4-codex");
       expect(canonicalizeModelSlug("antigravity-model-1532")).toBe("gemini-4-neon");
+      expect(canonicalizeModelSlug("claude-sonnet-4.6")).toBe("claude-sonnet-4-6");
+      expect(canonicalizeModelSlug("claude-sonnet-4.6-high")).toBe("claude-sonnet-4-6");
+      expect(canonicalizeModelSlug("github-copilot/claude-sonnet-4.6")).toBe(
+        "github-copilot/claude-sonnet-4-6",
+      );
 
       expect(formatThreadModelName("gemini-4-neon-high")).toBe("Gemini 4 Neon");
       expect(formatThreadModelName("anthropic/claude-opus-4-6-medium")).toBe("Claude Opus 4.6");
+      expect(formatThreadModelName("github-copilot/claude-sonnet-4.6")).toBe("Claude Sonnet 4.6");
       expect(formatThreadModelName("gpt-5.4-codex-xhigh")).toBe("GPT-5.4-Codex");
     });
   });
@@ -258,6 +264,56 @@ describe("threadTokenUsage", () => {
       ]);
       const summed = summary.byModel.reduce((acc, row) => acc + row.totalTokens, 0);
       expect(summed).toBe(summary.totalTokens);
+    });
+
+    it("skips localCommand turns and merges dotted/hyphenated Claude slugs for pricing", () => {
+      const rateMap = buildModelRateMapFromUsageSummary({
+        fallbackBaseRates: {
+          "claude-sonnet-4-6": {
+            inputCostPerMillionTokens: 3,
+            outputCostPerMillionTokens: 15,
+            cacheReadCostPerMillionTokens: 0.3,
+          },
+        },
+      });
+      const summary = aggregateThreadTokenUsage({
+        rateMap,
+        providerTurns: [
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 999_999,
+            outputTokens: 99_999,
+            hasSubagents: false,
+            localCommand: true,
+            models: ["claude-sonnet-4.6"],
+          }),
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            hasSubagents: false,
+            models: ["claude-sonnet-4.6"],
+          }),
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            hasSubagents: false,
+            models: ["github-copilot/claude-sonnet-4.6"],
+          }),
+        ],
+      });
+
+      expect(summary.totalTurns).toBe(2);
+      expect(summary.measuredTurns).toBe(2);
+      expect(summary.totalTokens).toBe(2_200_000);
+      expect(summary.byModel).toHaveLength(1);
+      expect(summary.byModel[0]?.displayName).toBe("Claude Sonnet 4.6");
+      // 2M input * $3/M + 0.2M output * $15/M = $6 + $3 = $9
+      expect(summary.estimatedCostUsd).toBeCloseTo(9, 4);
     });
   });
 
@@ -540,6 +596,157 @@ describe("threadTokenUsage", () => {
       expect(shares.map((item) => item.windowId)).toEqual(["gemini-5h", "gemini-weekly"]);
       expect(shares[0]?.share).toBeCloseTo(0.054, 4);
       expect(shares[1]?.share).toBeCloseTo(0.0108, 4);
+    });
+
+    it("infers opencode/pi drivers from prefixed slugs and excludes githubCopilot pools from token limit shares", () => {
+      const openCodeSummary = aggregateThreadTokenUsage({
+        providerTurns: [
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 2_000_000,
+            outputTokens: 500_000,
+            hasSubagents: false,
+            models: ["opencode-go/big-pickle"],
+          }),
+        ],
+      });
+      const piSummary = aggregateThreadTokenUsage({
+        providerTurns: [
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 1_000_000,
+            outputTokens: 200_000,
+            hasSubagents: false,
+            models: ["pi/claude-sonnet-4-6"],
+          }),
+        ],
+      });
+      const copilotSummary = aggregateThreadTokenUsage({
+        providerTurns: [
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 5_000_000,
+            outputTokens: 500_000,
+            hasSubagents: false,
+            models: ["github-copilot/claude-sonnet-4.6"],
+          }),
+        ],
+      });
+
+      const makeSinglePool = (
+        driver: string,
+        windowId: string,
+        kind: "weekly" | "monthly",
+        label: string,
+      ): LimitPool => ({
+        driver: ProviderDriverKind.make(driver),
+        accounts: [],
+        windows: [
+          {
+            id: windowId,
+            kind,
+            label,
+            members: [
+              {
+                account: {} as LimitPool["accounts"][number],
+                window: {
+                  id: windowId,
+                  kind,
+                  label,
+                  usedPercent: 25,
+                  windowDurationMins: 7 * 24 * 60,
+                },
+                refillPercent: 0,
+              },
+            ],
+            columns: [],
+            usedPercent: 25,
+            remainingPercent: 75,
+            pace: null,
+            paceRemainingPercent: null,
+            resets: [],
+          },
+        ],
+      });
+
+      const estimates = new Map<string, LimitWindowTokenEstimate>([
+        [
+          poolWindowEstimateKey("opencode", "go_weekly", 1),
+          {
+            estimatedTotalTokens: 10_000_000,
+            estimatedRemainingTokens: 7_500_000,
+            windowUsedTokens: 2_500_000,
+            windowNonCachedTokens: 2_500_000,
+            windowOutputTokens: 500_000,
+            estimatedTotalCostUsd: null,
+            estimatedRemainingCostUsd: null,
+            windowUsedCostUsd: null,
+            source: "live",
+          },
+        ],
+        [
+          poolWindowEstimateKey("pi", "weekly", 1),
+          {
+            estimatedTotalTokens: 12_000_000,
+            estimatedRemainingTokens: 9_000_000,
+            windowUsedTokens: 3_000_000,
+            windowNonCachedTokens: 3_000_000,
+            windowOutputTokens: 300_000,
+            estimatedTotalCostUsd: null,
+            estimatedRemainingCostUsd: null,
+            windowUsedCostUsd: null,
+            source: "live",
+          },
+        ],
+        [
+          poolWindowEstimateKey("githubCopilot", "premium_interactions", 1),
+          {
+            estimatedTotalTokens: 20_000_000,
+            estimatedRemainingTokens: 15_000_000,
+            windowUsedTokens: 5_000_000,
+            windowNonCachedTokens: 5_000_000,
+            windowOutputTokens: 500_000,
+            estimatedTotalCostUsd: null,
+            estimatedRemainingCostUsd: null,
+            windowUsedCostUsd: null,
+            source: "live",
+          },
+        ],
+      ]);
+
+      const pools = [
+        makeSinglePool("opencode", "go_weekly", "weekly", "Go weekly"),
+        makeSinglePool("pi", "weekly", "weekly", "Pi weekly"),
+        makeSinglePool("githubCopilot", "premium_interactions", "monthly", "Monthly"),
+      ];
+
+      expect(
+        estimateThreadLimitShares({
+          summary: openCodeSummary,
+          pools,
+          poolWindowEstimates: estimates,
+        }).map((item) => [item.driver, item.windowId]),
+      ).toEqual([["opencode", "go_weekly"]]);
+
+      expect(
+        estimateThreadLimitShares({
+          summary: piSummary,
+          pools,
+          poolWindowEstimates: estimates,
+        }).map((item) => [item.driver, item.windowId]),
+      ).toEqual([["pi", "weekly"]]);
+
+      expect(
+        estimateThreadLimitShares({
+          summary: copilotSummary,
+          providerDriver: "githubCopilot",
+          pools,
+          poolWindowEstimates: estimates,
+        }),
+      ).toEqual([]);
     });
   });
 

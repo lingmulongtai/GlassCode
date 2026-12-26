@@ -23,7 +23,11 @@ const EFFORT_HYPHEN_SUFFIX_RE =
 const EFFORT_PAREN_SUFFIX_RE =
   /\s*\((?:extra-low|xhigh|high|medium|low|max|minimal|none|ultrathink|ultracode|brutal)\)$/i;
 const CONTEXT_BRACKET_SUFFIX_RE = /\[[^\]]+\]$/i;
-const VENDOR_NAMESPACE_PREFIX_RE = /^(?:anthropic|openai|google|xai|x-ai)\//i;
+const VENDOR_NAMESPACE_PREFIX_RE =
+  /^(?:anthropic|openai|google|xai|x-ai|github-copilot|copilot)\//i;
+const RATE_LOOKUP_NAMESPACE_PREFIX_RE =
+  /^(?:anthropic|openai|google|xai|x-ai|github-copilot|copilot|opencode-go|opencode|pi)\//i;
+const DOTTED_CLAUDE_VERSION_RE = /^(claude-[a-z]+-\d+)\.(\d+)(?=-|\[|$)/i;
 const GEMINI_VARIANT_LETTER_SUFFIX_RE = /-[abch]$/i;
 const EXTRA_VARIANT_SUFFIX_RE = /-(?:tiered|control|thinking|agent|orchestrator|trial|n|r)$/i;
 
@@ -167,6 +171,13 @@ function clampNonNegativeInt(value: number | null | undefined): number {
   return Math.round(value);
 }
 
+function normalizeDottedClaudeVersion(slug: string): string {
+  const separator = slug.lastIndexOf("/") + 1;
+  const prefix = slug.slice(0, separator);
+  const name = slug.slice(separator);
+  return prefix + name.replace(DOTTED_CLAUDE_VERSION_RE, "$1-$2");
+}
+
 /**
  * Strips effort and context-window suffixes so turns from the same base model
  * collapse together (e.g. `gemini-4-neon-high` + `gemini-4-neon-medium` -> `gemini-4-neon`).
@@ -189,7 +200,7 @@ export function canonicalizeModelSlug(rawModel: string): string {
     if (next === current) break;
     current = next;
   }
-  return current;
+  return normalizeDottedClaudeVersion(current);
 }
 
 function stripExtendedVariantSuffixes(slug: string): string {
@@ -221,6 +232,16 @@ export function formatThreadModelName(rawModel: string): string {
   return formatModelSlugName(canonical);
 }
 
+function stripRateLookupNamespaces(slug: string): string {
+  let current = slug;
+  while (RATE_LOOKUP_NAMESPACE_PREFIX_RE.test(current)) {
+    const next = current.replace(RATE_LOOKUP_NAMESPACE_PREFIX_RE, "");
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
 function modelLookupKeys(rawModel: string): readonly string[] {
   const trimmed = rawModel.trim();
   if (trimmed.length === 0) return [];
@@ -232,12 +253,16 @@ function modelLookupKeys(rawModel: string): readonly string[] {
   const canonical = canonicalizeModelSlug(trimmed);
   const withoutVendorRaw = stripVendorNamespace(trimmed);
   const withoutVendorCanonical = stripVendorNamespace(canonical);
-  const stripped = stripExtendedVariantSuffixes(withoutVendorCanonical);
+  const withoutAnyNamespaceRaw = stripRateLookupNamespaces(trimmed);
+  const withoutAnyNamespaceCanonical = stripRateLookupNamespaces(canonical);
+  const stripped = stripExtendedVariantSuffixes(withoutAnyNamespaceCanonical);
 
   add(trimmed);
   add(canonical);
   add(withoutVendorRaw);
   add(withoutVendorCanonical);
+  add(withoutAnyNamespaceRaw);
+  add(withoutAnyNamespaceCanonical);
   add(stripped);
   return [...candidates];
 }
@@ -532,6 +557,9 @@ export function aggregateThreadTokenUsage(
 
   for (const turn of input.providerTurns) {
     const usage = turn.turnTokenUsage;
+    if (usage?.localCommand === true) {
+      continue;
+    }
     const mainInput = clampNonNegativeInt(usage?.inputTokens);
     const mainOutput = clampNonNegativeInt(usage?.outputTokens);
     const otherInput = clampNonNegativeInt(usage?.otherUsage?.inputTokens);
@@ -715,7 +743,17 @@ export function aggregateThreadTokenUsage(
 }
 
 function inferDriverFromModelSlug(slug: string): string | null {
-  const lower = stripVendorNamespace(slug).toLowerCase();
+  const rawLower = slug.trim().toLowerCase();
+  if (rawLower.startsWith("github-copilot/") || rawLower.startsWith("copilot/")) {
+    return "githubCopilot";
+  }
+  if (rawLower.startsWith("opencode/") || rawLower.startsWith("opencode-go/")) {
+    return "opencode";
+  }
+  if (rawLower.startsWith("pi/")) {
+    return "pi";
+  }
+  const lower = stripVendorNamespace(rawLower);
   if (lower.startsWith("claude-")) return "claudeAgent";
   if (lower.startsWith("gpt-") || lower.includes("codex") || /^o[134](?:-|$)/.test(lower)) {
     return "codex";
@@ -761,8 +799,12 @@ function modelMatchesPoolWindow(
       if (windowId === "apiPercentUsed") return !isAutoFamily;
       return true;
     }
+    case "githubCopilot":
+      return false;
     case "opencode":
       return !windowId.startsWith("go_") || model.rawModel.startsWith("opencode-go/");
+    case "pi":
+      return true;
     default:
       return true;
   }
@@ -785,7 +827,7 @@ export function estimateThreadLimitShares(
     targetDrivers.add(input.providerDriver);
   } else {
     for (const row of input.summary.byModel) {
-      const inferred = inferDriverFromModelSlug(row.canonicalSlug || row.rawModel);
+      const inferred = inferDriverFromModelSlug(row.rawModel || row.canonicalSlug);
       if (inferred !== null) targetDrivers.add(inferred);
     }
   }
@@ -793,6 +835,7 @@ export function estimateThreadLimitShares(
 
   const results: ThreadLimitShareEstimate[] = [];
   for (const pool of input.pools) {
+    if (pool.driver === "githubCopilot") continue;
     if (!targetDrivers.has(pool.driver)) continue;
     for (const window of pool.windows) {
       const estimate = input.poolWindowEstimates.get(

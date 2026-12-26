@@ -8,23 +8,29 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import {
   buildModelOptions,
+  describeUnavailableModelSelection,
+  isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -107,6 +113,12 @@ function resolveCleanupLaunchSettings(
   return { modelSelection, runtimeMode };
 }
 
+function isEnvironmentConnected(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected"
+  );
+}
+
 function findFallbackProject(environmentId: EnvironmentId): EnvironmentProject | null {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   return (
@@ -133,6 +145,15 @@ export function useStartPcCleanupTask(
     readonly kind: PcCleanupKind;
   } | null>(null);
   const busyRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so an async cleanup launch does not hijack navigation or set state after unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const runCleanup = (
     kind: PcCleanupKind,
@@ -153,6 +174,11 @@ export function useStartPcCleanupTask(
     setBusyState({ environmentId: targetEnvironmentId, kind });
 
     const execute = async () => {
+      if (!isEnvironmentConnected(targetEnvironmentId)) {
+        Dialog.alert(gt`Computer offline`, gt`Connect to ${{ computer: label }} to run cleanup.`);
+        return;
+      }
+
       let project: EnvironmentProject | null = null;
       const tempResult = await ensureTemporaryChatProject(targetEnvironmentId);
       if (tempResult.ok) {
@@ -199,6 +225,20 @@ export function useStartPcCleanupTask(
           gt`No model available`,
           gt`Configure an enabled AI provider on ${{ computer: label }} before running cleanup.`,
         );
+        return;
+      }
+      const scopedConfig = serverConfigForCwd(rawServerConfig, project.workspaceRoot);
+      if (
+        isModelSelectionUnavailable(rawServerConfig, launchSettings.modelSelection, project.id) ||
+        isModelSelectionUnavailable(scopedConfig, launchSettings.modelSelection, project.id)
+      ) {
+        const unavailable = describeUnavailableModelSelection(
+          scopedConfig ?? rawServerConfig,
+          launchSettings.modelSelection,
+          project.id,
+          m,
+        );
+        Dialog.alert(unavailable.title, unavailable.detail);
         return;
       }
 
@@ -264,6 +304,7 @@ export function useStartPcCleanupTask(
       });
 
       await waitForThreadShell(scopeThreadRef(targetEnvironmentId, threadId));
+      if (!isMountedRef.current) return;
       selectDetail({
         name: "Thread",
         params: { environmentId: targetEnvironmentId, threadId },
@@ -280,7 +321,9 @@ export function useStartPcCleanupTask(
       })
       .finally(() => {
         busyRef.current = false;
-        setBusyState(null);
+        if (isMountedRef.current) {
+          setBusyState(null);
+        }
       });
   };
 

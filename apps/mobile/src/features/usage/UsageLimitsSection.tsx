@@ -49,7 +49,9 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useNowMinuteMs } from "../../lib/clock";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
@@ -143,6 +145,7 @@ function WindowRow(props: {
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const targetFraction = Math.max(0, Math.min(1, displayed / 100));
@@ -157,7 +160,7 @@ function WindowRow(props: {
       return;
     }
     if (barWidth <= 0) return;
-    const duration = revealedRef.current ? 320 : 460;
+    const duration = scaleAnimationDuration(revealedRef.current ? 320 : 460, animationSpeed);
     revealedRef.current = true;
     fillFraction.set(
       withTiming(targetFraction, {
@@ -169,15 +172,21 @@ function WindowRow(props: {
     return () => {
       cancelAnimation(fillFraction);
     };
-  }, [barWidth, fillFraction, reduceMotion, targetFraction]);
+  }, [animationSpeed, barWidth, fillFraction, reduceMotion, targetFraction]);
 
   const tickX =
     tick === null || barWidth < 6
       ? null
       : Math.min(Math.max((barWidth * tick) / 100, 3), barWidth - 3);
+  const overageAllowed = window.overageAllowed === true;
   const fillColorClassName =
-    remaining <= 10 ? "bg-red-500" : remaining <= 30 ? "bg-amber-500" : "bg-foreground";
-  const fillColorOverride = remaining > 30 && props.color ? { backgroundColor: props.color } : null;
+    remaining <= 10 && !overageAllowed
+      ? "bg-red-500"
+      : remaining <= 30 && !overageAllowed
+        ? "bg-amber-500"
+        : "bg-foreground";
+  const fillColorOverride =
+    (remaining > 30 || overageAllowed) && props.color ? { backgroundColor: props.color } : null;
   const quotaLabel = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`;
   const reducedMotionEnabled = Boolean(reduceMotion);
 
@@ -247,7 +256,11 @@ function WindowRow(props: {
       {pace || resetsIn || estimate ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           {estimate ? (
-            <TokenEstimatePill estimate={estimate} locale={formattingLocale} />
+            <TokenEstimatePill
+              estimate={estimate}
+              locale={formattingLocale}
+              overageAllowed={overageAllowed}
+            />
           ) : pace ? (
             <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pace])}</Text>
           ) : null}
@@ -580,13 +593,16 @@ export function remainingTokensLabel(
 export function TokenEstimatePill({
   estimate,
   locale,
+  overageAllowed = false,
 }: {
   readonly estimate: LimitWindowTokenEstimate;
   readonly locale: string;
+  readonly overageAllowed?: boolean;
 }) {
   const gt = useGT();
   const isBlocked = Boolean(estimate.blockedByWeekly);
   const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const isDanger = isBlocked || (estimate.estimatedRemainingTokens === 0 && !overageAllowed);
   const countText =
     estimate.estimatedRemainingTokens === 0
       ? "0"
@@ -605,20 +621,28 @@ export function TokenEstimatePill({
   return (
     <View
       className={
-        isZero
+        isDanger
           ? "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-danger-border bg-danger px-2 py-1"
-          : "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-adaptive-blue-300-a50-blue-400-a28 bg-adaptive-blue-50-blue-400-a14 px-2 py-1"
+          : isZero
+            ? "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-border-subtle bg-subtle-strong px-2 py-1"
+            : "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-adaptive-blue-300-a50-blue-400-a28 bg-adaptive-blue-50-blue-400-a14 px-2 py-1"
       }
     >
       <SymbolView
         name={isBlocked ? "slash.circle" : { ios: "bolt.fill", android: "bolt" }}
         size={12}
-        tintColorClassName={isZero ? "accent-danger-foreground" : "accent-adaptive-blue-600-400"}
+        tintColorClassName={
+          isDanger
+            ? "accent-danger-foreground"
+            : isZero
+              ? "accent-foreground-muted"
+              : "accent-adaptive-blue-600-400"
+        }
       />
       <Text numberOfLines={1} className="min-w-0 shrink text-xs tabular-nums">
         <Text
           className={
-            isZero
+            isDanger
               ? "text-xs font-t3-bold tabular-nums text-danger-foreground"
               : "text-xs font-t3-bold tabular-nums text-foreground"
           }
@@ -627,7 +651,7 @@ export function TokenEstimatePill({
         </Text>
         <Text
           className={
-            isZero
+            isDanger
               ? "text-xs font-t3-medium text-danger-foreground/85"
               : "text-xs font-t3-medium text-foreground-muted"
           }
@@ -638,7 +662,7 @@ export function TokenEstimatePill({
         {tagText ? (
           <Text
             className={
-              isZero ? "text-xs text-danger-foreground/80" : "text-xs text-foreground-muted"
+              isDanger ? "text-xs text-danger-foreground/80" : "text-xs text-foreground-muted"
             }
           >
             {" "}
@@ -672,13 +696,16 @@ function EstimateStatTile({
 
 export function LimitTokenEstimateBreakdown({
   estimate,
+  overageAllowed = false,
 }: {
   readonly estimate: LimitWindowTokenEstimate;
+  readonly overageAllowed?: boolean;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const isBlocked = Boolean(estimate.blockedByWeekly);
   const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const isDanger = isBlocked || (estimate.estimatedRemainingTokens === 0 && !overageAllowed);
   const remainingCount =
     estimate.estimatedRemainingTokens === 0
       ? "0"
@@ -735,7 +762,11 @@ export function LimitTokenEstimateBreakdown({
               name={isBlocked ? "slash.circle" : { ios: "bolt.fill", android: "bolt" }}
               size={14}
               tintColorClassName={
-                isZero ? "accent-danger-foreground" : "accent-adaptive-blue-600-400"
+                isDanger
+                  ? "accent-danger-foreground"
+                  : isZero
+                    ? "accent-foreground-muted"
+                    : "accent-adaptive-blue-600-400"
               }
             />
             <Text className="text-xs font-t3-semibold text-foreground-muted">
@@ -750,7 +781,7 @@ export function LimitTokenEstimateBreakdown({
           <View className="flex-row items-baseline gap-1">
             <Text
               className={
-                isZero
+                isDanger
                   ? "text-3xl font-t3-bold tabular-nums text-danger-foreground"
                   : "text-3xl font-t3-bold tabular-nums text-foreground"
               }

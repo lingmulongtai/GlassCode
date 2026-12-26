@@ -1,5 +1,6 @@
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   estimateLimitPools,
   makeUsageSummaryWindowAt,
@@ -19,7 +20,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useUsage } from "../../state/usage";
 
 const CALIBRATION_STORAGE_KEY = "t3code:usage-limit-calibration:v1";
-const HOURLY_ANCHOR_STEP_MS = 60_000;
+const HOURLY_ANCHOR_STEP_MS = 5 * 60_000;
+const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
 const EMPTY_ESTIMATES: ReadonlyMap<string, LimitWindowTokenEstimate> = new Map();
 
 let calibrationCache: LimitCalibrationStore | null = null;
@@ -119,10 +121,25 @@ export function useUsageLimitEstimates(input: {
   const hourlyAnchorMs =
     now > 0 ? Math.ceil(now / HOURLY_ANCHOR_STEP_MS) * HOURLY_ANCHOR_STEP_MS : 0;
   const hourlyWindow = makeUsageSummaryWindowAt(1, hourlyAnchorMs, "hour");
-  const dailyWindow = makeUsageSummaryWindowAt(30, now, "day");
+  const dailyWindowDays = pools.some((pool) =>
+    pool.windows.some((poolWindow) => poolWindow.kind === "monthly"),
+  )
+    ? 32
+    : 30;
+  const dailyWindow = makeUsageSummaryWindowAt(dailyWindowDays, now, "day");
 
-  const hourlyUsage = useUsage(hourlyWindow, selectedEnvironmentIds);
-  const dailyUsage = useUsage(dailyWindow, selectedEnvironmentIds);
+  const hourlyUsage = useUsage(
+    hourlyWindow,
+    selectedEnvironmentIds,
+    NO_HIDDEN_PROVIDERS,
+    active && needsHourly,
+  );
+  const dailyUsage = useUsage(
+    dailyWindow,
+    selectedEnvironmentIds,
+    NO_HIDDEN_PROVIDERS,
+    active && needsDaily,
+  );
 
   const computed =
     active && pools.length > 0

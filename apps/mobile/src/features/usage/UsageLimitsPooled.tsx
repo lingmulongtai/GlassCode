@@ -40,7 +40,9 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useNowMinuteMs } from "../../lib/clock";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
@@ -189,13 +191,11 @@ function PaceGap({
             key={edge}
             className={
               edge === "top"
-                ? "absolute top-0 h-1.5 w-1.5 items-center rounded-b-[2px] bg-grouped-card py-px"
-                : "absolute bottom-0 h-1.5 w-1.5 items-center rounded-t-[2px] bg-grouped-card py-px"
+                ? "absolute top-0 h-1.5 w-0.5 rounded-b-full bg-foreground/85"
+                : "absolute bottom-0 h-1.5 w-0.5 rounded-t-full bg-foreground/85"
             }
-            style={{ left: tickX - 3 }}
-          >
-            <View className="w-0.5 flex-1 rounded-full bg-foreground" />
-          </View>
+            style={{ left: tickX - 1 }}
+          />
         ))
       ) : tickX !== null ? (
         <View
@@ -212,15 +212,18 @@ function AccountSegment({
   color,
   refillPercent,
   solid = false,
+  overageAllowed = false,
 }: {
   readonly remaining: number;
   readonly color: string;
   readonly refillPercent: number;
   readonly solid?: boolean;
+  readonly overageAllowed?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const { themeAppearance } = useAppearancePreferences();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
 
@@ -228,7 +231,7 @@ function AccountSegment({
   const targetFraction = Math.max(0, Math.min(1, displayPercent / 100));
   const barColors = resolveQuotaBarColors({
     providerColor: color,
-    remainingPercent: remaining,
+    remainingPercent: overageAllowed ? 100 : remaining,
     appearance: themeAppearance,
   });
   const fillFraction = useSharedValue(reduceMotion ? targetFraction : 0);
@@ -242,7 +245,7 @@ function AccountSegment({
       return;
     }
     if (size.width <= 0) return;
-    const duration = revealedRef.current ? 320 : 460;
+    const duration = scaleAnimationDuration(revealedRef.current ? 320 : 460, animationSpeed);
     revealedRef.current = true;
     fillFraction.set(
       withTiming(targetFraction, {
@@ -254,7 +257,7 @@ function AccountSegment({
     return () => {
       cancelAnimation(fillFraction);
     };
-  }, [fillFraction, reduceMotion, size.width, targetFraction]);
+  }, [animationSpeed, fillFraction, reduceMotion, size.width, targetFraction]);
 
   const barWidth = size.width;
   const animatedFillStyle = useAnimatedStyle(() => {
@@ -433,7 +436,10 @@ function PoolWindowRow({
   const quotaLabel = showUsed
     ? gt`${{ used: displayQuotaValue }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
-  const isDangerQuota = pool.remainingPercent <= 10;
+  const overageAllowed =
+    pool.members.length > 0 &&
+    pool.members.every((member) => member.window.overageAllowed === true);
+  const isDangerQuota = pool.remainingPercent <= 10 && !overageAllowed;
   const summary = (
     <View className="gap-2">
       <View className="flex-row items-center gap-2">
@@ -501,6 +507,7 @@ function PoolWindowRow({
                 color={normalizeProviderAccentColor(single.account.accentColor) ?? color}
                 refillPercent={single.window.resetsAt ? single.refillPercent : 0}
                 solid
+                overageAllowed={single.window.overageAllowed === true}
               />
             </View>
           </PaceGap>
@@ -509,7 +516,11 @@ function PoolWindowRow({
       {estimate || resetDuration || pool.pace ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           {estimate ? (
-            <TokenEstimatePill estimate={estimate} locale={formattingLocale} />
+            <TokenEstimatePill
+              estimate={estimate}
+              locale={formattingLocale}
+              overageAllowed={overageAllowed}
+            />
           ) : resetDuration ? (
             <View className="flex-row items-center gap-1">
               <SymbolView
@@ -611,6 +622,7 @@ function PoolWindowRow({
                   remaining={remaining}
                   color={normalizeProviderAccentColor(account.accentColor) ?? color}
                   refillPercent={window.resetsAt ? member.refillPercent : 0}
+                  overageAllowed={window.overageAllowed === true}
                 />
               </View>
             </PaceGap>
@@ -1166,6 +1178,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                           : 0
                       }
                       solid
+                      overageAllowed={window.overageAllowed === true}
                     />
                   </View>
                 </PaceGap>
@@ -1206,7 +1219,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             </LimitsCard>
             {estimate ? (
               <LimitsCard className="p-4">
-                <LimitTokenEstimateBreakdown estimate={estimate} />
+                <LimitTokenEstimateBreakdown
+                  estimate={estimate}
+                  overageAllowed={window.overageAllowed === true}
+                />
               </LimitsCard>
             ) : null}
             <LimitsCard className="gap-2 p-4">

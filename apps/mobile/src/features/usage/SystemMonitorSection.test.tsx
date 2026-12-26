@@ -1947,4 +1947,78 @@ describe("SystemMonitorSection component rendering", () => {
     });
     expect(container.textContent).not.toContain("PC cleanup");
   });
+
+  it("prefers connected PC, then This device, then offline PC fallback, and renders non-retrying permission error", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const offlineEnv = "env-offline" as EnvironmentId;
+    const clientSample: SystemMonitorSample = {
+      ...V5_SAMPLE,
+      static: { ...V5_SAMPLE.static, host: "Pixel 9 Pro", os: "Android 15" },
+    };
+    mockState.deviceMonitor = {
+      ...mockState.deviceMonitor,
+      supported: true,
+      samples: [clientSample],
+    };
+    mockState.monitor = {
+      status: "error",
+      phase: "opening",
+      progress: null,
+      samples: [],
+      history: [],
+      permissionDenied: true,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    // Offline PC + supported client device -> selects This device by default.
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: offlineEnv, label: "Offline PC", isConnected: false }]}
+          active
+          wide={false}
+        />,
+      );
+    });
+    expect(container.textContent).toContain("Pixel 9 Pro");
+    expect(mockState.useSystemMonitorCalls.at(-1)).toEqual({
+      environmentId: null,
+      active: false,
+    });
+
+    // Manually choosing the offline PC chip shows the permission-denied error without retrying.
+    const offlineChip = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Offline PC",
+    );
+    expect(offlineChip).not.toBeUndefined();
+    act(() => {
+      offlineChip!.click();
+    });
+    expect(container.textContent).toContain("Permission required");
+    expect(container.textContent).toContain("Could not open a terminal on this computer.");
+
+    // When client device monitor is not supported, default falls back to the offline PC.
+    mockState.deviceMonitor = {
+      ...mockState.deviceMonitor,
+      supported: false,
+      samples: [],
+    };
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: offlineEnv, label: "Offline PC", isConnected: false }]}
+          active
+          wide={false}
+        />,
+      );
+    });
+    expect(mockState.useSystemMonitorCalls.at(-1)).toEqual({
+      environmentId: offlineEnv,
+      active: true,
+    });
+  });
 });

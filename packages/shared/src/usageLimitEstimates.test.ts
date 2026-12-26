@@ -125,6 +125,7 @@ describe("driverToUsageProvider", () => {
     expect(driverToUsageProvider("claudeAgent")).toBe("claude");
     expect(driverToUsageProvider("antigravity")).toBe("antigravity");
     expect(driverToUsageProvider("cursor")).toBe("cursor");
+    expect(driverToUsageProvider("githubCopilot")).toBe("githubCopilot");
     expect(driverToUsageProvider("opencode")).toBe("opencode");
     expect(driverToUsageProvider("pi")).toBe("pi");
     expect(driverToUsageProvider("muse")).toBe("muse");
@@ -1063,6 +1064,90 @@ describe("estimateLimitPools", () => {
         share: 0.15,
       },
     ]);
+  });
+
+  it("excludes GitHub Copilot request-multiplier quotas from hourly/daily fetches and linear token extrapolation", () => {
+    const nowMs = Date.parse("2026-08-07T15:00:00.000Z");
+    const account = makeAccount({
+      key: "copilot:a",
+      driver: "githubCopilot",
+      windows: [
+        {
+          id: "premium_interactions",
+          kind: "monthly",
+          label: "Monthly",
+          usedPercent: 40,
+          resetsAt: "2026-09-01T00:00:00.000Z",
+          windowDurationMins: 31 * 24 * 60,
+          overageAllowed: true,
+        },
+        {
+          id: "chat",
+          kind: "monthly",
+          label: "Monthly chat",
+          usedPercent: 20,
+          resetsAt: "2026-09-01T00:00:00.000Z",
+          windowDurationMins: 31 * 24 * 60,
+        },
+      ],
+    });
+    const pools = collectLimitPools([account], nowMs);
+    expect(poolsNeedHourlyUsage(pools, nowMs)).toBe(false);
+    expect(poolsNeedDailyUsage(pools, nowMs)).toBe(false);
+
+    const dailySummary = makeSummary(
+      [
+        makeBucket({
+          day: "2026-08-05" as UsageDay,
+          provider: "githubCopilot",
+          model: "claude-sonnet-4.6",
+          totals: {
+            uncachedInputTokens: 2_000_000,
+            cachedInputTokens: 8_000_000,
+            cacheCreationTokens: 0,
+            outputTokens: 500_000,
+            reasoningTokens: 0,
+          },
+          costUsd: 25,
+        }),
+      ],
+      [{ provider: "githubCopilot", hostId: "mac", homePath: "/home/u/.copilot" }],
+    );
+
+    const calibration: LimitCalibrationStore = {
+      [poolWindowEstimateKey("githubCopilot", "premium_interactions", 1)]: [
+        {
+          key: poolWindowEstimateKey("githubCopilot", "premium_interactions", 1),
+          resetAt: "2026-08-01T00:00:00.000Z",
+          impliedTotalTokens: 50_000_000,
+          impliedTotalCostUsd: 100,
+          recordedAt: nowMs - 86_400_000,
+        },
+      ],
+    };
+
+    const result = estimateLimitPools({
+      pools,
+      hourlyEnvironments: [],
+      dailyEnvironments: [makeEnv("env-a", dailySummary)],
+      nowMs,
+      calibration,
+    });
+    expect(result.poolWindowEstimates.size).toBe(0);
+    expect(result.accountWindowEstimates.size).toBe(0);
+    expect(result.observations).toEqual([]);
+
+    expect(
+      estimateLimitWindowTokens({
+        driver: "githubCopilot",
+        usedPercent: 40,
+        windowTokens: 10_500_000,
+        windowCostUsd: 25,
+        calibrationKey: "githubCopilot:premium_interactions:1",
+        resetAt: "2026-09-01T00:00:00.000Z",
+        nowMs,
+      }),
+    ).toEqual({ estimate: null, observation: null });
   });
 });
 
