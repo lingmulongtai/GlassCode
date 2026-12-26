@@ -45,6 +45,10 @@ import * as Schema from "effect/Schema";
 
 import type { MobileLlmMessage } from "./llmStreamClient";
 import {
+  MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH,
+  MAX_MOBILE_HOST_MEMORY_ENTRIES,
+  MAX_MOBILE_HOST_MEMORY_LENGTH,
+  MOBILE_HOST_POWER_MODES,
   MOBILE_HOST_PROVIDER_IDS,
   MOBILE_HOST_PROVIDER_META,
   createDefaultMobileHostConfig,
@@ -55,8 +59,10 @@ import {
   resolveMobileHostProviderModels,
   type MobileHostAuthMode,
   type MobileHostConfig,
+  type MobileHostMemoryEntry,
   type MobileHostModelPreset,
   type MobileHostOAuthCredential,
+  type MobileHostPowerMode,
   type MobileHostProviderConfig,
   type MobileHostProviderId,
 } from "./types";
@@ -214,6 +220,10 @@ interface PersistedPublicConfigFile {
   readonly deviceKind: MobileHostConfig["deviceKind"];
   readonly port: number;
   readonly remoteAccessEnabled: boolean;
+  readonly powerMode?: MobileHostPowerMode | undefined;
+  readonly showHostNotification?: boolean | undefined;
+  readonly customInstructions?: string | undefined;
+  readonly sharedMemory?: ReadonlyArray<MobileHostMemoryEntry> | undefined;
   readonly phoneAutomationEnabled: boolean;
   readonly approvalMode: MobileHostConfig["approvalMode"];
   readonly providers: Partial<
@@ -227,6 +237,59 @@ interface PersistedPublicConfigFile {
       }
     >
   >;
+}
+
+function parsePowerMode(value: unknown, fallback: MobileHostPowerMode): MobileHostPowerMode {
+  if (
+    typeof value === "string" &&
+    (MOBILE_HOST_POWER_MODES as ReadonlyArray<string>).includes(value)
+  ) {
+    return value as MobileHostPowerMode;
+  }
+  return fallback;
+}
+
+function normalizeCustomInstructions(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "";
+  return trimmed.slice(0, MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH);
+}
+
+function normalizeMemoryContent(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "";
+  return trimmed.slice(0, MAX_MOBILE_HOST_MEMORY_LENGTH);
+}
+
+function memoryDedupKey(content: string): string {
+  return content
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.。!！]+$/, "")
+    .toLowerCase();
+}
+
+function parseSharedMemory(raw: unknown): ReadonlyArray<MobileHostMemoryEntry> {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const entries: Array<MobileHostMemoryEntry> = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === "string" ? obj.id.trim() : "";
+    const content = typeof obj.content === "string" ? normalizeMemoryContent(obj.content) : "";
+    if (!id || !content || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const createdAtMs =
+      typeof obj.createdAtMs === "number" && Number.isFinite(obj.createdAtMs) ? obj.createdAtMs : 0;
+    const updatedAtMs =
+      typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs)
+        ? obj.updatedAtMs
+        : createdAtMs;
+    entries.push({ id, content, createdAtMs, updatedAtMs });
+    if (entries.length >= MAX_MOBILE_HOST_MEMORY_ENTRIES) break;
+  }
+  return entries;
 }
 
 function parseStoredOAuthCredential(raw: string | null): MobileHostOAuthCredential | null {
@@ -532,6 +595,19 @@ export class MobileHostStore {
           deviceKind: parsed.deviceKind ?? this.#config.deviceKind,
           port: parsed.port ?? this.#config.port,
           remoteAccessEnabled: parsed.remoteAccessEnabled ?? this.#config.remoteAccessEnabled,
+          powerMode: parsePowerMode(parsed.powerMode, this.#config.powerMode),
+          showHostNotification:
+            typeof parsed.showHostNotification === "boolean"
+              ? parsed.showHostNotification
+              : this.#config.showHostNotification,
+          customInstructions:
+            typeof parsed.customInstructions === "string"
+              ? normalizeCustomInstructions(parsed.customInstructions)
+              : this.#config.customInstructions,
+          sharedMemory:
+            parsed.sharedMemory !== undefined
+              ? parseSharedMemory(parsed.sharedMemory)
+              : this.#config.sharedMemory,
           phoneAutomationEnabled:
             parsed.phoneAutomationEnabled ?? this.#config.phoneAutomationEnabled,
           approvalMode: parsed.approvalMode ?? this.#config.approvalMode,
@@ -709,6 +785,10 @@ export class MobileHostStore {
       deviceKind: this.#config.deviceKind,
       port: this.#config.port,
       remoteAccessEnabled: this.#config.remoteAccessEnabled,
+      powerMode: this.#config.powerMode,
+      showHostNotification: this.#config.showHostNotification,
+      customInstructions: this.#config.customInstructions,
+      sharedMemory: this.#config.sharedMemory,
       phoneAutomationEnabled: this.#config.phoneAutomationEnabled,
       approvalMode: this.#config.approvalMode,
       providers: publicProviders,
@@ -781,6 +861,99 @@ export class MobileHostStore {
     this.#ensureDefaultProject();
     this.notifyConfigListeners();
     return this.#config;
+  }
+
+  setCustomInstructions(raw: string): string {
+    const normalized = normalizeCustomInstructions(raw);
+    this.updateConfig((current) => ({
+      ...current,
+      customInstructions: normalized,
+    }));
+    return normalized;
+  }
+
+  addSharedMemoryEntry(rawContent: string): {
+    readonly entry: MobileHostMemoryEntry;
+    readonly deduplicated: boolean;
+  } | null {
+    const content = normalizeMemoryContent(rawContent);
+    if (!content) return null;
+    const now = this.#now();
+    const key = memoryDedupKey(content);
+    const existingList = this.#config.sharedMemory;
+    const existingIdx = existingList.findIndex((item) => memoryDedupKey(item.content) === key);
+
+    if (existingIdx >= 0) {
+      const existing = existingList[existingIdx]!;
+      const updated: MobileHostMemoryEntry = {
+        ...existing,
+        content,
+        updatedAtMs: now,
+      };
+      const nextList = [...existingList];
+      nextList[existingIdx] = updated;
+      this.updateConfig((current) => ({
+        ...current,
+        sharedMemory: nextList,
+      }));
+      return { entry: updated, deduplicated: true };
+    }
+
+    const entry: MobileHostMemoryEntry = {
+      id: `mem_${generateMobileHostUuid().replace(/-/g, "").slice(0, 12)}`,
+      content,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    const nextList = [...existingList, entry];
+    if (nextList.length > MAX_MOBILE_HOST_MEMORY_ENTRIES) {
+      nextList.splice(0, nextList.length - MAX_MOBILE_HOST_MEMORY_ENTRIES);
+    }
+    this.updateConfig((current) => ({
+      ...current,
+      sharedMemory: nextList,
+    }));
+    return { entry, deduplicated: false };
+  }
+
+  deleteSharedMemoryEntry(target: {
+    readonly id?: string | undefined;
+    readonly match?: string | undefined;
+  }): ReadonlyArray<MobileHostMemoryEntry> {
+    const targetId = target.id?.trim();
+    const targetMatch = target.match?.trim().toLowerCase();
+    if (!targetId && !targetMatch) return [];
+
+    const existingList = this.#config.sharedMemory;
+    const partition = (predicate: (entry: MobileHostMemoryEntry) => boolean) => {
+      const removed: Array<MobileHostMemoryEntry> = [];
+      const kept: Array<MobileHostMemoryEntry> = [];
+      for (const entry of existingList) {
+        if (predicate(entry)) {
+          removed.push(entry);
+        } else {
+          kept.push(entry);
+        }
+      }
+      return { removed, kept };
+    };
+
+    let result =
+      targetId && targetId.length > 0
+        ? partition((entry) => entry.id === targetId)
+        : { removed: [] as Array<MobileHostMemoryEntry>, kept: [...existingList] };
+
+    if (result.removed.length === 0 && targetMatch && targetMatch.length > 0) {
+      result = partition((entry) => entry.content.toLowerCase().includes(targetMatch));
+    }
+
+    if (result.removed.length > 0) {
+      this.updateConfig((current) => ({
+        ...current,
+        sharedMemory: result.kept,
+      }));
+    }
+    return result.removed;
   }
 
   updateServerSettings(updater: (current: ServerSettings) => ServerSettings): ServerSettings {
@@ -972,13 +1145,61 @@ export class MobileHostStore {
 
   listProjects(): ReadonlyArray<Project> {
     this.#ensureDefaultProject();
-    return [...this.#projects.values()].filter((p) => p.deletedAt === null);
+    return [...this.#projects.values()]
+      .filter((p) => p.deletedAt === null)
+      .sort((left, right) => {
+        if (left.id === MOBILE_HOST_DEFAULT_PROJECT_ID) return -1;
+        if (right.id === MOBILE_HOST_DEFAULT_PROJECT_ID) return 1;
+        const rightTime = Date.parse(right.updatedAt) || 0;
+        const leftTime = Date.parse(left.updatedAt) || 0;
+        if (rightTime !== leftTime) return rightTime - leftTime;
+        return left.title.localeCompare(right.title);
+      });
   }
 
   getProject(projectId: ProjectId): Project | undefined {
     this.#ensureDefaultProject();
     const project = this.#projects.get(projectId);
     return project && project.deletedAt === null ? project : undefined;
+  }
+
+  createLocalProject(rawTitle: string): Project | null {
+    const title = rawTitle.trim().slice(0, 120);
+    if (!title) return null;
+    const uuid = generateMobileHostUuid();
+    const id = ProjectId.make(`project:mobile:${uuid}`);
+    const nowIso = new Date(this.#now()).toISOString();
+    const baseSlug = title.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
+    const candidateRoot = `/device/${baseSlug}`;
+    const usedRoots = new Set(this.listProjects().map((project) => project.workspaceRoot));
+    const workspaceRoot =
+      usedRoots.has(candidateRoot) || baseSlug === "workspace"
+        ? `/device/${baseSlug}-${uuid.slice(0, 8)}`
+        : candidateRoot;
+    const project: Project = {
+      id,
+      title,
+      workspaceRoot,
+      defaultModelSelection: resolveDefaultModelSelection(this.#config),
+      scripts: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    return this.upsertProject(project);
+  }
+
+  renameLocalProject(projectId: ProjectId, rawTitle: string): Project | null {
+    const title = rawTitle.trim().slice(0, 120);
+    if (!title) return null;
+    const existing = this.getProject(projectId);
+    if (!existing) return null;
+    const updated: Project = {
+      ...existing,
+      title,
+      updatedAt: new Date(this.#now()).toISOString(),
+    };
+    return this.upsertProject(updated);
   }
 
   toProjectShell(project: Project): OrchestrationProjectShell {
@@ -1008,8 +1229,9 @@ export class MobileHostStore {
   }
 
   deleteProject(projectId: ProjectId): Project | undefined {
+    if (projectId === MOBILE_HOST_DEFAULT_PROJECT_ID) return undefined;
     const existing = this.#projects.get(projectId);
-    if (!existing) return undefined;
+    if (!existing || existing.deletedAt !== null) return undefined;
     const deleted: Project = {
       ...existing,
       deletedAt: new Date(this.#now()).toISOString(),
@@ -1217,6 +1439,16 @@ export class MobileHostStore {
         ? activeRun.status
         : null;
 
+    const providerInstanceHistory: Array<OrchestrationV2AppThread["providerInstanceId"]> = [];
+    for (const run of runs) {
+      if (!providerInstanceHistory.includes(run.providerInstanceId)) {
+        providerInstanceHistory.push(run.providerInstanceId);
+      }
+    }
+    if (!providerInstanceHistory.includes(thread.providerInstanceId)) {
+      providerInstanceHistory.push(thread.providerInstanceId);
+    }
+
     return {
       createdBy: thread.createdBy,
       creationSource: thread.creationSource,
@@ -1266,7 +1498,7 @@ export class MobileHostStore {
       ...(latestUserMsg ? { latestUserAuthoredMessageAt: latestUserMsg.createdAt } : {}),
       hasActionableProposedPlan: false,
       pendingBackgroundTasks: [],
-      providerInstanceHistory: [thread.providerInstanceId],
+      providerInstanceHistory,
       itemCount: turnItems.length,
       visibleItemCount: turnItems.length,
       createdAt: thread.createdAt,

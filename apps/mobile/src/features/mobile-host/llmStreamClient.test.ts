@@ -1080,4 +1080,102 @@ describe("llmStreamClient", () => {
       ],
     });
   });
+
+  it("merges consecutive same-role Anthropic messages and Gemini contents to preserve strict role alternation after interrupted tool turns", async () => {
+    let anthropicMessages: Array<{ role: string; content: Array<Record<string, unknown>> }> = [];
+    let geminiContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (url.includes("api.anthropic.com")) {
+        anthropicMessages = body.messages as typeof anthropicMessages;
+        return makeSseStreamResponse([
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "ok-anthropic" },
+          })}\n\n`,
+        ]);
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        geminiContents = body.contents as typeof geminiContents;
+        return makeSseStreamResponse([
+          `data: ${JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "ok-gemini" }] }, finishReason: "STOP" }],
+          })}\n\n`,
+        ]);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    const history = [
+      { role: "user" as const, content: [{ type: "text" as const, text: "First prompt" }] },
+      {
+        role: "assistant" as const,
+        text: "Calling tool",
+        toolCalls: [
+          {
+            id: "call_1",
+            name: "memory_save",
+            arguments: { content: "Note" },
+            rawArguments: '{"content":"Note"}',
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        toolCallId: "call_1",
+        toolName: "memory_save",
+        content: '{"ok":true}',
+      },
+      // Interrupted right after tool result -> user sends a follow-up before assistant replies.
+      { role: "user" as const, content: [{ type: "text" as const, text: "Actually do X" }] },
+      // Two consecutive assistant entries (e.g. partial + resumed reply).
+      { role: "assistant" as const, text: "Part 1" },
+      { role: "assistant" as const, text: "Part 2" },
+      { role: "user" as const, content: [{ type: "text" as const, text: "Final question" }] },
+    ];
+
+    const antResult = await streamMobileLlmCompletion({
+      provider: "anthropic",
+      apiKey: "ant-key",
+      model: "claude-sonnet-4-6",
+      systemPrompt: "Assistant",
+      messages: history,
+      fetchFn,
+    });
+    expect(antResult.text).toBe("ok-anthropic");
+    expect(anthropicMessages.map((m) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(anthropicMessages[2]?.content).toEqual([
+      { type: "tool_result", tool_use_id: "call_1", content: '{"ok":true}' },
+      { type: "text", text: "Actually do X" },
+    ]);
+    expect(anthropicMessages[3]?.content).toEqual([
+      { type: "text", text: "Part 1" },
+      { type: "text", text: "Part 2" },
+    ]);
+
+    const gemResult = await streamMobileLlmCompletion({
+      provider: "gemini",
+      apiKey: "gm-key",
+      model: "gemini-2.5-pro",
+      systemPrompt: "Assistant",
+      messages: history,
+      fetchFn,
+    });
+    expect(gemResult.text).toBe("ok-gemini");
+    expect(geminiContents.map((c) => c.role)).toEqual(["user", "model", "user", "model", "user"]);
+    expect(geminiContents[2]?.parts).toEqual([
+      { functionResponse: { name: "memory_save", response: { ok: true } } },
+      { text: "Actually do X" },
+    ]);
+    expect(geminiContents[3]?.parts).toEqual([{ text: "Part 1" }, { text: "Part 2" }]);
+  });
 });

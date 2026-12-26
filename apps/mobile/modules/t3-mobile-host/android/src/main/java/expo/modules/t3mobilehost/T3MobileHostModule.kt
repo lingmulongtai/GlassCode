@@ -64,15 +64,20 @@ class T3MobileHostModule : Module() {
         val ctx = appContext.reactContext
         if (ctx != null) {
           if (status.running) {
-            T3MobileHostForegroundService.updateStatus(ctx, status.port, status.connectedClients)
+            if (T3MobileHostForegroundService.isActiveOrPending) {
+              T3MobileHostForegroundService.updateStatus(ctx, status.port, status.connectedClients)
+            }
           } else {
             T3MobileHostForegroundService.stop(ctx)
           }
         }
-        runCatching { sendEvent("onServerStatusChanged", status.toMap()) }
+        runCatching { sendEvent("onServerStatusChanged", statusWithFgs(status)) }
       }
     },
   )
+
+  private fun statusWithFgs(status: MobileHostServerStatusData): Map<String, Any?> =
+    status.toMap() + ("foregroundServiceActive" to T3MobileHostForegroundService.isActiveOrPending)
 
   override fun definition() = ModuleDefinition {
     Name("T3MobileHost")
@@ -96,23 +101,47 @@ class T3MobileHostModule : Module() {
       stopServerInternal()
     }
 
-    AsyncFunction("startServer") { port: Int? ->
+    AsyncFunction("startServer") { port: Int?, useForegroundService: Boolean? ->
       val targetPort = port ?: T3MobileHostServer.DEFAULT_PORT
+      val enableFgs = useForegroundService ?: true
       val status = server.start(targetPort)
-      if (status.running) {
-        appContext.reactContext?.let { ctx ->
+      appContext.reactContext?.let { ctx ->
+        if (status.running && enableFgs) {
           T3MobileHostForegroundService.start(ctx, status.port, status.connectedClients)
+        } else {
+          T3MobileHostForegroundService.stop(ctx)
         }
       }
-      status.toMap()
+      statusWithFgs(status)
+    }
+
+    AsyncFunction("setForegroundServiceActive") { active: Boolean ->
+      val ctx = appContext.reactContext
+        ?: return@AsyncFunction T3MobileHostForegroundService.isActiveOrPending
+      if (!active) {
+        T3MobileHostForegroundService.stop(ctx)
+        return@AsyncFunction T3MobileHostForegroundService.isActiveOrPending
+      }
+      val status = server.getStatus()
+      if (!status.running) {
+        T3MobileHostForegroundService.stop(ctx)
+        return@AsyncFunction T3MobileHostForegroundService.isActiveOrPending
+      }
+      T3MobileHostForegroundService.start(ctx, status.port, status.connectedClients)
+      T3MobileHostForegroundService.isActiveOrPending
+    }
+
+    AsyncFunction("openHostNotificationSettings") { ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      T3MobileHostForegroundService.openNotificationChannelSettings(ctx)
     }
 
     AsyncFunction("stopServer") { ->
-      stopServerInternal().toMap()
+      statusWithFgs(stopServerInternal())
     }
 
     AsyncFunction("getServerStatus") { ->
-      server.getStatus().toMap()
+      statusWithFgs(server.getStatus())
     }
 
     AsyncFunction("respondHttp") {

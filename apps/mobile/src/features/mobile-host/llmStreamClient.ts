@@ -333,7 +333,19 @@ async function readErrorSummary(response: Response): Promise<string> {
 function buildGeminiContents(
   messages: ReadonlyArray<MobileLlmMessage>,
 ): ReadonlyArray<Record<string, unknown>> {
-  const contents: Array<Record<string, unknown>> = [];
+  const contents: Array<{ role: "user" | "model"; parts: Array<Record<string, unknown>> }> = [];
+  const pushMerged = (
+    role: "user" | "model",
+    parts: ReadonlyArray<Record<string, unknown>>,
+  ): void => {
+    if (parts.length === 0) return;
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts.push(...parts);
+    } else {
+      contents.push({ role, parts: [...parts] });
+    }
+  };
   let index = 0;
 
   while (index < messages.length) {
@@ -344,10 +356,7 @@ function buildGeminiContents(
           ? { text: part.text }
           : { inlineData: { mimeType: part.mimeType, data: part.base64Data } },
       );
-      contents.push({
-        role: "user",
-        parts: parts.length > 0 ? parts : [{ text: "" }],
-      });
+      pushMerged("user", parts.length > 0 ? parts : [{ text: "" }]);
       index += 1;
       continue;
     }
@@ -368,9 +377,7 @@ function buildGeminiContents(
             : {}),
         });
       }
-      if (parts.length > 0) {
-        contents.push({ role: "model", parts });
-      }
+      pushMerged("model", parts);
       index += 1;
       continue;
     }
@@ -402,9 +409,7 @@ function buildGeminiContents(
       }
       index += 1;
     }
-    if (toolParts.length > 0) {
-      contents.push({ role: "user", parts: toolParts });
-    }
+    pushMerged("user", toolParts);
   }
 
   return contents;
@@ -1255,27 +1260,37 @@ async function streamOpenAiCompatibleCompletion(
 function buildAnthropicMessages(
   messages: ReadonlyArray<MobileLlmMessage>,
 ): ReadonlyArray<Record<string, unknown>> {
-  const out: Array<Record<string, unknown>> = [];
+  const out: Array<{ role: "user" | "assistant"; content: Array<Record<string, unknown>> }> = [];
+  const pushMerged = (
+    role: "user" | "assistant",
+    blocks: ReadonlyArray<Record<string, unknown>>,
+  ): void => {
+    if (blocks.length === 0) return;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) {
+      prev.content.push(...blocks);
+    } else {
+      out.push({ role, content: [...blocks] });
+    }
+  };
   let index = 0;
 
   while (index < messages.length) {
     const message = messages[index]!;
     if (message.role === "user") {
-      out.push({
-        role: "user",
-        content: message.content.map((part) =>
-          part.type === "text"
-            ? { type: "text", text: part.text }
-            : {
-                type: "image",
-                source: {
-                  type: "base64",
-                  media_type: part.mimeType,
-                  data: part.base64Data,
-                },
+      const blocks = message.content.map((part) =>
+        part.type === "text"
+          ? { type: "text", text: part.text }
+          : {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: part.mimeType,
+                data: part.base64Data,
               },
-        ),
-      });
+            },
+      );
+      pushMerged("user", blocks.length > 0 ? blocks : [{ type: "text", text: "" }]);
       index += 1;
       continue;
     }
@@ -1293,9 +1308,7 @@ function buildAnthropicMessages(
           input: toolCall.arguments,
         });
       }
-      if (blocks.length > 0) {
-        out.push({ role: "assistant", content: blocks });
-      }
+      pushMerged("assistant", blocks);
       index += 1;
       continue;
     }
@@ -1322,9 +1335,7 @@ function buildAnthropicMessages(
       });
       index += 1;
     }
-    if (blocks.length > 0) {
-      out.push({ role: "user", content: blocks });
-    }
+    pushMerged("user", blocks);
   }
 
   return out;

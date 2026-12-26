@@ -4,10 +4,56 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { MobileLlmToolDefinition } from "./llmStreamClient";
 import type {
   MobileHostApprovalMode,
+  MobileHostMemoryEntry,
   MobileHostPlatform,
   PhoneAutomationBackend,
   PhoneGlobalActionName,
 } from "./types";
+
+export const MEMORY_TOOL_NAMES = ["memory_save", "memory_delete"] as const;
+
+export type MemoryToolName = (typeof MEMORY_TOOL_NAMES)[number];
+
+export const MEMORY_TOOL_NAME_SET: ReadonlySet<string> = new Set(MEMORY_TOOL_NAMES);
+
+export const MEMORY_TOOL_DEFINITIONS: ReadonlyArray<MobileLlmToolDefinition> = [
+  {
+    name: "memory_save",
+    description:
+      "Save a durable fact, user preference, or personal context into on-device shared memory so it persists locally across all chats and AI models on this device.",
+    parameters: {
+      type: "object",
+      properties: {
+        content: {
+          type: "string",
+          description: "Concise fact or preference to remember across conversations and providers.",
+        },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_delete",
+    description:
+      "Delete an outdated or unwanted entry from on-device shared memory by its memory id or a case-insensitive text match.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Exact memory entry ID shown in the saved memory list.",
+        },
+        match: {
+          type: "string",
+          description:
+            "Case-insensitive substring matching one or more saved memory entries to remove.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+];
 
 export const PHONE_TOOL_NAMES = [
   "phone_get_device_state",
@@ -404,6 +450,15 @@ export function summarizePhoneToolCall(toolName: string, args: Record<string, un
       const url = readStringArg(args, "url") ?? "";
       return `Open URL ${url}`;
     }
+    case "memory_save": {
+      const content = readStringArg(args, "content") ?? "";
+      const preview = content.length > 48 ? `${content.slice(0, 45)}...` : content;
+      return preview ? `Save memory: "${preview}"` : "Save to shared memory";
+    }
+    case "memory_delete": {
+      const target = readStringArg(args, "id") ?? readStringArg(args, "match");
+      return target ? `Delete memory: "${target}"` : "Delete from shared memory";
+    }
     default:
       return `Run ${toolName}`;
   }
@@ -417,7 +472,7 @@ export function classifyPhoneToolApproval(input: {
 }): PhoneToolApprovalClassification {
   const summary = summarizePhoneToolCall(input.toolName, input.args);
 
-  if (READ_ONLY_PHONE_TOOLS.has(input.toolName)) {
+  if (READ_ONLY_PHONE_TOOLS.has(input.toolName) || MEMORY_TOOL_NAME_SET.has(input.toolName)) {
     return { requiresApproval: false, summary };
   }
 
@@ -779,12 +834,32 @@ export function buildMobileHostSystemPrompt(input: {
   readonly platform: MobileHostPlatform;
   readonly phoneAutomationEnabled: boolean;
   readonly accessibilityEnabled: boolean;
+  readonly customInstructions?: string | undefined;
+  readonly sharedMemory?: ReadonlyArray<MobileHostMemoryEntry> | undefined;
 }): string {
   const platformLabel = input.platform === "ios" ? "iOS" : "Android";
   const lines: Array<string> = [
     `You are an AI assistant running directly inside GlassCode on "${input.deviceName}" (${platformLabel}).`,
     "Give concise, accurate, and directly useful responses in the user's language.",
   ];
+
+  const trimmedInstructions = input.customInstructions?.trim();
+  if (trimmedInstructions && trimmedInstructions.length > 0) {
+    lines.push("", "User custom instructions:", trimmedInstructions);
+  }
+
+  lines.push(
+    "",
+    "On-device shared memory:",
+    "- Facts saved with memory_save or removed with memory_delete persist locally across all models and chats on this device.",
+    "- Use memory_save when the user asks you to remember something or shares a durable preference useful across future chats, and memory_delete when asked to forget or update an outdated entry.",
+  );
+  if (input.sharedMemory && input.sharedMemory.length > 0) {
+    lines.push("Saved memory entries:");
+    for (const entry of input.sharedMemory) {
+      lines.push(`- [${entry.id}] ${entry.content}`);
+    }
+  }
 
   if (input.phoneAutomationEnabled && input.platform === "android") {
     lines.push(

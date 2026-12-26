@@ -3,11 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   BLOCKED_PHONE_URL_SCHEMES,
+  MEMORY_TOOL_DEFINITIONS,
+  MEMORY_TOOL_NAMES,
   PHONE_TOOL_DEFINITIONS,
   PHONE_TOOL_NAMES,
   buildMobileHostSystemPrompt,
   classifyPhoneToolApproval,
   executePhoneTool,
+  summarizePhoneToolCall,
 } from "./phoneTools";
 import type { PhoneAutomationBackend } from "./types";
 
@@ -311,5 +314,46 @@ describe("phoneTools", () => {
     expect(iosPrompt).toContain("iOS");
     expect(iosPrompt).toContain("not enabled");
     expect(iosPrompt).not.toContain("\u2014");
+  });
+
+  it("exports unified shared memory tool schemas that never require approval and injects custom instructions + memory into prompts", () => {
+    expect(MEMORY_TOOL_DEFINITIONS.map((t) => t.name)).toEqual([...MEMORY_TOOL_NAMES]);
+    expect(MEMORY_TOOL_DEFINITIONS).toHaveLength(2);
+
+    for (const toolName of MEMORY_TOOL_NAMES) {
+      const classification = classifyPhoneToolApproval({
+        toolName,
+        args: { content: "Delete old note", match: "delete" },
+        approvalMode: "always",
+        threadRuntimeMode: "approval-required",
+      });
+      expect(classification.requiresApproval).toBe(false);
+    }
+
+    expect(summarizePhoneToolCall("memory_save", { content: "Prefers dark mode" })).toContain(
+      "Prefers dark mode",
+    );
+    expect(summarizePhoneToolCall("memory_delete", { id: "mem_123" })).toContain("mem_123");
+
+    const prompt = buildMobileHostSystemPrompt({
+      deviceName: "Pixel 9",
+      platform: "android",
+      phoneAutomationEnabled: false,
+      accessibilityEnabled: false,
+      customInstructions: "Always answer in concise Japanese.",
+      sharedMemory: [
+        {
+          id: "mem_abc",
+          content: "Lives in Kyoto",
+          createdAtMs: 1000,
+          updatedAtMs: 1000,
+        },
+      ],
+    });
+    expect(prompt).toContain("User custom instructions:");
+    expect(prompt).toContain("Always answer in concise Japanese.");
+    expect(prompt).toContain("memory_save");
+    expect(prompt).toContain("[mem_abc] Lives in Kyoto");
+    expect(prompt).not.toContain("\u2014");
   });
 });

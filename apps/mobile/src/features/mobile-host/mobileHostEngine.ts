@@ -82,15 +82,16 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import type {
-  TerminalAttachInput,
-  TerminalAttachStreamEvent,
-  TerminalCloseInput,
-  TerminalObserveInput,
-  TerminalOpenInput,
-  TerminalResizeInput,
-  TerminalSessionSnapshot,
-  TerminalWriteInput,
+import {
+  TerminalCwdStatError,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalCloseInput,
+  type TerminalObserveInput,
+  type TerminalOpenInput,
+  type TerminalResizeInput,
+  type TerminalSessionSnapshot,
+  type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
 import { USAGE_CONTRACT_VERSION } from "@t3tools/contracts/usage";
 import {
@@ -110,6 +111,8 @@ import type { ClientDeviceSystemSnapshot } from "../../native/deviceMonitor";
 import {
   streamMobileLlmCompletion,
   type MobileLlmContentPart,
+  type MobileLlmMessage,
+  type MobileLlmToolCall,
   type MobileLlmUsage,
 } from "./llmStreamClient";
 import {
@@ -130,10 +133,14 @@ import {
   type MobileHostThreadRecord,
 } from "./mobileHostStore";
 import {
+  MEMORY_TOOL_DEFINITIONS,
+  MEMORY_TOOL_NAME_SET,
   PHONE_TOOL_DEFINITIONS,
   buildMobileHostSystemPrompt,
   classifyPhoneToolApproval,
   executePhoneTool,
+  summarizePhoneToolCall,
+  type PhoneToolExecutionResult,
 } from "./phoneTools";
 import {
   MOBILE_HOST_PROVIDER_IDS,
@@ -215,6 +222,20 @@ function isSystemMonitorTerminal(threadId: string, terminalId: string): boolean 
 function isUnauthorizedProviderError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /\bHTTP\s+401\b|\b401\b|\bunauthorized\b/i.test(message);
+}
+
+function isToolsUnsupportedProviderError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/\b(?:HTTP\s+)?(?:400|404|422)\b/i.test(message)) {
+    return false;
+  }
+  const mentionsTools =
+    /\b(?:tools?|functions?|function_call(?:ing)?|tool_use|tool_choice)\b/i.test(message);
+  const mentionsUnsupported =
+    /\b(?:not\s+support(?:ed|s)?|unsupported|does\s+not\s+support|doesn't\s+support|cannot\s+use\s+tools?|no\s+endpoints?\s+found\s+that\s+support|not\s+enabled|not\s+allowed|not\s+available)\b/i.test(
+      message,
+    );
+  return mentionsTools && mentionsUnsupported;
 }
 
 function extractRequestTextBody(request: MobileHostHttpRequest): string {
@@ -514,6 +535,8 @@ export class MobileHostEngine {
   readonly #unsubConfigStore: () => void;
 
   #directEndpoints: ReadonlyArray<ServerDirectEndpoint> = [];
+  #lastHostResourcesSnapshot: HostResourcesSnapshot | null = null;
+  #appInForeground = true;
   #disposed = false;
   #lastError: string | null = null;
 
@@ -527,8 +550,58 @@ export class MobileHostEngine {
     this.#getNetworkInfo = options.getNetworkInfo;
     this.#getServerStatus = options.getServerStatus;
     this.#unsubConfigStore = this.store.subscribeConfig(() => {
+      this.#syncSystemMonitorPollingForPowerState();
       this.#broadcastConfigUpdate();
     });
+  }
+
+  #isSystemMonitorStreamingAllowed(): boolean {
+    return this.#appInForeground || this.store.config.powerMode === "always_on";
+  }
+
+  setAppInForeground(inForeground: boolean): void {
+    if (this.#appInForeground === inForeground) return;
+    this.#appInForeground = inForeground;
+    this.#syncSystemMonitorPollingForPowerState();
+  }
+
+  isAppInForeground(): boolean {
+    return this.#appInForeground;
+  }
+
+  hasActiveOrQueuedTurns(): boolean {
+    return this.store.countActiveRuns() > 0 || this.#pendingMessages.size > 0;
+  }
+
+  #syncSystemMonitorPollingForPowerState(): void {
+    if (this.#disposed) return;
+    const allowed = this.#isSystemMonitorStreamingAllowed();
+    if (!allowed) {
+      const toClose: Array<{ readonly threadId: string; readonly terminalId: string }> = [];
+      for (const session of this.#virtualTerminals.values()) {
+        if (session.isSystemMonitor && !session.closed) {
+          toClose.push({ threadId: session.threadId, terminalId: session.terminalId });
+        }
+      }
+      for (const target of toClose) {
+        this.#closeVirtualTerminals(target.threadId, target.terminalId);
+      }
+      return;
+    }
+    for (const session of this.#virtualTerminals.values()) {
+      if (!session.isSystemMonitor || session.closed || session.observers.size === 0) {
+        continue;
+      }
+      if (this.#systemMonitorProvider) {
+        void this.#systemMonitorProvider.ensureHistoryRecording?.().catch(() => false);
+        if (session.lastBackfillAtMs === 0) {
+          void this.#pushInitialSystemMonitorFrames(session);
+        } else if (session.pollTimer === null) {
+          void this.#pollSystemMonitorSample(session);
+        }
+        this.#startVirtualTerminalPolling(session);
+      }
+    }
   }
 
   #broadcastConfigUpdate(): void {
@@ -784,7 +857,7 @@ export class MobileHostEngine {
       },
       serverVersion: MOBILE_HOST_SERVER_VERSION,
       orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-      alwaysOn: false,
+      alwaysOn: config.powerMode === "always_on",
       capabilities: {
         repositoryIdentity: false,
         connectionProbe: true,
@@ -1894,6 +1967,19 @@ export class MobileHostEngine {
 
       case WS_METHODS.terminalOpen: {
         const input = payload as TerminalOpenInput;
+        if (
+          isSystemMonitorTerminal(input.threadId, input.terminalId) &&
+          !this.#isSystemMonitorStreamingAllowed()
+        ) {
+          return Exit.fail(
+            new TerminalCwdStatError({
+              cwd: input.cwd,
+              cause: new Error(
+                "Mobile host system monitor is paused while the device is in the background.",
+              ),
+            }),
+          );
+        }
         const session = this.#ensureVirtualTerminalSession({
           threadId: input.threadId,
           terminalId: input.terminalId,
@@ -1916,7 +2002,7 @@ export class MobileHostEngine {
         ) {
           if (!this.#systemMonitorProvider) {
             this.#emitVirtualTerminalOutput(session, SYSTEM_MONITOR_UNSUPPORTED_OUTPUT);
-          } else {
+          } else if (this.#isSystemMonitorStreamingAllowed()) {
             void this.#pushInitialSystemMonitorFrames(session, { fromProbe: true });
           }
         }
@@ -2106,22 +2192,9 @@ export class MobileHostEngine {
 
       case WS_METHODS.projectsCreateNew: {
         const input = payload as { readonly name: string };
-        const id = ProjectId.make(`project:mobile:${generateMobileHostUuid()}`);
-        const nowIso = new Date(this.#now()).toISOString();
-        const workspaceRoot = `/device/${input.name.trim().replace(/[^a-zA-Z0-9._-]+/g, "-") || "workspace"}`;
-        const project: Project = {
-          id,
-          title: input.name.trim() || "Workspace",
-          workspaceRoot,
-          defaultModelSelection: resolveDefaultModelSelection(this.store.config),
-          scripts: [],
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          deletedAt: null,
-        };
-        this.store.upsertProject(project);
+        const project = this.store.createLocalProject(input.name.trim() || "Workspace")!;
         await this.store.save().catch(() => undefined);
-        return Exit.succeed({ projectId: id, workspaceRoot });
+        return Exit.succeed({ projectId: project.id, workspaceRoot: project.workspaceRoot });
       }
 
       case WS_METHODS.projectsMutate:
@@ -2378,7 +2451,8 @@ export class MobileHostEngine {
       session.closed ||
       session.pollTimer !== null ||
       session.observers.size === 0 ||
-      !this.#systemMonitorProvider
+      !this.#systemMonitorProvider ||
+      !this.#isSystemMonitorStreamingAllowed()
     ) {
       return;
     }
@@ -2456,7 +2530,8 @@ export class MobileHostEngine {
       session.closed ||
       session.observers.size === 0 ||
       session.pollInFlight ||
-      !this.#systemMonitorProvider
+      !this.#systemMonitorProvider ||
+      !this.#isSystemMonitorStreamingAllowed()
     ) {
       return;
     }
@@ -2505,6 +2580,10 @@ export class MobileHostEngine {
       return;
     }
 
+    if (!this.#isSystemMonitorStreamingAllowed()) {
+      return;
+    }
+
     void this.#systemMonitorProvider.ensureHistoryRecording?.().catch(() => false);
     if (wasFirstObserver || !session.backfillInFlight) {
       void this.#pushInitialSystemMonitorFrames(session);
@@ -2543,6 +2622,17 @@ export class MobileHostEngine {
   }
 
   async #buildHostResourcesSnapshot(): Promise<HostResourcesSnapshot> {
+    if (!this.#isSystemMonitorStreamingAllowed()) {
+      return (
+        this.#lastHostResourcesSnapshot ?? {
+          sampledAt: Math.max(0, Math.round(this.#now())),
+          cpuUtilization: null,
+          cpuCount: 1,
+          availableMemoryBytes: 0,
+          totalMemoryBytes: 0,
+        }
+      );
+    }
     const snapshot = await this.#systemMonitorProvider?.readSample().catch(() => null);
     if (!snapshot) {
       return {
@@ -2592,7 +2682,7 @@ export class MobileHostEngine {
     }
 
     const primaryDisk = disks[0];
-    return {
+    const result: HostResourcesSnapshot = {
       sampledAt,
       cpuUtilization,
       cpuCount,
@@ -2606,6 +2696,8 @@ export class MobileHostEngine {
           }
         : {}),
     };
+    this.#lastHostResourcesSnapshot = result;
+    return result;
   }
 
   #resolveAssetUrl(
@@ -3305,6 +3397,158 @@ export class MobileHostEngine {
     };
   }
 
+  #prepareMessagesForProvider(
+    messages: ReadonlyArray<MobileLlmMessage>,
+    providerId: MobileHostProviderId,
+  ): ReadonlyArray<MobileLlmMessage> {
+    const out: Array<MobileLlmMessage> = [];
+    const usedToolIds = new Set<string>();
+    let uniqueCounter = 0;
+
+    const MAX_TOOL_CALL_ID_LENGTH = 40;
+    const allocateToolCallId = (rawId: string): string => {
+      const sanitized =
+        rawId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, MAX_TOOL_CALL_ID_LENGTH) || "call";
+      if (!usedToolIds.has(sanitized)) {
+        usedToolIds.add(sanitized);
+        return sanitized;
+      }
+      for (;;) {
+        uniqueCounter += 1;
+        const suffix = `_${uniqueCounter}`;
+        const maxPrefixLen = Math.max(1, MAX_TOOL_CALL_ID_LENGTH - suffix.length);
+        const candidate = `${sanitized.slice(0, maxPrefixLen)}${suffix}`;
+        if (!usedToolIds.has(candidate)) {
+          usedToolIds.add(candidate);
+          return candidate;
+        }
+      }
+    };
+
+    let index = 0;
+    while (index < messages.length) {
+      const msg = messages[index]!;
+      if (msg.role === "user") {
+        const previous = out[out.length - 1];
+        if (previous && previous.role === "user") {
+          out[out.length - 1] = {
+            role: "user",
+            content: [...previous.content, ...msg.content],
+          };
+        } else {
+          out.push(msg);
+        }
+        index += 1;
+        continue;
+      }
+
+      if (msg.role === "assistant") {
+        const followingTools: Array<Extract<MobileLlmMessage, { readonly role: "tool" }>> = [];
+        let cursor = index + 1;
+        while (cursor < messages.length && messages[cursor]!.role === "tool") {
+          followingTools.push(
+            messages[cursor] as Extract<MobileLlmMessage, { readonly role: "tool" }>,
+          );
+          cursor += 1;
+        }
+
+        const matchedToolIds = new Set(followingTools.map((tool) => tool.toolCallId));
+        const rawCalls = msg.toolCalls ?? [];
+        const idMap = new Map<string, string>();
+        const keptCalls: Array<MobileLlmToolCall> = [];
+
+        for (const call of rawCalls) {
+          if (!matchedToolIds.has(call.id)) continue;
+          const uniqueId = allocateToolCallId(call.id);
+          idMap.set(call.id, uniqueId);
+          keptCalls.push({
+            id: uniqueId,
+            name: call.name,
+            arguments: call.arguments,
+            rawArguments: call.rawArguments,
+            ...(providerId === "gemini" && call.thoughtSignature !== undefined
+              ? { thoughtSignature: call.thoughtSignature }
+              : {}),
+          });
+        }
+
+        if (msg.text.length > 0 || keptCalls.length > 0) {
+          out.push({
+            role: "assistant",
+            text: msg.text,
+            ...(providerId === "kimi" && msg.reasoningContent !== undefined
+              ? { reasoningContent: msg.reasoningContent }
+              : {}),
+            ...(keptCalls.length > 0 ? { toolCalls: keptCalls } : {}),
+          });
+          for (const toolMsg of followingTools) {
+            const mappedId = idMap.get(toolMsg.toolCallId);
+            if (mappedId === undefined) continue;
+            out.push({
+              ...toolMsg,
+              toolCallId: mappedId,
+            });
+          }
+        }
+        index = cursor;
+        continue;
+      }
+
+      // Skip orphaned tool messages not preceded by a matching assistant tool_call.
+      index += 1;
+    }
+
+    return out;
+  }
+
+  async #executeMemoryTool(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<PhoneToolExecutionResult> {
+    const summary = summarizePhoneToolCall(toolName, args);
+    if (toolName === "memory_save") {
+      const content = typeof args.content === "string" ? args.content : "";
+      const saved = this.store.addSharedMemoryEntry(content);
+      if (!saved) {
+        const output = { ok: false, error: "memory_save requires non-empty content." };
+        return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
+      }
+      await this.store.save().catch(() => undefined);
+      const output = {
+        ok: true,
+        id: saved.entry.id,
+        content: saved.entry.content,
+        deduplicated: saved.deduplicated,
+        totalMemories: this.store.config.sharedMemory.length,
+      };
+      return { ok: true, summary, output, textForLlm: JSON.stringify(output) };
+    }
+
+    if (toolName === "memory_delete") {
+      const id = typeof args.id === "string" ? args.id.trim() : undefined;
+      const match = typeof args.match === "string" ? args.match.trim() : undefined;
+      if (!id && !match) {
+        const output = { ok: false, error: "memory_delete requires id or match." };
+        return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
+      }
+      const removed = this.store.deleteSharedMemoryEntry({ id, match });
+      if (removed.length > 0) {
+        await this.store.save().catch(() => undefined);
+      }
+      const output = {
+        ok: removed.length > 0,
+        deletedCount: removed.length,
+        deletedIds: removed.map((entry) => entry.id),
+        remainingMemories: this.store.config.sharedMemory.length,
+        ...(removed.length === 0 ? { error: "No matching memory entry found." } : {}),
+      };
+      return { ok: removed.length > 0, summary, output, textForLlm: JSON.stringify(output) };
+    }
+
+    const output = { ok: false, error: `Unknown memory tool: ${toolName}` };
+    return { ok: false, summary, output, textForLlm: JSON.stringify(output) };
+  }
+
   #startAgentTurn(
     record: MobileHostThreadRecord,
     input: {
@@ -3617,13 +3861,10 @@ export class MobileHostEngine {
         }
       }
 
-      const systemPrompt = buildMobileHostSystemPrompt({
-        deviceName: config.deviceName,
-        platform: config.platform,
-        phoneAutomationEnabled: phoneToolsEnabled,
-        accessibilityEnabled,
-      });
-      const tools = phoneToolsEnabled ? PHONE_TOOL_DEFINITIONS : undefined;
+      const baseTools = phoneToolsEnabled
+        ? [...PHONE_TOOL_DEFINITIONS, ...MEMORY_TOOL_DEFINITIONS]
+        : MEMORY_TOOL_DEFINITIONS;
+      let toolsDisabledForTurn = false;
 
       let totalInputTokens = 0;
       let totalOutputTokens = 0;
@@ -3631,6 +3872,17 @@ export class MobileHostEngine {
 
       for (let step = 0; step < this.#maxAgentSteps; step += 1) {
         if (abortController.signal.aborted) break;
+
+        const stepTools = toolsDisabledForTurn ? undefined : baseTools;
+        const latestConfig = this.store.config;
+        const systemPrompt = buildMobileHostSystemPrompt({
+          deviceName: latestConfig.deviceName,
+          platform: latestConfig.platform,
+          phoneAutomationEnabled: phoneToolsEnabled,
+          accessibilityEnabled,
+          customInstructions: latestConfig.customInstructions,
+          sharedMemory: latestConfig.sharedMemory,
+        });
 
         let assistantMessage: OrchestrationV2ConversationMessage | null = null;
         let assistantItem: Extract<
@@ -3697,13 +3949,16 @@ export class MobileHostEngine {
           }).catch(() => false);
         };
 
-        let emittedTextDelta = false;
-        const invokeCompletion = (auth: {
-          readonly authMode: MobileHostAuthMode;
-          readonly token: string;
-          readonly baseUrl: string | undefined;
-          readonly accountId?: string | undefined;
-        }) => {
+        let hasOutput = false;
+        const invokeCompletion = (
+          auth: {
+            readonly authMode: MobileHostAuthMode;
+            readonly token: string;
+            readonly baseUrl: string | undefined;
+            readonly accountId?: string | undefined;
+          },
+          invokeTools: typeof stepTools,
+        ) => {
           const latestProviderCfg = this.store.config.providers[providerId];
           const matchedPreset = resolveMobileHostProviderModels(latestProviderCfg).find(
             (preset) => preset.slug === model,
@@ -3719,13 +3974,13 @@ export class MobileHostEngine {
               ? { supportedEndpoints: matchedPreset.supportedEndpoints }
               : {}),
             systemPrompt,
-            messages: record.llmMessages,
-            tools,
+            messages: this.#prepareMessagesForProvider(record.llmMessages, providerId),
+            ...(invokeTools && invokeTools.length > 0 ? { tools: invokeTools } : {}),
             signal: abortController.signal,
             ...(this.#fetchFn !== undefined ? { fetchFn: this.#fetchFn } : {}),
             onTextDelta: (delta) => {
               if (!delta || abortController.signal.aborted) return;
-              emittedTextDelta = true;
+              hasOutput = true;
               const at = this.store.getNowUtc();
               ensureAssistantBubble(at);
               const offset = streamedText.length;
@@ -3748,16 +4003,38 @@ export class MobileHostEngine {
           });
         };
 
+        const runWithToolFallback = async (
+          auth: typeof resolvedAuth,
+        ): Promise<Awaited<ReturnType<typeof streamMobileLlmCompletion>>> => {
+          const activeTools = toolsDisabledForTurn ? undefined : stepTools;
+          try {
+            return await invokeCompletion(auth, activeTools);
+          } catch (toolError) {
+            if (
+              !abortController.signal.aborted &&
+              !hasOutput &&
+              !toolsDisabledForTurn &&
+              activeTools !== undefined &&
+              activeTools.length > 0 &&
+              isToolsUnsupportedProviderError(toolError)
+            ) {
+              toolsDisabledForTurn = true;
+              return await invokeCompletion(auth, undefined);
+            }
+            throw toolError;
+          }
+        };
+
         await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
 
         let result: Awaited<ReturnType<typeof streamMobileLlmCompletion>>;
         try {
-          result = await invokeCompletion(resolvedAuth);
+          result = await runWithToolFallback(resolvedAuth);
         } catch (caught) {
           const latestProviderCfg = this.store.config.providers[providerId];
           if (
             !abortController.signal.aborted &&
-            !emittedTextDelta &&
+            !hasOutput &&
             resolvedAuth.authMode === "oauth" &&
             latestProviderCfg.oauth?.refreshToken &&
             isUnauthorizedProviderError(caught)
@@ -3772,7 +4049,7 @@ export class MobileHostEngine {
               this.#enabledCopilotModels.delete(`${resolvedBaseUrl}\0${model}`);
               await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
             }
-            result = await invokeCompletion(resolvedAuth);
+            result = await runWithToolFallback(resolvedAuth);
           } else {
             throw caught;
           }
@@ -3994,12 +4271,14 @@ export class MobileHostEngine {
 
           if (abortController.signal.aborted) break;
 
-          const execResult = await executePhoneTool(
-            this.#automationBackend,
-            toolCall.name,
-            toolCall.arguments,
-            (shot) => this.store.saveScreenshotAsset({ ...shot, toolItemId }),
-          );
+          const execResult: PhoneToolExecutionResult = MEMORY_TOOL_NAME_SET.has(toolCall.name)
+            ? await this.#executeMemoryTool(toolCall.name, toolCall.arguments)
+            : await executePhoneTool(
+                this.#automationBackend,
+                toolCall.name,
+                toolCall.arguments,
+                (shot) => this.store.saveScreenshotAsset({ ...shot, toolItemId }),
+              );
 
           const toolEndAt = this.store.getNowUtc();
           upsertTurnItem(

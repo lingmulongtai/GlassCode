@@ -1,13 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createMobileHostController,
+  shouldRunForegroundService,
+  type MobileHostAppState,
   type MobileHostControllerDeps,
   type MobileHostNativeAdapter,
 } from "./mobileHostController";
 import { encodeBase64Url } from "./mobileHostOAuth";
 import {
+  MOBILE_HOST_DEFAULT_PROJECT_ID,
   MobileHostStore,
   createMemoryMobileHostPersistence,
   type MobileHostPersistenceAdapter,
@@ -33,17 +37,24 @@ interface FakeHarness {
   readonly pairCalls: Array<{ readonly url: string; readonly expectedId: EnvironmentId }>;
   readonly wakeupCalls: Array<number>;
   readonly startServerCalls: Array<number>;
+  readonly startServerUseFgsCalls: Array<boolean | undefined>;
+  readonly setFgsCalls: Array<boolean>;
   stopServerCount: number;
   bindCount: number;
   unbindCount: number;
   openAccessibilityCount: number;
+  openHostNotificationSettingsCount: number;
   notificationPermissionRequestCount: number;
   notificationPermissionShouldReject: boolean;
+  foregroundServiceActive: boolean;
+  startServerFgsResult: boolean | null;
+  setFgsShouldFail: boolean;
   accessibilityEnabled: boolean;
   networkInfo: MobileHostNetworkInfo;
   serverStatus: MobileHostServerStatus;
   startServerShouldFail: string | null;
   readonly triggerAppActive: () => void;
+  readonly triggerAppStateChange: (state: MobileHostAppState) => void;
   readonly emitNativeServerStatus: (status: MobileHostServerStatus) => void;
   deps: MobileHostControllerDeps;
 }
@@ -55,6 +66,8 @@ function createHarness(options?: {
   readonly fetchFn?: typeof fetch;
   readonly now?: () => number;
   readonly sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  readonly backgroundIdleGraceMs?: number;
+  readonly useAppStateSubscription?: boolean;
 }): FakeHarness {
   const persistence = options?.persistence ?? createMemoryMobileHostPersistence();
   const platform = options?.platform ?? "android";
@@ -63,7 +76,10 @@ function createHarness(options?: {
   const pairCalls: Array<{ readonly url: string; readonly expectedId: EnvironmentId }> = [];
   const wakeupCalls: Array<number> = [];
   const startServerCalls: Array<number> = [];
+  const startServerUseFgsCalls: Array<boolean | undefined> = [];
+  const setFgsCalls: Array<boolean> = [];
   const appActiveListeners = new Set<() => void>();
+  const appStateListeners = new Set<(state: MobileHostAppState) => void>();
   const statusListeners = new Set<(status: MobileHostServerStatus) => void>();
 
   const harness: FakeHarness = {
@@ -72,12 +88,18 @@ function createHarness(options?: {
     pairCalls,
     wakeupCalls,
     startServerCalls,
+    startServerUseFgsCalls,
+    setFgsCalls,
     stopServerCount: 0,
     bindCount: 0,
     unbindCount: 0,
     openAccessibilityCount: 0,
+    openHostNotificationSettingsCount: 0,
     notificationPermissionRequestCount: 0,
     notificationPermissionShouldReject: false,
+    foregroundServiceActive: false,
+    startServerFgsResult: null,
+    setFgsShouldFail: false,
     accessibilityEnabled: false,
     networkInfo: {
       lanAddresses: ["192.168.1.42"],
@@ -94,6 +116,19 @@ function createHarness(options?: {
       for (const listener of appActiveListeners) {
         listener();
       }
+      for (const listener of appStateListeners) {
+        listener("active");
+      }
+    },
+    triggerAppStateChange: (state) => {
+      for (const listener of appStateListeners) {
+        listener(state);
+      }
+      if (state === "active") {
+        for (const listener of appActiveListeners) {
+          listener();
+        }
+      }
     },
     emitNativeServerStatus: (status) => {
       harness.serverStatus = status;
@@ -106,22 +141,65 @@ function createHarness(options?: {
 
   const native: MobileHostNativeAdapter = {
     isAvailable: () => true,
-    startServer: async (port) => {
+    startServer: async (port, useForegroundService) => {
       startServerCalls.push(port);
+      startServerUseFgsCalls.push(useForegroundService);
       if (harness.startServerShouldFail) {
-        harness.serverStatus = { running: false, port: 0, clientCount: 0 };
+        harness.foregroundServiceActive = false;
+        harness.serverStatus = {
+          running: false,
+          port: 0,
+          clientCount: 0,
+          foregroundServiceActive: false,
+        };
         return {
           ...harness.serverStatus,
           error: harness.startServerShouldFail,
         };
       }
-      harness.serverStatus = { running: true, port, clientCount: 0 };
+      const fgsActive =
+        harness.startServerFgsResult !== null
+          ? harness.startServerFgsResult
+          : Boolean(useForegroundService);
+      harness.foregroundServiceActive = fgsActive;
+      harness.serverStatus = {
+        running: true,
+        port,
+        clientCount: 0,
+        foregroundServiceActive: fgsActive,
+      };
       harness.networkInfo = { ...harness.networkInfo, port };
       return harness.serverStatus;
     },
     stopServer: async () => {
       harness.stopServerCount += 1;
-      harness.serverStatus = { running: false, port: 0, clientCount: 0 };
+      harness.foregroundServiceActive = false;
+      harness.serverStatus = {
+        running: false,
+        port: 0,
+        clientCount: 0,
+        foregroundServiceActive: false,
+      };
+      for (const listener of statusListeners) {
+        listener(harness.serverStatus);
+      }
+    },
+    setForegroundServiceActive: async (active) => {
+      setFgsCalls.push(active);
+      if (!active) {
+        harness.foregroundServiceActive = false;
+      } else {
+        harness.foregroundServiceActive = harness.serverStatus.running && !harness.setFgsShouldFail;
+      }
+      harness.serverStatus = {
+        ...harness.serverStatus,
+        foregroundServiceActive: harness.foregroundServiceActive,
+      };
+      return harness.foregroundServiceActive;
+    },
+    openHostNotificationSettings: async () => {
+      harness.openHostNotificationSettingsCount += 1;
+      return true;
     },
     getServerStatus: async () => harness.serverStatus,
     getNetworkInfo: async () => harness.networkInfo,
@@ -157,6 +235,19 @@ function createHarness(options?: {
         appActiveListeners.delete(listener);
       };
     },
+    ...(options?.useAppStateSubscription
+      ? {
+          subscribeAppStateChange: (listener: (state: MobileHostAppState) => void) => {
+            appStateListeners.add(listener);
+            return () => {
+              appStateListeners.delete(listener);
+            };
+          },
+        }
+      : {}),
+    ...(options?.backgroundIdleGraceMs !== undefined
+      ? { backgroundIdleGraceMs: options.backgroundIdleGraceMs }
+      : {}),
     hasCatalogEnvironment: async (id) => catalog.has(id),
     setCatalogEnvironmentEnabled: async (id, enabled) => {
       catalog.set(id, enabled);
@@ -361,7 +452,24 @@ describe("mobileHostController", () => {
       );
 
       // Simulate user tapping Stop on the Android Foreground Service notification.
-      harness.emitNativeServerStatus({ running: false, port: 0, clientCount: 0 });
+      const stoppedFromNotification = new Promise<void>((resolve) => {
+        const unsubscribe = controller.subscribe(() => {
+          if (
+            !controller.getState().serverStatus.running &&
+            !controller.getState().config.remoteAccessEnabled
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      harness.emitNativeServerStatus({
+        running: false,
+        port: 0,
+        clientCount: 0,
+        foregroundServiceActive: false,
+      });
+      await stoppedFromNotification;
       expect(controller.getState().serverStatus.running).toBe(false);
       expect(controller.getState().config.remoteAccessEnabled).toBe(false);
       expect(harness.unbindCount).toBeGreaterThanOrEqual(1);
@@ -491,6 +599,7 @@ describe("mobileHostController", () => {
     const dispose = controller.install();
     try {
       await controller.setEnabled(true);
+      await controller.setPowerMode("always_on");
       expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints ?? []).toEqual([]);
 
       const startPromise = controller.setLanServerEnabled(true, 3779);
@@ -897,6 +1006,547 @@ describe("mobileHostController", () => {
       expect(copilotPolicyCalls).toBe(1);
       expect(requestedUrls).toContain("https://api.individual.githubcopilot.com/responses");
       expect(requestedUrls.some((url) => url.includes("evil-proxy.example.com"))).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("computes shouldRunForegroundService accurately across power modes and notification settings", () => {
+    expect(
+      shouldRunForegroundService({
+        powerMode: "foreground_only",
+        showHostNotification: true,
+        appInForeground: false,
+        hasActiveRuns: true,
+        lanRunning: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRunForegroundService({
+        powerMode: "balanced",
+        showHostNotification: false,
+        appInForeground: false,
+        hasActiveRuns: true,
+        lanRunning: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRunForegroundService({
+        powerMode: "balanced",
+        showHostNotification: true,
+        appInForeground: true,
+        hasActiveRuns: false,
+        lanRunning: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRunForegroundService({
+        powerMode: "always_on",
+        showHostNotification: false,
+        appInForeground: true,
+        hasActiveRuns: false,
+        lanRunning: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRunForegroundService({
+        powerMode: "always_on",
+        showHostNotification: false,
+        appInForeground: false,
+        hasActiveRuns: false,
+        lanRunning: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRunForegroundService({
+        powerMode: "always_on",
+        showHostNotification: true,
+        appInForeground: true,
+        hasActiveRuns: false,
+        lanRunning: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("controls Android FGS / notification visibility and executes balanced, foreground_only, and always_on lifecycle transitions", async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = createHarness({
+        platform: "android",
+        deviceKind: "phone",
+        useAppStateSubscription: true,
+        backgroundIdleGraceMs: 20_000,
+      });
+      const controller = createMobileHostController(harness.deps);
+      const dispose = controller.install();
+
+      try {
+        await controller.ensureReady();
+        expect(controller.getState().config.powerMode).toBe("balanced");
+        expect(controller.getState().config.showHostNotification).toBe(false);
+
+        // 1. Balanced default with showHostNotification=false -> startServer(..., false), zero FGS notification!
+        await controller.setLanServerEnabled(true, 3774);
+        expect(harness.startServerUseFgsCalls).toEqual([false]);
+        expect(controller.getState().serverStatus.running).toBe(true);
+
+        // Toggle showHostNotification dynamically without restarting LAN server.
+        await controller.setShowHostNotification(true);
+        expect(harness.setFgsCalls).toEqual([true]);
+        expect(harness.startServerCalls).toHaveLength(1);
+        await controller.setShowHostNotification(false);
+        expect(harness.setFgsCalls).toEqual([true, false]);
+
+        expect(await controller.openHostNotificationSettings()).toBe(true);
+        expect(harness.openHostNotificationSettingsCount).toBe(1);
+
+        // 2. Balanced background idle grace: stays up before 20s, pauses after 20s, resumes seamlessly on foreground!
+        harness.triggerAppStateChange("background");
+        expect(getActiveMobileHostEngine()?.isAppInForeground()).toBe(false);
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(controller.getState().serverStatus.running).toBe(true);
+        expect(controller.getState().lanPausedForBackground).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(controller.getState().serverStatus.running).toBe(false);
+        expect(controller.getState().lanPausedForBackground).toBe(true);
+        // Remote access setting stays enabled so foreground resumes automatically!
+        expect(controller.getState().config.remoteAccessEnabled).toBe(true);
+
+        const waitForCondition = (predicate: () => boolean): Promise<void> =>
+          predicate()
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                const unsub = controller.subscribe(() => {
+                  if (predicate()) {
+                    unsub();
+                    resolve();
+                  }
+                });
+              });
+
+        harness.triggerAppStateChange("active");
+        await waitForCondition(() => controller.getState().serverStatus.running);
+        expect(controller.getState().lanPausedForBackground).toBe(false);
+        expect(getActiveMobileHostEngine()?.isAppInForeground()).toBe(true);
+        expect(harness.startServerUseFgsCalls.at(-1)).toBe(false);
+
+        // 3. Foreground-only mode: immediately pauses on background, never uses FGS even if notification toggled on!
+        await controller.setShowHostNotification(true);
+        await controller.setPowerMode("foreground_only");
+        expect(harness.setFgsCalls.at(-1)).toBe(false);
+
+        harness.triggerAppStateChange("background");
+        await waitForCondition(() => !controller.getState().serverStatus.running);
+        expect(controller.getState().lanPausedForBackground).toBe(true);
+        expect(controller.getState().config.remoteAccessEnabled).toBe(true);
+
+        harness.triggerAppStateChange("active");
+        await waitForCondition(() => controller.getState().serverStatus.running);
+        expect(harness.startServerUseFgsCalls.at(-1)).toBe(false);
+
+        // 4. Always-on mode starts FGS immediately while in foreground (avoiding Android 12+ background FGS restriction),
+        //    keeps server & FGS running indefinitely in background, and keeps FGS active upon returning to foreground!
+        await controller.setShowHostNotification(false);
+        const fgsCountBeforeAlwaysOn = harness.setFgsCalls.length;
+        await controller.setPowerMode("always_on");
+        expect(harness.setFgsCalls.slice(fgsCountBeforeAlwaysOn)).toEqual([true]);
+
+        const fgsCountBeforeBg = harness.setFgsCalls.length;
+        harness.triggerAppStateChange("background");
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(controller.getState().serverStatus.running).toBe(true);
+        expect(controller.getState().lanPausedForBackground).toBe(false);
+        expect(harness.setFgsCalls.slice(fgsCountBeforeBg)).toEqual([]);
+
+        harness.triggerAppStateChange("active");
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(harness.setFgsCalls.slice(fgsCountBeforeBg)).toEqual([]);
+        expect(controller.getState().serverStatus.running).toBe(true);
+      } finally {
+        dispose();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for active turns to finish cleanly in balanced mode before starting the background idle grace timer", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseLlm!: () => void;
+      const llmGate = new Promise<void>((resolve) => {
+        releaseLlm = resolve;
+      });
+      const fakeFetch = (async () => {
+        await llmGate;
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"Finished cleanly"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as typeof fetch;
+
+      const harness = createHarness({
+        platform: "android",
+        deviceKind: "phone",
+        fetchFn: fakeFetch,
+        useAppStateSubscription: true,
+        backgroundIdleGraceMs: 20_000,
+      });
+      const controller = createMobileHostController(harness.deps);
+      const dispose = controller.install();
+
+      try {
+        await controller.ensureReady();
+        await controller.saveProviderConfig("openai", { apiKey: "sk-balanced-turn" });
+        await controller.setLanServerEnabled(true, 3774);
+
+        const engine = getActiveMobileHostEngine()!;
+        const { record } = engine.store.createThread({
+          projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+          title: "Background turn",
+          modelSelection: { instanceId: "mobile_openai" as never, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+
+        // Start a real LLM turn via loopback WS/dispatch? Use engine HTTP/WS or direct launch via loopback fetch!
+        const tokenRes = await engine.handleHttpRequest({
+          method: "POST",
+          url: `${MOBILE_HOST_LOOPBACK_ORIGIN}/oauth/token`,
+          path: "/oauth/token",
+          query: "",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ subject_token: controller.getState().config.pairingCode }),
+          isLoopback: true,
+        });
+        expect(tokenRes.status).toBe(200);
+        expect(
+          engine.handleWsOpen("turn-client", {
+            url: "ws://127.0.0.1:37799/ws",
+            headers: { authorization: `Bearer ${controller.getState().config.loopbackToken}` },
+            isLoopback: true,
+            send: () => undefined,
+            close: () => undefined,
+          }),
+        ).toBe(true);
+
+        const turnStarted = new Promise<void>((resolve) => {
+          const unsub = controller.subscribe(() => {
+            if (controller.getState().activeThreadCount === 1) {
+              unsub();
+              resolve();
+            }
+          });
+        });
+
+        engine.handleWsMessage(
+          "turn-client",
+          JSON.stringify({
+            _tag: "Request",
+            id: 1,
+            tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+            payload: {
+              type: "message.dispatch",
+              commandId: "cmd:bg-1",
+              threadId: record.thread.id,
+              messageId: "msg:bg-1",
+              text: "Finish this while backgrounded",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "mobile",
+            },
+          }),
+        );
+        await turnStarted;
+        expect(controller.getState().activeThreadCount).toBe(1);
+
+        // Move to background while the turn is running: even after 40s, server MUST stay up!
+        harness.triggerAppStateChange("background");
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(controller.getState().serverStatus.running).toBe(true);
+        expect(controller.getState().lanPausedForBackground).toBe(false);
+
+        // Now complete the active turn -> grace timer begins and pauses after 20s!
+        releaseLlm();
+        await engine.waitForActiveTurn(record.thread.id);
+        expect(controller.getState().activeThreadCount).toBe(0);
+        expect(controller.getState().serverStatus.running).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(controller.getState().serverStatus.running).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(controller.getState().serverStatus.running).toBe(false);
+        expect(controller.getState().lanPausedForBackground).toBe(true);
+      } finally {
+        dispose();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("manages custom instructions, shared memory, and local projects with default workspace protection and persistence", async () => {
+    let clockMs = 1_760_080_000_000;
+    const persistence = createMemoryMobileHostPersistence();
+    const harness = createHarness({ persistence, now: () => clockMs });
+    const controller = createMobileHostController(harness.deps);
+    const dispose = controller.install();
+
+    try {
+      await controller.ensureReady();
+      expect(controller.getState().projects.map((p) => p.id)).toEqual([
+        MOBILE_HOST_DEFAULT_PROJECT_ID,
+      ]);
+
+      // Custom instructions + shared memory CRUD with dedup.
+      await controller.saveCustomInstructions("  Reply concisely in Japanese.  ");
+      expect(controller.getState().config.customInstructions).toBe("Reply concisely in Japanese.");
+
+      const m1 = await controller.addSharedMemory("Owns a Pixel 9 Pro.");
+      expect(m1).not.toBeNull();
+      const m1Dup = await controller.addSharedMemory("owns a   pixel 9 pro");
+      expect(m1Dup?.id).toBe(m1?.id);
+      expect(controller.getState().config.sharedMemory).toHaveLength(1);
+
+      const m2 = await controller.addSharedMemory("Studying engineering in Kyoto");
+      expect(m2).not.toBeNull();
+      expect(controller.getState().config.sharedMemory).toHaveLength(2);
+
+      await controller.deleteSharedMemory(m1!.id);
+      expect(controller.getState().config.sharedMemory.map((entry) => entry.id)).toEqual([m2!.id]);
+
+      // Local projects: create, rename, sort (default first, then updatedAt desc), delete, protect default.
+      clockMs += 1_000;
+      const p1 = await controller.createLocalProject("Photo Club");
+      expect(p1).not.toBeNull();
+      clockMs += 1_000;
+      const p2 = await controller.createLocalProject("写真部プロジェクト");
+      expect(p2).not.toBeNull();
+      expect(p2!.workspaceRoot).not.toBe(p1!.workspaceRoot);
+
+      expect(controller.getState().projects.map((p) => p.id)).toEqual([
+        MOBILE_HOST_DEFAULT_PROJECT_ID,
+        p2!.id,
+        p1!.id,
+      ]);
+
+      clockMs += 1_000;
+      const renamed = await controller.renameLocalProject(p1!.id, "Photo Club 2026");
+      expect(renamed?.title).toBe("Photo Club 2026");
+      expect(controller.getState().projects.map((p) => p.id)).toEqual([
+        MOBILE_HOST_DEFAULT_PROJECT_ID,
+        p1!.id,
+        p2!.id,
+      ]);
+
+      // Default workspace cannot be deleted.
+      expect(await controller.deleteLocalProject(MOBILE_HOST_DEFAULT_PROJECT_ID)).toBe(false);
+      expect(controller.getState().projects).toHaveLength(3);
+
+      // Custom project deletes cleanly.
+      expect(await controller.deleteLocalProject(p2!.id)).toBe(true);
+      expect(controller.getState().projects.map((p) => p.id)).toEqual([
+        MOBILE_HOST_DEFAULT_PROJECT_ID,
+        p1!.id,
+      ]);
+    } finally {
+      dispose();
+    }
+
+    // Reload into a fresh controller to verify persistence.
+    const harness2 = createHarness({ persistence, now: () => clockMs });
+    const controller2 = createMobileHostController(harness2.deps);
+    const dispose2 = controller2.install();
+    try {
+      await controller2.ensureReady();
+      expect(controller2.getState().config.customInstructions).toBe("Reply concisely in Japanese.");
+      expect(controller2.getState().config.sharedMemory).toHaveLength(1);
+      expect(controller2.getState().config.sharedMemory[0]?.content).toBe(
+        "Studying engineering in Kyoto",
+      );
+      expect(controller2.getState().projects.map((p) => p.title)).toEqual([
+        "On-Device Workspace",
+        "Photo Club 2026",
+      ]);
+    } finally {
+      dispose2();
+    }
+  });
+
+  it("serializes rapid background/foreground LAN flaps, ignores stale running:false events, and syncs FGS failures without JS drift", async () => {
+    const lifecycleEvents: Array<string> = [];
+    let releaseFirstStop!: () => void;
+    let firstStopEntered!: () => void;
+    const firstStopStarted = new Promise<void>((resolve) => {
+      firstStopEntered = resolve;
+    });
+    const firstStopGate = new Promise<void>((resolve) => {
+      releaseFirstStop = resolve;
+    });
+    let stopCalls = 0;
+
+    const harness = createHarness({
+      platform: "android",
+      deviceKind: "phone",
+      useAppStateSubscription: true,
+    });
+
+    const baseNative = harness.deps.native;
+    const controller = createMobileHostController({
+      ...harness.deps,
+      native: {
+        ...baseNative,
+        startServer: async (port, useFgs) => {
+          lifecycleEvents.push(`start:${port}:${String(useFgs)}`);
+          return await baseNative.startServer(port, useFgs);
+        },
+        stopServer: async () => {
+          stopCalls += 1;
+          lifecycleEvents.push(`stop:${stopCalls}:begin`);
+          if (stopCalls === 1) {
+            firstStopEntered();
+            await firstStopGate;
+          }
+          await baseNative.stopServer();
+          lifecycleEvents.push(`stop:${stopCalls}:end`);
+        },
+      },
+    });
+    const dispose = controller.install();
+
+    try {
+      await controller.ensureReady();
+      await controller.setPowerMode("foreground_only");
+      await controller.setLanServerEnabled(true, 3774);
+      expect(controller.getState().serverStatus.running).toBe(true);
+      lifecycleEvents.length = 0;
+
+      // Rapid background -> active flap while stopServer() is still in flight!
+      harness.triggerAppStateChange("background");
+      await firstStopStarted;
+      harness.triggerAppStateChange("active");
+
+      // While stopServer is pending, startServer MUST NOT have overlapped yet.
+      expect(lifecycleEvents).toEqual(["stop:1:begin"]);
+
+      const waitForRunning = new Promise<void>((resolve) => {
+        const unsub = controller.subscribe(() => {
+          if (
+            controller.getState().serverStatus.running &&
+            !controller.getState().lanPausedForBackground
+          ) {
+            unsub();
+            resolve();
+          }
+        });
+      });
+
+      releaseFirstStop();
+      await waitForRunning;
+
+      // Serialized strictly: stop completed BEFORE resume started!
+      expect(lifecycleEvents).toEqual(["stop:1:begin", "stop:1:end", "start:3774:false"]);
+      expect(controller.getState().serverStatus.running).toBe(true);
+      expect(controller.getState().config.remoteAccessEnabled).toBe(true);
+
+      // Now inject a stale delayed running:false native event from the earlier stop while native is STILL running!
+      const unbindsBeforeStale = harness.unbindCount;
+      // Deliver event WITHOUT mutating harness.serverStatus (simulates out-of-order delayed bridge event).
+      const staleListenerStatus: MobileHostServerStatus = {
+        running: false,
+        port: 0,
+        clientCount: 0,
+        foregroundServiceActive: false,
+      };
+      const liveBeforeStale = harness.serverStatus;
+      harness.emitNativeServerStatus(staleListenerStatus);
+      // Restore native truth immediately before getServerStatus() resolves (server is actually still running).
+      harness.serverStatus = liveBeforeStale;
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(controller.getState().serverStatus.running).toBe(true);
+      expect(controller.getState().config.remoteAccessEnabled).toBe(true);
+      expect(harness.unbindCount).toBe(unbindsBeforeStale);
+
+      // FGS failure drift test: switching to always_on when native fails to start FGS must NOT drift JS to true.
+      harness.setFgsShouldFail = true;
+      const fgsBeforeFail = harness.setFgsCalls.length;
+      await controller.setPowerMode("always_on");
+      expect(harness.setFgsCalls.slice(fgsBeforeFail)).toEqual([true]);
+
+      // On next foreground active sync, because JS knows FGS is still false, it retries starting FGS!
+      harness.setFgsShouldFail = false;
+      const fgsBeforeRetry = harness.setFgsCalls.length;
+      const retried = new Promise<void>((resolve) => {
+        const unsub = controller.subscribe(() => {
+          if (controller.getState().serverStatus.foregroundServiceActive === true) {
+            unsub();
+            resolve();
+          }
+        });
+      });
+      harness.triggerAppStateChange("active");
+      await retried;
+      expect(harness.setFgsCalls.slice(fgsBeforeRetry)).toEqual([true]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("only requests Android notification permission when foreground service will actually run", async () => {
+    const harness = createHarness({
+      platform: "android",
+      deviceKind: "phone",
+      useAppStateSubscription: true,
+    });
+    const controller = createMobileHostController(harness.deps);
+    const dispose = controller.install();
+
+    try {
+      await controller.ensureReady();
+      // Default balanced + showHostNotification=false -> starting LAN does NOT request permission.
+      await controller.setLanServerEnabled(true, 3774);
+      expect(harness.notificationPermissionRequestCount).toBe(0);
+
+      // Turning on showHostNotification while LAN is running in balanced DOES request permission.
+      await controller.setShowHostNotification(true);
+      expect(harness.notificationPermissionRequestCount).toBe(1);
+
+      // Turning off showHostNotification does NOT request permission.
+      await controller.setShowHostNotification(false);
+      expect(harness.notificationPermissionRequestCount).toBe(1);
+
+      // Switching to foreground_only and toggling notification or restarting LAN does NOT request permission.
+      await controller.setPowerMode("foreground_only");
+      await controller.setShowHostNotification(true);
+      await controller.setLanServerEnabled(true, 3775);
+      expect(harness.notificationPermissionRequestCount).toBe(1);
+
+      // Switching to always_on while LAN is running DOES request permission.
+      await controller.setPowerMode("always_on");
+      expect(harness.notificationPermissionRequestCount).toBe(2);
+
+      // Stopping LAN and toggling modes/notifications while LAN is stopped does NOT request permission.
+      await controller.setLanServerEnabled(false);
+      await controller.setPowerMode("balanced");
+      await controller.setShowHostNotification(true);
+      await controller.setPowerMode("always_on");
+      expect(harness.notificationPermissionRequestCount).toBe(2);
+
+      // Starting LAN again while in always_on DOES request permission.
+      await controller.setLanServerEnabled(true, 3776);
+      expect(harness.notificationPermissionRequestCount).toBe(3);
     } finally {
       dispose();
     }

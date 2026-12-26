@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -17,7 +19,8 @@ import androidx.core.content.ContextCompat
 class T3MobileHostForegroundService : Service() {
 
   companion object {
-    const val CHANNEL_ID = "glasscode_mobile_host"
+    const val CHANNEL_ID = "glasscode_mobile_host_silent"
+    private const val LEGACY_CHANNEL_ID = "glasscode_mobile_host"
     const val CHANNEL_NAME = "Mobile Environment Host"
     const val NOTIFICATION_ID = 73041
 
@@ -26,6 +29,8 @@ class T3MobileHostForegroundService : Service() {
     private const val EXTRA_PORT = "port"
     private const val EXTRA_CLIENTS = "clients"
 
+    private val stateLock = Any()
+
     @Volatile
     var onStopRequested: (() -> Unit)? = null
 
@@ -33,24 +38,60 @@ class T3MobileHostForegroundService : Service() {
     var isRunning: Boolean = false
       private set
 
+    private var pendingStart: Boolean = false
+    private var stopRequestedWhilePending: Boolean = false
+    private var lastPort: Int = T3MobileHostServer.DEFAULT_PORT
+    private var lastClients: Int = 0
+
+    val isActiveOrPending: Boolean
+      get() = synchronized(stateLock) { isRunning || (pendingStart && !stopRequestedWhilePending) }
+
     fun start(context: Context, port: Int, connectedClients: Int = 0): Boolean {
       val appCtx = context.applicationContext
-      if (isRunning) {
+      val action = synchronized(stateLock) {
+        lastPort = port
+        lastClients = connectedClients
+        stopRequestedWhilePending = false
+        when {
+          isRunning -> "update"
+          pendingStart -> "pending"
+          else -> {
+            pendingStart = true
+            "start"
+          }
+        }
+      }
+      if (action == "update") {
         updateStatus(appCtx, port, connectedClients)
+        return true
+      }
+      if (action == "pending") {
         return true
       }
       val intent = Intent(appCtx, T3MobileHostForegroundService::class.java)
         .setAction(ACTION_START)
         .putExtra(EXTRA_PORT, port)
         .putExtra(EXTRA_CLIENTS, connectedClients)
-      return runCatching {
+      val started = runCatching {
         ContextCompat.startForegroundService(appCtx, intent)
         true
       }.getOrDefault(false)
+      if (!started) {
+        synchronized(stateLock) {
+          pendingStart = false
+          stopRequestedWhilePending = false
+        }
+      }
+      return started
     }
 
     fun updateStatus(context: Context, port: Int, connectedClients: Int) {
-      if (!isRunning) return
+      val shouldNotify = synchronized(stateLock) {
+        lastPort = port
+        lastClients = connectedClients
+        isRunning
+      }
+      if (!shouldNotify) return
       val appCtx = context.applicationContext
       runCatching {
         ensureNotificationChannel(appCtx)
@@ -62,7 +103,20 @@ class T3MobileHostForegroundService : Service() {
 
     fun stop(context: Context) {
       val appCtx = context.applicationContext
-      isRunning = false
+      val deferStopToOnStartCommand = synchronized(stateLock) {
+        if (pendingStart && !isRunning) {
+          stopRequestedWhilePending = true
+          true
+        } else {
+          isRunning = false
+          pendingStart = false
+          stopRequestedWhilePending = false
+          false
+        }
+      }
+      if (deferStopToOnStartCommand) {
+        return
+      }
       runCatching {
         appCtx.stopService(Intent(appCtx, T3MobileHostForegroundService::class.java))
       }
@@ -72,18 +126,51 @@ class T3MobileHostForegroundService : Service() {
       }
     }
 
+    fun openNotificationChannelSettings(context: Context): Boolean {
+      val appCtx = context.applicationContext
+      ensureNotificationChannel(appCtx)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channelIntent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.packageName)
+          .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { appCtx.startActivity(channelIntent) }.isSuccess) {
+          return true
+        }
+        val appNotifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.packageName)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { appCtx.startActivity(appNotifIntent) }.isSuccess) {
+          return true
+        }
+      }
+      val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(Uri.fromParts("package", appCtx.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      return runCatching {
+        appCtx.startActivity(detailsIntent)
+        true
+      }.getOrDefault(false)
+    }
+
     private fun ensureNotificationChannel(context: Context) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         ?: return
+      if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+        runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+      }
       if (manager.getNotificationChannel(CHANNEL_ID) != null) return
       val channel = NotificationChannel(
         CHANNEL_ID,
         CHANNEL_NAME,
-        NotificationManager.IMPORTANCE_LOW,
+        NotificationManager.IMPORTANCE_MIN,
       ).apply {
         description = "Keeps the GlassCode mobile environment server reachable on your network."
         setShowBadge(false)
+        enableLights(false)
+        enableVibration(false)
+        setSound(null, null)
       }
       manager.createNotificationChannel(channel)
     }
@@ -127,7 +214,8 @@ class T3MobileHostForegroundService : Service() {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
-        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setShowWhen(false)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .addAction(0, "Stop", stopIntent)
@@ -153,17 +241,22 @@ class T3MobileHostForegroundService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      isRunning = false
-      runCatching { onStopRequested?.invoke() }
-      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-      stopSelf()
-      return START_NOT_STICKY
+    val isStopAction = intent?.action == ACTION_STOP
+    val (port, clients) = synchronized(stateLock) {
+      val resolvedPort =
+        if (pendingStart || isRunning) {
+          lastPort
+        } else {
+          intent?.getIntExtra(EXTRA_PORT, lastPort) ?: lastPort
+        }
+      val resolvedClients =
+        if (pendingStart || isRunning) {
+          lastClients
+        } else {
+          intent?.getIntExtra(EXTRA_CLIENTS, lastClients) ?: lastClients
+        }
+      resolvedPort to resolvedClients
     }
-
-    val port = intent?.getIntExtra(EXTRA_PORT, T3MobileHostServer.DEFAULT_PORT)
-      ?: T3MobileHostServer.DEFAULT_PORT
-    val clients = intent?.getIntExtra(EXTRA_CLIENTS, 0) ?: 0
     val notification = buildNotification(this, port, clients)
 
     val started = runCatching {
@@ -178,25 +271,52 @@ class T3MobileHostForegroundService : Service() {
       }
     }.isSuccess
 
-    if (!started) {
-      isRunning = false
+    val postState = synchronized(stateLock) {
+      if (!started || stopRequestedWhilePending || isStopAction) {
+        pendingStart = false
+        isRunning = false
+        stopRequestedWhilePending = false
+        Triple(true, lastPort, lastClients)
+      } else {
+        pendingStart = false
+        isRunning = true
+        Triple(false, lastPort, lastClients)
+      }
+    }
+
+    if (postState.first) {
+      if (isStopAction) {
+        runCatching { onStopRequested?.invoke() }
+      }
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY
     }
 
-    isRunning = true
+    if (postState.second != port || postState.third != clients) {
+      updateStatus(this, postState.second, postState.third)
+    }
+
     return START_NOT_STICKY
   }
 
   override fun onTimeout(startId: Int, fgsType: Int) {
-    isRunning = false
+    synchronized(stateLock) {
+      pendingStart = false
+      isRunning = false
+      stopRequestedWhilePending = false
+    }
     runCatching { onStopRequested?.invoke() }
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf(startId)
   }
 
   override fun onDestroy() {
-    isRunning = false
+    synchronized(stateLock) {
+      pendingStart = false
+      isRunning = false
+      stopRequestedWhilePending = false
+    }
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }

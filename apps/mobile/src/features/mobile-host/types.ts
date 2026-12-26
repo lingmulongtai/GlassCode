@@ -26,6 +26,21 @@ export type MobileHostOAuthFlowKind = "device_code" | "pkce_copy_code" | "pkce_r
 
 export type MobileHostApprovalMode = "smart" | "always" | "auto";
 
+export const MOBILE_HOST_POWER_MODES = ["always_on", "balanced", "foreground_only"] as const;
+
+export type MobileHostPowerMode = (typeof MOBILE_HOST_POWER_MODES)[number];
+
+export interface MobileHostMemoryEntry {
+  readonly id: string;
+  readonly content: string;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+export const MAX_MOBILE_HOST_MEMORY_ENTRIES = 50;
+export const MAX_MOBILE_HOST_MEMORY_LENGTH = 500;
+export const MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH = 4000;
+
 export type MobileHostPlatform = "android" | "ios";
 
 export type MobileHostDeviceKind = "phone" | "tablet";
@@ -401,6 +416,10 @@ export interface MobileHostConfig {
   readonly deviceKind: MobileHostDeviceKind;
   readonly port: number;
   readonly remoteAccessEnabled: boolean;
+  readonly powerMode: MobileHostPowerMode;
+  readonly showHostNotification: boolean;
+  readonly customInstructions: string;
+  readonly sharedMemory: ReadonlyArray<MobileHostMemoryEntry>;
   readonly phoneAutomationEnabled: boolean;
   readonly approvalMode: MobileHostApprovalMode;
   readonly pairingCode: string;
@@ -469,6 +488,7 @@ export interface MobileHostServerStatus {
   readonly running: boolean;
   readonly port: number;
   readonly clientCount: number;
+  readonly foregroundServiceActive?: boolean | undefined;
 }
 
 export interface MobileHostAccessibilityNode {
@@ -597,7 +617,14 @@ export interface NativeMobileHostSubscription {
 
 export interface NativeMobileHostBridge extends Partial<PhoneAutomationBackend> {
   readonly isNativeMobileHostAvailable: () => boolean;
-  readonly startNativeMobileHostServer: (port: number) => Promise<MobileHostServerStatus>;
+  readonly startNativeMobileHostServer: (
+    port: number,
+    useForegroundService?: boolean,
+  ) => Promise<MobileHostServerStatus>;
+  readonly setNativeMobileHostForegroundService?:
+    | ((active: boolean) => Promise<boolean>)
+    | undefined;
+  readonly openNativeMobileHostNotificationSettings?: (() => Promise<boolean>) | undefined;
   readonly stopNativeMobileHostServer: () => Promise<void>;
   readonly getNativeMobileHostServerStatus: () => Promise<MobileHostServerStatus>;
   readonly respondNativeMobileHostHttp: (
@@ -831,6 +858,10 @@ export interface CreateDefaultMobileHostConfigOptions {
   readonly port?: number | undefined;
   readonly enabled?: boolean | undefined;
   readonly remoteAccessEnabled?: boolean | undefined;
+  readonly powerMode?: MobileHostPowerMode | undefined;
+  readonly showHostNotification?: boolean | undefined;
+  readonly customInstructions?: string | undefined;
+  readonly sharedMemory?: ReadonlyArray<MobileHostMemoryEntry> | undefined;
   readonly phoneAutomationEnabled?: boolean | undefined;
   readonly approvalMode?: MobileHostApprovalMode | undefined;
   readonly pairingCode?: string | undefined;
@@ -923,6 +954,10 @@ export function createDefaultMobileHostConfig(
     deviceKind,
     port: options.port ?? MOBILE_HOST_DEFAULT_PORT,
     remoteAccessEnabled: options.remoteAccessEnabled ?? false,
+    powerMode: options.powerMode ?? "balanced",
+    showHostNotification: options.showHostNotification ?? false,
+    customInstructions: options.customInstructions ?? "",
+    sharedMemory: options.sharedMemory ?? [],
     phoneAutomationEnabled: options.phoneAutomationEnabled ?? platform === "android",
     approvalMode: options.approvalMode ?? "smart",
     pairingCode: options.pairingCode ?? generateMobileHostPairingCode(),

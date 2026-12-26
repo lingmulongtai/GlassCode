@@ -2784,4 +2784,919 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
         }).pipe(Effect.provide(runtimeLayer));
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "gates background System Monitor polling by powerMode (stops in balanced/foreground_only, stays live in always_on, resumes on foreground)",
+    () =>
+      Effect.gen(function* () {
+        let clockMs = 1_760_060_000_000;
+        let readSampleCalls = 0;
+        let readHistoryCalls = 0;
+
+        const baseSample: SystemMonitorSample = {
+          v: 7,
+          t: clockMs,
+          static: {
+            host: "Pixel 9 Power Mode",
+            os: "Android 15",
+            cpuName: "Tensor G4",
+            cores: 8,
+            threads: 8,
+            memTotal: 16 * 1024 * 1024 * 1024,
+          },
+          uptime: 900,
+          processes: 64,
+          cpu: { total: 22, cores: [22], mhz: 2100, temp: 35 },
+          mem: {
+            used: 6 * 1024 * 1024 * 1024,
+            total: 16 * 1024 * 1024 * 1024,
+            available: 10 * 1024 * 1024 * 1024,
+          },
+          disk: { read: 0, write: 0, active: 0, volumes: [] },
+          net: { down: 0, up: 0 },
+          gpu: null,
+          battery: { percent: 85, charging: false },
+          top: [],
+          sampleMs: 4,
+        };
+
+        const systemMonitorProvider: MobileHostSystemMonitorProvider = {
+          readSample: async (): Promise<ClientDeviceSystemSnapshot> => {
+            readSampleCalls += 1;
+            return {
+              sample: { ...baseSample, t: clockMs },
+              extra: {
+                appMemoryBytes: 120 * 1024 * 1024,
+                appNativeHeapBytes: 30 * 1024 * 1024,
+                appManagedHeapBytes: 20 * 1024 * 1024,
+                thermalStatus: "nominal",
+                batteryTempC: 31,
+                lowMemory: false,
+                lowPowerMode: false,
+                cpuLoadSource: "system",
+              },
+            };
+          },
+          readHistory: async () => {
+            readHistoryCalls += 1;
+            return [];
+          },
+        };
+
+        const originalSetInterval = globalThis.setInterval;
+        const originalClearInterval = globalThis.clearInterval;
+        const capturedIntervals: Array<{
+          readonly handle: ReturnType<typeof setInterval>;
+          readonly callback: () => void;
+          cleared: boolean;
+        }> = [];
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((
+          callback: () => void,
+          ms?: number,
+          ...rest: Array<unknown>
+        ) => {
+          if (ms === 2_000) {
+            const entry = {
+              handle: {
+                __fakePowerTimer: capturedIntervals.length + 1,
+              } as unknown as ReturnType<typeof setInterval>,
+              callback,
+              cleared: false,
+            };
+            capturedIntervals.push(entry);
+            return entry.handle;
+          }
+          return originalSetInterval(callback, ms, ...(rest as []));
+        }) as typeof setInterval);
+        const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((
+          handle?: ReturnType<typeof setInterval>,
+        ) => {
+          const match = capturedIntervals.find((entry) => entry.handle === handle);
+          if (match) {
+            match.cleared = true;
+            return;
+          }
+          originalClearInterval(handle);
+        }) as typeof clearInterval);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setIntervalSpy.mockRestore();
+            clearIntervalSpy.mockRestore();
+          }),
+        );
+
+        const config = createDefaultMobileHostConfig({
+          deviceName: "Pixel 9 Power Mode",
+          powerMode: "balanced",
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({
+          store,
+          systemMonitorProvider,
+          now: () => clockMs,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+
+        expect(engine.buildServerConfig().environment.alwaysOn).toBe(false);
+
+        const frames: Array<string> = [];
+        expect(
+          engine.handleWsOpen("ws-power", {
+            url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: (frame) => {
+              frames.push(frame);
+              try {
+                const parsed = JSON.parse(frame) as { _tag?: string; requestId?: number | string };
+                if (parsed._tag === "Chunk" && parsed.requestId !== undefined) {
+                  engine.handleWsMessage(
+                    "ws-power",
+                    JSON.stringify({ _tag: "Ack", requestId: parsed.requestId }),
+                  );
+                }
+              } catch {
+                // Ignore non-JSON frames.
+              }
+            },
+            close: () => undefined,
+          }),
+        ).toBe(true);
+
+        const sendRpc = (id: number, tag: string, payload: unknown) => {
+          engine.handleWsMessage("ws-power", JSON.stringify({ _tag: "Request", id, tag, payload }));
+        };
+
+        // 1. Observe in foreground -> polling timer starts & server.getHostResources caches snapshot.
+        sendRpc(1, WS_METHODS.terminalObserve, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-power",
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(capturedIntervals).toHaveLength(1);
+        expect(capturedIntervals[0]?.cleared).toBe(false);
+        expect(readSampleCalls).toBe(1);
+
+        sendRpc(10, WS_METHODS.serverGetHostResources, {});
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readSampleCalls).toBe(2);
+
+        // 2. Going to background in balanced mode stops polling AND closes active system-monitor sessions cleanly with type:"closed".
+        engine.setAppInForeground(false);
+        expect(capturedIntervals[0]?.cleared).toBe(true);
+        expect(frames.some((frame) => frame.includes('"type":"closed"'))).toBe(true);
+        const samplesBeforeBgTick = readSampleCalls;
+        capturedIntervals[0]?.callback();
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readSampleCalls).toBe(samplesBeforeBgTick);
+
+        // 2b. While backgrounded in balanced mode, server.getHostResources returns cached snapshot WITHOUT calling readSample().
+        const framesBeforeBgResources = frames.length;
+        sendRpc(11, WS_METHODS.serverGetHostResources, {});
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readSampleCalls).toBe(samplesBeforeBgTick);
+        const bgResourceFrame = frames.slice(framesBeforeBgResources).join("");
+        expect(bgResourceFrame).toContain('"cpuCount":8');
+
+        // 2c. Calling terminalOpen for system monitor while backgrounded in balanced returns retryable TerminalCwdStatError (NOT EnvironmentAuthorizationError).
+        const framesBeforeBgOpen = frames.length;
+        sendRpc(12, WS_METHODS.terminalOpen, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-bg-open",
+          cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        const bgOpenFrame = frames.slice(framesBeforeBgOpen).join("");
+        expect(bgOpenFrame).toContain("TerminalCwdStatError");
+        expect(bgOpenFrame).not.toContain("EnvironmentAuthorizationError");
+        expect(bgOpenFrame).toContain(
+          "Mobile host system monitor is paused while the device is in the background.",
+        );
+
+        // 3. Switching to always_on while backgrounded updates descriptor.alwaysOn and allows reconnecting & polling!
+        store.updateConfig((current) => ({ ...current, powerMode: "always_on" }));
+        expect(engine.buildServerConfig().environment.alwaysOn).toBe(true);
+        sendRpc(13, WS_METHODS.terminalOpen, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-always-on",
+          cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+        });
+        sendRpc(14, WS_METHODS.terminalObserve, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-always-on",
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(capturedIntervals).toHaveLength(2);
+        expect(capturedIntervals[1]?.cleared).toBe(false);
+        expect(readSampleCalls).toBeGreaterThan(samplesBeforeBgTick);
+
+        // 4. Switching to foreground_only while backgrounded closes active sessions and stops polling again.
+        const framesBeforeFgOnly = frames.length;
+        store.updateConfig((current) => ({ ...current, powerMode: "foreground_only" }));
+        expect(engine.buildServerConfig().environment.alwaysOn).toBe(false);
+        expect(capturedIntervals[1]?.cleared).toBe(true);
+        expect(
+          frames.slice(framesBeforeFgOnly).some((frame) => frame.includes('"type":"closed"')),
+        ).toBe(true);
+
+        // 5. Attaching a fresh observer while backgrounded in foreground_only does NOT emit @@SM-UNSUPPORTED@@
+        //    and does NOT start polling until returning to foreground.
+        const bgFrames: Array<string> = [];
+        expect(
+          engine.handleWsOpen("ws-bg-attach", {
+            url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: (frame) => {
+              bgFrames.push(frame);
+            },
+            close: () => undefined,
+          }),
+        ).toBe(true);
+        engine.handleWsMessage(
+          "ws-bg-attach",
+          JSON.stringify({
+            _tag: "Request",
+            id: 2,
+            tag: WS_METHODS.terminalObserve,
+            payload: {
+              threadId: "__glasscode_system_monitor__",
+              terminalId: "system-monitor-bg-new",
+            },
+          }),
+        );
+        yield* Effect.promise(() => Promise.resolve());
+        expect(bgFrames.some((frame) => frame.includes("@@SM-UNSUPPORTED@@"))).toBe(false);
+        expect(capturedIntervals).toHaveLength(2);
+
+        // 6. Returning to foreground automatically resumes polling for active observers and re-enables terminalOpen!
+        const historyBeforeFg = readHistoryCalls;
+        engine.setAppInForeground(true);
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(capturedIntervals.length).toBe(3);
+        expect(capturedIntervals[2]?.cleared).toBe(false);
+        expect(readHistoryCalls).toBeGreaterThan(historyBeforeFg);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "supports unified cross-model shared memory tools, custom instructions, backward-compatible persistence, and seamless mid-thread provider switching",
+    () =>
+      Effect.gen(function* () {
+        const clockMs = 1_760_070_000_000;
+        let geminiCalls = 0;
+        let kimiCalls = 0;
+        let anthropicCalls = 0;
+        let capturedGeminiTools: Array<{ readonly name: string }> = [];
+        let capturedGeminiSystem = "";
+        let capturedAnthropicSystem = "";
+        let capturedAnthropicMessages: Array<Record<string, unknown>> = [];
+
+        const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+
+          if (url.includes("generativelanguage.googleapis.com")) {
+            geminiCalls += 1;
+            const sysParts = (
+              body.systemInstruction as { parts?: Array<{ text?: string }> } | undefined
+            )?.parts;
+            capturedGeminiSystem = sysParts?.[0]?.text ?? "";
+            const tools = (
+              body.tools as Array<{ functionDeclarations?: Array<{ name: string }> }> | undefined
+            )?.[0]?.functionDeclarations;
+            capturedGeminiTools = tools ?? [];
+
+            if (geminiCalls === 1) {
+              return makeSseStreamResponse([
+                `data: ${JSON.stringify({
+                  candidates: [
+                    {
+                      content: {
+                        parts: [
+                          {
+                            functionCall: {
+                              name: "memory_save",
+                              args: { content: "Prefers Kyoto coffee shops" },
+                            },
+                            thoughtSignature: "gem-sig-1",
+                          },
+                          {
+                            functionCall: {
+                              name: "memory_save",
+                              args: { content: "prefers   kyoto coffee shops." },
+                            },
+                            thoughtSignature: "gem-sig-2",
+                          },
+                        ],
+                      },
+                      finishReason: "STOP",
+                    },
+                  ],
+                })}\n\n`,
+              ]);
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                candidates: [
+                  {
+                    content: { parts: [{ text: "Saved your Kyoto coffee preference!" }] },
+                    finishReason: "STOP",
+                  },
+                ],
+              })}\n\n`,
+            ]);
+          }
+
+          if (url.includes("api.kimi.com")) {
+            kimiCalls += 1;
+            if (kimiCalls === 1) {
+              return makeSseStreamResponse([
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        reasoning_content: "Kimi internal chain of thought.",
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: "call_gemini_1",
+                            type: "function",
+                            function: {
+                              name: "memory_save",
+                              arguments: JSON.stringify({ content: "Uses Pixel 9 Pro" }),
+                            },
+                          },
+                        ],
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                })}\n\ndata: [DONE]\n\n`,
+              ]);
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      reasoning_content: "Done saving Pixel 9 Pro.",
+                      content: "Noted your Pixel 9 Pro.",
+                    },
+                    finish_reason: "stop",
+                  },
+                ],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          if (url.includes("api.anthropic.com")) {
+            anthropicCalls += 1;
+            capturedAnthropicSystem = typeof body.system === "string" ? body.system : "";
+            capturedAnthropicMessages = (body.messages as Array<Record<string, unknown>>) ?? [];
+            if (anthropicCalls === 1) {
+              return makeSseStreamResponse([
+                `event: content_block_start\ndata: ${JSON.stringify({
+                  type: "content_block_start",
+                  index: 0,
+                  content_block: {
+                    type: "tool_use",
+                    id: "toolu_del_1",
+                    name: "memory_delete",
+                    input: {},
+                  },
+                })}\n\n`,
+                `event: content_block_delta\ndata: ${JSON.stringify({
+                  type: "content_block_delta",
+                  index: 0,
+                  delta: {
+                    type: "input_json_delta",
+                    partial_json: JSON.stringify({ match: "pixel 9" }),
+                  },
+                })}\n\n`,
+                `event: message_delta\ndata: ${JSON.stringify({
+                  type: "message_delta",
+                  delta: { stop_reason: "tool_use" },
+                  usage: { output_tokens: 10 },
+                })}\n\n`,
+              ]);
+            }
+            return makeSseStreamResponse([
+              `event: content_block_delta\ndata: ${JSON.stringify({
+                type: "content_block_delta",
+                index: 0,
+                delta: { type: "text_delta", text: "Removed Pixel 9 Pro and kept Kyoto coffee!" },
+              })}\n\n`,
+              `event: message_delta\ndata: ${JSON.stringify({
+                type: "message_delta",
+                delta: { stop_reason: "end_turn" },
+                usage: { output_tokens: 12 },
+              })}\n\n`,
+            ]);
+          }
+
+          throw new Error(`Unexpected URL: ${url}`);
+        }) as typeof fetch;
+
+        const persistence = createMemoryMobileHostPersistence();
+        const config = createDefaultMobileHostConfig({
+          deviceName: "Standalone iPhone",
+          platform: "ios",
+          phoneAutomationEnabled: false,
+          customInstructions: "Keep replies brief and direct.",
+          providers: {
+            gemini: { enabled: true, apiKey: "gm-key" },
+            kimi: { enabled: true, apiKey: "km-key" },
+            anthropic: { enabled: true, apiKey: "sk-ant-key" },
+          },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence,
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({ store, fetchFn: fakeFetch, now: () => clockMs });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        const threadId = ThreadId.make("thread:cross-provider-1");
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // Turn 1: Gemini on iOS (phone automation off, memory tools still exposed!) saves memory + deduplicates.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:xp-1"),
+            threadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Cross-provider thread",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("gemini"),
+              model: "gemini-2.5-pro",
+            },
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:xp-1"),
+              text: "Remember I love Kyoto coffee shops.",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(threadId));
+
+          expect(capturedGeminiTools.map((t) => t.name)).toEqual(["memory_save", "memory_delete"]);
+          expect(capturedGeminiSystem).toContain("Keep replies brief and direct.");
+          expect(store.config.sharedMemory).toHaveLength(1);
+          expect(store.config.sharedMemory[0]?.content.toLowerCase()).toContain("kyoto coffee");
+
+          // Turn 2: Switch mid-thread to Kimi (which emits reasoningContent + colliding tool id `call_gemini_1`).
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:xp-2"),
+            threadId,
+            messageId: MessageId.make("msg:xp-2"),
+            text: "Also remember I use a Pixel 9 Pro.",
+            attachments: [],
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("kimi"),
+              model: "kimi-for-coding",
+            },
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(threadId));
+          expect(store.config.sharedMemory).toHaveLength(2);
+
+          // Turn 3: Switch mid-thread to Anthropic Claude.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("cmd:xp-switch"),
+            threadId,
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("anthropic"),
+              model: "claude-sonnet-4-6",
+            },
+          });
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:xp-3"),
+            threadId,
+            messageId: MessageId.make("msg:xp-3"),
+            text: "Forget the Pixel 9 Pro note.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(threadId));
+
+          // Verify Anthropic received both custom instructions & shared memory saved by Gemini/Kimi!
+          expect(capturedAnthropicSystem).toContain("Keep replies brief and direct.");
+          expect(capturedAnthropicSystem).toContain("kyoto coffee");
+          // Verify Anthropic history has unique tool_use IDs and zero Kimi reasoning_content / Gemini thoughtSignature leaks!
+          const serializedAnthropicHistory = JSON.stringify(capturedAnthropicMessages);
+          expect(serializedAnthropicHistory).not.toContain("reasoning_content");
+          expect(serializedAnthropicHistory).not.toContain("thoughtSignature");
+          const toolUseIds: Array<string> = [];
+          for (const msg of capturedAnthropicMessages) {
+            if (Array.isArray(msg.content)) {
+              for (const block of msg.content as Array<Record<string, unknown>>) {
+                if (block.type === "tool_use" && typeof block.id === "string") {
+                  toolUseIds.push(block.id);
+                }
+              }
+            }
+          }
+          expect(new Set(toolUseIds).size).toBe(toolUseIds.length);
+          expect(toolUseIds.length).toBeGreaterThanOrEqual(3);
+
+          // Verify memory_delete removed Pixel 9 Pro and kept Kyoto coffee.
+          expect(store.config.sharedMemory).toHaveLength(1);
+          expect(store.config.sharedMemory[0]?.content.toLowerCase()).toContain("kyoto coffee");
+
+          // Verify thread shell tracks all 3 providers in providerInstanceHistory!
+          const shell = store.buildThreadShell(store.getThreadRecord(threadId)!);
+          expect(shell.providerInstanceHistory).toEqual([
+            mobileHostProviderInstanceId("gemini"),
+            mobileHostProviderInstanceId("kimi"),
+            mobileHostProviderInstanceId("anthropic"),
+          ]);
+        }).pipe(Effect.provide(runtimeLayer));
+
+        // Verify persistence reload preserves customInstructions, sharedMemory, powerMode, showHostNotification.
+        const reloaded = new MobileHostStore({ persistence });
+        yield* Effect.promise(() => reloaded.load());
+        expect(reloaded.config.customInstructions).toBe("Keep replies brief and direct.");
+        expect(reloaded.config.sharedMemory).toHaveLength(1);
+        expect(reloaded.config.powerMode).toBe("balanced");
+        expect(reloaded.config.showHostNotification).toBe(false);
+
+        // Verify backward-compatible reload of legacy config JSON missing new fields.
+        const legacyPersistence = createMemoryMobileHostPersistence();
+        yield* Effect.promise(() =>
+          legacyPersistence.writeText(
+            "mobile-host-config.json",
+            JSON.stringify({
+              version: 1,
+              enabled: true,
+              environmentId: "env:mobile:legacy-1",
+              deviceName: "Legacy Phone",
+              platform: "android",
+              deviceKind: "phone",
+              port: 3774,
+              remoteAccessEnabled: false,
+              phoneAutomationEnabled: true,
+              approvalMode: "smart",
+              providers: {},
+            }),
+          ),
+        );
+        const legacyStore = new MobileHostStore({ persistence: legacyPersistence });
+        yield* Effect.promise(() => legacyStore.load());
+        expect(legacyStore.config.powerMode).toBe("balanced");
+        expect(legacyStore.config.showHostNotification).toBe(false);
+        expect(legacyStore.config.customInstructions).toBe("");
+        expect(legacyStore.config.sharedMemory).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retries once without tools for non-tool-capable models, caps colliding tool_call_ids to 40 chars, and falls back to match on memory_delete when id is wrong",
+    () =>
+      Effect.gen(function* () {
+        const clockMs = 1_760_090_000_000;
+        const openRouterRequests: Array<{ readonly hasTools: boolean }> = [];
+        const customOllamaRequests: Array<{ readonly hasTools: boolean }> = [];
+        const openAiCapturedToolIds: Array<string> = [];
+        let openAiStep = 0;
+
+        const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+
+          if (url.includes("openrouter.ai")) {
+            const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+            openRouterRequests.push({ hasTools });
+            if (hasTools) {
+              return new Response(
+                JSON.stringify({
+                  error: { message: "No endpoints found that support tool use." },
+                }),
+                { status: 404, headers: { "content-type": "application/json" } },
+              );
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: { content: "DeepSeek R1 answered without tools." },
+                    finish_reason: "stop",
+                  },
+                ],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          if (url.includes("127.0.0.1:11434")) {
+            const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+            customOllamaRequests.push({ hasTools });
+            if (hasTools) {
+              return new Response(
+                JSON.stringify({
+                  error: { message: "deepseek-r1:latest does not support tools" },
+                }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              );
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [
+                  { delta: { content: "Ollama answered without tools." }, finish_reason: "stop" },
+                ],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          if (url.includes("api.openai.com")) {
+            openAiStep += 1;
+            const sentMessages = (body.messages as Array<Record<string, unknown>>) ?? [];
+            for (const msg of sentMessages) {
+              if (Array.isArray(msg.tool_calls)) {
+                for (const call of msg.tool_calls as Array<{ id?: string }>) {
+                  if (typeof call.id === "string") {
+                    openAiCapturedToolIds.push(call.id);
+                  }
+                }
+              }
+              if (msg.role === "tool" && typeof msg.tool_call_id === "string") {
+                openAiCapturedToolIds.push(msg.tool_call_id);
+              }
+            }
+
+            const longCollidingId = `call_${"x".repeat(48)}`;
+            if (openAiStep === 1 || openAiStep === 2) {
+              return makeSseStreamResponse([
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: longCollidingId,
+                            type: "function",
+                            function: {
+                              name: "memory_save",
+                              arguments: JSON.stringify({
+                                content: `Fact #${openAiStep} about coffee`,
+                              }),
+                            },
+                          },
+                        ],
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                })}\n\ndata: [DONE]\n\n`,
+              ]);
+            }
+            if (openAiStep === 3) {
+              // Pass a WRONG id AND a valid match to verify Finding #13 fallback!
+              return makeSseStreamResponse([
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: longCollidingId,
+                            type: "function",
+                            function: {
+                              name: "memory_delete",
+                              arguments: JSON.stringify({
+                                id: "mem_hallucinated_wrong_id",
+                                match: "Fact #1",
+                              }),
+                            },
+                          },
+                        ],
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                })}\n\ndata: [DONE]\n\n`,
+              ]);
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: "All memory ops done." }, finish_reason: "stop" }],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          throw new Error(`Unexpected URL: ${url}`);
+        }) as typeof fetch;
+
+        const config = createDefaultMobileHostConfig({
+          providers: {
+            openrouter: { enabled: true, apiKey: "or-key", customModel: "deepseek/deepseek-r1" },
+            custom: {
+              enabled: true,
+              apiKey: "",
+              baseUrl: "http://127.0.0.1:11434/v1",
+              customModel: "deepseek-r1:latest",
+            },
+            openai: { enabled: true, apiKey: "sk-openai" },
+          },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({ store, fetchFn: fakeFetch, now: () => clockMs });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // 1. OpenRouter deepseek/deepseek-r1 HTTP 404 tool-use error retries once without tools and succeeds.
+          const orThreadId = ThreadId.make("thread:no-tools-openrouter");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:no-tools-or"),
+            threadId: orThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "OpenRouter R1",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openrouter"),
+              model: "deepseek/deepseek-r1",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:no-tools-or"),
+              text: "Solve 2+2",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(orThreadId));
+          expect(openRouterRequests).toEqual([{ hasTools: true }, { hasTools: false }]);
+          expect(store.getThreadRecord(orThreadId)?.runs.at(-1)?.status).toBe("completed");
+          expect(store.getThreadRecord(orThreadId)?.messages.at(-1)?.text).toBe(
+            "DeepSeek R1 answered without tools.",
+          );
+
+          // 2. Local Ollama HTTP 400 "does not support tools" retries once without tools and succeeds.
+          const ollamaThreadId = ThreadId.make("thread:no-tools-ollama");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:no-tools-ollama"),
+            threadId: ollamaThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Ollama R1",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("custom"),
+              model: "deepseek-r1:latest",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:no-tools-ollama"),
+              text: "Hello local model",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(ollamaThreadId));
+          expect(customOllamaRequests).toEqual([{ hasTools: true }, { hasTools: false }]);
+          expect(store.getThreadRecord(ollamaThreadId)?.runs.at(-1)?.status).toBe("completed");
+
+          // 3. Colliding 53-char tool_call_ids are capped to <= 40 chars (including _N suffix) AND
+          //    memory_delete falls back to `match` when `id` doesn't match any entry!
+          const openAiThreadId = ThreadId.make("thread:tool-id-cap-and-mem-delete");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:tool-id-cap"),
+            threadId: openAiThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Tool ID & Memory Delete",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:tool-id-cap"),
+              text: "Save two facts then delete the first one",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(openAiThreadId));
+
+          expect(openAiStep).toBe(4);
+          expect(openAiCapturedToolIds.length).toBeGreaterThanOrEqual(6);
+          for (const id of openAiCapturedToolIds) {
+            expect(id.length).toBeLessThanOrEqual(40);
+          }
+          // Verify distinct suffixed IDs were actually emitted for the colliding 53-char raw IDs.
+          expect(new Set(openAiCapturedToolIds).size).toBe(3);
+
+          // Verify memory_delete with wrong id + valid match deleted Fact #1 and kept Fact #2.
+          expect(store.config.sharedMemory.map((entry) => entry.content)).toEqual([
+            "Fact #2 about coffee",
+          ]);
+
+          // Also verify exact id match still takes priority and does NOT over-delete via match.
+          const extra = store.addSharedMemoryEntry("Fact #3 about coffee");
+          expect(extra).not.toBeNull();
+          const exactRemoved = store.deleteSharedMemoryEntry({
+            id: extra!.entry.id,
+            match: "coffee",
+          });
+          expect(exactRemoved.map((entry) => entry.id)).toEqual([extra!.entry.id]);
+          expect(store.config.sharedMemory.map((entry) => entry.content)).toEqual([
+            "Fact #2 about coffee",
+          ]);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
 });

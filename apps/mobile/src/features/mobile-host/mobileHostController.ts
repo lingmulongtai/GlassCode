@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Project } from "@t3tools/contracts/project";
 import { getMessages, msg, type Msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
@@ -22,6 +23,7 @@ import {
   type OpenRouterPkceAuthSession,
 } from "./mobileHostOAuth";
 import {
+  MOBILE_HOST_DEFAULT_PROJECT_ID,
   MobileHostStore,
   createExpoMobileHostPersistence,
   type MobileHostPersistenceAdapter,
@@ -48,15 +50,38 @@ import {
   type MobileHostAuthMode,
   type MobileHostConfig,
   type MobileHostDeviceKind,
+  type MobileHostMemoryEntry,
   type MobileHostNetworkInfo,
   type MobileHostOAuthCredential,
   type MobileHostPlatform,
+  type MobileHostPowerMode,
   type MobileHostProviderId,
   type MobileHostServerStatus,
   type NativeMobileHostBridge,
   type NativeMobileHostSubscription,
   type PhoneAutomationBackend,
 } from "./types";
+
+export type MobileHostAppState = "active" | "background" | "inactive";
+
+export function shouldRunForegroundService(input: {
+  readonly powerMode: MobileHostPowerMode;
+  readonly showHostNotification: boolean;
+  readonly appInForeground: boolean;
+  readonly hasActiveRuns: boolean;
+  readonly lanRunning: boolean;
+}): boolean {
+  if (!input.lanRunning) return false;
+  switch (input.powerMode) {
+    case "foreground_only":
+      return false;
+    case "balanced":
+      if (!input.showHostNotification) return false;
+      return true;
+    case "always_on":
+      return input.lanRunning;
+  }
+}
 
 export interface MobileHostLanPairingUrl {
   readonly kind: "tailscale" | "lan";
@@ -112,9 +137,11 @@ export interface MobileHostControllerState {
   readonly configuredProviderCount: number;
   readonly accessibilityEnabled: boolean;
   readonly serverStatus: MobileHostServerStatus;
+  readonly lanPausedForBackground: boolean;
   readonly networkInfo: MobileHostNetworkInfo;
   readonly lanPairingUrls: ReadonlyArray<MobileHostLanPairingUrl>;
   readonly primaryPairingUrl: string | null;
+  readonly projects: ReadonlyArray<Project>;
   readonly activeThreadCount: number;
   readonly totalThreadCount: number;
   readonly connectedClientCount: number;
@@ -153,8 +180,11 @@ export interface MobileHostNativeAdapter {
   readonly isAvailable: () => boolean;
   readonly startServer: (
     port: number,
+    useForegroundService?: boolean,
   ) => Promise<MobileHostServerStatus & { readonly error?: string | null | undefined }>;
   readonly stopServer: () => Promise<void>;
+  readonly setForegroundServiceActive?: ((active: boolean) => Promise<boolean>) | undefined;
+  readonly openHostNotificationSettings?: (() => Promise<boolean>) | undefined;
   readonly getServerStatus: () => Promise<MobileHostServerStatus>;
   readonly getNetworkInfo: () => Promise<MobileHostNetworkInfo>;
   readonly isAccessibilityEnabled: () => Promise<boolean>;
@@ -174,6 +204,10 @@ export interface MobileHostControllerDeps {
     readonly deviceKind: MobileHostDeviceKind;
   }>;
   readonly subscribeAppActive: (listener: () => void) => () => void;
+  readonly subscribeAppStateChange?:
+    | ((listener: (state: MobileHostAppState) => void) => () => void)
+    | undefined;
+  readonly backgroundIdleGraceMs?: number | undefined;
   readonly hasCatalogEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly setCatalogEnvironmentEnabled: (
     environmentId: EnvironmentId,
@@ -223,6 +257,15 @@ export interface MobileHostController {
   readonly setPhoneAutomation: (patch: SetMobileHostPhoneAutomationPatch) => Promise<void>;
   readonly openAccessibilitySettings: () => Promise<boolean>;
   readonly setLanServerEnabled: (enabled: boolean, port?: number) => Promise<void>;
+  readonly setPowerMode: (mode: MobileHostPowerMode) => Promise<void>;
+  readonly setShowHostNotification: (enabled: boolean) => Promise<void>;
+  readonly openHostNotificationSettings: () => Promise<boolean>;
+  readonly saveCustomInstructions: (instructions: string) => Promise<void>;
+  readonly addSharedMemory: (content: string) => Promise<MobileHostMemoryEntry | null>;
+  readonly deleteSharedMemory: (id: string) => Promise<void>;
+  readonly createLocalProject: (title: string) => Promise<Project | null>;
+  readonly renameLocalProject: (projectId: ProjectId, title: string) => Promise<Project | null>;
+  readonly deleteLocalProject: (projectId: ProjectId) => Promise<boolean>;
   readonly regeneratePairingCode: () => Promise<void>;
   readonly refreshRuntimeStatus: () => Promise<void>;
 }
@@ -241,6 +284,7 @@ const EMPTY_NETWORK_INFO: MobileHostNetworkInfo = {
 
 const MIN_LAN_PORT = 1024;
 const MAX_LAN_PORT = 65535;
+const DEFAULT_BACKGROUND_IDLE_GRACE_MS = 20_000;
 const DEFAULT_OPENROUTER_CALLBACK_URL = "http://127.0.0.1:37799/oauth/openrouter";
 
 function isDeviceOAuthProvider(
@@ -391,10 +435,15 @@ function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
 
   const native: MobileHostNativeAdapter = {
     isAvailable: () => true,
-    startServer: async (port) => (await loadNative()).startNativeMobileHostServer(port),
+    startServer: async (port, useForegroundService) =>
+      (await loadNative()).startNativeMobileHostServer(port, useForegroundService),
     stopServer: async () => {
       await (await loadNative()).stopNativeMobileHostServer();
     },
+    setForegroundServiceActive: async (active) =>
+      (await loadNative()).setNativeMobileHostForegroundService(active),
+    openHostNotificationSettings: async () =>
+      (await loadNative()).openNativeMobileHostNotificationSettings(),
     getServerStatus: async () => (await loadNative()).getNativeMobileHostServerStatus(),
     getNetworkInfo: async () => (await loadNative()).getNativeMobileHostNetworkInfo(),
     isAccessibilityEnabled: async () => (await loadNative()).isPhoneAccessibilityEnabled(),
@@ -448,6 +497,24 @@ function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
         const subscription = rn.AppState.addEventListener("change", (nextState) => {
           if (nextState === "active") {
             listener();
+          }
+        });
+        removeSub = () => subscription.remove();
+      });
+      return () => {
+        disposed = true;
+        removeSub?.();
+        removeSub = null;
+      };
+    },
+    subscribeAppStateChange: (listener) => {
+      let disposed = false;
+      let removeSub: (() => void) | null = null;
+      void import("react-native").then((rn) => {
+        if (disposed || typeof rn.AppState?.addEventListener !== "function") return;
+        const subscription = rn.AppState.addEventListener("change", (nextState) => {
+          if (nextState === "active" || nextState === "background" || nextState === "inactive") {
+            listener(nextState);
           }
         });
         removeSub = () => subscription.remove();
@@ -531,6 +598,15 @@ export function createMobileHostController(
   let installed = false;
   let disposed = false;
   let startingLanServer = false;
+  let stoppingLanServer = false;
+  let lanTransitionQueue: Promise<void> = Promise.resolve();
+  let lanGeneration = 0;
+  let activeLanTransitions = 0;
+  let appInForeground = true;
+  let lanPausedForBackground = false;
+  let foregroundServiceActive = false;
+  let backgroundSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  const backgroundIdleGraceMs = deps.backgroundIdleGraceMs ?? DEFAULT_BACKGROUND_IDLE_GRACE_MS;
   let bootstrapPromise: Promise<void> | null = null;
   let resolveBootstrapDeferred: (() => void) | null = null;
 
@@ -566,9 +642,11 @@ export function createMobileHostController(
       configuredProviderCount: countConfiguredProviders(config),
       accessibilityEnabled,
       serverStatus,
+      lanPausedForBackground,
       networkInfo,
       lanPairingUrls,
       primaryPairingUrl: lanPairingUrls[0]?.url ?? null,
+      projects: store.listProjects(),
       activeThreadCount: store.countActiveRuns(),
       totalThreadCount: store.listThreadRecords().length,
       connectedClientCount: Math.max(
@@ -587,10 +665,68 @@ export function createMobileHostController(
     }
   };
 
+  const cancelBackgroundSuspendTimer = () => {
+    if (backgroundSuspendTimer !== null) {
+      clearTimeout(backgroundSuspendTimer);
+      backgroundSuspendTimer = null;
+    }
+  };
+
+  const hasActiveRuns = (): boolean =>
+    store.countActiveRuns() > 0 || (engine?.hasActiveOrQueuedTurns() ?? false);
+
+  const desiredForegroundService = (lanRunning: boolean): boolean =>
+    store.config.platform === "android" &&
+    shouldRunForegroundService({
+      powerMode: store.config.powerMode,
+      showHostNotification: store.config.showHostNotification,
+      appInForeground,
+      hasActiveRuns: hasActiveRuns(),
+      lanRunning,
+    });
+
+  const enqueueLanTransition = <T>(task: (generation: number) => Promise<T>): Promise<T> => {
+    const run = lanTransitionQueue.then(async () => {
+      activeLanTransitions += 1;
+      lanGeneration += 1;
+      const generation = lanGeneration;
+      try {
+        return await task(generation);
+      } finally {
+        activeLanTransitions -= 1;
+      }
+    });
+    lanTransitionQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+
+  const syncForegroundServiceUnlocked = async (): Promise<void> => {
+    if (disposed || store.config.platform !== "android") return;
+    const wantFgs = desiredForegroundService(serverStatus.running);
+    if (wantFgs === foregroundServiceActive) return;
+    if (!deps.native.setForegroundServiceActive) {
+      foregroundServiceActive = wantFgs;
+      return;
+    }
+    const actualActive = await deps.native.setForegroundServiceActive(wantFgs).catch(() => false);
+    if (disposed) return;
+    foregroundServiceActive = actualActive;
+  };
+
   const attachStoreListeners = (targetStore: MobileHostStore) => {
     unsubShell?.();
     unsubConfig?.();
     unsubShell = targetStore.subscribeShell(() => {
+      if (!appInForeground && store.config.powerMode === "balanced") {
+        if (hasActiveRuns()) {
+          cancelBackgroundSuspendTimer();
+        } else {
+          scheduleBalancedBackgroundSuspendIfIdle();
+        }
+      }
       emit();
     });
     unsubConfig = targetStore.subscribeConfig(() => {
@@ -612,6 +748,7 @@ export function createMobileHostController(
 
   const ensureEngineRunning = async (): Promise<MobileHostEngine> => {
     if (engine) {
+      engine.setAppInForeground(appInForeground);
       setActiveMobileHostEngine(engine);
       syncEngineDirectEndpoints(engine);
       return engine;
@@ -626,6 +763,7 @@ export function createMobileHostController(
       getNetworkInfo: () => deps.native.getNetworkInfo(),
       getServerStatus: () => deps.native.getServerStatus(),
     });
+    nextEngine.setAppInForeground(appInForeground);
     engine = nextEngine;
     setActiveMobileHostEngine(nextEngine);
     syncEngineDirectEndpoints(nextEngine);
@@ -652,11 +790,16 @@ export function createMobileHostController(
     networkInfo = nextNetworkInfo;
     accessibilityEnabled = nextAccessibility;
     serverStatus = nextServerStatus;
+    if (typeof nextServerStatus.foregroundServiceActive === "boolean") {
+      foregroundServiceActive = nextServerStatus.foregroundServiceActive;
+    } else if (!nextServerStatus.running) {
+      foregroundServiceActive = false;
+    }
     syncEngineDirectEndpoints();
     emit();
   };
 
-  const startLanServerInternal = async (
+  const startLanServerUnlocked = async (
     activeEngine: MobileHostEngine,
     port: number,
   ): Promise<boolean> => {
@@ -670,7 +813,8 @@ export function createMobileHostController(
       }
       unbindNativeBridge = unbind;
 
-      const status = await deps.native.startServer(port);
+      const useForegroundService = desiredForegroundService(true);
+      const status = await deps.native.startServer(port, useForegroundService);
       if (disposed) {
         detachNativeBridge();
         void deps.native.stopServer().catch(() => undefined);
@@ -680,18 +824,25 @@ export function createMobileHostController(
         running: status.running,
         port: status.port,
         clientCount: status.clientCount,
+        ...(typeof status.foregroundServiceActive === "boolean"
+          ? { foregroundServiceActive: status.foregroundServiceActive }
+          : {}),
       };
       if (!status.running) {
+        foregroundServiceActive = false;
         detachNativeBridge();
         syncEngineDirectEndpoints(activeEngine);
         error =
           status.error ?? (await resolveMessage(msg("Could not start the local network server.")));
         return false;
       }
+      foregroundServiceActive = status.foregroundServiceActive ?? useForegroundService;
+      lanPausedForBackground = false;
       networkInfo = await deps.native.getNetworkInfo().catch(() => networkInfo);
       syncEngineDirectEndpoints(activeEngine);
       return true;
     } catch (caught) {
+      foregroundServiceActive = false;
       detachNativeBridge();
       serverStatus = EMPTY_SERVER_STATUS;
       syncEngineDirectEndpoints(activeEngine);
@@ -705,30 +856,202 @@ export function createMobileHostController(
     }
   };
 
-  const stopLanServerInternal = async (): Promise<void> => {
-    detachNativeBridge();
-    await deps.native.stopServer().catch(() => undefined);
-    serverStatus = EMPTY_SERVER_STATUS;
-    syncEngineDirectEndpoints();
+  const stopLanServerUnlocked = async (): Promise<void> => {
+    stoppingLanServer = true;
+    try {
+      detachNativeBridge();
+      await deps.native.stopServer().catch(() => undefined);
+      serverStatus = EMPTY_SERVER_STATUS;
+      foregroundServiceActive = false;
+      syncEngineDirectEndpoints();
+    } finally {
+      stoppingLanServer = false;
+    }
+  };
+
+  const pauseLanServerForBackgroundUnlocked = async (): Promise<void> => {
+    cancelBackgroundSuspendTimer();
+    if (
+      disposed ||
+      appInForeground ||
+      !store.config.enabled ||
+      !store.config.remoteAccessEnabled ||
+      store.config.platform !== "android" ||
+      !serverStatus.running
+    ) {
+      return;
+    }
+    lanPausedForBackground = true;
+    await stopLanServerUnlocked();
+    if (!disposed) {
+      emit();
+    }
+  };
+
+  const resumeLanServerFromBackgroundUnlocked = async (): Promise<void> => {
+    if (disposed || !appInForeground || !lanPausedForBackground) return;
+    if (
+      !store.config.enabled ||
+      !store.config.remoteAccessEnabled ||
+      store.config.platform !== "android"
+    ) {
+      lanPausedForBackground = false;
+      emit();
+      return;
+    }
+    lanPausedForBackground = false;
+    const activeEngine = await ensureEngineRunning();
+    if (disposed || !appInForeground) {
+      lanPausedForBackground = true;
+      return;
+    }
+    await startLanServerUnlocked(activeEngine, store.config.port);
+    if (disposed) return;
+    if (!appInForeground) {
+      if (store.config.powerMode === "foreground_only") {
+        await pauseLanServerForBackgroundUnlocked();
+      } else if (store.config.powerMode === "balanced") {
+        scheduleBalancedBackgroundSuspendIfIdle();
+      } else {
+        await syncForegroundServiceUnlocked();
+      }
+    }
+    if (!disposed) {
+      emit();
+    }
+  };
+
+  const scheduleBalancedBackgroundSuspendIfIdle = (): void => {
+    if (
+      disposed ||
+      appInForeground ||
+      store.config.powerMode !== "balanced" ||
+      !store.config.enabled ||
+      !store.config.remoteAccessEnabled ||
+      store.config.platform !== "android" ||
+      !serverStatus.running ||
+      lanPausedForBackground
+    ) {
+      return;
+    }
+    if (hasActiveRuns()) {
+      cancelBackgroundSuspendTimer();
+      return;
+    }
+    if (backgroundSuspendTimer !== null) return;
+    backgroundSuspendTimer = setTimeout(() => {
+      backgroundSuspendTimer = null;
+      if (disposed || appInForeground || store.config.powerMode !== "balanced" || hasActiveRuns()) {
+        return;
+      }
+      void enqueueLanTransition(() => pauseLanServerForBackgroundUnlocked());
+    }, backgroundIdleGraceMs);
+  };
+
+  const handleAppStateChange = (nextState: MobileHostAppState): void => {
+    if (disposed) return;
+    if (nextState === "background") {
+      appInForeground = false;
+      engine?.setAppInForeground(false);
+      const mode = store.config.powerMode;
+      if (mode === "foreground_only") {
+        cancelBackgroundSuspendTimer();
+        void enqueueLanTransition(() => pauseLanServerForBackgroundUnlocked());
+      } else if (mode === "balanced") {
+        void enqueueLanTransition(() => syncForegroundServiceUnlocked());
+        scheduleBalancedBackgroundSuspendIfIdle();
+      } else {
+        cancelBackgroundSuspendTimer();
+        void enqueueLanTransition(() => syncForegroundServiceUnlocked());
+      }
+      return;
+    }
+    if (nextState === "active") {
+      appInForeground = true;
+      cancelBackgroundSuspendTimer();
+      engine?.setAppInForeground(true);
+      void enqueueLanTransition(async () => {
+        if (disposed) return;
+        if (lanPausedForBackground) {
+          await resumeLanServerFromBackgroundUnlocked();
+        } else {
+          await syncForegroundServiceUnlocked();
+        }
+        await refreshNativeStatus();
+      });
+    }
   };
 
   const handleNativeServerStatusEvent = (nextStatus: MobileHostServerStatus) => {
     if (disposed) return;
-    const wasRunning = serverStatus.running;
-    serverStatus = nextStatus;
-
-    if (wasRunning && !nextStatus.running && !startingLanServer) {
-      detachNativeBridge();
-      if (store.config.remoteAccessEnabled) {
-        store.updateConfig((current) => ({
-          ...current,
-          remoteAccessEnabled: false,
-        }));
-        void store.save().catch(() => undefined);
+    if (nextStatus.running) {
+      if (stoppingLanServer || lanPausedForBackground || activeLanTransitions > 0) {
+        return;
       }
+      serverStatus = nextStatus;
+      if (typeof nextStatus.foregroundServiceActive === "boolean") {
+        foregroundServiceActive = nextStatus.foregroundServiceActive;
+      }
+      syncEngineDirectEndpoints();
+      emit();
+      return;
     }
-    syncEngineDirectEndpoints();
-    emit();
+
+    if (
+      startingLanServer ||
+      stoppingLanServer ||
+      lanPausedForBackground ||
+      activeLanTransitions > 0
+    ) {
+      return;
+    }
+
+    if (!serverStatus.running) {
+      serverStatus = nextStatus;
+      foregroundServiceActive = false;
+      syncEngineDirectEndpoints();
+      emit();
+      return;
+    }
+
+    // Verify native status asynchronously so a stale running:false event from a prior stop cannot tear down a resumed server.
+    const observedGeneration = lanGeneration;
+    void deps.native
+      .getServerStatus()
+      .catch(() => nextStatus)
+      .then((liveStatus) => {
+        if (
+          disposed ||
+          lanGeneration !== observedGeneration ||
+          startingLanServer ||
+          stoppingLanServer ||
+          lanPausedForBackground ||
+          activeLanTransitions > 0
+        ) {
+          return;
+        }
+        if (liveStatus.running) {
+          serverStatus = liveStatus;
+          if (typeof liveStatus.foregroundServiceActive === "boolean") {
+            foregroundServiceActive = liveStatus.foregroundServiceActive;
+          }
+          syncEngineDirectEndpoints();
+          emit();
+          return;
+        }
+        serverStatus = liveStatus;
+        foregroundServiceActive = false;
+        detachNativeBridge();
+        if (store.config.remoteAccessEnabled) {
+          store.updateConfig((current) => ({
+            ...current,
+            remoteAccessEnabled: false,
+          }));
+          void store.save().catch(() => undefined);
+        }
+        syncEngineDirectEndpoints();
+        emit();
+      });
   };
 
   const runBootstrap = async (): Promise<void> => {
@@ -757,7 +1080,9 @@ export function createMobileHostController(
         if (disposed) return;
         await deps.emitManualConnectionWakeup();
         if (store.config.remoteAccessEnabled && store.config.platform === "android") {
-          const started = await startLanServerInternal(activeEngine, store.config.port);
+          const started = await enqueueLanTransition(() =>
+            startLanServerUnlocked(activeEngine, store.config.port),
+          );
           if (!started && !disposed) {
             store.updateConfig((current) => ({
               ...current,
@@ -813,9 +1138,16 @@ export function createMobileHostController(
     installed = true;
     disposed = false;
 
-    unsubAppActive = deps.subscribeAppActive(() => {
-      void refreshNativeStatus();
-    });
+    const useAppStateChange =
+      customDeps?.subscribeAppStateChange !== undefined ||
+      customDeps?.subscribeAppActive === undefined;
+    if (useAppStateChange && deps.subscribeAppStateChange) {
+      unsubAppActive = deps.subscribeAppStateChange(handleAppStateChange);
+    } else {
+      unsubAppActive = deps.subscribeAppActive(() => {
+        handleAppStateChange("active");
+      });
+    }
     unsubNativeServerStatus = deps.native.subscribeServerStatus(handleNativeServerStatusEvent);
 
     startBootstrap();
@@ -823,6 +1155,11 @@ export function createMobileHostController(
     return () => {
       disposed = true;
       installed = false;
+      lanGeneration += 1;
+      cancelBackgroundSuspendTimer();
+      lanPausedForBackground = false;
+      foregroundServiceActive = false;
+      appInForeground = true;
       resolveBootstrapDeferred?.();
       resolveBootstrapDeferred = null;
       bootstrapPromise = null;
@@ -866,7 +1203,7 @@ export function createMobileHostController(
 
         const activeEngine = await ensureEngineRunning();
         if (store.config.remoteAccessEnabled && store.config.platform === "android") {
-          await startLanServerInternal(activeEngine, store.config.port);
+          await enqueueLanTransition(() => startLanServerUnlocked(activeEngine, store.config.port));
         }
 
         const environmentId = store.config.environmentId;
@@ -887,7 +1224,11 @@ export function createMobileHostController(
           }
         }
       } else {
-        await stopLanServerInternal();
+        await enqueueLanTransition(async () => {
+          cancelBackgroundSuspendTimer();
+          lanPausedForBackground = false;
+          await stopLanServerUnlocked();
+        });
         store.updateConfig((current) => ({
           ...current,
           enabled: false,
@@ -1659,69 +2000,76 @@ export function createMobileHostController(
     emit();
 
     try {
-      if (enabled) {
-        await deps.requestAndroidNotificationPermission?.().catch(() => undefined);
+      await enqueueLanTransition(async () => {
         if (disposed) return;
+        if (enabled) {
+          if (desiredForegroundService(true)) {
+            await deps.requestAndroidNotificationPermission?.().catch(() => undefined);
+            if (disposed) return;
+          }
 
-        if (!store.config.enabled) {
-          store.updateConfig((current) => ({
-            ...current,
-            enabled: true,
-            port: targetPort,
-            remoteAccessEnabled: true,
-          }));
-          await store.save();
-          const activeEngine = await ensureEngineRunning();
-          const environmentId = store.config.environmentId;
-          const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
-          if (alreadySaved) {
-            await deps.setCatalogEnvironmentEnabled(environmentId, true);
-            await deps.emitManualConnectionWakeup();
-          } else {
-            const pairingUrl = buildMobileHostPairingUrl(
-              MOBILE_HOST_LOOPBACK_ORIGIN,
-              store.config.pairingCode,
-            );
-            const outcome = await deps.pairEnvironment(pairingUrl, environmentId);
-            if (outcome.ok) {
+          if (!store.config.enabled) {
+            store.updateConfig((current) => ({
+              ...current,
+              enabled: true,
+              port: targetPort,
+              remoteAccessEnabled: true,
+            }));
+            await store.save();
+            const activeEngine = await ensureEngineRunning();
+            const environmentId = store.config.environmentId;
+            const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
+            if (alreadySaved) {
+              await deps.setCatalogEnvironmentEnabled(environmentId, true);
               await deps.emitManualConnectionWakeup();
+            } else {
+              const pairingUrl = buildMobileHostPairingUrl(
+                MOBILE_HOST_LOOPBACK_ORIGIN,
+                store.config.pairingCode,
+              );
+              const outcome = await deps.pairEnvironment(pairingUrl, environmentId);
+              if (outcome.ok) {
+                await deps.emitManualConnectionWakeup();
+              }
+            }
+            const started = await startLanServerUnlocked(activeEngine, targetPort);
+            if (!started) {
+              store.updateConfig((current) => ({
+                ...current,
+                remoteAccessEnabled: false,
+              }));
+              await store.save();
+            }
+          } else {
+            store.updateConfig((current) => ({
+              ...current,
+              port: targetPort,
+              remoteAccessEnabled: true,
+            }));
+            await store.save();
+            const activeEngine = await ensureEngineRunning();
+            const started = await startLanServerUnlocked(activeEngine, targetPort);
+            if (!started) {
+              store.updateConfig((current) => ({
+                ...current,
+                remoteAccessEnabled: false,
+              }));
+              await store.save();
             }
           }
-          const started = await startLanServerInternal(activeEngine, targetPort);
-          if (!started) {
-            store.updateConfig((current) => ({
-              ...current,
-              remoteAccessEnabled: false,
-            }));
-            await store.save();
-          }
         } else {
+          cancelBackgroundSuspendTimer();
+          lanPausedForBackground = false;
+          await stopLanServerUnlocked();
           store.updateConfig((current) => ({
             ...current,
             port: targetPort,
-            remoteAccessEnabled: true,
+            remoteAccessEnabled: false,
           }));
           await store.save();
-          const activeEngine = await ensureEngineRunning();
-          const started = await startLanServerInternal(activeEngine, targetPort);
-          if (!started) {
-            store.updateConfig((current) => ({
-              ...current,
-              remoteAccessEnabled: false,
-            }));
-            await store.save();
-          }
         }
-      } else {
-        await stopLanServerInternal();
-        store.updateConfig((current) => ({
-          ...current,
-          port: targetPort,
-          remoteAccessEnabled: false,
-        }));
-        await store.save();
-      }
-      await refreshNativeStatus();
+        await refreshNativeStatus();
+      });
     } catch (caught) {
       error =
         caught instanceof Error && caught.message.length > 0
@@ -1731,6 +2079,181 @@ export function createMobileHostController(
       busy = false;
       emit();
     }
+  };
+
+  const setPowerMode = async (mode: MobileHostPowerMode): Promise<void> => {
+    await ensureReady();
+    if (disposed) return;
+    error = null;
+
+    await enqueueLanTransition(async () => {
+      if (disposed) return;
+      cancelBackgroundSuspendTimer();
+
+      const willRunLan =
+        serverStatus.running ||
+        (mode === "always_on" &&
+          lanPausedForBackground &&
+          store.config.enabled &&
+          store.config.remoteAccessEnabled &&
+          store.config.platform === "android");
+      if (
+        store.config.platform === "android" &&
+        shouldRunForegroundService({
+          powerMode: mode,
+          showHostNotification: store.config.showHostNotification,
+          appInForeground,
+          hasActiveRuns: hasActiveRuns(),
+          lanRunning: willRunLan,
+        })
+      ) {
+        await deps.requestAndroidNotificationPermission?.().catch(() => undefined);
+        if (disposed) return;
+      }
+
+      store.updateConfig((current) => ({
+        ...current,
+        powerMode: mode,
+      }));
+      await store.save();
+      if (disposed) return;
+
+      if (mode === "always_on") {
+        if (
+          lanPausedForBackground &&
+          store.config.enabled &&
+          store.config.remoteAccessEnabled &&
+          store.config.platform === "android"
+        ) {
+          lanPausedForBackground = false;
+          const activeEngine = await ensureEngineRunning();
+          if (!disposed) {
+            await startLanServerUnlocked(activeEngine, store.config.port);
+          }
+        } else {
+          await syncForegroundServiceUnlocked();
+        }
+      } else if (mode === "balanced") {
+        await syncForegroundServiceUnlocked();
+        if (!appInForeground) {
+          scheduleBalancedBackgroundSuspendIfIdle();
+        }
+      } else {
+        await syncForegroundServiceUnlocked();
+        if (!appInForeground) {
+          await pauseLanServerForBackgroundUnlocked();
+        }
+      }
+
+      if (!disposed) {
+        emit();
+      }
+    });
+  };
+
+  const setShowHostNotification = async (enabled: boolean): Promise<void> => {
+    await ensureReady();
+    if (disposed) return;
+    error = null;
+
+    await enqueueLanTransition(async () => {
+      if (disposed) return;
+      if (
+        enabled &&
+        store.config.platform === "android" &&
+        shouldRunForegroundService({
+          powerMode: store.config.powerMode,
+          showHostNotification: true,
+          appInForeground,
+          hasActiveRuns: hasActiveRuns(),
+          lanRunning: serverStatus.running,
+        })
+      ) {
+        await deps.requestAndroidNotificationPermission?.().catch(() => undefined);
+        if (disposed) return;
+      }
+      store.updateConfig((current) => ({
+        ...current,
+        showHostNotification: enabled,
+      }));
+      await store.save();
+      await syncForegroundServiceUnlocked();
+      if (!disposed) {
+        emit();
+      }
+    });
+  };
+
+  const openHostNotificationSettings = async (): Promise<boolean> => {
+    return (await deps.native.openHostNotificationSettings?.().catch(() => false)) ?? false;
+  };
+
+  const saveCustomInstructions = async (instructions: string): Promise<void> => {
+    await ensureReady();
+    if (disposed) return;
+    error = null;
+    store.setCustomInstructions(instructions);
+    await store.save();
+    emit();
+  };
+
+  const addSharedMemory = async (content: string): Promise<MobileHostMemoryEntry | null> => {
+    await ensureReady();
+    if (disposed) return null;
+    error = null;
+    const saved = store.addSharedMemoryEntry(content);
+    if (!saved) return null;
+    await store.save();
+    emit();
+    return saved.entry;
+  };
+
+  const deleteSharedMemory = async (id: string): Promise<void> => {
+    await ensureReady();
+    if (disposed) return;
+    error = null;
+    const removed = store.deleteSharedMemoryEntry({ id });
+    if (removed.length > 0) {
+      await store.save();
+      emit();
+    }
+  };
+
+  const createLocalProject = async (title: string): Promise<Project | null> => {
+    await ensureReady();
+    if (disposed) return null;
+    error = null;
+    const project = store.createLocalProject(title);
+    if (!project) return null;
+    await store.save();
+    emit();
+    return project;
+  };
+
+  const renameLocalProject = async (
+    projectId: ProjectId,
+    title: string,
+  ): Promise<Project | null> => {
+    await ensureReady();
+    if (disposed) return null;
+    error = null;
+    const updated = store.renameLocalProject(projectId, title);
+    if (!updated) return null;
+    await store.save();
+    emit();
+    return updated;
+  };
+
+  const deleteLocalProject = async (projectId: ProjectId): Promise<boolean> => {
+    await ensureReady();
+    if (disposed) return false;
+    if (projectId === MOBILE_HOST_DEFAULT_PROJECT_ID) return false;
+    error = null;
+    const deleted = store.deleteProject(projectId);
+    if (!deleted) return false;
+    await store.save();
+    emit();
+    return true;
   };
 
   const regeneratePairingCode = async (): Promise<void> => {
@@ -1772,6 +2295,15 @@ export function createMobileHostController(
     setPhoneAutomation,
     openAccessibilitySettings,
     setLanServerEnabled,
+    setPowerMode,
+    setShowHostNotification,
+    openHostNotificationSettings,
+    saveCustomInstructions,
+    addSharedMemory,
+    deleteSharedMemory,
+    createLocalProject,
+    renameLocalProject,
+    deleteLocalProject,
     regeneratePairingCode,
     refreshRuntimeStatus,
   };
@@ -1861,6 +2393,45 @@ export function openMobileHostAccessibilitySettings(): Promise<boolean> {
 
 export function setMobileHostLanServerEnabled(enabled: boolean, port?: number): Promise<void> {
   return getDefaultController().setLanServerEnabled(enabled, port);
+}
+
+export function setMobileHostPowerMode(mode: MobileHostPowerMode): Promise<void> {
+  return getDefaultController().setPowerMode(mode);
+}
+
+export function setMobileHostShowHostNotification(enabled: boolean): Promise<void> {
+  return getDefaultController().setShowHostNotification(enabled);
+}
+
+export function openMobileHostNotificationSettings(): Promise<boolean> {
+  return getDefaultController().openHostNotificationSettings();
+}
+
+export function saveMobileHostCustomInstructions(instructions: string): Promise<void> {
+  return getDefaultController().saveCustomInstructions(instructions);
+}
+
+export function addMobileHostSharedMemory(content: string): Promise<MobileHostMemoryEntry | null> {
+  return getDefaultController().addSharedMemory(content);
+}
+
+export function deleteMobileHostSharedMemory(id: string): Promise<void> {
+  return getDefaultController().deleteSharedMemory(id);
+}
+
+export function createMobileHostLocalProject(title: string): Promise<Project | null> {
+  return getDefaultController().createLocalProject(title);
+}
+
+export function renameMobileHostLocalProject(
+  projectId: ProjectId,
+  title: string,
+): Promise<Project | null> {
+  return getDefaultController().renameLocalProject(projectId, title);
+}
+
+export function deleteMobileHostLocalProject(projectId: ProjectId): Promise<boolean> {
+  return getDefaultController().deleteLocalProject(projectId);
 }
 
 export function regenerateMobileHostPairingCode(): Promise<void> {

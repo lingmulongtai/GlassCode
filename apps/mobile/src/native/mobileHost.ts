@@ -53,6 +53,7 @@ export interface MobileHostServerStatus {
   readonly clientCount: number;
   readonly bindAddress?: string | undefined;
   readonly error?: string | null | undefined;
+  readonly foregroundServiceActive?: boolean | undefined;
 }
 
 export interface MobileHostAccessibilityNode {
@@ -157,6 +158,7 @@ interface RawServerStatus {
   readonly clientCount?: number;
   readonly bindAddress?: string;
   readonly error?: string | null;
+  readonly foregroundServiceActive?: boolean;
 }
 
 interface RawNetworkInfo {
@@ -247,8 +249,13 @@ interface RawAppInfo {
 }
 
 interface T3MobileHostNativeModule {
-  startServer?(port: number | null): Promise<RawServerStatus>;
+  startServer?(
+    port: number | null,
+    useForegroundService?: boolean | null,
+  ): Promise<RawServerStatus>;
   stopServer?(): Promise<RawServerStatus>;
+  setForegroundServiceActive?(active: boolean): Promise<boolean>;
+  openHostNotificationSettings?(): Promise<boolean>;
   getServerStatus?(): Promise<RawServerStatus>;
   respondHttp?(
     requestId: string,
@@ -370,6 +377,9 @@ function normalizeServerStatus(raw: RawServerStatus | null | undefined): MobileH
     clientCount: count,
     bindAddress: raw?.bindAddress,
     error: raw?.error,
+    ...(typeof raw?.foregroundServiceActive === "boolean"
+      ? { foregroundServiceActive: raw.foregroundServiceActive }
+      : {}),
   };
 }
 
@@ -420,6 +430,7 @@ export function isNativeMobileHostAvailable(): boolean {
 
 export async function startNativeMobileHostServer(
   port: number = DEFAULT_HOST_PORT,
+  useForegroundService = true,
 ): Promise<MobileHostServerStatus> {
   const mod = getNativeModule();
   if (!mod || typeof mod.startServer !== "function") {
@@ -433,7 +444,11 @@ export async function startNativeMobileHostServer(
     };
   }
   try {
-    return normalizeServerStatus(await mod.startServer(port));
+    const raw =
+      Platform.OS === "android"
+        ? await mod.startServer(port, useForegroundService)
+        : await mod.startServer(port);
+    return normalizeServerStatus(raw);
   } catch (error) {
     return {
       running: false,
@@ -442,6 +457,26 @@ export async function startNativeMobileHostServer(
       clientCount: 0,
       error: formatThrownError(error),
     };
+  }
+}
+
+export async function setNativeMobileHostForegroundService(active: boolean): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.setForegroundServiceActive !== "function") return false;
+  try {
+    return Boolean(await mod.setForegroundServiceActive(active));
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeMobileHostNotificationSettings(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.openHostNotificationSettings !== "function") return false;
+  try {
+    return Boolean(await mod.openHostNotificationSettings());
+  } catch {
+    return false;
   }
 }
 
