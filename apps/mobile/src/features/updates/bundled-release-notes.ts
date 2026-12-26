@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.79": [
+    "- **On-Device AI Subscription Login (No PC Needed)**: Connect your ChatGPT Plus/Pro (OpenAI Codex Device Code), Claude Pro/Max (PKCE), GitHub Copilot (Device Code with live model catalog, policy auto-enable, and automatic Messages/Responses/Chat endpoint routing), SuperGrok / X Premium (xAI), Kimi Code (with multi-turn reasoning preservation), or OpenRouter (PKCE) subscriptions directly on Android and iOS alongside direct API keys (including Google Gemini and Custom OpenAI-compatible servers), with encrypted SecureStore credentials, silent OAuth refresh, and strict OAuth/API-key base URL isolation.",
+    "- **Cross-Device Mobile System Monitor**: Stream live CPU, RAM, storage, network, battery, temperature, and persisted device history from your Android phone, tablet, or iOS device over GlassCode's virtual System Monitor terminal and `server.getHostResources`, so Macs, Windows PCs, Web, iPads, and other phones can inspect your mobile device right inside **Usage -> System** and the chat header performance popover.",
+    '- **Unified "This device" & Local Mobile Host**: Eliminates duplicate entries of the same phone or tablet appearing both as **This device** and as a network environment in **Usage -> System**, the chat header performance popover, and **Settings -> Voice -> Transcribe on**, with local telemetry read directly without loopback overhead and full 11-locale translations.',
+  ].join("\n"),
   "2.4.78": [
     "- **Critical Startup Crash Hotfix (Android & iOS Hermes)**: Routes Mobile Host CSPRNG generation (`fillRandomBytes`) through `expo-crypto`'s native JSI `ExpoCrypto.getRandomValues` (`SecureRandom` on Android, `SecRandomCopyBytes` on iOS) instead of assuming Web `globalThis.crypto.getRandomValues`, fixing the immediate launch brick introduced in `v2.4.77` and adding a pure-JS UTF-8 fallback in QR encoding.",
     "- **Resilient Startup Error Recovery**: Wraps `installMobileHostRuntime()` in a non-fatal startup guard and adds a `.catch()` launch fallback in `index.ts` that dismisses the native splash screen and displays a readable error screen if startup initialization ever throws.",

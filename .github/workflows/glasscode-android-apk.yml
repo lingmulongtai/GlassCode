@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.78"
+            VERSION="2.4.79"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -224,7 +224,15 @@ jobs:
             src/components/ui/controlMotion.test.ts \
             src/components/ui/launchRevealMath.test.ts \
             src/features/threads/workLogTraceWaterfall.test.ts \
-            src/features/threads/composerPreviewKeyboard.test.ts
+            src/features/threads/composerPreviewKeyboard.test.ts \
+            src/features/threads/machinePerformancePopoverModel.test.ts \
+            src/features/updates/glasscode-auto-updater.test.ts \
+            src/features/mobile-host/mobileHostOAuth.test.ts \
+            src/features/mobile-host/llmStreamClient.test.ts \
+            src/features/mobile-host/mobileHostEngine.test.ts \
+            src/features/mobile-host/mobileHostController.test.ts \
+            src/features/mobile-host/phoneTools.test.ts \
+            src/features/mobile-host/qrMatrix.test.ts
 
       - name: Configure Android background push
         if: github.event_name == 'push' || inputs.enable_t3_connect
