@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,37 +103,172 @@ class HttpWsCodecTest {
   }
 
   @Test
-  fun formatsHttpResponseWithDefaultCorsAndBinaryPayload() {
+  fun formatsHttpResponseWithSafeCorsAndBinaryPayload() {
     val binaryBody = byteArrayOf(0x00, 0x01, 0x7F, 0x80.toByte(), 0xFF.toByte())
-    val formatted = HttpWsCodec.formatHttpResponse(
+    val noOriginFormatted = HttpWsCodec.formatHttpResponse(
       status = 200,
       headers = mapOf("Content-Type" to "application/octet-stream"),
       bodyBytes = binaryBody,
     )
 
     val delimiter = "\r\n\r\n".toByteArray(Charsets.US_ASCII)
-    val splitIndex = findSubarray(formatted, delimiter)
+    val splitIndex = findSubarray(noOriginFormatted, delimiter)
     assertTrue(splitIndex > 0)
 
-    val headerBlock = String(formatted, 0, splitIndex, Charsets.US_ASCII)
-    val bodyPart = formatted.copyOfRange(splitIndex + delimiter.size, formatted.size)
+    val noOriginHeaders = String(noOriginFormatted, 0, splitIndex, Charsets.US_ASCII)
+    val bodyPart = noOriginFormatted.copyOfRange(splitIndex + delimiter.size, noOriginFormatted.size)
 
-    assertTrue(headerBlock.startsWith("HTTP/1.1 200 OK\r\n"))
-    assertTrue(headerBlock.contains("Content-Type: application/octet-stream\r\n"))
-    assertTrue(headerBlock.contains("Access-Control-Allow-Origin: *\r\n"))
-    assertTrue(
-      headerBlock.contains(
-        "Access-Control-Allow-Headers: Authorization, Content-Type, x-t3-orchestration-protocol, DPoP\r\n",
-      ),
-    )
-    assertTrue(
-      headerBlock.contains(
-        "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n",
-      ),
-    )
-    assertTrue(headerBlock.contains("Connection: close\r\n"))
-    assertTrue(headerBlock.endsWith("Content-Length: ${binaryBody.size}"))
+    assertTrue(noOriginHeaders.startsWith("HTTP/1.1 200 OK\r\n"))
+    assertTrue(noOriginHeaders.contains("Content-Type: application/octet-stream\r\n"))
+    assertFalse(noOriginHeaders.contains("Access-Control-Allow-Origin"))
+    assertTrue(noOriginHeaders.contains("Connection: close\r\n"))
+    assertTrue(noOriginHeaders.endsWith("Content-Length: ${binaryBody.size}"))
     assertArrayEquals(binaryBody, bodyPart)
+
+    val allowedOrigins = listOf(
+      "https://app.t3.codes",
+      "http://localhost:5173",
+      "http://127.0.0.1:3773",
+      "http://[::1]:3773",
+      "http://192.168.1.42:3773",
+      "http://100.64.0.12:3774",
+      "https://my-mac.tail1234.ts.net",
+    )
+    for (origin in allowedOrigins) {
+      assertTrue("Expected allowed origin: $origin", HttpWsCodec.isAllowedCorsOrigin(origin))
+      val formatted = String(
+        HttpWsCodec.formatHttpResponse(
+          status = 200,
+          headers = mapOf("Content-Type" to "application/json"),
+          bodyBytes = "{}".toByteArray(Charsets.UTF_8),
+          requestOrigin = origin,
+        ),
+        Charsets.US_ASCII,
+      )
+      assertTrue(formatted.contains("Access-Control-Allow-Origin: $origin\r\n"))
+      assertTrue(formatted.contains("Vary: Origin\r\n"))
+      assertTrue(
+        formatted.contains(
+          "Access-Control-Allow-Headers: Authorization, Content-Type, x-t3-orchestration-protocol, DPoP\r\n",
+        ),
+      )
+      assertTrue(
+        formatted.contains(
+          "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n",
+        ),
+      )
+    }
+
+    val disallowedOrigins = listOf(
+      "https://evil.example.com",
+      "https://app.t3.codes.evil.com",
+      "http://app.t3.codes",
+      "https://app.t3.codes/path",
+      "https://user@app.t3.codes",
+      "file://",
+      "null",
+    )
+    for (origin in disallowedOrigins) {
+      assertFalse("Expected disallowed origin: $origin", HttpWsCodec.isAllowedCorsOrigin(origin))
+      val formatted = String(
+        HttpWsCodec.formatHttpResponse(
+          status = 200,
+          headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Access-Control-Allow-Credentials" to "true",
+          ),
+          bodyBytes = ByteArray(0),
+          requestOrigin = origin,
+        ),
+        Charsets.US_ASCII,
+      )
+      assertFalse(formatted.contains("Access-Control-Allow-Origin"))
+      assertFalse(formatted.contains("Access-Control-Allow-Credentials"))
+    }
+
+    // Never emit Access-Control-Allow-Credentials: true with wildcard or absent origin.
+    val wildcardWithCreds = String(
+      HttpWsCodec.formatHttpResponse(
+        status = 200,
+        headers = mapOf(
+          "Access-Control-Allow-Origin" to "*",
+          "Access-Control-Allow-Credentials" to "true",
+        ),
+        bodyBytes = ByteArray(0),
+      ),
+      Charsets.US_ASCII,
+    )
+    assertFalse(wildcardWithCreds.contains("Access-Control-Allow-Origin: *"))
+    assertFalse(wildcardWithCreds.contains("Access-Control-Allow-Credentials: true"))
+  }
+
+  @Test
+  fun parsesValidChunkedBodyAndRejectsMalformedOrAbusiveChunks() {
+    val validChunked = (
+      "POST /api/chunked HTTP/1.1\r\n" +
+        "Transfer-Encoding: chunked\r\n\r\n" +
+        "5;ext=1\r\nhello\r\n" +
+        "6\r\n world\r\n" +
+        "0\r\n\r\n"
+      ).toByteArray(Charsets.US_ASCII)
+    val parsed = HttpWsCodec.parseHttpRequest(ByteArrayInputStream(validChunked))!!
+    assertEquals("hello world", String(parsed.body, Charsets.UTF_8))
+
+    // Negative chunk size must be rejected.
+    val negativeChunk = (
+      "POST /api/chunked HTTP/1.1\r\n" +
+        "Transfer-Encoding: chunked\r\n\r\n" +
+        "-1\r\n"
+      ).toByteArray(Charsets.US_ASCII)
+    assertThrows(IllegalArgumentException::class.java) {
+      HttpWsCodec.parseHttpRequest(ByteArrayInputStream(negativeChunk))
+    }
+
+    // 32-bit signed integer overflow (1 + 0x7fffffff wraps negative in 32-bit Int) must be rejected.
+    val overflowChunk = (
+      "POST /api/chunked HTTP/1.1\r\n" +
+        "Transfer-Encoding: chunked\r\n\r\n" +
+        "1\r\na\r\n" +
+        "7fffffff\r\n"
+      ).toByteArray(Charsets.US_ASCII)
+    assertThrows(IllegalArgumentException::class.java) {
+      HttpWsCodec.parseHttpRequest(ByteArrayInputStream(overflowChunk))
+    }
+
+    // Non-hex chunk sizes (plus sign, 0x prefix, invalid letters, oversized hex) must be rejected.
+    val nonHexCases = listOf("+1\r\na\r\n0\r\n\r\n", "1g\r\n", "0x10\r\n", "123456789abcd\r\n")
+    for (chunkPayload in nonHexCases) {
+      val req = (
+        "POST /api/chunked HTTP/1.1\r\n" +
+          "Transfer-Encoding: chunked\r\n\r\n" +
+          chunkPayload
+        ).toByteArray(Charsets.US_ASCII)
+      assertThrows(IllegalArgumentException::class.java) {
+        HttpWsCodec.parseHttpRequest(ByteArrayInputStream(req))
+      }
+    }
+
+    // Exceeding max chunk count cap must be rejected even if total bytes stay small.
+    val manyChunks = StringBuilder("POST /api/chunked HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+    repeat(HttpWsCodec.MAX_CHUNKS_PER_REQUEST + 1) {
+      manyChunks.append("1\r\na\r\n")
+    }
+    manyChunks.append("0\r\n\r\n")
+    assertThrows(IllegalArgumentException::class.java) {
+      HttpWsCodec.parseHttpRequest(ByteArrayInputStream(manyChunks.toString().toByteArray(Charsets.US_ASCII)))
+    }
+
+    // Invalid Content-Length values must also be rejected.
+    val badContentLengths = listOf("-1", "+5", "5, 5", "999999999999")
+    for (cl in badContentLengths) {
+      val req = (
+        "POST /api/body HTTP/1.1\r\n" +
+          "Content-Length: $cl\r\n\r\n"
+        ).toByteArray(Charsets.US_ASCII)
+      assertThrows(IllegalArgumentException::class.java) {
+        HttpWsCodec.parseHttpRequest(ByteArrayInputStream(req))
+      }
+    }
   }
 
   @Test
@@ -268,16 +404,37 @@ class HttpWsCodecTest {
     assertTrue(started.port > 0)
 
     try {
-      // 1. OPTIONS preflight returns 204 directly without hitting JS.
+      // 1a. OPTIONS preflight from allowed origin echoes that exact origin.
       Socket("127.0.0.1", started.port).use { sock ->
         sock.soTimeout = 3000
         sock.getOutputStream().write(
-          "OPTIONS /api/ping HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray(Charsets.US_ASCII),
+          (
+            "OPTIONS /api/ping HTTP/1.1\r\n" +
+              "Host: 127.0.0.1\r\n" +
+              "Origin: http://localhost:5173\r\n\r\n"
+            ).toByteArray(Charsets.US_ASCII),
         )
         sock.getOutputStream().flush()
         val responseText = String(sock.getInputStream().readBytes(), Charsets.US_ASCII)
         assertTrue(responseText.startsWith("HTTP/1.1 204 No Content\r\n"))
-        assertTrue(responseText.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(responseText.contains("Access-Control-Allow-Origin: http://localhost:5173\r\n"))
+        assertTrue(responseText.contains("Vary: Origin\r\n"))
+      }
+
+      // 1b. OPTIONS preflight from disallowed origin omits Access-Control-Allow-Origin.
+      Socket("127.0.0.1", started.port).use { sock ->
+        sock.soTimeout = 3000
+        sock.getOutputStream().write(
+          (
+            "OPTIONS /api/ping HTTP/1.1\r\n" +
+              "Host: 127.0.0.1\r\n" +
+              "Origin: https://evil.example.com\r\n\r\n"
+            ).toByteArray(Charsets.US_ASCII),
+        )
+        sock.getOutputStream().flush()
+        val responseText = String(sock.getInputStream().readBytes(), Charsets.US_ASCII)
+        assertTrue(responseText.startsWith("HTTP/1.1 204 No Content\r\n"))
+        assertFalse(responseText.contains("Access-Control-Allow-Origin"))
       }
 
       // 2. HTTP POST round-trips through respondHttp.
@@ -375,6 +532,80 @@ class HttpWsCodecTest {
     } finally {
       server.stop()
     }
+  }
+
+  @Test
+  fun rejectsWebSocketUpgradesBeyondClientCapWith503() {
+    val openLatch = CountDownLatch(T3MobileHostServer.MAX_WS_CLIENTS)
+    val server = T3MobileHostServer(
+      object : T3MobileHostServer.Listener {
+        override fun onHttpRequest(event: Map<String, Any?>) = Unit
+        override fun onWsOpen(event: Map<String, Any?>) {
+          openLatch.countDown()
+        }
+        override fun onWsMessage(event: Map<String, Any?>) = Unit
+        override fun onWsClose(event: Map<String, Any?>) = Unit
+        override fun onStatusChanged(status: MobileHostServerStatusData) = Unit
+      },
+    )
+
+    val started = server.start(0)
+    assertTrue(started.running)
+    val sockets = ArrayList<Socket>()
+    try {
+      val upgradeReq = (
+        "GET /ws HTTP/1.1\r\n" +
+          "Host: 127.0.0.1\r\n" +
+          "Upgrade: websocket\r\n" +
+          "Connection: Upgrade\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).toByteArray(Charsets.US_ASCII)
+
+      repeat(T3MobileHostServer.MAX_WS_CLIENTS) {
+        val sock = Socket("127.0.0.1", started.port)
+        sock.soTimeout = 3000
+        sockets.add(sock)
+        sock.getOutputStream().write(upgradeReq)
+        sock.getOutputStream().flush()
+        val header = readHttpHeader(sock.getInputStream())
+        assertTrue(header.startsWith("HTTP/1.1 101 Switching Protocols\r\n"))
+      }
+      assertTrue(openLatch.await(3, TimeUnit.SECONDS))
+
+      // Excess connection must be rejected with HTTP 503 before upgrading.
+      Socket("127.0.0.1", started.port).use { excess ->
+        excess.soTimeout = 3000
+        excess.getOutputStream().write(upgradeReq)
+        excess.getOutputStream().flush()
+        val response = String(excess.getInputStream().readBytes(), Charsets.US_ASCII)
+        assertTrue(response.startsWith("HTTP/1.1 503 Service Unavailable\r\n"))
+      }
+    } finally {
+      for (sock in sockets) {
+        runCatching { sock.close() }
+      }
+      server.stop()
+    }
+  }
+
+  private fun readHttpHeader(input: java.io.InputStream): String {
+    val header = ByteArrayOutputStream()
+    var matched = 0
+    while (matched < 4) {
+      val b = input.read()
+      assertTrue(b != -1)
+      header.write(b)
+      matched = when {
+        matched == 0 && b == '\r'.code -> 1
+        matched == 1 && b == '\n'.code -> 2
+        matched == 2 && b == '\r'.code -> 3
+        matched == 3 && b == '\n'.code -> 4
+        b == '\r'.code -> 1
+        else -> 0
+      }
+    }
+    return String(header.toByteArray(), Charsets.US_ASCII)
   }
 
   private fun buildMaskedClientFrame(

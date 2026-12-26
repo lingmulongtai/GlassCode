@@ -3,6 +3,7 @@ package expo.modules.t3mobilehost
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -80,6 +81,7 @@ object HttpWsCodec {
 
   const val DEFAULT_MAX_BODY_BYTES = 8 * 1024 * 1024
   const val DEFAULT_MAX_WS_PAYLOAD_BYTES = 16 * 1024 * 1024
+  const val MAX_CHUNKS_PER_REQUEST = 4096
   private const val MAX_HEADER_BYTES = 64 * 1024
 
   private const val BASE64_ALPHABET =
@@ -92,10 +94,41 @@ object HttpWsCodec {
   }
 
   private val DEFAULT_CORS_HEADERS: List<Pair<String, String>> = listOf(
-    "Access-Control-Allow-Origin" to "*",
     "Access-Control-Allow-Headers" to "Authorization, Content-Type, x-t3-orchestration-protocol, DPoP",
     "Access-Control-Allow-Methods" to "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   )
+
+  fun isAllowedCorsOrigin(origin: String?): Boolean {
+    val trimmed = origin?.trim() ?: return false
+    if (trimmed.isEmpty() || trimmed.any { it == '\r' || it == '\n' || it.isWhitespace() }) {
+      return false
+    }
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+    if (scheme != "http" && scheme != "https") return false
+    if (
+      uri.rawUserInfo != null ||
+      !uri.rawPath.isNullOrEmpty() ||
+      uri.rawQuery != null ||
+      uri.rawFragment != null
+    ) {
+      return false
+    }
+    val port = uri.port
+    if (port != -1 && port !in 1..65535) return false
+    val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return false
+
+    if (scheme == "https" && host == "app.t3.codes") return true
+    if (host == "localhost" || host == "127.0.0.1" || host == "[::1]") return true
+    if (classifyIpv4Address(host, "") != null) return true
+    if (
+      (host.endsWith(".ts.net") && host.length > ".ts.net".length) ||
+      (host.endsWith(".local") && host.length > ".local".length)
+    ) {
+      return isValidDomainHost(host)
+    }
+    return false
+  }
 
   fun parseHttpRequest(
     input: InputStream,
@@ -147,10 +180,12 @@ object HttpWsCodec {
       transferEncoding?.contains("chunked") == true -> readChunkedBody(input, maxBodyBytes)
       headers["content-length"] != null -> {
         val rawLength = headers["content-length"]!!.trim()
+        require(rawLength.isNotEmpty() && rawLength.all { it in '0'..'9' }) {
+          "Invalid Content-Length: $rawLength"
+        }
         val length = rawLength.toLongOrNull()
           ?: throw IllegalArgumentException("Invalid Content-Length: $rawLength")
-        require(length >= 0L) { "Negative Content-Length: $length" }
-        require(length <= maxBodyBytes.toLong()) {
+        require(length in 0L..maxBodyBytes.toLong()) {
           "HTTP body exceeds maximum size ($length > $maxBodyBytes)"
         }
         if (length == 0L) ByteArray(0) else readExactly(input, length.toInt())
@@ -173,6 +208,7 @@ object HttpWsCodec {
     status: Int,
     headers: Map<String, String>,
     bodyBytes: ByteArray,
+    requestOrigin: String? = null,
   ): ByteArray {
     val reason = reasonPhrase(status)
     val out = ByteArrayOutputStream(256 + bodyBytes.size)
@@ -184,22 +220,88 @@ object HttpWsCodec {
       out.write('\n'.code)
     }
 
+    val sanitizedRequestOrigin = requestOrigin?.let(::sanitizeHeaderValue)?.trim()?.takeIf { it.isNotEmpty() }
+    val explicitOrigin = headers.entries
+      .firstOrNull { sanitizeHeaderToken(it.key).equals("access-control-allow-origin", ignoreCase = true) }
+      ?.value
+      ?.let(::sanitizeHeaderValue)
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+
+    val resolvedCorsOrigin: String?
+    val reflectedOrigin: Boolean
+    if (explicitOrigin != null) {
+      if (explicitOrigin == "*") {
+        if (sanitizedRequestOrigin != null && isAllowedCorsOrigin(sanitizedRequestOrigin)) {
+          resolvedCorsOrigin = sanitizedRequestOrigin
+          reflectedOrigin = true
+        } else {
+          resolvedCorsOrigin = null
+          reflectedOrigin = false
+        }
+      } else {
+        resolvedCorsOrigin = explicitOrigin
+        reflectedOrigin = false
+      }
+    } else if (sanitizedRequestOrigin != null && isAllowedCorsOrigin(sanitizedRequestOrigin)) {
+      resolvedCorsOrigin = sanitizedRequestOrigin
+      reflectedOrigin = true
+    } else {
+      resolvedCorsOrigin = null
+      reflectedOrigin = false
+    }
+
     writeLine("HTTP/1.1 $status $reason")
 
+    var existingVary: String? = null
     for ((rawKey, rawValue) in headers) {
       val key = sanitizeHeaderToken(rawKey)
       if (key.isEmpty()) continue
       val lower = key.lowercase(Locale.ROOT)
-      if (lower == "content-length") continue
+      if (lower == "content-length" || lower == "access-control-allow-origin") continue
+      val cleanValue = sanitizeHeaderValue(rawValue)
+      // Never emit Access-Control-Allow-Credentials: true with wildcard or absent CORS origin.
+      if (
+        lower == "access-control-allow-credentials" &&
+        cleanValue.trim().equals("true", ignoreCase = true) &&
+        (resolvedCorsOrigin == null || resolvedCorsOrigin == "*")
+      ) {
+        continue
+      }
+      if (lower == "vary") {
+        existingVary = if (existingVary == null) cleanValue else "$existingVary, $cleanValue"
+        continue
+      }
       seenLower.add(lower)
-      writeLine("$key: ${sanitizeHeaderValue(rawValue)}")
+      writeLine("$key: $cleanValue")
     }
 
-    for ((corsKey, corsValue) in DEFAULT_CORS_HEADERS) {
-      val lower = corsKey.lowercase(Locale.ROOT)
-      if (seenLower.add(lower)) {
-        writeLine("$corsKey: $corsValue")
+    if (resolvedCorsOrigin != null) {
+      seenLower.add("access-control-allow-origin")
+      writeLine("Access-Control-Allow-Origin: $resolvedCorsOrigin")
+      for ((corsKey, corsValue) in DEFAULT_CORS_HEADERS) {
+        val lower = corsKey.lowercase(Locale.ROOT)
+        if (seenLower.add(lower)) {
+          writeLine("$corsKey: $corsValue")
+        }
       }
+    }
+
+    if (reflectedOrigin) {
+      val varyTokens = existingVary
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+      val hasOrigin = varyTokens.any { it.equals("origin", ignoreCase = true) }
+      val finalVary = when {
+        varyTokens.isEmpty() -> "Origin"
+        hasOrigin -> varyTokens.joinToString(", ")
+        else -> (varyTokens + "Origin").joinToString(", ")
+      }
+      writeLine("Vary: $finalVary")
+    } else if (existingVary != null) {
+      writeLine("Vary: $existingVary")
     }
 
     if (seenLower.add("connection")) {
@@ -473,27 +575,52 @@ object HttpWsCodec {
   private fun readChunkedBody(input: InputStream, maxBodyBytes: Int): ByteArray {
     val out = ByteArrayOutputStream()
     val lineBudget = IntArray(1)
+    var chunkCount = 0
     while (true) {
       val sizeLine = readAsciiLine(input, lineBudget)
         ?: throw EOFException("Unexpected EOF while reading chunk size")
       val hex = sizeLine.substringBefore(';').trim()
-      val chunkSize = hex.toIntOrNull(16)
+      require(
+        hex.isNotEmpty() &&
+          hex.length <= 12 &&
+          hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' },
+      ) {
+        "Invalid chunk size: $sizeLine"
+      }
+      val chunkSize = hex.toLongOrNull(16)
         ?: throw IllegalArgumentException("Invalid chunk size: $sizeLine")
-      if (chunkSize == 0) {
+      require(chunkSize >= 0L) { "Negative chunk size: $chunkSize" }
+      if (chunkSize == 0L) {
         while (true) {
           val trailer = readAsciiLine(input, lineBudget) ?: break
           if (trailer.isEmpty()) break
         }
         break
       }
-      require(out.size() + chunkSize <= maxBodyBytes) {
+      chunkCount += 1
+      require(chunkCount <= MAX_CHUNKS_PER_REQUEST) {
+        "Chunked HTTP body exceeds maximum chunk count ($MAX_CHUNKS_PER_REQUEST)"
+      }
+      require(out.size().toLong() + chunkSize <= maxBodyBytes.toLong()) {
         "Chunked HTTP body exceeds maximum size ($maxBodyBytes)"
       }
-      val chunk = readExactly(input, chunkSize)
+      val chunk = readExactly(input, chunkSize.toInt())
       out.write(chunk)
-      readAsciiLine(input, lineBudget)
+      val terminator = readAsciiLine(input, lineBudget)
+        ?: throw EOFException("Unexpected EOF while reading chunk terminator")
+      require(terminator.isEmpty()) { "Malformed chunk terminator" }
     }
     return out.toByteArray()
+  }
+
+  private fun isValidDomainHost(host: String): Boolean {
+    if (host.startsWith('.') || host.endsWith('.') || host.contains("..")) return false
+    return host.split('.').all { label ->
+      label.isNotEmpty() &&
+        !label.startsWith('-') &&
+        !label.endsWith('-') &&
+        label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+    }
   }
 
   private fun readExactly(input: InputStream, length: Int): ByteArray {

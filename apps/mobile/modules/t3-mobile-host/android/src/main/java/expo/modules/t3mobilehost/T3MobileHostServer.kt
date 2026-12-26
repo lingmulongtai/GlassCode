@@ -7,12 +7,15 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -104,11 +107,18 @@ class T3MobileHostServer(
 
   companion object {
     const val DEFAULT_PORT = 3774
+    const val MAX_WS_CLIENTS = 16
+    const val MAX_WS_FRAME_BYTES = 4 * 1024 * 1024
+    private const val CORE_WORKER_THREADS = 2
+    private const val MAX_WORKER_THREADS = 32
+    private const val WORKER_KEEP_ALIVE_SECONDS = 30L
     private const val HTTP_REQUEST_TIMEOUT_SECONDS = 30L
     private const val INITIAL_READ_TIMEOUT_MS = 30_000
+    private const val WS_READ_IDLE_TIMEOUT_MS = 120_000
   }
 
   private val stateLock = Any()
+  private val wsAdmissionLock = Any()
   private val pendingHttp = ConcurrentHashMap<String, CompletableFuture<HttpResponseData>>()
   private val wsClients = ConcurrentHashMap<String, WsClientConnection>()
   private val requestSeq = AtomicLong(0L)
@@ -149,7 +159,12 @@ class T3MobileHostServer(
         )
       }
 
-      val pool = Executors.newCachedThreadPool(
+      val pool = ThreadPoolExecutor(
+        CORE_WORKER_THREADS,
+        MAX_WORKER_THREADS,
+        WORKER_KEEP_ALIVE_SECONDS,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
         ThreadFactory { runnable ->
           Thread(runnable, "T3MobileHost-Worker-${workerThreadSeq.incrementAndGet()}").apply {
             isDaemon = true
@@ -264,6 +279,12 @@ class T3MobileHostServer(
       try {
         client.tcpNoDelay = true
         pool.execute { handleConnection(client) }
+      } catch (_: RejectedExecutionException) {
+        runCatching {
+          client.soTimeout = 1_000
+          writeSimpleJson(client, 503, "Mobile host server is busy")
+        }
+        runCatching { client.close() }
       } catch (_: Throwable) {
         runCatching { client.close() }
       }
@@ -285,9 +306,15 @@ class T3MobileHostServer(
         ?.address
         ?.hostAddress
         .orEmpty()
+      val requestOrigin = request.headers["origin"]
 
       if (request.method == "OPTIONS") {
-        val response = HttpWsCodec.formatHttpResponse(204, emptyMap(), ByteArray(0))
+        val response = HttpWsCodec.formatHttpResponse(
+          status = 204,
+          headers = emptyMap(),
+          bodyBytes = ByteArray(0),
+          requestOrigin = requestOrigin,
+        )
         val out = socket.getOutputStream()
         out.write(response)
         out.flush()
@@ -332,6 +359,7 @@ class T3MobileHostServer(
       }
     }
 
+    val requestOrigin = request.headers["origin"]
     try {
       listener.onHttpRequest(event)
       val response = future.get(HTTP_REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -339,19 +367,20 @@ class T3MobileHostServer(
         status = response.status,
         headers = response.headers,
         bodyBytes = response.bodyBytes,
+        requestOrigin = requestOrigin,
       )
       val out = socket.getOutputStream()
       out.write(bytes)
       out.flush()
     } catch (_: TimeoutException) {
-      writeSimpleJson(socket, 504, "Mobile host request handler timed out")
+      writeSimpleJson(socket, 504, "Mobile host request handler timed out", requestOrigin)
     } catch (_: CancellationException) {
-      writeSimpleJson(socket, 503, "Mobile host server stopped")
+      writeSimpleJson(socket, 503, "Mobile host server stopped", requestOrigin)
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
-      writeSimpleJson(socket, 503, "Mobile host request interrupted")
+      writeSimpleJson(socket, 503, "Mobile host request interrupted", requestOrigin)
     } catch (err: Throwable) {
-      writeSimpleJson(socket, 500, err.message ?: "Mobile host request failed")
+      writeSimpleJson(socket, 500, err.message ?: "Mobile host request failed", requestOrigin)
     } finally {
       pendingHttp.remove(requestId)
     }
@@ -369,16 +398,39 @@ class T3MobileHostServer(
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
 
-    val handshake = HttpWsCodec.formatWebSocketHandshakeResponse(key, protocol = requestedProtocol)
-    val out = socket.getOutputStream()
-    out.write(handshake)
-    out.flush()
-
-    socket.soTimeout = 0
-
     val clientId = "ws_${clientSeq.incrementAndGet()}"
     val connection = WsClientConnection(clientId, socket)
-    wsClients[clientId] = connection
+    val admitted = synchronized(wsAdmissionLock) {
+      if (!running || wsClients.size >= MAX_WS_CLIENTS) {
+        false
+      } else {
+        wsClients[clientId] = connection
+        true
+      }
+    }
+    if (!admitted) {
+      writeSimpleJson(
+        socket = socket,
+        status = 503,
+        message = "WebSocket client limit reached ($MAX_WS_CLIENTS)",
+        requestOrigin = request.headers["origin"],
+      )
+      return
+    }
+
+    try {
+      val handshake = HttpWsCodec.formatWebSocketHandshakeResponse(key, protocol = requestedProtocol)
+      val out = socket.getOutputStream()
+      out.write(handshake)
+      out.flush()
+      socket.soTimeout = WS_READ_IDLE_TIMEOUT_MS
+    } catch (_: Throwable) {
+      wsClients.remove(clientId, connection)
+      connection.closed = true
+      runCatching { socket.close() }
+      return
+    }
+
     listener.onStatusChanged(getStatus())
 
     listener.onWsOpen(
@@ -399,7 +451,7 @@ class T3MobileHostServer(
     try {
       val input = socket.getInputStream()
       while (running && !connection.closed && !socket.isClosed) {
-        val frame = HttpWsCodec.readWebSocketFrame(input) ?: break
+        val frame = HttpWsCodec.readWebSocketFrame(input, maxPayloadBytes = MAX_WS_FRAME_BYTES) ?: break
         when (frame.opcode) {
           HttpWsCodec.WS_OPCODE_PING -> {
             connection.sendFrame(HttpWsCodec.WS_OPCODE_PONG, frame.payload)
@@ -428,7 +480,7 @@ class T3MobileHostServer(
           }
           HttpWsCodec.WS_OPCODE_CONTINUATION -> {
             val buffer = fragmentBuffer ?: continue
-            if (buffer.size() + frame.payload.size > HttpWsCodec.DEFAULT_MAX_WS_PAYLOAD_BYTES) {
+            if (buffer.size().toLong() + frame.payload.size.toLong() > MAX_WS_FRAME_BYTES.toLong()) {
               closeCode = 1009
               closeReason = "Message too big"
               connection.sendCloseOnce(closeCode, closeReason)
@@ -445,6 +497,14 @@ class T3MobileHostServer(
           }
         }
       }
+    } catch (_: IllegalArgumentException) {
+      closeCode = 1009
+      closeReason = "Message too big"
+      connection.sendCloseOnce(closeCode, closeReason)
+    } catch (_: SocketTimeoutException) {
+      closeCode = 1001
+      closeReason = "Idle timeout"
+      connection.sendCloseOnce(closeCode, closeReason)
     } catch (_: Throwable) {
       if (closeCode == 1006 && !running) {
         closeCode = 1001
@@ -482,13 +542,19 @@ class T3MobileHostServer(
     )
   }
 
-  private fun writeSimpleJson(socket: Socket, status: Int, message: String) {
+  private fun writeSimpleJson(
+    socket: Socket,
+    status: Int,
+    message: String,
+    requestOrigin: String? = null,
+  ) {
     val escaped = message.replace("\\", "\\\\").replace("\"", "\\\"")
     val body = """{"error":"$escaped"}""".toByteArray(Charsets.UTF_8)
     val response = HttpWsCodec.formatHttpResponse(
       status = status,
       headers = mapOf("Content-Type" to "application/json; charset=utf-8"),
       bodyBytes = body,
+      requestOrigin = requestOrigin,
     )
     runCatching {
       val out = socket.getOutputStream()

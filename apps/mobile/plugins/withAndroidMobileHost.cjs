@@ -92,7 +92,7 @@ function withMobileHostManifest(config) {
     application.service.push({
       $: {
         "android:name": ACCESSIBILITY_SERVICE_NAME,
-        "android:exported": "false",
+        "android:exported": "true",
         "android:permission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
         "android:label": "GlassCode Phone Control",
       },

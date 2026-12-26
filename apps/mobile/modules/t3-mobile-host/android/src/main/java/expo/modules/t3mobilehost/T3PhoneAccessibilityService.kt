@@ -3,6 +3,7 @@ package expo.modules.t3mobilehost
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -12,6 +13,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
@@ -20,11 +22,11 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.io.ByteArrayOutputStream
-import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -37,6 +39,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
 
     private const val MAX_RAW_VISIT_NODES = 2500
     private const val MAX_CLICKABLE_ANCESTOR_HOPS = 8
+    private const val MAX_CACHED_NODES = 1000
 
     fun isServiceEnabledInSettings(context: Context): Boolean {
       if (activeInstance != null) return true
@@ -55,13 +58,17 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     }
   }
 
-  private val nodeCache = ConcurrentHashMap<String, WeakReference<AccessibilityNodeInfo>>()
+  private val nodeCacheLock = Any()
+  private val nodeCache = ConcurrentHashMap<String, AccessibilityNodeInfo>()
   private val screenshotExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "T3PhoneA11y-Screenshot").apply { isDaemon = true }
   }
 
   @Volatile
   private var lastForegroundPackage: String? = null
+
+  @Volatile
+  private var lastWindowClassName: String? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -71,9 +78,31 @@ class T3PhoneAccessibilityService : AccessibilityService() {
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
     if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-      val pkg = event.packageName?.toString()?.trim()
-      if (!pkg.isNullOrEmpty()) {
+      val pkg = event.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+      val className = event.className?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+      val isTransientOverlay = className != null && (
+        className.contains("Toast", ignoreCase = true) ||
+          className.contains("InputMethod", ignoreCase = true)
+        )
+      if (isTransientOverlay) return
+
+      val previousPkg = lastForegroundPackage
+      val previousClass = lastWindowClassName
+      if (pkg != null) {
         lastForegroundPackage = pkg
+      }
+      if (className != null) {
+        lastWindowClassName = className
+      }
+
+      val paneChanged = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && (
+        (event.contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED) != 0 ||
+          (event.contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED) != 0
+        )
+      val packageSwitched = pkg != null && previousPkg != null && pkg != previousPkg
+      val windowClassChanged = className != null && previousClass != null && className != previousClass
+      if (packageSwitched || windowClassChanged || paneChanged) {
+        clearNodeCache()
       }
     }
   }
@@ -83,7 +112,8 @@ class T3PhoneAccessibilityService : AccessibilityService() {
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
-    nodeCache.clear()
+    clearNodeCache()
+    lastWindowClassName = null
     if (activeInstance === this) {
       activeInstance = null
     }
@@ -91,7 +121,8 @@ class T3PhoneAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
-    nodeCache.clear()
+    clearNodeCache()
+    lastWindowClassName = null
     screenshotExecutor.shutdownNow()
     if (activeInstance === this) {
       activeInstance = null
@@ -113,6 +144,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     val (screenWidth, screenHeight) = readScreenSize()
     val root = resolveActiveRoot()
     if (root == null) {
+      clearNodeCache()
       return mapOf(
         "ok" to false,
         "packageName" to lastForegroundPackage,
@@ -129,6 +161,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
       val visited = IntArray(1)
       buildRawNode(root, depth = 0, maxCrawlDepth = maxDepth.coerceIn(1, 64) + 8, visited = visited)
     }.getOrElse { err ->
+      clearNodeCache()
       return mapOf(
         "ok" to false,
         "packageName" to lastForegroundPackage,
@@ -147,11 +180,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
       maxDepth = maxDepth,
     )
 
-    nodeCache.clear()
-    for ((nodeId, ref) in formatted.nativeKeys) {
-      val nodeInfo = ref as? AccessibilityNodeInfo ?: continue
-      nodeCache[nodeId] = WeakReference(nodeInfo)
-    }
+    replaceNodeCache(formatted.nativeKeys)
 
     val pkg = runCatching { root.packageName?.toString()?.trim() }
       .getOrNull()
@@ -202,76 +231,89 @@ class T3PhoneAccessibilityService : AccessibilityService() {
         mainExecutor,
         object : TakeScreenshotCallback {
           override fun onSuccess(screenshot: ScreenshotResult) {
-            screenshotExecutor.execute {
-              val hwBuffer = screenshot.hardwareBuffer
-              var hwBitmap: Bitmap? = null
-              var softwareBitmap: Bitmap? = null
-              var scaledBitmap: Bitmap? = null
-              try {
-                hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
-                if (hwBitmap == null) {
+            try {
+              screenshotExecutor.execute {
+                val hwBuffer = screenshot.hardwareBuffer
+                var hwBitmap: Bitmap? = null
+                var softwareBitmap: Bitmap? = null
+                var scaledBitmap: Bitmap? = null
+                try {
+                  hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                  if (hwBitmap == null) {
+                    deliver(
+                      mapOf("ok" to false, "error" to "Failed to wrap screenshot hardware buffer."),
+                    )
+                    return@execute
+                  }
+                  softwareBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                  if (softwareBitmap == null) {
+                    deliver(mapOf("ok" to false, "error" to "Failed to copy screenshot bitmap."))
+                    return@execute
+                  }
+
+                  val srcW = softwareBitmap.width
+                  val srcH = softwareBitmap.height
+                  val targetBitmap = if (srcW > effectiveMaxWidth && srcW > 0 && srcH > 0) {
+                    val dstH = max(1, ((srcH.toLong() * effectiveMaxWidth) / srcW).toInt())
+                    scaledBitmap = Bitmap.createScaledBitmap(
+                      softwareBitmap,
+                      effectiveMaxWidth,
+                      dstH,
+                      true,
+                    )
+                    scaledBitmap
+                  } else {
+                    softwareBitmap
+                  }
+
+                  val out = ByteArrayOutputStream()
+                  val compressed = targetBitmap.compress(
+                    Bitmap.CompressFormat.JPEG,
+                    effectiveQuality,
+                    out,
+                  )
+                  if (!compressed) {
+                    deliver(mapOf("ok" to false, "error" to "Failed to encode screenshot JPEG."))
+                    return@execute
+                  }
+
+                  val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                   deliver(
-                    mapOf("ok" to false, "error" to "Failed to wrap screenshot hardware buffer."),
+                    mapOf(
+                      "ok" to true,
+                      "mimeType" to "image/jpeg",
+                      "base64" to encoded,
+                      "width" to targetBitmap.width,
+                      "height" to targetBitmap.height,
+                    ),
                   )
-                  return@execute
-                }
-                softwareBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                if (softwareBitmap == null) {
-                  deliver(mapOf("ok" to false, "error" to "Failed to copy screenshot bitmap."))
-                  return@execute
-                }
-
-                val srcW = softwareBitmap.width
-                val srcH = softwareBitmap.height
-                val targetBitmap = if (srcW > effectiveMaxWidth && srcW > 0 && srcH > 0) {
-                  val dstH = max(1, ((srcH.toLong() * effectiveMaxWidth) / srcW).toInt())
-                  scaledBitmap = Bitmap.createScaledBitmap(
-                    softwareBitmap,
-                    effectiveMaxWidth,
-                    dstH,
-                    true,
+                } catch (err: Throwable) {
+                  deliver(
+                    mapOf(
+                      "ok" to false,
+                      "error" to (err.message ?: "Screenshot processing failed."),
+                    ),
                   )
-                  scaledBitmap
-                } else {
-                  softwareBitmap
+                } finally {
+                  if (scaledBitmap != null && scaledBitmap !== softwareBitmap) {
+                    scaledBitmap.recycle()
+                  }
+                  softwareBitmap?.recycle()
+                  hwBitmap?.recycle()
+                  runCatching { hwBuffer.close() }
                 }
-
-                val out = ByteArrayOutputStream()
-                val compressed = targetBitmap.compress(
-                  Bitmap.CompressFormat.JPEG,
-                  effectiveQuality,
-                  out,
-                )
-                if (!compressed) {
-                  deliver(mapOf("ok" to false, "error" to "Failed to encode screenshot JPEG."))
-                  return@execute
-                }
-
-                val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                deliver(
-                  mapOf(
-                    "ok" to true,
-                    "mimeType" to "image/jpeg",
-                    "base64" to encoded,
-                    "width" to targetBitmap.width,
-                    "height" to targetBitmap.height,
-                  ),
-                )
-              } catch (err: Throwable) {
-                deliver(
-                  mapOf(
-                    "ok" to false,
-                    "error" to (err.message ?: "Screenshot processing failed."),
-                  ),
-                )
-              } finally {
-                if (scaledBitmap != null && scaledBitmap !== softwareBitmap) {
-                  scaledBitmap.recycle()
-                }
-                softwareBitmap?.recycle()
-                hwBitmap?.recycle()
-                runCatching { hwBuffer.close() }
               }
+            } catch (_: RejectedExecutionException) {
+              runCatching { screenshot.hardwareBuffer.close() }
+              deliver(mapOf("ok" to false, "error" to "Accessibility service is shutting down."))
+            } catch (err: Throwable) {
+              runCatching { screenshot.hardwareBuffer.close() }
+              deliver(
+                mapOf(
+                  "ok" to false,
+                  "error" to (err.message ?: "Failed to schedule screenshot processing."),
+                ),
+              )
             }
           }
 
@@ -392,7 +434,22 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     clearFirst: Boolean = true,
     callback: (Map<String, Any?>) -> Unit,
   ) {
-    val target = resolveEditableNode(nodeId)
+    val trimmedNodeId = nodeId?.trim()?.takeIf { it.isNotEmpty() }
+    val target = if (trimmedNodeId != null) {
+      val cached = nodeCache[trimmedNodeId]
+      if (cached == null || !runCatching { cached.refresh() }.getOrDefault(false)) {
+        callback(
+          mapOf(
+            "ok" to false,
+            "error" to "Target UI node '$trimmedNodeId' is no longer present. Refresh the screen tree and try again.",
+          ),
+        )
+        return
+      }
+      cached
+    } else {
+      resolveDefaultEditableNode()
+    }
     if (target == null) {
       callback(mapOf("ok" to false, "error" to "No editable text field found."))
       return
@@ -405,7 +462,8 @@ class T3PhoneAccessibilityService : AccessibilityService() {
       }
     }
 
-    val finalText = if (clearFirst || target.isPassword) {
+    val isPasswordField = runCatching { target.isPassword }.getOrDefault(false)
+    val finalText = if (clearFirst || isPasswordField) {
       text
     } else {
       target.text?.toString().orEmpty() + text
@@ -423,6 +481,16 @@ class T3PhoneAccessibilityService : AccessibilityService() {
       return
     }
 
+    if (isPasswordField) {
+      callback(
+        mapOf(
+          "ok" to false,
+          "error" to "Direct text entry failed on password field; clipboard fallback is disabled for password fields.",
+        ),
+      )
+      return
+    }
+
     val pasted = runCatching {
       if (clearFirst) {
         val currentLen = target.text?.length ?: 0
@@ -436,7 +504,13 @@ class T3PhoneAccessibilityService : AccessibilityService() {
       }
       val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ?: return@runCatching false
-      clipboard.setPrimaryClip(ClipData.newPlainText("GlassCode", finalText))
+      val clip = ClipData.newPlainText("GlassCode", finalText)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+          putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+      }
+      clipboard.setPrimaryClip(clip)
       target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }.getOrDefault(false)
 
@@ -582,7 +656,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
   ): AccessibilityNodeInfo? {
     val trimmedNodeId = nodeId?.trim()?.takeIf { it.isNotEmpty() }
     if (trimmedNodeId != null) {
-      val cached = nodeCache[trimmedNodeId]?.get()
+      val cached = nodeCache[trimmedNodeId]
       if (cached != null && runCatching { cached.refresh() }.getOrDefault(false)) {
         return cached
       }
@@ -605,6 +679,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     val trimmedText = text?.trim()?.takeIf { it.isNotEmpty() }
     if (trimmedText != null) {
       val exact = searchLiveTree(root) { candidate ->
+        if (runCatching { candidate.isPassword }.getOrDefault(false)) return@searchLiveTree false
         val candidateText = runCatching { candidate.text?.toString()?.trim() }.getOrNull()
         val candidateDesc = runCatching { candidate.contentDescription?.toString()?.trim() }.getOrNull()
         candidateText.equals(trimmedText, ignoreCase = true) ||
@@ -614,6 +689,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
 
       val needle = trimmedText.lowercase(Locale.ROOT)
       return searchLiveTree(root) { candidate ->
+        if (runCatching { candidate.isPassword }.getOrDefault(false)) return@searchLiveTree false
         val candidateText = runCatching { candidate.text?.toString()?.lowercase(Locale.ROOT) }.getOrNull()
         val candidateDesc = runCatching { candidate.contentDescription?.toString()?.lowercase(Locale.ROOT) }
           .getOrNull()
@@ -625,15 +701,7 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     return null
   }
 
-  private fun resolveEditableNode(nodeId: String?): AccessibilityNodeInfo? {
-    val trimmedNodeId = nodeId?.trim()?.takeIf { it.isNotEmpty() }
-    if (trimmedNodeId != null) {
-      val cached = nodeCache[trimmedNodeId]?.get()
-      if (cached != null && runCatching { cached.refresh() }.getOrDefault(false)) {
-        return cached
-      }
-    }
-
+  private fun resolveDefaultEditableNode(): AccessibilityNodeInfo? {
     val root = resolveActiveRoot() ?: return null
     val focused = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
     if (focused != null) return focused
@@ -641,6 +709,41 @@ class T3PhoneAccessibilityService : AccessibilityService() {
     return searchLiveTree(root) { candidate ->
       runCatching { candidate.isEditable && candidate.isVisibleToUser && candidate.isEnabled }
         .getOrDefault(false)
+    }
+  }
+
+  private fun clearNodeCache() {
+    val evicted: List<AccessibilityNodeInfo>
+    synchronized(nodeCacheLock) {
+      if (nodeCache.isEmpty()) return
+      evicted = ArrayList(nodeCache.values)
+      nodeCache.clear()
+    }
+    recycleNodes(evicted)
+  }
+
+  private fun replaceNodeCache(nativeKeys: Map<String, Any>) {
+    val evicted: List<AccessibilityNodeInfo>
+    synchronized(nodeCacheLock) {
+      evicted = ArrayList(nodeCache.values)
+      nodeCache.clear()
+      var count = 0
+      for ((nodeId, ref) in nativeKeys) {
+        if (count >= MAX_CACHED_NODES) break
+        val nodeInfo = ref as? AccessibilityNodeInfo ?: continue
+        nodeCache[nodeId] = nodeInfo
+        count += 1
+      }
+    }
+    recycleNodes(evicted)
+  }
+
+  private fun recycleNodes(nodes: List<AccessibilityNodeInfo>) {
+    // recycle() is a no-op from API 33 onward.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+    for (node in nodes) {
+      @Suppress("DEPRECATION")
+      runCatching { node.recycle() }
     }
   }
 

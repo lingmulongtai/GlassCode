@@ -31,6 +31,19 @@ private let iosUnsupportedAutomationMessage =
 private let iosUnsupportedHostMessage =
   "Embedded mobile host server is only supported on Android."
 
+private let iosAllowedUrlSchemes: Set<String> = ["http", "https"]
+
+private let iosBlockedUrlSchemes: Set<String> = [
+  "file",
+  "javascript",
+  "data",
+  "shortcuts",
+  "facetime",
+  "facetime-audio",
+  "tel",
+  "sms",
+]
+
 public final class T3MobileHostModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3MobileHost")
@@ -193,7 +206,20 @@ public final class T3MobileHostModule: Module {
 
     AsyncFunction("openUrl") { (rawUrl: String) async -> [String: Any] in
       let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard let url = URL(string: trimmed), let scheme = url.scheme, !scheme.isEmpty else {
+      guard let url = URL(string: trimmed), let rawScheme = url.scheme, !rawScheme.isEmpty else {
+        return [
+          "ok": false,
+          "error": "Invalid URL: \(rawUrl)",
+        ]
+      }
+      let scheme = rawScheme.lowercased()
+      if iosBlockedUrlSchemes.contains(scheme) || !iosAllowedUrlSchemes.contains(scheme) {
+        return [
+          "ok": false,
+          "error": "Blocked unsafe URL scheme: \(scheme)",
+        ]
+      }
+      guard let host = url.host, !host.isEmpty else {
         return [
           "ok": false,
           "error": "Invalid URL: \(rawUrl)",
@@ -246,8 +272,14 @@ public final class T3MobileHostModule: Module {
   @MainActor
   private static func readIosDeviceSnapshot() -> IosDeviceSnapshot {
     let device = UIDevice.current
-    if !device.isBatteryMonitoringEnabled {
+    let wasBatteryMonitoringEnabled = device.isBatteryMonitoringEnabled
+    if !wasBatteryMonitoringEnabled {
       device.isBatteryMonitoringEnabled = true
+    }
+    defer {
+      if !wasBatteryMonitoringEnabled {
+        device.isBatteryMonitoringEnabled = false
+      }
     }
     let rawBattery = device.batteryLevel
     let batteryLevel: Int? = rawBattery >= 0
@@ -255,15 +287,23 @@ public final class T3MobileHostModule: Module {
       : nil
     let isCharging = device.batteryState == .charging || device.batteryState == .full
 
-    let activeScene = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive }
-      ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let activeScene = windowScenes.first { $0.activationState == .foregroundActive }
+      ?? windowScenes.first { $0.activationState == .foregroundInactive }
+      ?? windowScenes.first
 
-    let screen = activeScene?.screen ?? UIScreen.main
-    let scale = Double(screen.scale)
-    let width = Int((Double(screen.bounds.width) * scale).rounded())
-    let height = Int((Double(screen.bounds.height) * scale).rounded())
+    let width: Int
+    let height: Int
+    let scale: Double
+    if let screen = activeScene?.screen {
+      scale = Double(screen.scale)
+      width = Int((Double(screen.bounds.width) * scale).rounded())
+      height = Int((Double(screen.bounds.height) * scale).rounded())
+    } else {
+      scale = 1.0
+      width = 0
+      height = 0
+    }
 
     return IosDeviceSnapshot(
       model: readHardwareModel() ?? device.model,
@@ -310,9 +350,10 @@ public final class T3MobileHostModule: Module {
       let isLoopback = (flags & UInt32(IFF_LOOPBACK)) != 0
       guard isUp, !isLoopback, let addrPtr = entry.ifa_addr else { continue }
       guard addrPtr.pointee.sa_family == UInt8(AF_INET) else { continue }
+      guard Int(addrPtr.pointee.sa_len) >= MemoryLayout<sockaddr_in>.size else { continue }
 
       let ifaceName = entry.ifa_name.map { String(cString: $0) } ?? ""
-      var ipv4 = addrPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+      var ipv4 = UnsafeRawPointer(addrPtr).loadUnaligned(as: sockaddr_in.self).sin_addr
       var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
       guard inet_ntop(AF_INET, &ipv4, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil else {
         continue

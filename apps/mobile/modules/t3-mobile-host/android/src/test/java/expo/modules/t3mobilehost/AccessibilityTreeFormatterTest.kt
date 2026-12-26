@@ -60,31 +60,33 @@ class AccessibilityTreeFormatterTest {
   }
 
   @Test
-  fun alwaysRedactsPasswordText() {
-    val passwordWithText = RawUiNode(
+  fun alwaysRedactsPasswordTextAndContentDescription() {
+    val passwordWithTextAndDesc = RawUiNode(
       className = "android.widget.EditText",
       text = "SuperSecret123!",
-      contentDescription = "Password field",
+      contentDescription = "SuperSecret123! password field",
       editable = true,
       password = true,
       bounds = BoundsRect(0, 0, 500, 100),
     )
-    val passwordWithNullText = RawUiNode(
+    val passwordWithNullTextAndDesc = RawUiNode(
       className = "android.widget.EditText",
       text = null,
+      contentDescription = null,
       editable = true,
       password = true,
       bounds = BoundsRect(0, 120, 500, 220),
     )
 
     val result = AccessibilityTreeFormatter.formatScreenTree(
-      listOf(passwordWithText, passwordWithNullText),
+      listOf(passwordWithTextAndDesc, passwordWithNullTextAndDesc),
     )
     assertEquals(2, result.nodes.size)
     assertEquals("[password]", result.nodes[0].text)
+    assertEquals("[password]", result.nodes[0].contentDescription)
     assertTrue(result.nodes[0].password)
-    assertEquals("Password field", result.nodes[0].contentDescription)
     assertEquals("[password]", result.nodes[1].text)
+    assertNull(result.nodes[1].contentDescription)
   }
 
   @Test

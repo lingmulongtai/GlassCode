@@ -131,7 +131,11 @@ object AccessibilityTreeFormatter {
         } else {
           clampText(node.text)
         }
-        val safeDescription = clampText(node.contentDescription)
+        val safeDescription = if (node.password) {
+          if (!node.contentDescription.isNullOrBlank()) PASSWORD_REDACTION else null
+        } else {
+          clampText(node.contentDescription)
+        }
         val safeResourceId = node.resourceId?.trim()?.takeIf { it.isNotEmpty() }
         val safePackage = node.packageName?.trim()?.takeIf { it.isNotEmpty() }
 

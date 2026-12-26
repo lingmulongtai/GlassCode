@@ -22,6 +22,26 @@ import java.util.Locale
 
 class T3MobileHostModule : Module() {
 
+  companion object {
+    private val BLOCKED_URL_SCHEMES: Set<String> = setOf(
+      "intent",
+      "file",
+      "content",
+      "package",
+      "javascript",
+      "data",
+      "android-app",
+      "vbscript",
+      "blob",
+      "about",
+      "tel",
+      "sms",
+      "smsto",
+      "mms",
+      "mmsto",
+    )
+  }
+
   private val server = T3MobileHostServer(
     object : T3MobileHostServer.Listener {
       override fun onHttpRequest(event: Map<String, Any?>) {
@@ -265,16 +285,29 @@ class T3MobileHostModule : Module() {
       listLaunchableApps(ctx, includeSystem = includeSystem ?: true, query = query)
     }
 
-    AsyncFunction("launchApp") { packageName: String ->
+    AsyncFunction("launchApp") { packageNameOrQuery: String ->
       val ctx = appContext.reactContext
         ?: return@AsyncFunction mapOf("ok" to false, "error" to "App context unavailable.")
-      val trimmed = packageName.trim()
+      val trimmed = packageNameOrQuery.trim()
       if (trimmed.isEmpty()) {
-        return@AsyncFunction mapOf("ok" to false, "error" to "Package name is required.")
+        return@AsyncFunction mapOf("ok" to false, "error" to "Package name or app name is required.")
       }
-      val launchIntent = runCatching {
-        ctx.packageManager.getLaunchIntentForPackage(trimmed)
+      val pm = ctx.packageManager
+      var resolvedPackage = trimmed
+      var launchIntent = runCatching {
+        pm.getLaunchIntentForPackage(trimmed)
       }.getOrNull()
+
+      if (launchIntent == null) {
+        val matchedPackage = resolveLaunchablePackageByQuery(ctx, trimmed)
+        if (matchedPackage != null) {
+          resolvedPackage = matchedPackage
+          launchIntent = runCatching {
+            pm.getLaunchIntentForPackage(matchedPackage)
+          }.getOrNull()
+        }
+      }
+
       if (launchIntent == null) {
         return@AsyncFunction mapOf(
           "ok" to false,
@@ -284,10 +317,10 @@ class T3MobileHostModule : Module() {
       runCatching {
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(launchIntent)
-        val msg = "Launched $trimmed."
-        mapOf("ok" to true, "message" to msg, "detail" to msg)
+        val msg = "Launched $resolvedPackage."
+        mapOf("ok" to true, "message" to msg, "detail" to msg, "packageName" to resolvedPackage)
       }.getOrElse { err ->
-        mapOf("ok" to false, "error" to (err.message ?: "Failed to launch $trimmed."))
+        mapOf("ok" to false, "error" to (err.message ?: "Failed to launch $resolvedPackage."))
       }
     }
 
@@ -296,11 +329,20 @@ class T3MobileHostModule : Module() {
         ?: return@AsyncFunction mapOf("ok" to false, "error" to "App context unavailable.")
       val trimmed = url.trim()
       val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
-      if (parsed == null || parsed.scheme.isNullOrBlank()) {
+      val scheme = parsed?.scheme?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+      if (parsed == null || scheme == null) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "Invalid URL: $url")
+      }
+      if (scheme in BLOCKED_URL_SCHEMES) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "Blocked unsafe URL scheme: $scheme")
+      }
+      if ((scheme == "http" || scheme == "https") && parsed.host.isNullOrBlank()) {
         return@AsyncFunction mapOf("ok" to false, "error" to "Invalid URL: $url")
       }
       runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Intent.ACTION_VIEW, parsed)
+          .addCategory(Intent.CATEGORY_BROWSABLE)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(intent)
         mapOf("ok" to true, "message" to "Opened URL.", "detail" to "Opened URL.")
       }.getOrElse { err ->
@@ -443,6 +485,55 @@ class T3MobileHostModule : Module() {
 
     apps.sortBy { (it["label"] as? String).orEmpty().lowercase(Locale.ROOT) }
     return apps
+  }
+
+  private fun resolveLaunchablePackageByQuery(context: Context, query: String): String? {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val resolved = runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+      } else {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(intent, 0)
+      }
+    }.getOrDefault(emptyList())
+
+    val needle = query.lowercase(Locale.ROOT)
+    val seenPackages = HashSet<String>()
+    var exactPackageMatch: String? = null
+    var bestLabelSubstringPkg: String? = null
+    var bestLabelSubstringLen = Int.MAX_VALUE
+    var bestPkgSubstringPkg: String? = null
+    var bestPkgSubstringLen = Int.MAX_VALUE
+
+    for (info in resolved) {
+      val packageName = info.activityInfo?.packageName ?: continue
+      if (!seenPackages.add(packageName)) continue
+      val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }
+        .getOrNull()
+        ?.takeIf { it.isNotEmpty() }
+        ?: packageName
+
+      if (label.equals(query, ignoreCase = true)) {
+        return packageName
+      }
+      if (exactPackageMatch == null && packageName.equals(query, ignoreCase = true)) {
+        exactPackageMatch = packageName
+      }
+      val lowerLabel = label.lowercase(Locale.ROOT)
+      if (lowerLabel.contains(needle) && label.length < bestLabelSubstringLen) {
+        bestLabelSubstringLen = label.length
+        bestLabelSubstringPkg = packageName
+      }
+      val lowerPkg = packageName.lowercase(Locale.ROOT)
+      if (lowerPkg.contains(needle) && packageName.length < bestPkgSubstringLen) {
+        bestPkgSubstringLen = packageName.length
+        bestPkgSubstringPkg = packageName
+      }
+    }
+
+    return exactPackageMatch ?: bestLabelSubstringPkg ?: bestPkgSubstringPkg
   }
 
   private fun readDeviceState(context: Context?): Map<String, Any?> {

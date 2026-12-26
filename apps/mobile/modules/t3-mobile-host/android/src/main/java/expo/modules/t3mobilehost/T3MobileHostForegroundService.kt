@@ -188,6 +188,13 @@ class T3MobileHostForegroundService : Service() {
     return START_NOT_STICKY
   }
 
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    isRunning = false
+    runCatching { onStopRequested?.invoke() }
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    stopSelf(startId)
+  }
+
   override fun onDestroy() {
     isRunning = false
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
