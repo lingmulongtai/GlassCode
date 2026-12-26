@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -13,6 +13,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleSpringConfig } from "../../lib/liquidGlass";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
@@ -22,6 +24,8 @@ import { GlassSurface } from "./GlassSurface";
 export const VERTICAL_GLASS_SEGMENT_DEFAULT_ROW_HEIGHT = 56;
 export const VERTICAL_GLASS_SEGMENT_PADDING_V = 6;
 const PILL_GAP_V = 4;
+const VERTICAL_LIFT_SPRING = { damping: 20, stiffness: 320 } as const;
+const VERTICAL_POSITION_SPRING = { damping: 22, stiffness: 280, mass: 0.8 } as const;
 
 export interface VerticalGlassSegmentItem {
   readonly id: string;
@@ -53,6 +57,7 @@ function buildVerticalScrubGesture(input: {
   readonly rowHeight: number;
   readonly maxIndex: number;
   readonly reduceMotion: boolean;
+  readonly animationSpeedSv: SharedValue<number>;
   readonly dragPosition: SharedValue<number | null>;
   readonly lift: SharedValue<number>;
   readonly lastHapticSlot: SharedValue<number>;
@@ -64,6 +69,7 @@ function buildVerticalScrubGesture(input: {
     rowHeight,
     maxIndex,
     reduceMotion,
+    animationSpeedSv,
     dragPosition,
     lift,
     lastHapticSlot,
@@ -80,7 +86,11 @@ function buildVerticalScrubGesture(input: {
       const clamped = Math.max(0, Math.min(maxIndex, raw));
       const slot = Math.round(clamped);
       dragPosition.set(clamped);
-      lift.set(reduceMotion ? 0 : withSpring(1, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotion
+          ? 0
+          : withSpring(1, scaleSpringConfig(VERTICAL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(slot);
       runOnJS(onHighlight)(slot);
     })
@@ -101,14 +111,22 @@ function buildVerticalScrubGesture(input: {
       const clamped = Math.max(0, Math.min(maxIndex, raw));
       const finalSlot = Math.round(clamped);
       dragPosition.set(null);
-      lift.set(reduceMotion ? 0 : withSpring(0, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotion
+          ? 0
+          : withSpring(0, scaleSpringConfig(VERTICAL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(-1);
       runOnJS(onCommit)(finalSlot);
     })
     .onFinalize((_, success) => {
       "worklet";
       dragPosition.set(null);
-      lift.set(reduceMotion ? 0 : withSpring(0, { damping: 20, stiffness: 320 }));
+      lift.set(
+        reduceMotion
+          ? 0
+          : withSpring(0, scaleSpringConfig(VERTICAL_LIFT_SPRING, animationSpeedSv.get())),
+      );
       lastHapticSlot.set(-1);
       if (!success) {
         runOnJS(onCancel)();
@@ -125,6 +143,12 @@ export function VerticalGlassSegmentedControl(props: VerticalGlassSegmentedContr
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread vertical scrub springs
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const rowHeight = props.rowHeight ?? VERTICAL_GLASS_SEGMENT_DEFAULT_ROW_HEIGHT;
   const itemCount = props.items.length;
   const clampedSelected =
@@ -142,7 +166,10 @@ export function VerticalGlassSegmentedControl(props: VerticalGlassSegmentedContr
     }
     return reduceMotion
       ? clampedSelected
-      : withSpring(clampedSelected, { damping: 22, stiffness: 280, mass: 0.8 });
+      : withSpring(
+          clampedSelected,
+          scaleSpringConfig(VERTICAL_POSITION_SPRING, animationSpeedSv.get()),
+        );
   });
 
   const pillStyle = useAnimatedStyle(() => {
@@ -189,6 +216,7 @@ export function VerticalGlassSegmentedControl(props: VerticalGlassSegmentedContr
     rowHeight,
     maxIndex: itemCount - 1,
     reduceMotion,
+    animationSpeedSv,
     dragPosition,
     lift,
     lastHapticSlot,

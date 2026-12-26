@@ -36,6 +36,7 @@ import { usePaneRole } from "../../../components/ui/Pane";
 import { useOptionalScreenFocused } from "../../../components/ui/ScreenContent";
 import { SplitHeaderSidebarFloatsContext } from "../../../components/ui/splitHeaderContexts";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../../lib/afterInteractions";
+import { useAppAnimationSpeed } from "../../../lib/appAnimationSpeed";
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
 import {
   nativeArgbColor,
@@ -48,7 +49,6 @@ import {
   NativeWorkspaceTabImmediateActivityContext,
 } from "../../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
-import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -90,10 +90,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly deferActivity?: boolean;
   readonly onSelectTab?: (tab: Tab) => void;
 }) {
-  const glass = useOptionalLiquidGlass();
-  const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
+  const animationSpeed = useAppAnimationSpeed();
   const reduceMotion = useReducedMotion();
   const tabSpring = resolveWorkspaceTabSpring(animationSpeed);
+  const reducedFadeDuration = scaleAnimationDuration(
+    WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+    animationSpeed,
+  );
   const baseTrackTabs =
     props.swipeTabs && props.swipeTabs.length > 0 ? props.swipeTabs : props.tabs;
   const selectedInTrack = baseTrackTabs.indexOf(props.selected);
@@ -193,8 +196,10 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes backdrop sampling on split-view non-swipe tab switches
   useEffect(() => {
     if (props.swipeEnabled) return;
-    if (props.selected.length > 0) pulseNativeGlassBackdrop(360);
-  }, [props.selected, props.swipeEnabled]);
+    if (props.selected.length > 0) {
+      pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
+    }
+  }, [animationSpeed, props.selected, props.swipeEnabled]);
 
   const finishTrackTransition = useEffectEvent((id: number) => {
     if (transitionIdRef.current === id) {
@@ -244,7 +249,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         withTiming(
           1,
           {
-            duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+            duration: reducedFadeDuration,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           },
@@ -366,6 +371,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   };
 
   const swipePulseDuration = scaleAnimationDuration(520, animationSpeed);
+  const dragStartPulseDuration = Math.max(640, scaleAnimationDuration(640, animationSpeed));
   const panGesture = createPanGesture()
     .enabled(canSwipe)
     .activeOffsetX([-24, 24])
@@ -380,7 +386,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       pendingSwipeTargetSv.set(-1);
       isSwipingSv.set(true);
       runOnJS(handleSwipeStart)();
-      runOnJS(pulseTabBackdrop)(640);
+      runOnJS(pulseTabBackdrop)(dragStartPulseDuration);
     })
     .onUpdate((event) => {
       const width = widthSv.get();
@@ -411,7 +417,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           withTiming(
             targetIndex,
             {
-              duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+              duration: reducedFadeDuration,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },

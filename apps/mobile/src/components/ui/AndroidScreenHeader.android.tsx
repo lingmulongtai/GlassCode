@@ -14,6 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useWorkspaceSettledContentWidth } from "../../features/layout/workspace-content-width";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -77,6 +79,8 @@ export function AndroidHeaderIconButton(props: {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { iconSize } = useAndroidControlSizing();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(HEADER_PRESS_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the press spring on unmount
   useLayoutEffect(
@@ -106,12 +110,12 @@ export function AndroidHeaderIconButton(props: {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          if (!reduceMotion) pressScale.set(withSpring(1.04, HEADER_PRESS_SPRING));
+          if (!reduceMotion) pressScale.set(withSpring(1.04, pressSpring));
           triggerGlassSegmentTick();
         }
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, HEADER_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       style={{
@@ -191,6 +195,8 @@ export function AndroidHeaderPillButton(props: {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(HEADER_PRESS_SPRING, animationSpeed);
   const pillRef = useRef<ViewInstance>(null);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the press spring on unmount
@@ -249,12 +255,12 @@ export function AndroidHeaderPillButton(props: {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          if (!reduceMotion) pressScale.set(withSpring(1.02, HEADER_PRESS_SPRING));
+          if (!reduceMotion) pressScale.set(withSpring(1.02, pressSpring));
           triggerGlassSegmentTick();
         }
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, HEADER_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={handlePress}
       style={{
@@ -409,6 +415,7 @@ export function AndroidScreenHeader(props: {
   const insets = useSafeAreaInsets();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const animationSpeed = useAppAnimationSpeed();
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
@@ -441,9 +448,9 @@ export function AndroidScreenHeader(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling immediately when a non-sheet screen header mounts
   useEffect(() => {
     if (!inSheet) {
-      pulseNativeGlassBackdrop(360);
+      pulseNativeGlassBackdrop(scaleAnimationDuration(360, animationSpeed));
     }
-  }, [inSheet]);
+  }, [animationSpeed, inSheet]);
 
   const headerContent = (
     <>

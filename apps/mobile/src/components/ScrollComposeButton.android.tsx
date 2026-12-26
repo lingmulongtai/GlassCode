@@ -12,6 +12,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../lib/liquidGlass";
 import { nativeArgbColor, T3GlassFabView } from "../native/T3LiquidGlass";
 import {
   GLASS_BUBBLE_SPRING_CONFIG,
@@ -35,6 +37,9 @@ export function ScrollComposeButton(props: {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { fabSize: scaledFabSize } = useAndroidControlSizing();
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const bubbleSpring = scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed);
+  const reducedFadeMs = scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed);
   const fabSize = props.size ?? scaledFabSize;
   const visible = props.visible !== false;
   const label = gt`New thread`;
@@ -50,7 +55,7 @@ export function ScrollComposeButton(props: {
 
   const targetWidth = props.expanded ? EXPANDED_FAB_WIDTH : fabSize;
   const animatedWidth = useDerivedValue(() =>
-    reducedMotion ? targetWidth : withSpring(targetWidth, GLASS_BUBBLE_SPRING_CONFIG),
+    reducedMotion ? targetWidth : withSpring(targetWidth, bubbleSpring),
   );
   // Start from zero edge geometry when visible so the bubble grows from its own anchor edge.
   const presence = useSharedValue(0);
@@ -65,14 +70,14 @@ export function ScrollComposeButton(props: {
     };
     presence.set(
       reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+        ? withTiming(target, { duration: reducedFadeMs }, (finished) => {
             runOnJS(onComplete)(finished);
           })
-        : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
+        : withSpring(target, bubbleSpring, (finished) => {
             runOnJS(onComplete)(finished);
           }),
     );
-  }, [presence, reducedMotion, visible]);
+  }, [bubbleSpring, presence, reducedFadeMs, reducedMotion, visible]);
 
   const bubbleStyle = useAnimatedStyle(() => {
     const frame = computeGlassBubbleFrame({

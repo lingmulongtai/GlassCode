@@ -3,7 +3,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PreviewTabId } from "@t3tools/contracts/preview";
 import {

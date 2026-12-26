@@ -65,8 +65,10 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import {
   buildModelOptions,
   groupByProvider,
@@ -141,10 +143,10 @@ const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
   data: false,
   size: true,
 } as const;
-const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180);
-const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
-const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
-const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
+const THREAD_SETTINGS_CATALOG_LAYOUT_DURATION_MS = 180;
+const THREAD_SETTINGS_OPTIONS_LAYOUT_DURATION_MS = 180;
+const THREAD_SETTINGS_OPTION_ENTER_DURATION_MS = 140;
+const THREAD_SETTINGS_OPTION_EXIT_DURATION_MS = 100;
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -861,6 +863,7 @@ function ThreadSettingsOptionsItem(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
+  const animationSpeed = useAppAnimationSpeed();
   const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const wallpaperShadow = androidWallpaperTextShadow(isDark);
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -871,11 +874,23 @@ function ThreadSettingsOptionsItem(props: {
     : null;
 
   // Android native ComposeViews inside SwitchRow crash if trapped inside Reanimated exiting/layout transitions.
-  const optionsLayoutTransition = isAndroid ? undefined : THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION;
+  const optionsLayoutTransition = isAndroid
+    ? undefined
+    : LinearTransition.duration(
+        scaleAnimationDuration(THREAD_SETTINGS_OPTIONS_LAYOUT_DURATION_MS, animationSpeed),
+      );
   const optionEnterTransition =
-    !isAndroid && props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined;
+    !isAndroid && props.animationsReady
+      ? FadeIn.duration(
+          scaleAnimationDuration(THREAD_SETTINGS_OPTION_ENTER_DURATION_MS, animationSpeed),
+        )
+      : undefined;
   const optionExitTransition =
-    !isAndroid && props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined;
+    !isAndroid && props.animationsReady
+      ? FadeOut.duration(
+          scaleAnimationDuration(THREAD_SETTINGS_OPTION_EXIT_DURATION_MS, animationSpeed),
+        )
+      : undefined;
 
   const optionsRows = (
     <Animated.View className="overflow-hidden" layout={optionsLayoutTransition}>
@@ -1127,6 +1142,7 @@ function ThreadSettingsMainContent(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
+  const animationSpeed = useAppAnimationSpeed();
   const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const wallpaperShadow = androidWallpaperTextShadow(isDark);
   const session = useThreadSettingsSession();
@@ -1311,7 +1327,14 @@ function ThreadSettingsMainContent(props: {
                 item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
               }
               itemLayoutAnimation={
-                isAndroid ? undefined : THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION
+                isAndroid
+                  ? undefined
+                  : LinearTransition.duration(
+                      scaleAnimationDuration(
+                        THREAD_SETTINGS_CATALOG_LAYOUT_DURATION_MS,
+                        animationSpeed,
+                      ),
+                    )
               }
               keyExtractor={(item) => item.key}
               keyboardDismissMode="on-drag"
@@ -1356,15 +1379,16 @@ function ThreadSettingsGlassFrame(props: {
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout(false);
   const { themeAppearance } = useAppearancePreferences();
+  const animationSpeed = useAppAnimationSpeed();
   const isDark = themeAppearance === "dark";
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when entering or switching ThreadSettings stack routes
   useEffect(() => {
     if (Platform.OS === "android") {
-      pulseNativeGlassBackdrop(420);
+      pulseNativeGlassBackdrop(scaleAnimationDuration(420, animationSpeed));
     }
-  }, []);
+  }, [animationSpeed]);
 
   if (Platform.OS === "ios") {
     return (

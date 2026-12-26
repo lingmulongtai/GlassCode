@@ -14,7 +14,7 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import {
@@ -65,9 +65,11 @@ import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
 import { IosAnchoredPopoverSurface } from "../../components/ui/IosAnchoredPopoverSurface";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import {
   deriveMenuHorizontalPlacement,
   deriveMenuTransformOrigin,
@@ -416,6 +418,7 @@ export function BooleanOptionPill(props: {
   readonly onTriggerPopoverWash: (peakOpacity: number) => void;
 }) {
   // Saving a toggle re-renders the whole composer, so the pill shows the new state first.
+  const animationSpeed = useAppAnimationSpeed();
   const [pendingActive, setPendingActive] = useState<boolean | null>(null);
   const { active, nextPending } = reconcilePendingOptionToggle(pendingActive, props.active);
   if (nextPending !== pendingActive) {
@@ -494,23 +497,29 @@ export function BooleanOptionPill(props: {
         iconScale.set(
           withSequence(
             withTiming(1.32, {
-              duration: 130,
+              duration: scaleAnimationDuration(130, animationSpeed),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
-            withSpring(1, {
-              damping: 12,
-              stiffness: 320,
-              mass: 0.65,
-              reduceMotion: ReduceMotion.Never,
-            }),
+            withSpring(
+              1,
+              scaleSpringConfig(
+                {
+                  damping: 12,
+                  stiffness: 320,
+                  mass: 0.65,
+                  reduceMotion: ReduceMotion.Never,
+                },
+                animationSpeed,
+              ),
+            ),
           ),
         );
         cancelAnimation(sweepProgress);
         sweepProgress.set(0);
         sweepProgress.set(
           withTiming(1, {
-            duration: 460,
+            duration: scaleAnimationDuration(460, animationSpeed),
             easing: Easing.out(Easing.cubic),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -523,7 +532,7 @@ export function BooleanOptionPill(props: {
         burstProgress.set(0);
         burstProgress.set(
           withTiming(1, {
-            duration: 550,
+            duration: scaleAnimationDuration(550, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -537,47 +546,80 @@ export function BooleanOptionPill(props: {
         iconScale.set(
           withSequence(
             withTiming(1.3, {
-              duration: 90,
+              duration: scaleAnimationDuration(90, animationSpeed),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
             withTiming(0.94, {
-              duration: 80,
+              duration: scaleAnimationDuration(80, animationSpeed),
               easing: Easing.inOut(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
-            withSpring(1, {
-              damping: 14,
-              stiffness: 340,
-              mass: 0.6,
-              reduceMotion: ReduceMotion.Never,
-            }),
+            withSpring(
+              1,
+              scaleSpringConfig(
+                {
+                  damping: 14,
+                  stiffness: 340,
+                  mass: 0.6,
+                  reduceMotion: ReduceMotion.Never,
+                },
+                animationSpeed,
+              ),
+            ),
           ),
         );
         cancelAnimation(iconTranslateX);
         iconTranslateX.set(
           withSequence(
-            withTiming(-2.5, { duration: 45, reduceMotion: ReduceMotion.Never }),
-            withTiming(3, { duration: 55, reduceMotion: ReduceMotion.Never }),
-            withTiming(-2, { duration: 50, reduceMotion: ReduceMotion.Never }),
-            withTiming(1.5, { duration: 45, reduceMotion: ReduceMotion.Never }),
-            withTiming(0, { duration: 55, reduceMotion: ReduceMotion.Never }),
+            withTiming(-2.5, {
+              duration: scaleAnimationDuration(45, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(3, {
+              duration: scaleAnimationDuration(55, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(-2, {
+              duration: scaleAnimationDuration(50, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(1.5, {
+              duration: scaleAnimationDuration(45, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(0, {
+              duration: scaleAnimationDuration(55, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
           ),
         );
         cancelAnimation(iconRotateDeg);
         iconRotateDeg.set(
           withSequence(
-            withTiming(-12, { duration: 55, reduceMotion: ReduceMotion.Never }),
-            withTiming(10, { duration: 65, reduceMotion: ReduceMotion.Never }),
-            withTiming(-6, { duration: 55, reduceMotion: ReduceMotion.Never }),
-            withTiming(0, { duration: 75, reduceMotion: ReduceMotion.Never }),
+            withTiming(-12, {
+              duration: scaleAnimationDuration(55, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(10, {
+              duration: scaleAnimationDuration(65, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(-6, {
+              duration: scaleAnimationDuration(55, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(0, {
+              duration: scaleAnimationDuration(75, animationSpeed),
+              reduceMotion: ReduceMotion.Never,
+            }),
           ),
         );
         cancelAnimation(streakProgress);
         streakProgress.set(0);
         streakProgress.set(
           withTiming(1, {
-            duration: 380,
+            duration: scaleAnimationDuration(380, animationSpeed),
             easing: Easing.out(Easing.cubic),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -767,6 +809,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { scale, menuItemHeight } = useAndroidControlSizing();
   const reduceMotion = useReduceMotionEnabled();
+  const animationSpeed = useAppAnimationSpeed();
   const windowHinge = use(WindowHingeContext);
   const washGradientId = `popover-energy-wash-${useId().replaceAll(":", "")}`;
   const energyWashOpacity = useSharedValue(0);
@@ -786,19 +829,19 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       energyWashOpacity.set(
         withSequence(
           withTiming(peakOpacity, {
-            duration: 210,
+            duration: scaleAnimationDuration(210, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
           withTiming(0, {
-            duration: 490,
+            duration: scaleAnimationDuration(490, animationSpeed),
             easing: Easing.inOut(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         ),
       );
     },
-    [energyWashOpacity, reduceMotion],
+    [animationSpeed, energyWashOpacity, reduceMotion],
   );
 
   const energyWashStyle = useAnimatedStyle(() => ({

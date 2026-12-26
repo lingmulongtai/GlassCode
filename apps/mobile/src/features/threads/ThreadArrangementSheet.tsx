@@ -57,7 +57,9 @@ import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetConte
 import { resolveAndroidSheetMaxWidth } from "../../components/ui/androidSheetMotion";
 import { resolveAndroidSheetGlassScrimColor } from "../../components/ui/sheetGlassScrim";
 import { useHeaderCornerRadius } from "../../components/ui/splitHeaderCorners";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
@@ -158,13 +160,16 @@ function ArrangementRow(props: {
 }) {
   const { dragging, offset, lifted } = props;
   const isAndroid = Platform.OS === "android";
+  const animationSpeed = useAppAnimationSpeed();
+  const rowSpring = scaleSpringConfig(ARRANGEMENT_ROW_SPRING, animationSpeed);
+  const rowTimingDuration = scaleAnimationDuration(160, animationSpeed);
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: dragging
           ? isAndroid
-            ? withSpring(offset, ARRANGEMENT_ROW_SPRING)
-            : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System })
+            ? withSpring(offset, rowSpring)
+            : withTiming(offset, { duration: rowTimingDuration, reduceMotion: ReduceMotion.System })
           : offset,
       },
     ],
@@ -266,6 +271,7 @@ function ThreadArrangementSheet(props: {
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const tabletMaxWidth = resolveAndroidSheetMaxWidth(windowWidth);
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const sheetHeight = Math.max(320, Math.round(windowHeight * 0.92));
   const sheetTranslateY = useSharedValue(
     Platform.OS === "android" && !reduceMotion ? sheetHeight : 0,
@@ -275,13 +281,23 @@ function ThreadArrangementSheet(props: {
   const dragStartY = useSharedValue(0);
   const sheetHeightSv = useSharedValue(sheetHeight);
   const reduceMotionSv = useSharedValue(reduceMotion);
+  const animationSpeedSv = useSharedValue(animationSpeed);
   const onExitedRef = useRef(props.onExited);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps exit callback and sheet geometry fresh for UI-thread spring worklets
   useLayoutEffect(() => {
     onExitedRef.current = props.onExited;
     sheetHeightSv.set(sheetHeight);
     reduceMotionSv.set(reduceMotion);
-  }, [props.onExited, reduceMotion, reduceMotionSv, sheetHeight, sheetHeightSv]);
+    animationSpeedSv.set(animationSpeed);
+  }, [
+    animationSpeed,
+    animationSpeedSv,
+    props.onExited,
+    reduceMotion,
+    reduceMotionSv,
+    sheetHeight,
+    sheetHeightSv,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Android sheet slide/scrim animations on unmount
   useLayoutEffect(
@@ -296,41 +312,55 @@ function ThreadArrangementSheet(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Android glass sheet slab and independent scrim on open/close
   useLayoutEffect(() => {
     if (Platform.OS !== "android") return;
-    pulseNativeGlassBackdrop(480);
+    const currentSpeed = animationSpeedSv.get();
+    const scrimTiming = {
+      ...ARRANGEMENT_SCRIM_TIMING,
+      duration: scaleAnimationDuration(ARRANGEMENT_SCRIM_TIMING.duration, currentSpeed),
+    };
+    const reducedTiming = {
+      ...ARRANGEMENT_REDUCED_TIMING,
+      duration: scaleAnimationDuration(ARRANGEMENT_REDUCED_TIMING.duration, currentSpeed),
+    };
+    const sheetSpring = scaleSpringConfig(ARRANGEMENT_SHEET_SPRING, currentSpeed);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(480, currentSpeed));
     cancelAnimation(sheetTranslateY);
     cancelAnimation(sheetOpacity);
     cancelAnimation(scrimOpacity);
     const notifyExited = () => onExitedRef.current?.();
     if (props.open) {
-      scrimOpacity.set(withTiming(1, ARRANGEMENT_SCRIM_TIMING));
+      scrimOpacity.set(withTiming(1, scrimTiming));
       if (reduceMotion) {
         sheetTranslateY.set(0);
-        sheetOpacity.set(withTiming(1, ARRANGEMENT_REDUCED_TIMING));
+        sheetOpacity.set(withTiming(1, reducedTiming));
       } else {
         sheetOpacity.set(1);
-        sheetTranslateY.set(withSpring(0, ARRANGEMENT_SHEET_SPRING));
+        sheetTranslateY.set(withSpring(0, sheetSpring));
       }
       return;
     }
-    scrimOpacity.set(withTiming(0, ARRANGEMENT_SCRIM_TIMING));
+    scrimOpacity.set(withTiming(0, scrimTiming));
     if (reduceMotion) {
       sheetOpacity.set(
-        withTiming(0, ARRANGEMENT_REDUCED_TIMING, (finished) => {
+        withTiming(0, reducedTiming, (finished) => {
           if (finished) runOnJS(notifyExited)();
         }),
       );
       return;
     }
     sheetTranslateY.set(
-      withSpring(
-        sheetHeightSv.get(),
-        { ...ARRANGEMENT_SHEET_SPRING, overshootClamping: true },
-        (finished) => {
-          if (finished) runOnJS(notifyExited)();
-        },
-      ),
+      withSpring(sheetHeightSv.get(), { ...sheetSpring, overshootClamping: true }, (finished) => {
+        if (finished) runOnJS(notifyExited)();
+      }),
     );
-  }, [props.open, reduceMotion, scrimOpacity, sheetHeightSv, sheetOpacity, sheetTranslateY]);
+  }, [
+    animationSpeedSv,
+    props.open,
+    reduceMotion,
+    scrimOpacity,
+    sheetHeightSv,
+    sheetOpacity,
+    sheetTranslateY,
+  ]);
 
   const { onClose } = props;
   useHardwareBack(Platform.OS === "android" && props.open, () => {
@@ -345,7 +375,9 @@ function ThreadArrangementSheet(props: {
       "worklet";
       cancelAnimation(sheetTranslateY);
       dragStartY.set(sheetTranslateY.get());
-      runOnJS(pulseArrangementBackdrop)(600);
+      runOnJS(pulseArrangementBackdrop)(
+        Math.max(600, scaleAnimationDuration(600, animationSpeedSv.get())),
+      );
     },
     onUpdate: (event) => {
       "worklet";
@@ -356,16 +388,25 @@ function ThreadArrangementSheet(props: {
     },
     onDeactivate: (event) => {
       "worklet";
+      const currentSpeed = animationSpeedSv.get();
+      const scrimTiming = {
+        ...ARRANGEMENT_SCRIM_TIMING,
+        duration: scaleAnimationDuration(ARRANGEMENT_SCRIM_TIMING.duration, currentSpeed),
+      };
+      const reducedTiming = {
+        ...ARRANGEMENT_REDUCED_TIMING,
+        duration: scaleAnimationDuration(ARRANGEMENT_REDUCED_TIMING.duration, currentSpeed),
+      };
       const maxOffset = sheetHeightSv.get();
       const current = sheetTranslateY.get();
       const shouldDismiss =
         !event.canceled && (event.velocityY > 650 || current > maxOffset * 0.28);
-      runOnJS(pulseArrangementBackdrop)(440);
+      runOnJS(pulseArrangementBackdrop)(scaleAnimationDuration(440, currentSpeed));
       if (shouldDismiss) {
-        scrimOpacity.set(withTiming(0, ARRANGEMENT_SCRIM_TIMING));
+        scrimOpacity.set(withTiming(0, scrimTiming));
         if (reduceMotionSv.get()) {
           sheetOpacity.set(
-            withTiming(0, ARRANGEMENT_REDUCED_TIMING, (finished) => {
+            withTiming(0, reducedTiming, (finished) => {
               if (finished) runOnJS(onClose)();
             }),
           );
@@ -374,7 +415,10 @@ function ThreadArrangementSheet(props: {
           sheetTranslateY.set(
             withSpring(
               maxOffset,
-              { ...ARRANGEMENT_SHEET_SPRING, velocity, overshootClamping: true },
+              scaleSpringConfig(
+                { ...ARRANGEMENT_SHEET_SPRING, velocity, overshootClamping: true },
+                currentSpeed,
+              ),
               (finished) => {
                 if (finished) runOnJS(onClose)();
               },
@@ -383,9 +427,11 @@ function ThreadArrangementSheet(props: {
         }
         return;
       }
-      scrimOpacity.set(withTiming(1, ARRANGEMENT_SCRIM_TIMING));
+      scrimOpacity.set(withTiming(1, scrimTiming));
       const velocity = event.canceled ? 0 : Math.min(4_500, Math.max(-4_500, event.velocityY));
-      sheetTranslateY.set(withSpring(0, { ...ARRANGEMENT_SHEET_SPRING, velocity }));
+      sheetTranslateY.set(
+        withSpring(0, scaleSpringConfig({ ...ARRANGEMENT_SHEET_SPRING, velocity }, currentSpeed)),
+      );
     },
   });
 
@@ -718,8 +764,7 @@ function ThreadArrangementSheet(props: {
           getFixedItemSize={(row) => row.height}
           renderItem={({ item }) => {
             const thread = item.thread;
-            const previewTop =
-              item.key === sourceRow?.key ? undefined : previewTops?.get(item.key);
+            const previewTop = item.key === sourceRow?.key ? undefined : previewTops?.get(item.key);
             const planner =
               item.section === "pinned" || item.section === "active"
                 ? planners[item.section]

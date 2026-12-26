@@ -44,6 +44,8 @@ import {
   useNativeLayoutMetrics,
 } from "../native/native-layout-metrics";
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
+import { useAppAnimationSpeed } from "../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../lib/liquidGlass";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import {
@@ -91,6 +93,13 @@ export function useCompactComposerEditor(
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const composerSpring = scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed);
+  const reducedFadeMs = scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed);
+  const transitionDurationMs = scaleAnimationDuration(
+    COMPOSER_TRANSITION_DURATION_MS,
+    animationSpeed,
+  );
   const isAndroid = Platform.OS === "android";
   const alwaysExpanded = options?.alwaysExpanded === true;
   const hasValue = typeof value === "boolean" ? value : value.length > 0;
@@ -133,18 +142,28 @@ export function useCompactComposerEditor(
     if (isAndroid) {
       expansion.set(
         reducedMotion
-          ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-          : withSpring(target, COMPOSER_SPRING_CONFIG),
+          ? withTiming(target, { duration: reducedFadeMs })
+          : withSpring(target, composerSpring),
       );
       return;
     }
     expansion.set(
       withTiming(target, {
-        duration: COMPOSER_TRANSITION_DURATION_MS,
+        duration: transitionDurationMs,
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [animate, expansion, expansionTarget, isAndroid, reducedMotion, target]);
+  }, [
+    animate,
+    composerSpring,
+    expansion,
+    expansionTarget,
+    isAndroid,
+    reducedFadeMs,
+    reducedMotion,
+    target,
+    transitionDurationMs,
+  ]);
   const resolvedTargetRowHeight =
     isAndroid && typeof overrideRowHeight === "number" ? overrideRowHeight : targetRowHeight;
   const animatedRowHeight = useDerivedValue(() => {
@@ -152,7 +171,7 @@ export function useCompactComposerEditor(
       return compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value;
     }
     if (!animate || reducedMotion) return resolvedTargetRowHeight;
-    return withSpring(resolvedTargetRowHeight, COMPOSER_SPRING_CONFIG);
+    return withSpring(resolvedTargetRowHeight, composerSpring);
   });
   const editorStyle = useAnimatedStyle(() => {
     const compactInsets = compactEditorInsets({
@@ -217,8 +236,8 @@ export function useCompactComposerEditor(
     // are revealed directly by the moving clip edge driven by `expansion` (no delayed FadeIn pop).
     toolbarControlsEntering:
       !isAndroid && animate && isExpanded
-        ? FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS / 2)
-            .duration(COMPOSER_TRANSITION_DURATION_MS / 2)
+        ? FadeIn.delay(Math.round(transitionDurationMs / 2))
+            .duration(Math.round(transitionDurationMs / 2))
             .reduceMotion(ReduceMotion.System)
         : undefined,
     editorStyle,
@@ -270,28 +289,29 @@ export function useCompactComposerEditor(
 
 export const COMPOSER_TRANSITION_DURATION_MS = 220;
 // Side panes animate dock width; nested horizontal transitions would make the surface trail the toolbar.
-const composerHeightTransition: LayoutAnimationFunction = (values) => {
-  "worklet";
-  const timing = {
-    duration: COMPOSER_TRANSITION_DURATION_MS,
-    reduceMotion: ReduceMotion.System,
+function createComposerHeightTransition(duration: number): LayoutAnimationFunction {
+  return (values) => {
+    "worklet";
+    const timing = {
+      duration,
+      reduceMotion: ReduceMotion.System,
+    };
+    return {
+      initialValues: {
+        originX: values.targetOriginX,
+        originY: values.currentOriginY,
+        width: values.targetWidth,
+        height: values.currentHeight,
+      },
+      animations: {
+        originX: values.targetOriginX,
+        originY: withTiming(values.targetOriginY, timing),
+        width: values.targetWidth,
+        height: withTiming(values.targetHeight, timing),
+      },
+    };
   };
-  return {
-    initialValues: {
-      originX: values.targetOriginX,
-      originY: values.currentOriginY,
-      width: values.targetWidth,
-      height: values.currentHeight,
-    },
-    animations: {
-      originX: values.targetOriginX,
-      originY: withTiming(values.targetOriginY, timing),
-      width: values.targetWidth,
-      height: withTiming(values.targetHeight, timing),
-    },
-  };
-};
-const COMPOSER_LAYOUT_TRANSITION = Platform.OS === "android" ? undefined : composerHeightTransition;
+}
 // Share of the one-row composer the draft keeps; a long model name truncates first.
 export const INLINE_EDITOR_MIN_WIDTH = "40%";
 const INLINE_EDITOR_HEIGHT = 36;
@@ -385,6 +405,7 @@ function useComposerEnergyFade(
   energy: ComposerEnergySpec | null | undefined,
   reducedMotion: boolean,
 ) {
+  const animationSpeed = useAppAnimationSpeed();
   const activeGlow: ActiveGlowEnergy | null =
     energy && energy.variant !== null && energy.colors.length >= 2
       ? { ...energy, variant: energy.variant }
@@ -440,7 +461,10 @@ function useComposerEnergyFade(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades composer glow opacity on the UI thread and unmounts after fade-out
   useEffect(() => {
     if (!glowMounted) return;
-    const duration = reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS;
+    const duration = scaleAnimationDuration(
+      reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS,
+      animationSpeed,
+    );
     const target = glowActive ? 1 : 0;
     glowOpacity.set(
       withTiming(
@@ -453,7 +477,7 @@ function useComposerEnergyFade(
         },
       ),
     );
-  }, [glowActive, glowGeneration, glowMounted, glowOpacity, reducedMotion]);
+  }, [animationSpeed, glowActive, glowGeneration, glowMounted, glowOpacity, reducedMotion]);
 
   const borderActive = activeBorder !== null;
   const borderMounted = borderSlot.color !== null;
@@ -461,7 +485,10 @@ function useComposerEnergyFade(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades static effort border opacity on the UI thread and unmounts after fade-out
   useEffect(() => {
     if (!borderMounted) return;
-    const duration = reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS;
+    const duration = scaleAnimationDuration(
+      reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS,
+      animationSpeed,
+    );
     const target = borderActive ? 1 : 0;
     borderOpacity.set(
       withTiming(
@@ -474,7 +501,7 @@ function useComposerEnergyFade(
         },
       ),
     );
-  }, [borderActive, borderGeneration, borderMounted, borderOpacity, reducedMotion]);
+  }, [animationSpeed, borderActive, borderGeneration, borderMounted, borderOpacity, reducedMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending energy fade animations on unmount
   useEffect(
@@ -525,6 +552,8 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const composerSpring = scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed);
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
@@ -548,7 +577,7 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
     }
     if (Math.abs(measuredHeight.get() - nextHeight) < 0.5) return;
     measuredHeight.set(
-      shouldAnimate && !reducedMotion ? withSpring(nextHeight, COMPOSER_SPRING_CONFIG) : nextHeight,
+      shouldAnimate && !reducedMotion ? withSpring(nextHeight, composerSpring) : nextHeight,
     );
   };
 
@@ -692,13 +721,18 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const transitionDurationMs = scaleAnimationDuration(
+    COMPOSER_TRANSITION_DURATION_MS,
+    animationSpeed,
+  );
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
   const animatedBorderRadius = useDerivedValue(() =>
     shouldAnimate
       ? withTiming(targetBorderRadius, {
-          duration: COMPOSER_TRANSITION_DURATION_MS,
+          duration: transitionDurationMs,
           reduceMotion: ReduceMotion.System,
         })
       : targetBorderRadius,
@@ -708,7 +742,9 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
     borderRadius: animatedBorderRadius.value,
     ...(borderCurve ? { borderCurve } : {}),
   }));
-  const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const layoutTransition = shouldAnimate
+    ? createComposerHeightTransition(transitionDurationMs)
+    : undefined;
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
   const auraColor = energyFade.glow?.colors[0];
 

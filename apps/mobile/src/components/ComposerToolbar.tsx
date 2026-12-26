@@ -29,7 +29,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useAppAnimationSpeed } from "../lib/appAnimationSpeed";
 import { cn } from "../lib/cn";
+import { scaleAnimationDuration, scaleSpringConfig } from "../lib/liquidGlass";
 import {
   GLASS_BUBBLE_SPRING_CONFIG,
   REDUCED_MOTION_FADE_MS,
@@ -47,7 +49,7 @@ import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
-const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
+const INLINE_CONTROL_LABEL_ENTER_MS = 160;
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -79,6 +81,11 @@ export function ComposerInlineControl(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed);
+  const labelEntering = FadeIn.duration(
+    scaleAnimationDuration(INLINE_CONTROL_LABEL_ENTER_MS, animationSpeed),
+  );
   const isAndroid = Platform.OS === "android";
   const interactive = !props.disabled && !props.static;
   const pressScale = useSharedValue(1);
@@ -138,14 +145,12 @@ export function ComposerInlineControl(props: {
         onPress={props.onPress}
         onPressIn={() => {
           if (interactive && !reducedMotion) {
-            pressScale.set(
-              withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
-            );
+            pressScale.set(withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, pressSpring));
           }
         }}
         onPressOut={() => {
           if (!reducedMotion) {
-            pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+            pressScale.set(withSpring(1, pressSpring));
           }
         }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -176,9 +181,7 @@ export function ComposerInlineControl(props: {
           <Animated.View
             className="min-w-0 shrink overflow-hidden"
             entering={
-              !usesEdgeReveal && animatesLabel && !reducedMotion
-                ? INLINE_CONTROL_LABEL_ENTERING
-                : undefined
+              !usesEdgeReveal && animatesLabel && !reducedMotion ? labelEntering : undefined
             }
             style={revealsLabelEdge ? labelRevealStyle : undefined}
           >
@@ -392,6 +395,13 @@ export function ComposerActionButton(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const bubbleSpring = scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed);
+  const reducedFadeMs = scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed);
+  const iconTransitionMs = scaleAnimationDuration(
+    COMPOSER_ACTION_ICON_TRANSITION_MS,
+    animationSpeed,
+  );
   const isAndroid = Platform.OS === "android";
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const iconSize = props.size === "large" ? Math.round(20 * scale) : smallIconSize;
@@ -457,7 +467,7 @@ export function ComposerActionButton(props: {
       iconMorph.set(
         withTiming(
           1,
-          { duration: REDUCED_MOTION_FADE_MS, reduceMotion: ReduceMotion.System },
+          { duration: reducedFadeMs, reduceMotion: ReduceMotion.System },
           (finished) => {
             if (finished) runOnJS(clearPreviousIcon)(generation);
           },
@@ -467,13 +477,13 @@ export function ComposerActionButton(props: {
     }
     iconMorph.set(
       isAndroid
-        ? withSpring(1, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
+        ? withSpring(1, bubbleSpring, (finished) => {
             if (finished) runOnJS(clearPreviousIcon)(generation);
           })
         : withTiming(
             1,
             {
-              duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+              duration: iconTransitionMs,
               easing: Easing.out(Easing.cubic),
               reduceMotion: ReduceMotion.System,
             },
@@ -483,11 +493,14 @@ export function ComposerActionButton(props: {
           ),
     );
   }, [
+    bubbleSpring,
     clearPreviousIcon,
     iconMorph,
     iconTransition.generation,
     iconTransition.previousIcon,
+    iconTransitionMs,
     isAndroid,
+    reducedFadeMs,
     reducedMotion,
   ]);
 
@@ -504,14 +517,14 @@ export function ComposerActionButton(props: {
     const target = isPrimaryActive ? 1 : 0;
     if (reducedMotion) {
       return withTiming(target, {
-        duration: REDUCED_MOTION_FADE_MS,
+        duration: reducedFadeMs,
         reduceMotion: ReduceMotion.System,
       });
     }
     return isAndroid
-      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      ? withSpring(target, bubbleSpring)
       : withTiming(target, {
-          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          duration: iconTransitionMs,
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         });
@@ -520,14 +533,14 @@ export function ComposerActionButton(props: {
     const target = isDanger ? 1 : 0;
     if (reducedMotion) {
       return withTiming(target, {
-        duration: REDUCED_MOTION_FADE_MS,
+        duration: reducedFadeMs,
         reduceMotion: ReduceMotion.System,
       });
     }
     return isAndroid
-      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      ? withSpring(target, bubbleSpring)
       : withTiming(target, {
-          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          duration: iconTransitionMs,
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         });
@@ -536,14 +549,14 @@ export function ComposerActionButton(props: {
     const target = fadeIcon ? 0.38 : 1;
     if (reducedMotion) {
       return withTiming(target, {
-        duration: REDUCED_MOTION_FADE_MS,
+        duration: reducedFadeMs,
         reduceMotion: ReduceMotion.System,
       });
     }
     return isAndroid
-      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      ? withSpring(target, bubbleSpring)
       : withTiming(target, {
-          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          duration: iconTransitionMs,
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         });
@@ -589,12 +602,12 @@ export function ComposerActionButton(props: {
       }}
       onPressIn={() => {
         if (!reducedMotion && !props.disabled) {
-          pressScale.set(withSpring(COMPOSER_ACTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG));
+          pressScale.set(withSpring(COMPOSER_ACTION_PRESS_SCALE, bubbleSpring));
         }
       }}
       onPressOut={() => {
         if (!reducedMotion) {
-          pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+          pressScale.set(withSpring(1, bubbleSpring));
         }
       }}
       onLongPress={props.onLongPress}
@@ -667,6 +680,8 @@ export function ComposerToolbarButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the toolbar button press spring on unmount
   useEffect(
@@ -699,14 +714,12 @@ export function ComposerToolbarButton(props: {
         onPress={props.onPress}
         onPressIn={() => {
           if (!reducedMotion && !props.disabled) {
-            pressScale.set(
-              withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
-            );
+            pressScale.set(withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, pressSpring));
           }
         }}
         onPressOut={() => {
           if (!reducedMotion) {
-            pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+            pressScale.set(withSpring(1, pressSpring));
           }
         }}
         className={cn(

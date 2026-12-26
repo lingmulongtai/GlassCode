@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -13,7 +13,9 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
+import { scaleSpringConfig } from "../../lib/liquidGlass";
 import { AppText } from "./AppText";
 import {
   SEGMENTED_CONTROL_SPRING_CONFIG,
@@ -47,6 +49,7 @@ function buildHorizontalScrubGesture(input: {
   readonly segmentWidths: ReadonlyArray<number>;
   readonly selectedIndex: number;
   readonly reduceMotion: boolean;
+  readonly animationSpeedSv: SharedValue<number>;
   readonly dragPosition: SharedValue<number | null>;
   readonly animatedIndex: SharedValue<number>;
   readonly lastScrubIndex: SharedValue<number>;
@@ -62,6 +65,7 @@ function buildHorizontalScrubGesture(input: {
     segmentWidths,
     selectedIndex,
     reduceMotion,
+    animationSpeedSv,
     dragPosition,
     animatedIndex,
     lastScrubIndex,
@@ -106,7 +110,11 @@ function buildHorizontalScrubGesture(input: {
       animatedIndex.set(releasePosition);
       dragPosition.set(null);
       lastScrubIndex.set(-1);
-      animatedIndex.set(reduceMotion ? finalSlot : withSpring(finalSlot, THUMB_SPRING_CONFIG));
+      animatedIndex.set(
+        reduceMotion
+          ? finalSlot
+          : withSpring(finalSlot, scaleSpringConfig(THUMB_SPRING_CONFIG, animationSpeedSv.get())),
+      );
       runOnJS(onScrubCommit)(finalSlot);
     })
     .onFinalize((_, success) => {
@@ -116,7 +124,11 @@ function buildHorizontalScrubGesture(input: {
         animatedIndex.set(lingering);
         dragPosition.set(null);
         const fallback = selectedIndex >= 0 ? selectedIndex : 0;
-        animatedIndex.set(reduceMotion ? fallback : withSpring(fallback, THUMB_SPRING_CONFIG));
+        animatedIndex.set(
+          reduceMotion
+            ? fallback
+            : withSpring(fallback, scaleSpringConfig(THUMB_SPRING_CONFIG, animationSpeedSv.get())),
+        );
       }
       lastScrubIndex.set(-1);
       if (!success) {
@@ -143,6 +155,12 @@ export function SegmentedControl<Value extends string | number>(
   const { width } = layout;
   const innerWidth = Math.max(0, width - SEGMENTED_CONTROL_TRACK_PADDING * 2);
   const reduceMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread scrub spring worklets
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
   const activeWidths = measured.key === optionsKey ? measured.widths : {};
   const allMeasured =
@@ -179,9 +197,11 @@ export function SegmentedControl<Value extends string | number>(
     previousSelectedIndexRef.current = selectedIndex;
     if (dragPosition.get() !== null) return;
     animatedIndex.set(
-      reduceMotion ? selectedIndex : withSpring(selectedIndex, THUMB_SPRING_CONFIG),
+      reduceMotion
+        ? selectedIndex
+        : withSpring(selectedIndex, scaleSpringConfig(THUMB_SPRING_CONFIG, animationSpeedSv.get())),
     );
-  }, [animatedIndex, dragPosition, reduceMotion, scrubCommit, selectedIndex]);
+  }, [animatedIndex, animationSpeedSv, dragPosition, reduceMotion, scrubCommit, selectedIndex]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active thumb spring animation on unmount
   useEffect(
@@ -241,6 +261,7 @@ export function SegmentedControl<Value extends string | number>(
     segmentWidths,
     selectedIndex,
     reduceMotion,
+    animationSpeedSv,
     dragPosition,
     animatedIndex,
     lastScrubIndex,

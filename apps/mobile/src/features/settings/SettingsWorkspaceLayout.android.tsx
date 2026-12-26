@@ -41,7 +41,8 @@ import {
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../lib/afterInteractions";
-import { scaleAnimationDuration } from "../../lib/liquidGlass";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import {
   nativeArgbColor,
@@ -61,7 +62,6 @@ import { WorkspacePaneDivider } from "../layout/workspace-pane-divider";
 import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTabsProvider";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
-import { useOptionalLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
 import {
   useAndroidFloatingTabs,
   useAppearancePreferences,
@@ -199,8 +199,7 @@ function AndroidSettingsStackStage({
   const hasBase = base !== undefined;
   const depthOffset = hasBase ? 1 : 0;
   const targetDepth = hasBase ? entries.length : Math.max(0, entries.length - 1);
-  const glass = useOptionalLiquidGlass();
-  const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
+  const animationSpeed = useAppAnimationSpeed();
   const isRtl = I18nManager.isRTL;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
@@ -352,6 +351,7 @@ function AndroidSettingsStackStage({
   const canSwipeBack =
     swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true && !topPrevented;
   const snapDuration = scaleAnimationDuration(STACK_SNAP_DURATION_MS, animationSpeed);
+  const dragStartPulseDuration = Math.max(640, scaleAnimationDuration(640, animationSpeed));
 
   const swipeBackGesture = androidSettingsSwipeBackGestureConfig(isRtl);
   const panGesture = createPanGesture()
@@ -365,7 +365,7 @@ function AndroidSettingsStackStage({
       cancelAnimation(depthSv);
       dragStartDepthSv.set(depthSv.get());
       pendingDepthSv.set(-1);
-      runOnJS(pulseSettingsBackdrop)(640);
+      runOnJS(pulseSettingsBackdrop)(dragStartPulseDuration);
       if (hasBase && targetDepthSv.get() === 1) {
         runOnJS(notifyHomeReappearing)();
       }
@@ -614,6 +614,7 @@ export function SettingsWorkspaceLayout(props: {
 export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidth?: number }) {
   const gt = useGT();
   const root = useAndroidWorkspaceRoot();
+  const animationSpeed = useAppAnimationSpeed();
   const { layout, sidebarResizeBounds, setPrimarySidebarWidth, resetPrimarySidebarWidth } =
     useAdaptiveWorkspaceLayout();
   const tabletSide = useTabletNavigationSide();
@@ -670,14 +671,16 @@ export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidt
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes glass backdrop sampling when split Settings enters or exits
   useEffect(() => {
     if (!layout.usesSplitView) return;
-    pulseNativeGlassBackdrop(split ? 400 : 360);
-  }, [layout.usesSplitView, split]);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(split ? 400 : 360, animationSpeed));
+  }, [animationSpeed, layout.usesSplitView, split]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Settings split sidebar width synced with workspace layout changes
   useEffect(() => {
     if (settingsSidebarResizing) return;
-    renderedSettingsSidebarWidth.set(withSpring(targetSidebarWidth, WORKSPACE_PANE_SPRING));
-  }, [renderedSettingsSidebarWidth, settingsSidebarResizing, targetSidebarWidth]);
+    renderedSettingsSidebarWidth.set(
+      withSpring(targetSidebarWidth, scaleSpringConfig(WORKSPACE_PANE_SPRING, animationSpeed)),
+    );
+  }, [animationSpeed, renderedSettingsSidebarWidth, settingsSidebarResizing, targetSidebarWidth]);
 
   const settingsSidebarAnimatedStyle = useAnimatedStyle(() => ({
     width: renderedSettingsSidebarWidth.value,

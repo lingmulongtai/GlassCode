@@ -227,7 +227,9 @@ import {
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
+import { getAppAnimationSpeed, useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import {
   assetImageCacheKey,
   buildProxyImageSource,
@@ -264,6 +266,7 @@ import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeIn,
   FadeInDown,
@@ -291,7 +294,6 @@ import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
-  type MarkdownImageRequest,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
@@ -469,12 +471,7 @@ import {
 } from "../files/filePath";
 import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
-import {
-  fileChipClipboardPath,
-  fileChipMenu,
-  resolveFileChipTarget,
-  type FileChipTarget,
-} from "./fileChipMenu";
+import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
 import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
@@ -5975,27 +5972,70 @@ function DisclosureRow(props: {
     const anchor = state.positionAtIndex(layout.anchorIndex);
     return anchor === undefined ? 0 : previous - (position - anchor);
   };
+  const animationSpeed = useAppAnimationSpeed();
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
   const entering = !!layout && previous === undefined;
+  const targetOpacity = props.dimmed ? 0.76 : 1;
+  const rowOpacity = useSharedValue(entering && !layout.playing ? 0 : targetOpacity);
+  const rowTranslateY = useSharedValue(layout ? offset : 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives disclosure row fade and reflow on the UI thread scaled by app animation speed rather than OS-scaled CSS transitions
+  useLayoutEffect(() => {
+    cancelAnimation(rowOpacity);
+    cancelAnimation(rowTranslateY);
+    if (!layout) {
+      rowOpacity.set(targetOpacity);
+      rowTranslateY.set(0);
+      return;
+    }
+    if (!layout.playing) {
+      rowOpacity.set(entering ? 0 : targetOpacity);
+      rowTranslateY.set(offset);
+      return;
+    }
+    if (entering) {
+      rowTranslateY.set(0);
+      const delayMs = scaleAnimationDuration(DISCLOSURE_DETAIL_DELAY_MS, animationSpeed);
+      const fadeDurationMs = scaleAnimationDuration(DISCLOSURE_DETAIL_FADE_MS, animationSpeed);
+      const timer = setTimeout(() => {
+        rowOpacity.set(
+          withTiming(targetOpacity, {
+            duration: fadeDurationMs,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+      }, delayMs);
+      return () => clearTimeout(timer);
+    }
+    rowOpacity.set(targetOpacity);
+    rowTranslateY.set(
+      withTiming(0, {
+        duration: scaleAnimationDuration(THREAD_DISCLOSURE_TRANSITION_MS, animationSpeed),
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+  }, [animationSpeed, entering, layout, offset, rowOpacity, rowTranslateY, targetOpacity]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active disclosure animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(rowOpacity);
+      cancelAnimation(rowTranslateY);
+    },
+    [rowOpacity, rowTranslateY],
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: rowOpacity.value,
+    transform: [{ translateY: rowTranslateY.value }],
+  }));
+
   return (
     <Animated.View
       collapsable={false}
-      style={
-        layout
-          ? {
-              opacity: entering && !layout.playing ? 0 : props.dimmed ? 0.76 : 1,
-              transform: [{ translateY: offset }],
-              transitionProperty: layout?.playing ? (entering ? "opacity" : "transform") : "none",
-              transitionDuration: entering
-                ? DISCLOSURE_DETAIL_FADE_MS
-                : THREAD_DISCLOSURE_TRANSITION_MS,
-              transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
-              transitionTimingFunction: "ease-out",
-            }
-          : props.dimmed
-            ? SYNC_DIMMED_STYLE
-            : undefined
-      }
+      style={layout ? animatedStyle : props.dimmed ? SYNC_DIMMED_STYLE : undefined}
     >
       {props.children}
     </Animated.View>
@@ -6926,13 +6966,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           const playing = { ...motion, playing: true };
           disclosureMotionRef.current = playing;
           setDisclosureLayout(playing);
+          const disclosureSpeed = getAppAnimationSpeed();
           disclosureMotionTimer.current = setTimeout(
             () => {
               disclosureMotionRef.current = null;
               setDisclosureLayout(null);
               disclosureMotionTimer.current = null;
             },
-            DISCLOSURE_DETAIL_DELAY_MS + DISCLOSURE_DETAIL_FADE_MS + 16,
+            Math.max(
+              scaleAnimationDuration(DISCLOSURE_DETAIL_DELAY_MS, disclosureSpeed) +
+                scaleAnimationDuration(DISCLOSURE_DETAIL_FADE_MS, disclosureSpeed),
+              scaleAnimationDuration(THREAD_DISCLOSURE_TRANSITION_MS, disclosureSpeed),
+            ) + 16,
           );
         }
         disclosureSettleFrameRef.current = null;

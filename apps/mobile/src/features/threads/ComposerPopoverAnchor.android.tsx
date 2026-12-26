@@ -30,8 +30,10 @@ import {
   type GlassMorphFrame,
 } from "../../components/ui/glassMorph";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { ComposerCommandPopoverHostedGlassContext } from "./ComposerCommandPopover";
 import { useComposerPopoverHost } from "./ComposerPopoverHost";
 import {
@@ -110,6 +112,7 @@ function AndroidComposerPopoverSurface(props: {
     onCloseComplete,
     children,
   } = props;
+  const animationSpeed = useAppAnimationSpeed();
 
   const [measuredContentHeight, setMeasuredContentHeight] = useState<number | null>(null);
   const measuredHeightRef = useRef<number | null>(null);
@@ -232,6 +235,14 @@ function AndroidComposerPopoverSurface(props: {
       finalFrame,
     };
 
+    const scaledOpenSpring = scaleSpringConfig(POPOVER_MOTION.openSpring, animationSpeed);
+    const scaledCloseSpring = scaleSpringConfig(POPOVER_MOTION.closeSpring, animationSpeed);
+    const scaledResizeSpring = scaleSpringConfig(POPOVER_MOTION.resizeSpring, animationSpeed);
+    const reducedFadeDuration = scaleAnimationDuration(
+      GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+      animationSpeed,
+    );
+
     if (phase === "closing") {
       const closingSessionId = sessionId;
       cancelAnimation(panelOpacity);
@@ -254,7 +265,7 @@ function AndroidComposerPopoverSurface(props: {
         contentOffsetY.set(0);
         contentOpacity.set(
           withTiming(0, {
-            duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+            duration: reducedFadeDuration,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -263,7 +274,7 @@ function AndroidComposerPopoverSurface(props: {
           withTiming(
             0,
             {
-              duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+              duration: reducedFadeDuration,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
@@ -276,7 +287,10 @@ function AndroidComposerPopoverSurface(props: {
       }
 
       const fadeTiming = {
-        duration: GLASS_MORPH_CONSTANTS.closeContentFadeDurationMs,
+        duration: scaleAnimationDuration(
+          GLASS_MORPH_CONSTANTS.closeContentFadeDurationMs,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       };
@@ -284,9 +298,12 @@ function AndroidComposerPopoverSurface(props: {
       contentOffsetY.set(withTiming(revealOffset.y * 0.5, fadeTiming));
       panelOpacity.set(
         withDelay(
-          GLASS_MORPH_CONSTANTS.closeDematerializeDelayMs,
+          scaleAnimationDuration(GLASS_MORPH_CONSTANTS.closeDematerializeDelayMs, animationSpeed),
           withTiming(0, {
-            duration: GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+            duration: scaleAnimationDuration(
+              GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+              animationSpeed,
+            ),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -319,8 +336,8 @@ function AndroidComposerPopoverSurface(props: {
       };
       const springClose = (target: number, attachCallback: boolean) =>
         attachCallback
-          ? withSpring(target, POPOVER_MOTION.closeSpring, handleCloseSettled)
-          : withSpring(target, POPOVER_MOTION.closeSpring);
+          ? withSpring(target, scaledCloseSpring, handleCloseSettled)
+          : withSpring(target, scaledCloseSpring);
 
       frameLeft.set(springClose(startFrame.left, dominantAxis === "left"));
       frameTop.set(springClose(startFrame.top, dominantAxis === "top"));
@@ -363,7 +380,7 @@ function AndroidComposerPopoverSurface(props: {
         contentOpacity.set(1);
       } else {
         const reducedTiming = {
-          duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+          duration: reducedFadeDuration,
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         };
@@ -374,11 +391,11 @@ function AndroidComposerPopoverSurface(props: {
     }
 
     if (isDynamicResize) {
-      frameLeft.set(withSpring(finalFrame.left, POPOVER_MOTION.resizeSpring));
-      frameTop.set(withSpring(finalFrame.top, POPOVER_MOTION.resizeSpring));
-      frameWidth.set(withSpring(finalFrame.width, POPOVER_MOTION.resizeSpring));
-      frameHeight.set(withSpring(finalFrame.height, POPOVER_MOTION.resizeSpring));
-      frameRadius.set(withSpring(finalFrame.cornerRadius, POPOVER_MOTION.resizeSpring));
+      frameLeft.set(withSpring(finalFrame.left, scaledResizeSpring));
+      frameTop.set(withSpring(finalFrame.top, scaledResizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, scaledResizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, scaledResizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, scaledResizeSpring));
       return;
     }
 
@@ -400,31 +417,39 @@ function AndroidComposerPopoverSurface(props: {
     }
 
     // Omit cancelAnimation on frame SharedValues so interrupted reopens carry velocity smoothly.
-    frameLeft.set(withSpring(finalFrame.left, POPOVER_MOTION.openSpring));
-    frameTop.set(withSpring(finalFrame.top, POPOVER_MOTION.openSpring));
-    frameWidth.set(withSpring(finalFrame.width, POPOVER_MOTION.openSpring));
-    frameHeight.set(withSpring(finalFrame.height, POPOVER_MOTION.openSpring));
-    frameRadius.set(withSpring(finalFrame.cornerRadius, POPOVER_MOTION.openSpring));
-    morphProgress.set(withSpring(1, POPOVER_MOTION.openSpring));
+    frameLeft.set(withSpring(finalFrame.left, scaledOpenSpring));
+    frameTop.set(withSpring(finalFrame.top, scaledOpenSpring));
+    frameWidth.set(withSpring(finalFrame.width, scaledOpenSpring));
+    frameHeight.set(withSpring(finalFrame.height, scaledOpenSpring));
+    frameRadius.set(withSpring(finalFrame.cornerRadius, scaledOpenSpring));
+    morphProgress.set(withSpring(1, scaledOpenSpring));
 
     panelOpacity.set(
       withTiming(1, {
-        duration: GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+        duration: scaleAnimationDuration(
+          GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
     );
 
-    const revealDelayMs = isFirstOpen
+    const rawRevealDelayMs = isFirstOpen
       ? GLASS_MORPH_CONSTANTS.openContentDelayMs
       : deriveOpenContentDelayMs(morphProgress.get());
+    const revealDelayMs =
+      rawRevealDelayMs > 0 ? scaleAnimationDuration(rawRevealDelayMs, animationSpeed) : 0;
     const delayReveal = (animation: number) =>
       revealDelayMs > 0 ? withDelay(revealDelayMs, animation) : animation;
 
     contentOpacity.set(
       delayReveal(
         withTiming(1, {
-          duration: GLASS_MORPH_CONSTANTS.openContentFadeDurationMs,
+          duration: scaleAnimationDuration(
+            GLASS_MORPH_CONSTANTS.openContentFadeDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -433,7 +458,10 @@ function AndroidComposerPopoverSurface(props: {
     contentOffsetY.set(
       delayReveal(
         withTiming(0, {
-          duration: GLASS_MORPH_CONSTANTS.openContentOffsetDurationMs,
+          duration: scaleAnimationDuration(
+            GLASS_MORPH_CONSTANTS.openContentOffsetDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -442,6 +470,7 @@ function AndroidComposerPopoverSurface(props: {
   }, [
     anchorPin.pinX,
     anchorPin.pinY,
+    animationSpeed,
     contentOffsetY,
     contentOpacity,
     finalFrame,

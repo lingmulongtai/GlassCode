@@ -18,7 +18,9 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 
 const DOCK_MOTION = {
   openSpring: {
@@ -61,6 +63,7 @@ export function AndroidGlassDockReveal(props: {
   readonly children: ReactNode;
 }) {
   const reduceMotion = useReduceMotionEnabled();
+  const animationSpeed = useAppAnimationSpeed();
   const [session, setSession] = useState<DockSession>(() => ({
     phase: props.visible && props.children != null ? "open" : "closed",
     sessionId: props.visible && props.children != null ? allocateDockSessionId() : 0,
@@ -164,6 +167,14 @@ export function AndroidGlassDockReveal(props: {
       height: measuredHeight,
     };
 
+    const scaledOpenSpring = scaleSpringConfig(DOCK_MOTION.openSpring, animationSpeed);
+    const scaledCloseSpring = scaleSpringConfig(DOCK_MOTION.closeSpring, animationSpeed);
+    const scaledResizeSpring = scaleSpringConfig(DOCK_MOTION.resizeSpring, animationSpeed);
+    const reducedFadeDuration = scaleAnimationDuration(
+      GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+      animationSpeed,
+    );
+
     if (session.phase === "closing") {
       const closingSessionId = session.sessionId;
       cancelAnimation(revealOpacity);
@@ -174,7 +185,7 @@ export function AndroidGlassDockReveal(props: {
           withTiming(
             0,
             {
-              duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+              duration: reducedFadeDuration,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
@@ -192,15 +203,17 @@ export function AndroidGlassDockReveal(props: {
       }
       revealOpacity.set(
         withTiming(0, {
-          duration:
+          duration: scaleAnimationDuration(
             GLASS_MORPH_CONSTANTS.closeDematerializeDelayMs +
-            GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+              GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+            animationSpeed,
+          ),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
       );
       clipHeight.set(
-        withSpring(0, DOCK_MOTION.closeSpring, (finished) => {
+        withSpring(0, scaledCloseSpring, (finished) => {
           "worklet";
           if (finished) runOnJS(finishClose)(closingSessionId);
         }),
@@ -224,7 +237,7 @@ export function AndroidGlassDockReveal(props: {
         isDynamicResize
           ? 1
           : withTiming(1, {
-              duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+              duration: reducedFadeDuration,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
@@ -233,7 +246,7 @@ export function AndroidGlassDockReveal(props: {
     }
 
     if (isDynamicResize) {
-      clipHeight.set(withSpring(measuredHeight, DOCK_MOTION.resizeSpring));
+      clipHeight.set(withSpring(measuredHeight, scaledResizeSpring));
       return;
     }
 
@@ -242,15 +255,19 @@ export function AndroidGlassDockReveal(props: {
       clipHeight.set(0);
       hasOpenedRef.current = true;
     }
-    clipHeight.set(withSpring(measuredHeight, DOCK_MOTION.openSpring));
+    clipHeight.set(withSpring(measuredHeight, scaledOpenSpring));
     revealOpacity.set(
       withTiming(1, {
-        duration: GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+        duration: scaleAnimationDuration(
+          GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
     );
   }, [
+    animationSpeed,
     clipHeight,
     finishClose,
     measuredHeight,

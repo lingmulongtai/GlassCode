@@ -29,7 +29,9 @@ import Animated, {
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { AndroidInWindowSheetScrollContext } from "./AndroidInWindowSheetScrollContext";
 import {
@@ -94,6 +96,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   const bodyDragEnabled = props.bodyDragEnabled !== false;
   const radius = props.cornerRadius ?? defaultCornerRadius;
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
 
   const keyboardHeight = useKeyboardState((state) =>
     !isFitMode && state.isVisible ? state.height : 0,
@@ -132,6 +135,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   const fitExpandedSv = useSharedValue(false);
 
   const reduceMotionSv = useSharedValue(reduceMotion);
+  const animationSpeedSv = useSharedValue(animationSpeed);
   const dismissDisabledSv = useSharedValue(dismissDisabled);
   const hasDismissPreventedSv = useSharedValue(props.onDismissPrevented !== undefined);
   const bodyDragEnabledSv = useSharedValue(bodyDragEnabled);
@@ -155,6 +159,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     onUserDismissedRef.current = props.onUserDismissed;
     onClosedRef.current = props.onClosed;
     reduceMotionSv.set(reduceMotion);
+    animationSpeedSv.set(animationSpeed);
     dismissDisabledSv.set(dismissDisabled);
     hasDismissPreventedSv.set(props.onDismissPrevented !== undefined);
     bodyDragEnabledSv.set(bodyDragEnabled);
@@ -162,6 +167,8 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     openSv.set(props.open);
     detentsSv.set(detentHeights);
   }, [
+    animationSpeed,
+    animationSpeedSv,
     bodyDragEnabled,
     bodyDragEnabledSv,
     detentHeights,
@@ -211,7 +218,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   });
 
   const runExitAnimation = useEffectEvent((fromUserDismiss: boolean, velocityY = 0) => {
-    pulseNativeGlassBackdrop(420);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(420, animationSpeed));
     cancelAnimation(sheetHeight);
     cancelAnimation(translateY);
     cancelAnimation(scrimOpacity);
@@ -219,7 +226,10 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     const notifyDone = () => completeExit(fromUserDismiss);
     scrimOpacity.set(
       withTiming(0, {
-        duration: reduceMotion ? ANDROID_SHEET_REDUCED_DURATION_MS : ANDROID_SHEET_SCRIM_CLOSE_MS,
+        duration: scaleAnimationDuration(
+          reduceMotion ? ANDROID_SHEET_REDUCED_DURATION_MS : ANDROID_SHEET_SCRIM_CLOSE_MS,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
@@ -229,7 +239,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         withTiming(
           0,
           {
-            duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+            duration: scaleAnimationDuration(ANDROID_SHEET_REDUCED_DURATION_MS, animationSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           },
@@ -244,11 +254,14 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     translateY.set(
       withSpring(
         exitDistance,
-        {
-          ...ANDROID_SHEET_EXIT_SPRING,
-          velocity: Math.max(0, velocityY),
-          reduceMotion: ReduceMotion.Never,
-        },
+        scaleSpringConfig(
+          {
+            ...ANDROID_SHEET_EXIT_SPRING,
+            velocity: Math.max(0, velocityY),
+            reduceMotion: ReduceMotion.Never,
+          },
+          animationSpeed,
+        ),
         (finished) => {
           if (finished) runOnJS(notifyDone)();
         },
@@ -259,16 +272,20 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives enter and exit springs on the UI thread when open changes
   useLayoutEffect(() => {
     if (props.open) {
+      const currentSpeed = animationSpeedSv.get();
       hasExitedRef.current = false;
       hasShownRef.current = false;
       userDismissStartedRef.current = false;
-      pulseNativeGlassBackdrop(480);
+      pulseNativeGlassBackdrop(scaleAnimationDuration(480, currentSpeed));
       cancelAnimation(translateY);
       cancelAnimation(scrimOpacity);
       cancelAnimation(sheetOpacity);
       scrimOpacity.set(
         withTiming(1, {
-          duration: reduceMotion ? ANDROID_SHEET_REDUCED_DURATION_MS : ANDROID_SHEET_SCRIM_OPEN_MS,
+          duration: scaleAnimationDuration(
+            reduceMotion ? ANDROID_SHEET_REDUCED_DURATION_MS : ANDROID_SHEET_SCRIM_OPEN_MS,
+            currentSpeed,
+          ),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -279,7 +296,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
           withTiming(
             1,
             {
-              duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+              duration: scaleAnimationDuration(ANDROID_SHEET_REDUCED_DURATION_MS, currentSpeed),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
@@ -293,10 +310,13 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         translateY.set(
           withSpring(
             0,
-            {
-              ...ANDROID_SHEET_ENTER_SPRING,
-              reduceMotion: ReduceMotion.Never,
-            },
+            scaleSpringConfig(
+              {
+                ...ANDROID_SHEET_ENTER_SPRING,
+                reduceMotion: ReduceMotion.Never,
+              },
+              currentSpeed,
+            ),
             (finished) => {
               if (finished) runOnJS(notifyShown)();
             },
@@ -315,31 +335,36 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     }
 
     runExitAnimation(false, 0);
-  }, [props.open, reduceMotion, scrimOpacity, sheetOpacity, translateY]);
+  }, [animationSpeedSv, props.open, reduceMotion, scrimOpacity, sheetOpacity, translateY]);
 
   // Safety net: never strand an invisible overlay if a close animation is interrupted externally.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears closing sheet if spring completion is interrupted before unmount
   useEffect(() => {
     if (props.open) return;
-    const timer = setTimeout(() => {
-      completeExit(userDismissStartedRef.current);
-    }, 520);
+    const timer = setTimeout(
+      () => {
+        completeExit(userDismissStartedRef.current);
+      },
+      Math.max(520, scaleAnimationDuration(520, animationSpeed)),
+    );
     return () => clearTimeout(timer);
-  }, [props.open]);
+  }, [animationSpeed, props.open]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps detent sheet height bounded when keyboard or viewport resizes
   useEffect(() => {
     if (isFitMode) return;
-    pulseNativeGlassBackdrop(340);
+    pulseNativeGlassBackdrop(scaleAnimationDuration(340, animationSpeed));
+    const keyboardSpring = scaleSpringConfig(
+      {
+        ...ANDROID_SHEET_KEYBOARD_SPRING,
+        reduceMotion: ReduceMotion.Never,
+      },
+      animationSpeed,
+    );
     if (reduceMotion) {
       keyboardOffsetSv.set(keyboardHeight);
     } else {
-      keyboardOffsetSv.set(
-        withSpring(keyboardHeight, {
-          ...ANDROID_SHEET_KEYBOARD_SPRING,
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
+      keyboardOffsetSv.set(withSpring(keyboardHeight, keyboardSpring));
     }
     if (!props.open || isDraggingSv.get()) return;
     const minH = detentHeights[0] ?? 240;
@@ -347,16 +372,10 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     const currentH = sheetHeight.get();
     const clampedH = Math.min(maxH, Math.max(minH, currentH));
     if (Math.abs(clampedH - currentH) >= 2) {
-      sheetHeight.set(
-        reduceMotion
-          ? clampedH
-          : withSpring(clampedH, {
-              ...ANDROID_SHEET_KEYBOARD_SPRING,
-              reduceMotion: ReduceMotion.Never,
-            }),
-      );
+      sheetHeight.set(reduceMotion ? clampedH : withSpring(clampedH, keyboardSpring));
     }
   }, [
+    animationSpeed,
     detentHeights,
     isDraggingSv,
     isFitMode,
@@ -488,7 +507,9 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
       dragStartAbsYSv.set(event.absoluteY);
       dragStartHeightSv.set(sheetHeight.get());
       dragStartTranslateYSv.set(translateY.get());
-      runOnJS(pulseSheetBackdrop)(640);
+      runOnJS(pulseSheetBackdrop)(
+        Math.max(640, scaleAnimationDuration(640, animationSpeedSv.get())),
+      );
     })
     .onUpdate((event) => {
       "worklet";
@@ -518,7 +539,8 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     .onEnd((event) => {
       "worklet";
       isDraggingSv.set(false);
-      runOnJS(pulseSheetBackdrop)(480);
+      const currentSpeed = animationSpeedSv.get();
+      runOnJS(pulseSheetBackdrop)(scaleAnimationDuration(480, currentSpeed));
 
       if (isFitModeSv.get()) {
         const maxOffset = Math.max(180, measuredFitHeightSv.get());
@@ -530,9 +552,12 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         if (shouldDismiss) {
           scrimOpacity.set(
             withTiming(0, {
-              duration: reduceMotionSv.get()
-                ? ANDROID_SHEET_REDUCED_DURATION_MS
-                : ANDROID_SHEET_SCRIM_CLOSE_MS,
+              duration: scaleAnimationDuration(
+                reduceMotionSv.get()
+                  ? ANDROID_SHEET_REDUCED_DURATION_MS
+                  : ANDROID_SHEET_SCRIM_CLOSE_MS,
+                currentSpeed,
+              ),
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             }),
@@ -542,7 +567,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
               withTiming(
                 0,
                 {
-                  duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+                  duration: scaleAnimationDuration(ANDROID_SHEET_REDUCED_DURATION_MS, currentSpeed),
                   easing: Easing.out(Easing.quad),
                   reduceMotion: ReduceMotion.Never,
                 },
@@ -555,11 +580,14 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
             translateY.set(
               withSpring(
                 maxOffset,
-                {
-                  ...ANDROID_SHEET_EXIT_SPRING,
-                  velocity: Math.max(0, event.velocityY),
-                  reduceMotion: ReduceMotion.Never,
-                },
+                scaleSpringConfig(
+                  {
+                    ...ANDROID_SHEET_EXIT_SPRING,
+                    velocity: Math.max(0, event.velocityY),
+                    reduceMotion: ReduceMotion.Never,
+                  },
+                  currentSpeed,
+                ),
                 (finished) => {
                   if (finished) runOnJS(completeDragDismiss)();
                 },
@@ -570,17 +598,23 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         }
         scrimOpacity.set(
           withTiming(1, {
-            duration: ANDROID_SHEET_SCRIM_OPEN_MS,
+            duration: scaleAnimationDuration(ANDROID_SHEET_SCRIM_OPEN_MS, currentSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         );
         translateY.set(
-          withSpring(0, {
-            ...ANDROID_SHEET_SNAP_SPRING,
-            velocity: event.velocityY,
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withSpring(
+            0,
+            scaleSpringConfig(
+              {
+                ...ANDROID_SHEET_SNAP_SPRING,
+                velocity: event.velocityY,
+                reduceMotion: ReduceMotion.Never,
+              },
+              currentSpeed,
+            ),
+          ),
         );
         return;
       }
@@ -598,9 +632,12 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         const exitDistance = Math.max(180, sheetHeight.get());
         scrimOpacity.set(
           withTiming(0, {
-            duration: reduceMotionSv.get()
-              ? ANDROID_SHEET_REDUCED_DURATION_MS
-              : ANDROID_SHEET_SCRIM_CLOSE_MS,
+            duration: scaleAnimationDuration(
+              reduceMotionSv.get()
+                ? ANDROID_SHEET_REDUCED_DURATION_MS
+                : ANDROID_SHEET_SCRIM_CLOSE_MS,
+              currentSpeed,
+            ),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -610,7 +647,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
             withTiming(
               0,
               {
-                duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+                duration: scaleAnimationDuration(ANDROID_SHEET_REDUCED_DURATION_MS, currentSpeed),
                 easing: Easing.out(Easing.quad),
                 reduceMotion: ReduceMotion.Never,
               },
@@ -623,11 +660,14 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
           translateY.set(
             withSpring(
               exitDistance,
-              {
-                ...ANDROID_SHEET_EXIT_SPRING,
-                velocity: resolution.velocityY,
-                reduceMotion: ReduceMotion.Never,
-              },
+              scaleSpringConfig(
+                {
+                  ...ANDROID_SHEET_EXIT_SPRING,
+                  velocity: resolution.velocityY,
+                  reduceMotion: ReduceMotion.Never,
+                },
+                currentSpeed,
+              ),
               (finished) => {
                 if (finished) runOnJS(completeDragDismiss)();
               },
@@ -648,7 +688,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
 
       scrimOpacity.set(
         withTiming(1, {
-          duration: ANDROID_SHEET_SCRIM_OPEN_MS,
+          duration: scaleAnimationDuration(ANDROID_SHEET_SCRIM_OPEN_MS, currentSpeed),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -656,7 +696,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
       if (reduceMotionSv.get()) {
         sheetHeight.set(
           withTiming(resolution.targetHeight, {
-            duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+            duration: scaleAnimationDuration(ANDROID_SHEET_REDUCED_DURATION_MS, currentSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -664,17 +704,29 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
         translateY.set(0);
       } else {
         sheetHeight.set(
-          withSpring(resolution.targetHeight, {
-            ...ANDROID_SHEET_SNAP_SPRING,
-            velocity: resolution.heightVelocity,
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withSpring(
+            resolution.targetHeight,
+            scaleSpringConfig(
+              {
+                ...ANDROID_SHEET_SNAP_SPRING,
+                velocity: resolution.heightVelocity,
+                reduceMotion: ReduceMotion.Never,
+              },
+              currentSpeed,
+            ),
+          ),
         );
         translateY.set(
-          withSpring(0, {
-            ...ANDROID_SHEET_SNAP_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withSpring(
+            0,
+            scaleSpringConfig(
+              {
+                ...ANDROID_SHEET_SNAP_SPRING,
+                reduceMotion: ReduceMotion.Never,
+              },
+              currentSpeed,
+            ),
+          ),
         );
       }
     })
@@ -684,28 +736,26 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
       if (!isDraggingSv.get()) return;
       isDraggingSv.set(false);
       if (!openSv.get()) return;
+      const currentSpeed = animationSpeedSv.get();
+      const scaledSnapSpring = scaleSpringConfig(
+        {
+          ...ANDROID_SHEET_SNAP_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        },
+        currentSpeed,
+      );
       scrimOpacity.set(
         withTiming(1, {
-          duration: ANDROID_SHEET_SCRIM_OPEN_MS,
+          duration: scaleAnimationDuration(ANDROID_SHEET_SCRIM_OPEN_MS, currentSpeed),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
       );
-      translateY.set(
-        withSpring(0, {
-          ...ANDROID_SHEET_SNAP_SPRING,
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
+      translateY.set(withSpring(0, scaledSnapSpring));
       if (!isFitModeSv.get()) {
         const detentsArr = detentsSv.get();
         const fallbackHeight = detentsArr[0] ?? sheetHeight.get();
-        sheetHeight.set(
-          withSpring(fallbackHeight, {
-            ...ANDROID_SHEET_SNAP_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          }),
-        );
+        sheetHeight.set(withSpring(fallbackHeight, scaledSnapSpring));
       }
     });
 
