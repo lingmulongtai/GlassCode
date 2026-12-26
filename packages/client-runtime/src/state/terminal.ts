@@ -703,7 +703,7 @@ const PROBE_RETRY_MS = 5_000;
 const RECONNECT_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const;
 const SHELL_READY_FALLBACK_MS = 650;
 const SUBSHELL_SETTLE_MS = 250;
-const CHUNK_BATCH_SIZE = { windows: 12, darwin: 3 } as const;
+const CHUNK_BATCH_SIZE = { windows: 12, darwin: 3, android: 1, ios: 1 } as const;
 const CHUNK_PACING_MS = 20;
 let systemMonitorSessionSeq = 0;
 

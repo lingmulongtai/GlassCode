@@ -16,8 +16,10 @@ import {
   computeCpuUsage,
   computeMacosNet,
   detectSystemMonitorMarker,
+  encodeSystemMonitorFrame,
   extractSystemMonitorSamples,
   isSystemMonitorSupportedOs,
+  MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
   parseDfVolumes,
   parseFramesLog,
   parseHardwarePorts,
@@ -35,6 +37,7 @@ import {
   parseVmStat,
   parseVmStatDetail,
   SYSTEM_MONITOR_SCRIPT_VERSION,
+  type SystemMonitorHistoryPoint,
   type SystemMonitorSample,
 } from "./systemMonitor.ts";
 
@@ -231,21 +234,86 @@ function makeRichV3Sample(t: number, withProcs = false): SystemMonitorSample {
 }
 
 describe("systemMonitor", () => {
-  it("reports only windows and darwin as supported OSes", () => {
+  it("reports windows, darwin, android, and ios as supported OSes", () => {
     expect(isSystemMonitorSupportedOs("windows")).toBe(true);
     expect(isSystemMonitorSupportedOs("darwin")).toBe(true);
+    expect(isSystemMonitorSupportedOs("android")).toBe(true);
+    expect(isSystemMonitorSupportedOs("ios")).toBe(true);
     expect(isSystemMonitorSupportedOs("linux")).toBe(false);
-    expect(isSystemMonitorSupportedOs("android")).toBe(false);
-    expect(isSystemMonitorSupportedOs("ios")).toBe(false);
     expect(isSystemMonitorSupportedOs("unknown")).toBe(false);
+    expect(buildSystemMonitorProbeCommand("android")).toBe(MOBILE_SYSTEM_MONITOR_PROBE_COMMAND);
+    expect(buildSystemMonitorProbeCommand("ios")).toBe(MOBILE_SYSTEM_MONITOR_PROBE_COMMAND);
+    expect(detectSystemMonitorMarker(MOBILE_SYSTEM_MONITOR_PROBE_COMMAND)).toBeNull();
     expect(buildSystemMonitorProbeCommand("linux")).toBeNull();
-    expect(buildSystemMonitorProbeCommand("android")).toBeNull();
-    expect(buildSystemMonitorProbeCommand("ios")).toBeNull();
     expect(buildSystemMonitorProbeCommand("unknown")).toBeNull();
     expect(buildSystemMonitorInstallChunks("linux")).toBeNull();
     expect(buildSystemMonitorInstallChunks("android")).toBeNull();
     expect(buildSystemMonitorInstallChunks("ios")).toBeNull();
     expect(buildSystemMonitorInstallChunks("unknown")).toBeNull();
+  });
+
+  it("round-trips samples with non-ASCII text and history batches through encodeSystemMonitorFrame", () => {
+    const mobileSample: SystemMonitorSample = {
+      ...makeRichV3Sample(1_700_000_050_000, false),
+      static: {
+        host: "日本語デバイス",
+        os: "Android 15 · 日本語 📱",
+        cpuName: "Snapdragon 8 Elite",
+        cores: 8,
+        threads: 8,
+        memTotal: 16 * 1024 ** 3,
+      },
+      top: [],
+    };
+    const encodedSample = encodeSystemMonitorFrame(mobileSample);
+    expect(encodedSample.startsWith("@@SM:\n")).toBe(true);
+    expect(encodedSample.endsWith("\n:MS@@\n")).toBe(true);
+    const bodyLines = encodedSample.slice("@@SM:\n".length, -"\n:MS@@\n".length).split("\n");
+    expect(bodyLines.length).toBeGreaterThan(1);
+    for (const line of bodyLines) {
+      expect(line.length).toBeGreaterThan(0);
+      expect(line.length).toBeLessThanOrEqual(200);
+    }
+    expect(extractSystemMonitorSamples(encodedSample)).toEqual({
+      samples: [mobileSample],
+      history: [],
+      rest: "",
+    });
+
+    const historyPoints: readonly SystemMonitorHistoryPoint[] = [
+      {
+        t: 1_700_000_060_000,
+        cpu: 24.5,
+        mem: 51.2,
+        gpu: 12.3,
+        cpuTemp: 41.5,
+        gpuTemp: 39.0,
+        read: 0,
+        write: 0,
+        down: 5000,
+        up: 1500,
+        top: [{ name: "日本語アプリ", cpu: 6.2, mem: 120_000_000 }],
+      },
+      {
+        t: 1_700_000_120_000,
+        cpu: 31.0,
+        mem: 53.0,
+        gpu: null,
+        cpuTemp: null,
+        gpuTemp: null,
+        read: 1024,
+        write: 2048,
+        down: 12_000,
+        up: 4_000,
+        top: [],
+      },
+    ];
+    const encodedHistory = encodeSystemMonitorFrame({ k: "history", points: historyPoints });
+    expect(extractSystemMonitorSamples(encodedHistory)).toEqual({
+      samples: [],
+      history: historyPoints,
+      rest: "",
+    });
   });
 
   it("builds probe commands whose echoed text never matches control markers", () => {

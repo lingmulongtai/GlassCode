@@ -73,6 +73,7 @@ export {
 };
 
 export const SYSTEM_MONITOR_SCRIPT_VERSION = "7";
+export const MOBILE_SYSTEM_MONITOR_PROBE_COMMAND = "@@SM-MOBILE-PROBE@@\n";
 const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
@@ -80,8 +81,10 @@ const SYSTEM_MONITOR_UNSUPPORTED_MARKER = "@@SM-UNSUPPORTED@@";
 
 export type SystemMonitorOs = "windows" | "darwin" | "linux" | "android" | "ios" | "unknown";
 
-export function isSystemMonitorSupportedOs(os: SystemMonitorOs): os is "windows" | "darwin" {
-  return os === "windows" || os === "darwin";
+export function isSystemMonitorSupportedOs(
+  os: SystemMonitorOs,
+): os is "windows" | "darwin" | "android" | "ios" {
+  return os === "windows" || os === "darwin" || os === "android" || os === "ios";
 }
 
 export interface SystemMonitorVolume {
@@ -2016,6 +2019,9 @@ const BOOTSTRAP_CHUNK_CHARS = 320;
  * on macOS when neither `node` nor an Electron parent runtime is available).
  */
 export function buildSystemMonitorProbeCommand(os: SystemMonitorOs): string | null {
+  if (os === "android" || os === "ios") {
+    return MOBILE_SYSTEM_MONITOR_PROBE_COMMAND;
+  }
   if (os === "windows") {
     // Split the marker literal so shell echo never triggers install detection on a fast-path hit.
     return (
@@ -2127,6 +2133,48 @@ const FRAME_RE = /@@SM:([\s\S]*?):MS@@/g;
 const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 // ConPTY may wrap long lines or interleave cursor sequences inside a frame.
 const NOISE_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\s+/g;
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const FRAME_LINE_WIDTH = 200;
+const utf8Encoder = new TextEncoder();
+
+function encodeAsciiJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\u0080-\uffff]/g,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+function encodeBase64Bytes(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!;
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1]! : 0;
+    const b2 = hasB2 ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out +=
+      BASE64_ALPHABET[(triple >> 18) & 0x3f]! +
+      BASE64_ALPHABET[(triple >> 12) & 0x3f]! +
+      (hasB1 ? BASE64_ALPHABET[(triple >> 6) & 0x3f]! : "=") +
+      (hasB2 ? BASE64_ALPHABET[triple & 0x3f]! : "=");
+  }
+  return out;
+}
+
+// Escapes non-ASCII to \uXXXX and uses pure-JS base64 so Hermes and atob-based decoders round-trip cleanly.
+export function encodeSystemMonitorFrame(
+  payload:
+    | SystemMonitorSample
+    | { readonly k: "history"; readonly points: readonly SystemMonitorHistoryPoint[] },
+): string {
+  const b64 = encodeBase64Bytes(utf8Encoder.encode(encodeAsciiJson(payload)));
+  const lines: string[] = [];
+  for (let i = 0; i < b64.length; i += FRAME_LINE_WIDTH) {
+    lines.push(b64.slice(i, i + FRAME_LINE_WIDTH));
+  }
+  return `@@SM:\n${lines.join("\n")}\n:MS@@\n`;
+}
 
 export type SystemMonitorMarker = "install" | "unsupported";
 
