@@ -1,4 +1,5 @@
-import { ThreadId, type AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ vi.mock("./filePreviewCache", async (importOriginal) => {
     invalidateCachedPreviewFile: mocks.invalidate,
   };
 });
+vi.mock("./uuid", () => ({ uuidv4: () => "test-uuid" }));
 vi.mock("expo-file-system", () => ({
   File: class {
     open() {

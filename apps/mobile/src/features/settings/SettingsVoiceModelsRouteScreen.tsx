@@ -2,9 +2,11 @@ import { T, useGT, useLocale, Var } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentId, EnvironmentSpeechModel, SpeechAcceleration } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, SpeechAcceleration } from "@t3tools/contracts/speech";
+import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
 import { recommendSpeechModels, type SpeechRecommendationRole } from "@t3tools/shared/speech";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { Platform, ScrollView as SheetScrollView } from "react-native";
 
@@ -21,7 +23,6 @@ import { voiceSpeechLanguageAtom } from "../voice-input/VoiceInputProvider";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
 import {
   deviceSpeechLanguage,
-  languageLabel,
   useVoiceModels,
   VoiceModelMemoryRow,
   VoiceModelRow,
@@ -71,7 +72,7 @@ export function SettingsVoiceModelsRouteScreen({
     preferredSpeechLanguage !== "auto" ? preferredSpeechLanguage : deviceSpeechLanguage();
   const [query, setQuery] = useState("");
   const [hardwareSheetOpen, setHardwareSheetOpen] = useState(false);
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim() !== "";
   const benchmarkTier = voice.status?.supported ? voice.status.benchmarkTier : undefined;
   // Pin recommended picks to the top, then preserve catalog order so downloads never jump rows under a tap.
   const enrichedModels = voice.models.map((model) => {
@@ -80,14 +81,7 @@ export function SettingsVoiceModelsRouteScreen({
   });
   const recommendations = recommendSpeechModels(enrichedModels, [language], benchmarkTier);
   const models = orderVoiceModelsByRecommendation(enrichedModels, recommendations).filter((model) =>
-    [
-      model.name,
-      model.description,
-      ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(needle),
+    speechModelMatchesSearch(model, query, locale),
   );
   const supportedStatus = voice.status?.supported ? voice.status : null;
   const accelerationLabel = (value: SpeechAcceleration) =>
@@ -115,7 +109,6 @@ export function SettingsVoiceModelsRouteScreen({
         })),
       ]
     : [];
-
   return (
     <>
       <PullRequestSearchSheet
@@ -196,9 +189,9 @@ export function SettingsVoiceModelsRouteScreen({
               />
             ) : (
               <EmptyState
-                title={needle ? gt`No models match` : gt`No transcription models`}
+                title={searching ? gt`No models match` : gt`No transcription models`}
                 detail={
-                  needle
+                  searching
                     ? gt`Try another name or language.`
                     : gt`${{ environment: label }} has no models to list.`
                 }

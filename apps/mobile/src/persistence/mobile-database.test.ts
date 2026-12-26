@@ -11,8 +11,10 @@ vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 import * as MobileDatabase from "./mobile-database";
 
 describe("offline pull request cache", () => {
-  const environmentId = "cached-environment" as import("@t3tools/contracts").EnvironmentId;
-  const otherEnvironment = "other-environment" as import("@t3tools/contracts").EnvironmentId;
+  const environmentId =
+    "cached-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
+  const otherEnvironment =
+    "other-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
 
   async function sqliteDatabase(
     existing?: InstanceType<typeof import("node:sqlite").DatabaseSync>,

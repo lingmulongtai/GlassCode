@@ -1,13 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { nativeLanguageName } from "@t3tools/client-runtime/locales";
-import {
-  type EnvironmentId,
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-  type ModelSelection,
-  type PromptSuggestionLanguage,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import type { PromptSuggestionLanguage } from "@t3tools/contracts/settings";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
 import { Platform, View } from "react-native";

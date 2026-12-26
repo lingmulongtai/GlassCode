@@ -1,6 +1,7 @@
 /** Settings pages a Settings row opens. */
 export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironments",
+  "SettingsAccess",
   "SettingsNotifications",
   "SettingsNotificationSound",
   "SettingsThreads",
@@ -27,6 +28,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsChatDefaultComputer",
   "SettingsChatDefaultModel",
   "SettingsScheduledTasks",
+  "SettingsTools",
   "SettingsProjectGrouping",
   "SettingsClientStorage",
   "SettingsDiagnostics",

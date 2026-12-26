@@ -1,9 +1,6 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { assetImageCacheKey as baseAssetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ImageSource } from "expo-image";
 
 export const CHAT_IMAGE_PROXY_WIDTH = 720;
@@ -131,41 +128,18 @@ export function buildProxyImageSource(input: {
 
 /**
  * Signed URLs change on each mint and reconnect, so a URL-keyed cache misses every time.
- * Content that cannot change caches under its identity, and host files under the revision the
- * server read. Anything else stays keyed by URL.
+ * Extends the shared cache-key helper with stable keys for tool-output images.
  */
 export function assetImageCacheKey(
   environmentId: EnvironmentId,
   resource: AssetResource,
   fileRevision?: string,
 ): string | undefined {
-  switch (resource._tag) {
-    case "attachment":
-      return `t3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
-    case SOURCE_CONTROL_MEDIA_ASSET: {
-      const media = sourceControlClients.mediaUrl(resource.url);
-      return media?.immutable
-        ? `t3-media:${JSON.stringify([environmentId, media.fetchUrl])}`
-        : undefined;
-    }
-    case "media-file":
-    case "workspace-file":
-    case "draft-workspace-file":
-      return fileRevision === undefined
-        ? undefined
-        : `t3-file:${JSON.stringify([
-            environmentId,
-            resource._tag === "draft-workspace-file" ? resource.cwd : resource.threadId,
-            resource.path,
-            fileRevision,
-          ])}`;
-    case "tool-output-image":
-      return `t3-tool-img:${environmentId}:${resource.threadId}:${resource.itemId}:${resource.index}`;
-    default:
-      return undefined;
+  if (resource._tag === "tool-output-image") {
+    return `t3-tool-img:${environmentId}:${resource.threadId}:${resource.itemId}:${resource.index}`;
   }
+  return baseAssetImageCacheKey(environmentId, resource, fileRevision);
 }
-
 export function assetImageSource(
   environmentId: EnvironmentId,
   resource: AssetResource,

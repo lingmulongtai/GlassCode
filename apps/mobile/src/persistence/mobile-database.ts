@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -6,6 +6,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
+
+import { decompressText } from "../native/textCompression";
 
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 2;
@@ -143,7 +145,7 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
       schemaVersion: number,
-      payload: string,
+      payload: string | Uint8Array,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -295,27 +297,40 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
       loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
         const now = yield* Clock.currentTimeMillis;
         const limits = limitsForKind(kind);
-        const row = yield* withDatabase("load-cache", (database) =>
-          limits === null
-            ? database.getFirstAsync<{ readonly payload: string; readonly updated_at: number }>(
-                `SELECT payload, updated_at
-                 FROM client_cache
-                 WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
-                environmentId,
-                kind,
-                cacheKey,
-              )
-            : database.getFirstAsync<{ readonly payload: string; readonly updated_at: number }>(
-                `SELECT payload, updated_at
-                 FROM client_cache
-                 WHERE environment_id = ? AND kind = ? AND cache_key = ?
-                   AND updated_at >= ?`,
-                environmentId,
-                kind,
-                cacheKey,
-                now - limits.maxAgeMs,
-              ),
-        );
+        const row = yield* withDatabase("load-cache", async (database) => {
+          const found =
+            limits === null
+              ? await database.getFirstAsync<{
+                  readonly payload: string | Uint8Array;
+                  readonly updated_at: number;
+                }>(
+                  `SELECT payload, updated_at
+                   FROM client_cache
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+                  environmentId,
+                  kind,
+                  cacheKey,
+                )
+              : await database.getFirstAsync<{
+                  readonly payload: string | Uint8Array;
+                  readonly updated_at: number;
+                }>(
+                  `SELECT payload, updated_at
+                   FROM client_cache
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                     AND updated_at >= ?`,
+                  environmentId,
+                  kind,
+                  cacheKey,
+                  now - limits.maxAgeMs,
+                );
+          if (found == null) return null;
+          const payload =
+            found.payload instanceof Uint8Array
+              ? await decompressText(found.payload)
+              : found.payload;
+          return payload == null ? null : { payload, updated_at: found.updated_at };
+        });
         if (
           row != null &&
           kind === "thread" &&
@@ -346,7 +361,12 @@ const makeLazy = Effect.fn("MobileDatabase.make")(function* (options?: {
         function* (environmentId, kind, cacheKey, schemaVersion, payload) {
           const now = yield* Clock.currentTimeMillis;
           const limits = limitsForKind(kind);
-          const payloadBytes = limits !== null ? utf8ByteLength(payload) : 0;
+          const payloadBytes =
+            limits !== null
+              ? typeof payload === "string"
+                ? utf8ByteLength(payload)
+                : payload.byteLength
+              : 0;
           // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
           if (kind === "pull-request" && payloadBytes > PULL_REQUEST_CACHE_LIMITS.maxEntryBytes) {
             return;

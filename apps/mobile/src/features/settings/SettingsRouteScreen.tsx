@@ -152,6 +152,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         notificationsRow(gt`Notifications`),
       ]}
     />
@@ -165,6 +166,7 @@ function LocalSettingsRouteScreen() {
     <SettingsList
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         notificationsRow(gt`Notifications`),
       ]}
     />
@@ -179,6 +181,16 @@ function environmentsRow(label: string, count: number): SettingsListRow {
     value: `${count}`,
     valuePosition: "trailing",
     target: "SettingsEnvironments",
+  };
+}
+
+function accessRow(label: string, environmentCount: number): SettingsListRow {
+  return {
+    id: "SettingsAccess",
+    icon: "person.2",
+    label,
+    disabled: environmentCount === 0,
+    target: "SettingsAccess",
   };
 }
 
@@ -317,9 +329,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        serverPage("SettingsTools", "cable.connector", gt`Tools`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
       ],
     },
     {

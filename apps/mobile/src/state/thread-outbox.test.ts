@@ -2,19 +2,19 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import {
   CommandId,
-  EnvironmentAuthorizationError,
   EnvironmentId,
   MessageId,
-  OrchestrationDispatchCommandError,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource } from "gt-react-native";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import { onTestFinished, vi } from "vite-plus/test";

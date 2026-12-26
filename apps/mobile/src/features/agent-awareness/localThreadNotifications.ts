@@ -1,13 +1,10 @@
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
-import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  ScheduledTask,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Notifications from "expo-notifications";

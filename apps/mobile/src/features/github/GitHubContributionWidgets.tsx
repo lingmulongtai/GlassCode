@@ -3,7 +3,7 @@ import type {
   GitHubContributionDay,
   GitHubContributionLevel,
   GitHubContributionsSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useLocale } from "gt-react-native";
 import { useId, useMemo, useRef, useState } from "react";

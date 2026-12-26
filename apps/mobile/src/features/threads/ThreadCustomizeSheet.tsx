@@ -5,12 +5,9 @@ import {
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
-import {
-  AuthOrchestrationOperateScope,
-  ProjectIconColor,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";

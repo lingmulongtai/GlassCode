@@ -3,7 +3,7 @@ import type {
   GitHubContributionCalendar,
   GitHubDashboardRepository,
   GitHubRepositoryActivity,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 
 vi.mock("../../state/server", () => ({ serverEnvironment: {} }));
 vi.mock("../../state/terminal", () => ({ terminalEnvironment: {} }));

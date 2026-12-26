@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId, type MessageId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
@@ -124,7 +124,7 @@ import {
   type ThreadGalleryTab,
   type ThreadGalleryTimeSection,
 } from "./threadMediaGallery";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 
 export type ThreadMediaGalleryRouteParams = {
   readonly environmentId: string;

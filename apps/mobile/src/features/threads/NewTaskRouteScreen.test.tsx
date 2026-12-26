@@ -4,7 +4,7 @@ import { act } from "react";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 
@@ -98,6 +98,9 @@ vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorTe
 vi.mock("../../state/entities", () => ({
   useProjects: () => [regular, scratch],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+}));
+vi.mock("../../state/new-thread-project", () => ({
+  readNewThreadProject: <T,>(project: T) => project,
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));

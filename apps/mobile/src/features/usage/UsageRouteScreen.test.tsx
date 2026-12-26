@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- Mobile React Native route screen tests require jsdom stubs for native UI and state modules in Vitest. */
-import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import type { MergedUsage, ModelTotals } from "@t3tools/shared/usageMerge";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -68,7 +69,14 @@ const testState = vi.hoisted(() => ({
 
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => testState.focused,
+  useNavigation: () => ({ navigate: vi.fn() }),
   useRoute: () => ({ params: undefined }),
+}));
+vi.mock("../../state/environmentSymbol", () => ({
+  useEnvironmentSymbol: () => () => "desktopcomputer",
+}));
+vi.mock("../../state/wrapped-notice", () => ({
+  useWrappedUnopened: () => false,
 }));
 
 vi.mock("react-native", () => ({

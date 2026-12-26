@@ -18,7 +18,7 @@ import IconArrowDown from "@tabler/icons-react-native/IconArrowDown";
 import IconArrowForwardUp from "@tabler/icons-react-native/IconArrowForwardUp";
 import IconArrowLeft from "@tabler/icons-react-native/IconArrowLeft";
 import IconArrowRight from "@tabler/icons-react-native/IconArrowRight";
-import IconArrowDownCircle from "@tabler/icons-react-native/IconArrowDownCircle";
+import IconCircleArrowDown from "@tabler/icons-react-native/IconCircleArrowDown";
 import IconArrowRightCircle from "@tabler/icons-react-native/IconArrowRightCircle";
 import IconArrowUp from "@tabler/icons-react-native/IconArrowUp";
 import IconArrowUpCircle from "@tabler/icons-react-native/IconArrowUpCircle";
@@ -26,6 +26,7 @@ import IconArrowUpLeft from "@tabler/icons-react-native/IconArrowUpLeft";
 import IconArrowUpRight from "@tabler/icons-react-native/IconArrowUpRight";
 import IconArrowUpRightCircle from "@tabler/icons-react-native/IconArrowUpRightCircle";
 import IconArrowsLeftRight from "@tabler/icons-react-native/IconArrowsLeftRight";
+import IconArrowsSort from "@tabler/icons-react-native/IconArrowsSort";
 import IconArrowsDiagonal2 from "@tabler/icons-react-native/IconArrowsDiagonal2";
 import IconArrowsMinimize from "@tabler/icons-react-native/IconArrowsMinimize";
 import IconAt from "@tabler/icons-react-native/IconAt";
@@ -104,6 +105,7 @@ import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
 import IconKeyboardHide from "@tabler/icons-react-native/IconKeyboardHide";
 import IconLanguage from "@tabler/icons-react-native/IconLanguage";
 import IconLock from "@tabler/icons-react-native/IconLock";
+import IconLogout from "@tabler/icons-react-native/IconLogout";
 import IconLayoutColumns from "@tabler/icons-react-native/IconLayoutColumns";
 import IconLayoutSidebar from "@tabler/icons-react-native/IconLayoutSidebar";
 import IconLayoutSidebarRight from "@tabler/icons-react-native/IconLayoutSidebarRight";
@@ -210,7 +212,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.clockwise": IconRefresh,
   "arrow.triangle.2.circlepath": IconRefresh,
   "arrow.down": IconArrowDown,
-  "arrow.down.circle": IconArrowDownCircle,
+  "arrow.down.circle": IconCircleArrowDown,
   "arrow.down.to.line": IconDownload,
   "arrow.right.circle": IconArrowRightCircle,
   "arrow.triangle.branch": IconGitBranch,
@@ -406,6 +408,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   xmark: IconX,
   "xmark.circle": IconCircleX,
   "xmark.circle.fill": IconCircleXFilled,
+  "arrow.up.arrow.down": IconArrowsSort,
+  "rectangle.portrait.and.arrow.right": IconLogout,
   "yensign.circle": IconCurrencyYen,
 } satisfies Partial<
   Record<

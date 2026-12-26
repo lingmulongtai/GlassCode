@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId, UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, T, useGT, Var } from "gt-react-native";
 import { useMemo, type ReactNode } from "react";
 import { Platform, ScrollView, StyleSheet, View } from "react-native";
@@ -23,8 +25,8 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import {
   environmentThreadDetails,
+  environmentThreads,
   environmentThreadShells,
-  useEnvironmentThread,
 } from "../../state/threads";
 import { useUsage } from "../../state/usage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -104,7 +106,8 @@ export function ThreadUsageSheet({ route }: StaticScreenProps<ThreadUsageRoutePa
 
   const { environmentId, threadId } = route.params;
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const threadState = useEnvironmentThread(environmentId, threadId);
+  const threadStateResult = useAtomValue(environmentThreads.stateAtom(environmentId, threadId));
+  const threadState = AsyncResult.isSuccess(threadStateResult) ? threadStateResult.value : null;
   const threadShell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -193,7 +196,10 @@ export function ThreadUsageSheet({ route }: StaticScreenProps<ThreadUsageRoutePa
   );
 
   const isLoadingDetail =
-    detail === null && (threadState.status === "empty" || threadState.status === "synchronizing");
+    detail === null &&
+    (threadState === null ||
+      threadState.status === "empty" ||
+      threadState.status === "synchronizing");
   const threadTitle = threadShell?.title ?? detail?.projection.thread.title;
 
   const coverageText =

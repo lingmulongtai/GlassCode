@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   AntigravityDiagnosticCheck,
   AntigravityDiagnosticCheckId,
-  EnvironmentId,
-  ProviderInstanceId,
   ServerGetAntigravityDiagnosticsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Haptics from "expo-haptics";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";

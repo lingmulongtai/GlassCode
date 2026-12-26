@@ -4,7 +4,7 @@ import type {
   GitHubContributionLevel,
   GitHubDashboardRepository,
   GitHubRepositoryActivity,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 import * as DateTime from "effect/DateTime";
 
 export const GITHUB_WIDGET_KINDS = [

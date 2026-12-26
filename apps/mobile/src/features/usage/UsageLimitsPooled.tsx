@@ -1,7 +1,7 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -147,13 +147,15 @@ function PaceBadge({
   );
 }
 
-// Same gap-and-tick as the Limits rows: two clipped copies of the segment leave a see-through gap.
+// Same gap-and-tick as the Limits rows; labeled pooled bars use edge notches to stay off text.
 function PaceGap({
   tickFraction,
   children,
+  notched = false,
 }: {
   readonly tickFraction: number | null;
   readonly children: ReactNode;
+  readonly notched?: boolean;
 }) {
   const [width, setWidth] = useState(0);
   const tickX = computePaceTickX(tickFraction, width, 3);
@@ -163,7 +165,7 @@ function PaceGap({
       className="absolute inset-0"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
-      {tickX === null
+      {tickX === null || notched
         ? children
         : (
             [
@@ -181,7 +183,21 @@ function PaceGap({
               </View>
             </View>
           ))}
-      {tickX !== null ? (
+      {tickX !== null && notched ? (
+        (["top", "bottom"] as const).map((edge) => (
+          <View
+            key={edge}
+            className={
+              edge === "top"
+                ? "absolute top-0 h-1.5 w-1.5 items-center rounded-b-[2px] bg-grouped-card py-px"
+                : "absolute bottom-0 h-1.5 w-1.5 items-center rounded-t-[2px] bg-grouped-card py-px"
+            }
+            style={{ left: tickX - 3 }}
+          >
+            <View className="w-0.5 flex-1 rounded-full bg-foreground" />
+          </View>
+        ))
+      ) : tickX !== null ? (
         <View
           className="absolute top-0 bottom-0 w-0.5 rounded-full bg-foreground"
           style={{ left: tickX - 1 }}
@@ -295,6 +311,7 @@ function AccountSegment({
           ) : null}
           {refillPercent > 0 ? (
             // Numeric canvas dimensions clear Android SVG geometry cached before a segment resized.
+            // The shapes are numeric too: iOS resolves percentages against the canvas size it first drew.
             <Svg
               width={size.width}
               height={size.height}
@@ -312,9 +329,15 @@ function AccountSegment({
                 </Pattern>
               </Defs>
               <Rect
-                x={`${showUsed ? Math.max(0, 100 - remaining - refillPercent) : 100 - Math.min(100 - remaining, refillPercent)}%`}
-                width={`${Math.min(100 - remaining, refillPercent)}%`}
-                height="100%"
+                x={
+                  (size.width *
+                    (showUsed
+                      ? Math.max(0, 100 - remaining - refillPercent)
+                      : 100 - Math.min(100 - remaining, refillPercent))) /
+                  100
+                }
+                width={(size.width * Math.min(100 - remaining, refillPercent)) / 100}
+                height={size.height}
                 fill={`url(#${patternId})`}
               />
             </Svg>
@@ -581,7 +604,7 @@ function PoolWindowRow({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap tickFraction={tickFraction}>
+            <PaceGap tickFraction={tickFraction} notched>
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment

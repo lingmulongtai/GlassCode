@@ -5,18 +5,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_SERVER_SETTINGS,
-  MessageId,
-  ThreadId,
-  type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -248,7 +242,6 @@ export function useStartPcCleanupTask(
             },
           },
           createdAt,
-          resendUntilAnswered: true,
         },
       });
 

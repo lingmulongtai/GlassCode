@@ -1,4 +1,4 @@
-import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
+import { useNavigation, useRoute } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
@@ -11,7 +11,7 @@ import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-cont
 import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
-import { openSettings } from "../settings-navigation";
+import { openSettings, pushSettingsPage } from "../settings-navigation";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
@@ -48,7 +48,7 @@ export function SettingsRow(props: {
   const onPress = () => {
     if (props.target) {
       if (replacesDetail) openSettings(navigation, props.target);
-      else navigation.dispatch(CommonActions.navigate({ name: props.target }));
+      else pushSettingsPage(navigation, props.target);
     } else if (props.fullScreenTarget) {
       navigation.navigate(props.fullScreenTarget);
     } else {

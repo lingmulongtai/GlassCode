@@ -2,7 +2,7 @@ import {
   createContext,
   use,
   useCallback,
-  useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -42,12 +42,9 @@ function createHomeFilterHeaderStore(): HomeFilterHeaderStore {
 const HomeFilterHeaderStoreContext = createContext<HomeFilterHeaderStore | null>(null);
 
 export function HomeFilterHeaderProvider(props: { readonly children: ReactNode }) {
-  const storeRef = useRef<HomeFilterHeaderStore | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = createHomeFilterHeaderStore();
-  }
+  const [store] = useState(createHomeFilterHeaderStore);
   return (
-    <HomeFilterHeaderStoreContext value={storeRef.current}>
+    <HomeFilterHeaderStoreContext value={store}>
       {props.children}
     </HomeFilterHeaderStoreContext>
   );

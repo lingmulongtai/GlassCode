@@ -69,6 +69,8 @@ export interface AndroidInWindowSheetProps {
   readonly showGrabber?: boolean;
   readonly zIndex?: number;
   readonly onRequestClose?: () => void;
+  readonly onDismissPrevented?: () => void;
+  readonly onShown?: () => void;
   readonly onUserDismissed?: () => void;
   readonly onClosed?: () => void;
   readonly children: ReactNode;
@@ -103,11 +105,15 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   const tabletMaxWidth = resolveAndroidSheetMaxWidth(windowWidth);
 
   const onRequestCloseRef = useRef(props.onRequestClose);
+  const onDismissPreventedRef = useRef(props.onDismissPrevented);
+  const onShownRef = useRef(props.onShown);
   const onUserDismissedRef = useRef(props.onUserDismissed);
   const onClosedRef = useRef(props.onClosed);
   const hasExitedRef = useRef(false);
+  const hasShownRef = useRef(false);
   const userDismissStartedRef = useRef(false);
   const [dragDismissCount, setDragDismissCount] = useState(0);
+  const [dismissPreventedCount, setDismissPreventedCount] = useState(0);
 
   const initialTranslateY = reduceMotion
     ? 0
@@ -127,6 +133,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
 
   const reduceMotionSv = useSharedValue(reduceMotion);
   const dismissDisabledSv = useSharedValue(dismissDisabled);
+  const hasDismissPreventedSv = useSharedValue(props.onDismissPrevented !== undefined);
   const bodyDragEnabledSv = useSharedValue(bodyDragEnabled);
   const isFitModeSv = useSharedValue(isFitMode);
   const openSv = useSharedValue(props.open);
@@ -143,10 +150,13 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest callbacks and sheet metrics synced for UI-thread gesture and spring worklets
   useLayoutEffect(() => {
     onRequestCloseRef.current = props.onRequestClose;
+    onDismissPreventedRef.current = props.onDismissPrevented;
+    onShownRef.current = props.onShown;
     onUserDismissedRef.current = props.onUserDismissed;
     onClosedRef.current = props.onClosed;
     reduceMotionSv.set(reduceMotion);
     dismissDisabledSv.set(dismissDisabled);
+    hasDismissPreventedSv.set(props.onDismissPrevented !== undefined);
     bodyDragEnabledSv.set(bodyDragEnabled);
     isFitModeSv.set(isFitMode);
     openSv.set(props.open);
@@ -158,11 +168,14 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     detentsSv,
     dismissDisabled,
     dismissDisabledSv,
+    hasDismissPreventedSv,
     isFitMode,
     isFitModeSv,
     openSv,
     props.onClosed,
+    props.onDismissPrevented,
     props.onRequestClose,
+    props.onShown,
     props.onUserDismissed,
     props.open,
     reduceMotion,
@@ -180,6 +193,12 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     },
     [keyboardOffsetSv, scrimOpacity, sheetHeight, sheetOpacity, translateY],
   );
+
+  const notifyShown = useEffectEvent(() => {
+    if (hasShownRef.current) return;
+    hasShownRef.current = true;
+    onShownRef.current?.();
+  });
 
   const completeExit = useEffectEvent((fromUserDismiss: boolean) => {
     if (hasExitedRef.current) return;
@@ -241,6 +260,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   useLayoutEffect(() => {
     if (props.open) {
       hasExitedRef.current = false;
+      hasShownRef.current = false;
       userDismissStartedRef.current = false;
       pulseNativeGlassBackdrop(480);
       cancelAnimation(translateY);
@@ -256,19 +276,31 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
       if (reduceMotion) {
         translateY.set(0);
         sheetOpacity.set(
-          withTiming(1, {
-            duration: ANDROID_SHEET_REDUCED_DURATION_MS,
-            easing: Easing.out(Easing.quad),
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withTiming(
+            1,
+            {
+              duration: ANDROID_SHEET_REDUCED_DURATION_MS,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            },
+            (finished) => {
+              if (finished) runOnJS(notifyShown)();
+            },
+          ),
         );
       } else {
         sheetOpacity.set(1);
         translateY.set(
-          withSpring(0, {
-            ...ANDROID_SHEET_ENTER_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          }),
+          withSpring(
+            0,
+            {
+              ...ANDROID_SHEET_ENTER_SPRING,
+              reduceMotion: ReduceMotion.Never,
+            },
+            (finished) => {
+              if (finished) runOnJS(notifyShown)();
+            },
+          ),
         );
       }
       return;
@@ -335,8 +367,22 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
     sheetHeight,
   ]);
 
+  const notifyDismissPrevented = () => {
+    setDismissPreventedCount((count) => count + 1);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies dismiss-prevented callback after UI-thread gesture drag-release
+  useLayoutEffect(() => {
+    if (dismissPreventedCount === 0) return;
+    onDismissPreventedRef.current?.();
+  }, [dismissPreventedCount]);
+
   const triggerUserDismiss = () => {
-    if (dismissDisabled || !props.open || userDismissStartedRef.current) return;
+    if (!props.open || userDismissStartedRef.current) return;
+    if (dismissDisabled) {
+      onDismissPreventedRef.current?.();
+      return;
+    }
     if (animateBeforeUserDismiss) {
       userDismissStartedRef.current = true;
       runExitAnimation(true, 0);
@@ -346,7 +392,10 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
   };
 
   useHardwareBack(handleHardwareBack && props.open, () => {
-    if (dismissDisabled) return true;
+    if (dismissDisabled) {
+      onDismissPreventedRef.current?.();
+      return true;
+    }
     triggerUserDismiss();
     return true;
   });
@@ -586,6 +635,15 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
           );
         }
         return;
+      }
+
+      if (
+        dismissDisabledSv.get() &&
+        hasDismissPreventedSv.get() &&
+        (translateY.get() > 22 ||
+          (translateY.get() > 8 && event.velocityY >= ANDROID_SHEET_DISMISS_VELOCITY_Y))
+      ) {
+        runOnJS(notifyDismissPrevented)();
       }
 
       scrimOpacity.set(

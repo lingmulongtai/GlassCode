@@ -1,5 +1,5 @@
 import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { containsJapaneseSpeech, removeJapaneseSpeechFillerWords } from "@t3tools/shared/speech";
 
 const englishFillers = /(^|[\s,.;!?])(?:uh+|um+|uhm|hmm+)(?=$|[\s,.;!?])[,]?/giu;

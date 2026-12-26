@@ -1,12 +1,11 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type OrchestrationV2GetThreadArtifactContentResult,
-  type OrchestrationV2ListThreadArtifactsResult,
-  type OrchestrationV2ThreadArtifactSummary,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2GetThreadArtifactContentResult,
+  OrchestrationV2ListThreadArtifactsResult,
+  OrchestrationV2ThreadArtifactSummary,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { T, useGT, useMessages } from "gt-react-native";

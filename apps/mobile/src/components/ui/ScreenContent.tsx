@@ -25,6 +25,7 @@ import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "./GlassHeaderOverlayContext";
+import { KeyboardPaddedBody } from "./KeyboardPaddedBody";
 import { usePaneRole } from "./Pane";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { SplitHeaderSidebarFloatsContext } from "./splitHeaderContexts";
@@ -146,6 +147,7 @@ export function ScreenContent({
   insetHorizontal,
   fitToContents = false,
   deferBackdropScope = false,
+  avoidsKeyboard = false,
   onLayout,
 }: {
   readonly children: ReactNode;
@@ -154,6 +156,7 @@ export function ScreenContent({
   readonly fitToContents?: boolean;
   /** A descendant `GlassBackdropScope` publishes the content instead of this whole body. */
   readonly deferBackdropScope?: boolean;
+  readonly avoidsKeyboard?: boolean;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -215,6 +218,8 @@ export function ScreenContent({
         usesSplitView: layout.usesSplitView,
         surface,
       });
+  const body =
+    avoidsKeyboard && !fitToContents ? <KeyboardPaddedBody>{children}</KeyboardPaddedBody> : children;
   const content = (
     <View
       collapsable={false}
@@ -227,7 +232,7 @@ export function ScreenContent({
         backgroundColor: defers ? "transparent" : androidSurfaceBackground,
       }}
     >
-      {children}
+      {body}
     </View>
   );
 

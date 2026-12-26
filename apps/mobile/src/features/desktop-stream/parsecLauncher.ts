@@ -1,4 +1,4 @@
-import type { DesktopParsecInfo } from "@t3tools/contracts";
+import type { DesktopParsecInfo } from "@t3tools/contracts/desktopStream";
 import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 

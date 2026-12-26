@@ -1,9 +1,9 @@
-import {
-  EnvironmentId,
-  type DesktopCaptureSource,
-  type DesktopStreamModifiers,
-  type DesktopStreamMouseButton,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopCaptureSource,
+  DesktopStreamModifiers,
+  DesktopStreamMouseButton,
+} from "@t3tools/contracts/desktopStream";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

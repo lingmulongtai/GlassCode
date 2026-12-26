@@ -3,15 +3,11 @@ import type { PendingThreadTriage } from "@t3tools/client-runtime/platform";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { useState } from "react";
 import { useMessages } from "gt-react-native";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type {
-  EnvironmentThreadStructure,
+  EnvironmentThreadOutline,
   ThreadStructure,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -22,7 +18,7 @@ import {
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
@@ -49,8 +45,11 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
-const EMPTY_QUIET_THREAD_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
-  Atom.withLabel("mobile-thread-selection-quiet:empty"),
+const EMPTY_THREAD_OUTLINE_ATOM = Atom.make<EnvironmentThreadOutline | null>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-outline:empty"),
+);
+const EMPTY_DETAIL_SHELL_ATOM = Atom.make<ReturnType<typeof rawThreadDetailToShell>>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-detail-shell:empty"),
 );
 
 function latestUserMessageAt(
@@ -70,18 +69,15 @@ const EMPTY_PENDING_TRIAGE_ATOM = Atom.make<PendingThreadTriage | null>(null).pi
   Atom.withLabel("mobile-selected-thread-pending-triage:empty"),
 );
 
-export function threadDetailToShell(
-  environmentId: EnvironmentId,
-  projection: ThreadStructure,
-  applyTriage?: (shell: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
-): EnvironmentThreadShell {
+function rawThreadDetailToShell(projection: ThreadStructure | null) {
+  if (projection === null) return null;
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
   const runtime = deriveThreadStructureRuntime(projection);
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
   const latestRunRecord = projection.runs.at(-1);
-  const shell: OrchestrationV2ThreadShell = {
+  return {
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
@@ -130,7 +126,15 @@ export function threadDetailToShell(
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
     deletedAt: thread.deletedAt,
-  };
+  } satisfies Parameters<typeof presentThreadShell>[1];
+}
+
+export function threadDetailToShell(
+  environmentId: EnvironmentId,
+  projection: ThreadStructure,
+  applyTriage?: (shell: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
+): EnvironmentThreadShell {
+  const shell = rawThreadDetailToShell(projection)!;
   return presentThreadShell(environmentId, applyTriage ? applyTriage(shell) : shell);
 }
 
@@ -181,8 +185,8 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   const selectedThreadDetail =
     useAtomValue(
       needsDetail && selectedThreadDetailRef !== null
-        ? environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef)
-        : EMPTY_QUIET_THREAD_ATOM,
+        ? environmentThreadDetails.threadOutlineAtom(selectedThreadDetailRef)
+        : EMPTY_THREAD_OUTLINE_ATOM,
     )?.projection ?? null;
   const pendingTriage = useAtomValue(
     selectedThreadShell === null && selectedThreadRef !== null
@@ -192,11 +196,18 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
         )
       : EMPTY_PENDING_TRIAGE_ATOM,
   );
+  // Run status and row counts come from the rows; held while equal so tool updates skip this screen.
+  const selectedThreadDetailShell = useAtomValue(
+    needsDetail && selectedThreadDetailRef !== null
+      ? environmentThreadDetails.structureValueAtom(selectedThreadDetailRef, rawThreadDetailToShell)
+      : EMPTY_DETAIL_SHELL_ATOM,
+  );
   const selectedThread =
     selectedThreadShell ??
-    (selectedThreadRef !== null && selectedThreadDetail !== null
-      ? threadDetailToShell(selectedThreadRef.environmentId, selectedThreadDetail, (shell) =>
-          threadEnvironment.applyPendingTriage(shell, pendingTriage),
+    (selectedThreadRef !== null && selectedThreadDetailShell !== null
+      ? presentThreadShell(
+          selectedThreadRef.environmentId,
+          threadEnvironment.applyPendingTriage(selectedThreadDetailShell, pendingTriage),
         )
       : pendingCreation !== null
         ? pendingThreadCreationShell(pendingCreation.message, resolve)

@@ -1,4 +1,4 @@
-import type { GitHubActionsJob, GitHubActionsRun } from "@t3tools/contracts";
+import type { GitHubActionsJob, GitHubActionsRun } from "@t3tools/contracts/githubActions";
 import { mSource, msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";

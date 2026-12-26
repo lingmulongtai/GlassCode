@@ -4,11 +4,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopCaptureSource,
   DesktopStreamListSourcesOutput,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";

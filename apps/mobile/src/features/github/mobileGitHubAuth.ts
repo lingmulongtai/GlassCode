@@ -2,7 +2,7 @@ import type {
   GitHubDashboardProfile,
   GitHubDashboardRepository,
   GitHubDashboardResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 import {
   isValidGitHubLogin,
   parseGitHubBadges,

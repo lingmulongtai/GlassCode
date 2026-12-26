@@ -115,18 +115,14 @@ export function CompactBrandTitle(
           <Text
             allowFontScaling={props.allowFontScaling}
             maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-            className={
-              useGlassBrandStyle
-                ? "font-t3-bold uppercase"
-                : "font-t3-bold text-foreground-muted uppercase"
-            }
+            className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground-muted"}
             style={{
               fontSize: 9 * scale,
               letterSpacing: 0.9 * scale,
               ...(useGlassBrandStyle ? { color: ink } : null),
             }}
           >
-            {stageLabel}
+            {stageLabel.toUpperCase()}
           </Text>
         </View>
       ) : null}

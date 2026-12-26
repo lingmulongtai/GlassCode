@@ -102,6 +102,7 @@ vi.mock("../../state/use-selected-thread-worktree", () => ({
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: vi.fn(async () => null),
   useFreshAssetUrl: () => ({ _tag: "Initial" }),
+  useUnloadedAssetUrl: (url: string | null) => ({ url, setLoaded: () => {} }),
 }));
 vi.mock("../../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], saved: false }),
@@ -239,7 +240,7 @@ vi.mock("./WorkspaceFilePreviewError", () => ({ WorkspaceFilePreviewError: stub 
 vi.mock("./WorkspaceFileVideoPreview", () => ({ WorkspaceFileVideoPreview: stub }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
 
-import { ProjectReadFileError } from "@t3tools/contracts";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { AsyncResult } from "effect/reactivity";
 
 import { downloadAndSaveToDownloads } from "../../lib/attachmentDownload";

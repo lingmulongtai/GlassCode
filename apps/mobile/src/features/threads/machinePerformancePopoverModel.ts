@@ -7,7 +7,7 @@ import {
   type HostPressureKind,
   type HostPressureLevel,
   type HostResourcesSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 
 import type { HeaderActionAnchorRect } from "../../components/ui/AppBar.types";
 import type { RemoteClientConnectionState } from "../../lib/connection";

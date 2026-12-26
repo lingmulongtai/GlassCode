@@ -4,12 +4,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  AuthFilesystemWriteScope,
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 
 import { uuidv4 } from "../../lib/uuid";

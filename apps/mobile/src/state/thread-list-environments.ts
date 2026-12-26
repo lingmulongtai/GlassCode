@@ -1,11 +1,11 @@
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   resolveEnvironmentMachineKind,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
   type ServerConfig,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { Atom } from "effect/reactivity";
 
 export type { ThreadListProvider };

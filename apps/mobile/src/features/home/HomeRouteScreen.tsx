@@ -1,8 +1,8 @@
 import { Atom } from "effect/reactivity";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { uuidv4 } from "../../lib/uuid";
-import { use } from "react";
+import { use, useEffect } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
@@ -20,6 +20,7 @@ import {
 import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
 import { emitManualConnectionWakeup } from "../../connection/platform";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import {
   buildPendingNewTasks,
   isQueuedCreationSending,
@@ -59,6 +60,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import { reviewPrompt } from "../app-store/reviewPrompt";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -147,6 +149,10 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
   // Stop rebuilding the thread list and workspace metadata while Thread covers Home.
   const visible = useHomeRouteVisible();
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, visible);
+  // Split views keep the thread open beside the list, so nothing marks the end of reading it.
+  const listAlone = visible && !layout.usesSplitView;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if the list is covered first
+  useEffect(() => (listAlone ? reviewPrompt.threadListShown() : undefined), [listAlone]);
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const [androidSearchActive, setAndroidSearchActive] = useState(false);
@@ -419,7 +425,18 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
         onSelectPendingTask={openPendingTask}
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
-        onNewThreadInProject={(project) => {
+        onNewThreadInGroup={(group, projectRef) =>
+          selectThreadRoute({
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(projectRef.environmentId),
+              projectId: String(projectRef.projectId),
+              group,
+            },
+          })
+        }
+        onNewThreadInProject={(folderProject) => {
+          const project = readNewThreadProject(folderProject);
           if (isTemporaryChatProject(project)) {
             void ensureTemporaryChatProject(project.environmentId).catch(() => undefined);
           }

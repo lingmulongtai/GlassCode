@@ -5,9 +5,8 @@ import {
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, StrictMode, type ReactNode } from "react";
@@ -156,7 +155,7 @@ vi.mock("../../state/server", async () => {
   ] = await Promise.all([
     import("@t3tools/client-runtime/state/runtime"),
     import("@t3tools/client-runtime/connection"),
-    import("@t3tools/contracts"),
+    import("@t3tools/contracts/rpc"),
     import("effect/Layer"),
     import("effect/reactivity"),
   ]);

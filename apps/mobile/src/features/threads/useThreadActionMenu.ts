@@ -8,7 +8,7 @@ import type {
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo, useState } from "react";
@@ -302,15 +302,12 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
           setCustomSnoozeOpen(true);
           return;
         default: {
-          const snoozeSelection = resolveThreadListSnoozeMenuSelection(
-            {
-              event: eventId,
-              displayedPresets: snoozePresets,
-              now: new Date(),
-              presets: snoozePresetSettings,
-            },
-            m,
-          );
+          const snoozeSelection = resolveThreadListSnoozeMenuSelection({
+            event: eventId,
+            displayedPresets: snoozePresets,
+            now: new Date(),
+            presets: snoozePresetSettings,
+          });
           if (snoozeSelection._tag === "selected") {
             onSnoozeThread(thread, snoozeSelection.preset.snoozedUntil);
           } else if (snoozeSelection._tag === "expired") {

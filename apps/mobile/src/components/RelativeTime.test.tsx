@@ -16,8 +16,15 @@ vi.mock("../lib/clock", () => ({
     return clockMock.nowMs;
   },
 }));
-vi.mock("../lib/time", () => ({
-  relativeTime: (timestamp: string, nowMs: number) => `${timestamp}@${nowMs}`,
+vi.mock("@t3tools/client-runtime/relative-time", () => ({
+  formatCompactRelativeTime: (timestamp: string, _messages: unknown, nowMs: number) =>
+    `${timestamp}@${nowMs}`,
+  formatRelativeTimeSentence: (
+    timestamp: string,
+    _sentence: unknown,
+    _messages: unknown,
+    nowMs: number,
+  ) => `sentence:${timestamp}@${nowMs}`,
 }));
 
 import { RelativeTime } from "./RelativeTime";
@@ -32,6 +39,14 @@ describe("RelativeTime", () => {
     const markup = renderToStaticMarkup(<RelativeTime timestamp="2026-12-24T03:00:00.000Z" />);
     expect(clockMock.liveArgs).toEqual([true]);
     expect(markup).toBe(`2026-12-24T03:00:00.000Z@${Date.parse("2026-12-24T03:05:00.000Z")}`);
+  });
+
+  it("formats sentence mode using the shared minute clock", () => {
+    const markup = renderToStaticMarkup(
+      <RelativeTime timestamp="2026-12-24T03:00:00.000Z" sentence={() => "asked"} />,
+    );
+    expect(clockMock.liveArgs).toEqual([true]);
+    expect(markup).toBe(`sentence:2026-12-24T03:00:00.000Z@${Date.parse("2026-12-24T03:05:00.000Z")}`);
   });
 
   it("disables minute clock subscription for invalid timestamps", () => {

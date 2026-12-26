@@ -1,9 +1,7 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type ProviderDriverKind,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   collectLimitAccounts,
   collectLimitPools,

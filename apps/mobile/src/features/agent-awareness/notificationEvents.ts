@@ -1,11 +1,8 @@
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  ScheduledTask,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { isPendingThreadOneShotTimer, subagentUserWait } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
@@ -357,7 +354,9 @@ const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   claudeAgent: "Claude",
   antigravity: "Antigravity",
   cursor: "Cursor",
+  githubCopilot: "GitHub Copilot",
   grok: "Grok",
+  muse: "Muse Code",
   opencode: "OpenCode",
   kiro: "Kiro",
   pi: "Pi",

@@ -1,13 +1,16 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GitHubDashboardProfile,
   GitHubDashboardRepository,
   GitHubDashboardResult,
-  SourceControlDiscoveryResult,
-  SourceControlSignInPrompt,
-} from "@t3tools/contracts";
-import { EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
+import {
+  SourceControlProviderKind,
+  type SourceControlDiscoveryResult,
+  type SourceControlSignInPrompt,
+} from "@t3tools/contracts/sourceControl";
 import {
   isValidGitHubLogin,
   parseGitHubBadges,

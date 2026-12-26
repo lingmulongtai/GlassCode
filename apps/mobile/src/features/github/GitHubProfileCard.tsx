@@ -1,5 +1,5 @@
 import { safeGitHubAvatarUrl } from "@t3tools/shared/githubProfileParsers";
-import type { GitHubDashboardProfile } from "@t3tools/contracts";
+import type { GitHubDashboardProfile } from "@t3tools/contracts/githubDashboard";
 import { Image } from "expo-image";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";

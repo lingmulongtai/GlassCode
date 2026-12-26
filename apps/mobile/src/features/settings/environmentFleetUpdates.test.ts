@@ -1,14 +1,12 @@
 import {
   AuthEnvironmentMaintainScope,
   AuthProvidersManageScope,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type AuthSessionState,
-  type ExecutionEnvironmentCapabilities,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

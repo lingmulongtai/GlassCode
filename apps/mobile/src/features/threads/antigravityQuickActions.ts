@@ -1,4 +1,5 @@
-import type { RuntimeMode, ServerProvider } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 
@@ -71,6 +72,7 @@ const SLASH_COMMAND_VISUAL_BY_NAME: Readonly<Record<string, SlashItemVisual>> = 
   side: { icon: "plus.bubble", tone: "action", color: "cyan" },
   btw: { icon: "plus.bubble", tone: "action", color: "cyan" },
   "usage-limits": { icon: "chart.bar.xaxis", tone: "action", color: "emerald" },
+  wrapped: { icon: "chart.pie", tone: "action", color: "violet" },
 };
 
 const AUTO_VISUAL_RULES: ReadonlyArray<{

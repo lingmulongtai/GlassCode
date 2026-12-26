@@ -17,15 +17,13 @@ import {
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
-  resolveEnvironmentMachineKind,
   type AuthMcpClientAccess,
-  type EnvironmentId,
-  type ProjectId,
-  type ServerSettingsPatch,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Result from "effect/Result";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { use, useContext, useEffect, useRef, useState } from "react";

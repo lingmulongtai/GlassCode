@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  ComposerContextId,
-  EnvironmentId,
-  SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
-} from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";

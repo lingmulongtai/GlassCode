@@ -1,12 +1,11 @@
 import {
-  EnvironmentId,
   McpServerName,
-  ProjectId,
-  ProviderDriverKind,
   type AgentMcpServer,
-  type McpGatewayServer,
   type McpServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

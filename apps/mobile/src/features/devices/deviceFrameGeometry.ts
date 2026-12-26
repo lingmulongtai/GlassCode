@@ -1,4 +1,4 @@
-import type { DevicePlatform } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
 
 import { DEFAULT_DEVICE_ASPECT, type FloatRect } from "./deviceFloatLayout";
 

@@ -4,7 +4,10 @@ import {
   type DesktopStreamMouseInput,
   type DesktopStreamWheelInput,
 } from "@t3tools/client-runtime/desktop-stream/stream";
-import type { DesktopStreamModifiers, DesktopStreamMouseButton } from "@t3tools/contracts";
+import type {
+  DesktopStreamModifiers,
+  DesktopStreamMouseButton,
+} from "@t3tools/contracts/desktopStream";
 
 import type {
   DesktopPointerMode,

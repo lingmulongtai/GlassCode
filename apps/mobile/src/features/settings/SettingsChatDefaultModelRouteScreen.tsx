@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { EnvironmentId, type ModelSelection } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useMemo } from "react";

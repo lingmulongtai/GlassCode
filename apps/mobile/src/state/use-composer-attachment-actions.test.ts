@@ -3,12 +3,12 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -58,8 +58,11 @@ vi.mock("./preferences", () => ({
 }));
 
 vi.mock("./composerDraftOperations", () => ({
-  startComposerDraftOperation: () => ({
+  startComposerDraftOperation: (key: string) => ({
     signal: new AbortController().signal,
+    addition: { order: 0 },
+    draftKey: () => key,
+    startAttachmentImport: vi.fn(),
     finish: () => {},
   }),
 }));

@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Platform } from "react-native";

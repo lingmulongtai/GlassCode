@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationReadScope,
-  AuthProvidersManageScope,
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";

@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopCaptureSource,
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
   DesktopStreamPlatform,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";

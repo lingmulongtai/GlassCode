@@ -1,10 +1,9 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import {
   type ApprovalTextPart,
   approvalTextParts,
@@ -293,8 +292,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           tone="approval"
           size={20}
         />
-        <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-adaptive-amber-700-300">
-          <T>Approval needed</T>
+        <Text className="font-t3-bold text-2xs tracking-[1.1px] text-adaptive-amber-700-300">
+          {gt`Approval needed`.toUpperCase()}
         </Text>
       </View>
       <Text className="font-t3-bold text-lg text-foreground">{headingTitle}</Text>

@@ -1,6 +1,12 @@
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -101,13 +107,16 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     };
   }, [previewKeyboard]);
 
-  function appendImages(images: ReadonlyArray<DraftComposerImageAttachment>): void {
+  function appendImages(
+    images: ReadonlyArray<DraftComposerImageAttachment>,
+    addition: AttachmentAddition,
+  ): void {
     if (!isMountedRef.current) {
       scheduleUnusedComposerAttachmentCleanup(images);
       return;
     }
     if (images.length > 0) {
-      replaceAttachments([...attachmentsRef.current, ...images]);
+      replaceAttachments(insertInAddedOrder(attachmentsRef.current, images, addition));
     }
   }
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -176,6 +185,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     navigation.goBack();
   };
   const handleNativePaste = useNativePaste((uris) => {
+    const addition = beginAttachmentAddition();
     void (async () => {
       const result = await convertPastedImagesToAttachments({
         uris,
@@ -186,15 +196,16 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         return null;
       });
       if (result === null) return;
-      appendImages(result.attachments);
+      appendImages(result.attachments, addition);
       if (result.error && isMountedRef.current) {
         Dialog.alert(gt`Could not paste image`, result.error);
       }
-    })();
+    })().finally(() => endAttachmentAddition(addition));
   });
 
   function handlePickImages(source: ComposerMediaSource): Promise<void> {
     setPickingImages(true);
+    const addition = beginAttachmentAddition();
     return loadResizeImageAttachments()
       .then((resizeImages) =>
         pickComposerImages({
@@ -204,12 +215,15 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         }),
       )
       .then((result) => {
-        appendImages(result.images);
+        appendImages(result.images, addition);
         if (result.error && isMountedRef.current) {
           setPendingConnectionError(result.error);
         }
       })
-      .finally(() => setPickingImages(false));
+      .finally(() => {
+        endAttachmentAddition(addition);
+        setPickingImages(false);
+      });
   }
 
   const commitReviewComment = (text: string) => {
@@ -294,8 +308,8 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         ) : (
           <View className="min-h-0 flex-1 gap-4">
             <View className="gap-1 px-1">
-              <Text className="text-2xs font-t3-bold uppercase text-foreground-muted">
-                {selectionLabel}
+              <Text className="text-2xs font-t3-bold text-foreground-muted">
+                {selectionLabel.toUpperCase()}
               </Text>
               <Text
                 className="font-mono text-xs leading-snug text-foreground-muted"

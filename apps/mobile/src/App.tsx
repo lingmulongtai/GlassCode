@@ -21,7 +21,7 @@ import {
   type NavigationAction,
   type NavigationState,
 } from "@react-navigation/native";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -163,6 +163,7 @@ import { installGlassCodeAutoUpdater } from "./features/updates/glasscode-auto-u
 import { GlassCodeUpdateSheetHost } from "./features/updates/GlassCodeUpdateSheetHost";
 import { GlobalFileTransferBannerHost } from "./components/GlobalFileTransferBannerHost";
 import { TailscalePromptHost } from "./features/connection/TailscalePromptHost";
+import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -180,7 +181,7 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
-  return pipe(
+  return Function.pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
@@ -301,6 +302,7 @@ function scheduleDeferredAppServices(): void {
       installUsageNotifications(),
       installAppShortcuts(linkToAppPath),
       installAppUpdateChecks(),
+      installStoreUpdateChecks(),
     );
   });
 }
@@ -504,10 +506,8 @@ function SplashScreenCoordinator({
     markWelcomeLaunchSplashHidden();
     void SplashScreen.hide();
     scheduleDeferredAppServices();
-    if (Platform.OS === "android") {
-      // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
-      requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-    }
+    // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
+    requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
   }, [
     isReady,
     shellCachesRead,

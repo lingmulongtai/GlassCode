@@ -2,11 +2,11 @@ import {
   mcpServerTransportSummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type EnvironmentId,
-  type McpGatewayServer,
   type McpServerConfig,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { mSource, msg } from "gt-react-native";

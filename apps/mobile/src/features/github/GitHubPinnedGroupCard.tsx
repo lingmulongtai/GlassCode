@@ -1,4 +1,7 @@
-import type { GitHubDashboardRepository, GitHubRepositoryActivity } from "@t3tools/contracts";
+import type {
+  GitHubDashboardRepository,
+  GitHubRepositoryActivity,
+} from "@t3tools/contracts/githubDashboard";
 import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";

@@ -3,7 +3,7 @@ import {
   terminalOutputText,
   type TerminalBufferState,
 } from "@t3tools/client-runtime/state/terminal";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";

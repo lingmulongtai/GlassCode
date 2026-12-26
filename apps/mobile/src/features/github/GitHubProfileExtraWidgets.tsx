@@ -4,7 +4,7 @@ import type {
   GitHubDashboardProfile,
   GitHubDashboardRepository,
   GitHubProfileExtras,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 import { safeGitHubBadgeImageUrl } from "@t3tools/shared/githubProfileParsers";
 import { Image } from "expo-image";
 import { useGT } from "gt-react-native";

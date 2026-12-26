@@ -3,7 +3,7 @@ import type {
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
   DesktopStreamPlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useEffect, useRef, useState } from "react";

@@ -3,7 +3,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { PrefetchThreadSnapshotResult } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import type { PrefetchNetworkClass } from "../connection/network-class";
 import type { ScheduledIdleTask } from "../lib/afterInteractions";

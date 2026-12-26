@@ -1,8 +1,5 @@
-import {
-  EnvironmentId,
-  type DesktopCaptureSource,
-  type DesktopParsecInfo,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopCaptureSource, DesktopParsecInfo } from "@t3tools/contracts/desktopStream";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createDesktopFloatStore, reduceDesktopFloatMode } from "./desktopFloatState";

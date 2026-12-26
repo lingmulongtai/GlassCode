@@ -10,7 +10,8 @@ import {
   type SystemMonitorState,
   type SystemMonitorStatus,
 } from "@t3tools/client-runtime/state/terminal";
-import type { EnvironmentId, OrchestrationProjectShell } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { isSystemMonitorSupportedOs } from "@t3tools/shared/systemMonitor";
 import { Atom } from "effect/reactivity";
 import { useEffect, useLayoutEffect, useState } from "react";

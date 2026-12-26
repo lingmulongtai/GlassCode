@@ -1,4 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { FileResponseMismatchError } from "./attachmentDownload";
 import { getMessages, msg } from "gt-react-native";
 
 import {
@@ -121,11 +122,11 @@ export async function preparePdfPreview(
           cached.release();
           await invalidateCachedPreviewFile(cachedKey);
         }
-        throw new Error(
-          (await getMessages())(
+        throw new FileResponseMismatchError({
+          message: (await getMessages())(
             msg("The server did not return a PDF. Check the connection and try again."),
           ),
-        );
+        });
       }
     } finally {
       handle.close();

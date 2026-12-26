@@ -1,6 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,
@@ -148,6 +149,19 @@ export function useSettingsEnvironmentFilter() {
       ),
     [availableTargets, selectedIds],
   );
+  const environmentEntries = environments.map(
+    (environment) => [environment.environmentId, environment] as const,
+  );
+  const configPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey: null,
+    projectGroups,
+  });
+  const scopeConfigPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey,
+    projectGroups,
+  });
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -161,6 +175,8 @@ export function useSettingsEnvironmentFilter() {
     () => ({
       availableTargets,
       selectedTargets,
+      configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,
@@ -168,6 +184,7 @@ export function useSettingsEnvironmentFilter() {
       selectProject,
       getSelectedProjectKey,
       selectAll: () => setSelectedIds(null),
+      selectOnly: (environmentId: EnvironmentId) => setSelectedIds(new Set([environmentId])),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
           toggleSettingsEnvironment(current, availableTargets, environmentId, environments),
@@ -177,6 +194,8 @@ export function useSettingsEnvironmentFilter() {
       environments,
       availableTargets,
       selectedTargets,
+      configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,

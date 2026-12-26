@@ -2,7 +2,7 @@ import {
   CALM_HOST_PRESSURE,
   type HostPressure,
   type HostResourcesSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SystemMonitorSample } from "../usage/systemMonitor";

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react", () => ({
+  useRef: <T>(current: T) => ({ current }),
   useState: <T>(initial: T) => [initial, vi.fn()],
   useSyncExternalStore: <T>(_subscribe: () => () => void, getSnapshot: () => T) => getSnapshot(),
 }));
@@ -48,6 +49,7 @@ vi.mock("../state/assets", () => ({
   refreshAssetUrl: vi.fn(async () => "https://env.test/assets/doc.pdf"),
   useFreshAssetUrl: () =>
     AsyncResult.success({ url: "https://env.test/assets/doc.pdf", authorizedAt: Date.now() }),
+  useNewSession: vi.fn(),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
 

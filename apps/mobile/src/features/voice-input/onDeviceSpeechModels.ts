@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import { msg } from "gt-react-native";
 
 export interface OnDeviceSpeechModel {

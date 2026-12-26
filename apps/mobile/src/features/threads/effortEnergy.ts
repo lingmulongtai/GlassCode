@@ -2,7 +2,8 @@ import {
   getPromptControlledTraits,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { getProviderOptionCurrentValue, isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
 
 import { normalizeCustomAccentHex } from "../../lib/liquidGlassTheme";

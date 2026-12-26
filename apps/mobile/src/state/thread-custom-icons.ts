@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ProjectIconColor } from "@t3tools/contracts";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
 

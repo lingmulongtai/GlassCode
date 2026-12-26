@@ -4,7 +4,7 @@ import type {
   GitHubContributionsSummary,
   GitHubRepositoryActivity,
   GitHubRepositoryCounts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/githubDashboard";
 
 const MS_PER_DAY = 86_400_000;
 

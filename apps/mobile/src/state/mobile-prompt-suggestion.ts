@@ -1,20 +1,23 @@
+import type { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  PROMPT_SUGGESTION_LANGUAGES,
   PROVIDER_DISPLAY_NAMES,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-  type ModelSelection,
-  type OrchestrationV2PromptSuggestion,
-  type ProjectId,
-  type PromptSuggestionLanguage,
-  type ProviderInstanceId,
-  type RunId,
   type ServerConfig,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  PROMPT_SUGGESTION_LANGUAGES,
+  resolveProjectProviderInstanceEnabled,
+  type PromptSuggestionLanguage,
+} from "@t3tools/contracts/settings";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -89,8 +92,9 @@ const RECOMMENDED_DRIVER_RANK: Readonly<Record<string, number>> = {
   claudeAgent: 1,
   opencode: 2,
   cursor: 3,
-  pi: 4,
-  muse: 5,
+  githubCopilot: 4,
+  pi: 5,
+  muse: 6,
 };
 
 export function isMobilePromptSuggestionLanguage(

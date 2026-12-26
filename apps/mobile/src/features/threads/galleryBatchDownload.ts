@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import { msg, part as gtPart, plural } from "gt-react-native";

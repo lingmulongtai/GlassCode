@@ -4,7 +4,8 @@ import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   clearSharedPayloads,
   getResolvedSharedPayloadsAsync,
@@ -13,7 +14,7 @@ import {
   type SharePayload,
 } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { CommonActions } from "@react-navigation/native";
@@ -326,10 +327,12 @@ export function presentPendingIncomingShare(): void {
   });
   presentation = transition.state;
   if (!transition.shareIdToPresent) return;
+  // An interrupted import can only finish in the project it reserved.
+  const destination = snapshot.drafts[0]?.destination;
   rootNavigationRef.dispatch(
     selectWorkspaceDetail({
       name: "Thread",
-      params: { draft: { incomingShareId: transition.shareIdToPresent } },
+      params: { draft: { ...destination, incomingShareId: transition.shareIdToPresent } },
     }),
   );
 }

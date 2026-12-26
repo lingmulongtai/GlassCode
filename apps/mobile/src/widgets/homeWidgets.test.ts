@@ -3,9 +3,8 @@ import {
   HomeWidgetId,
   ScheduledTaskId,
   ThreadId,
-  type HomeWidget,
-  type HomeWidgetElement,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { HomeWidget, HomeWidgetElement } from "@t3tools/contracts/homeWidget";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";

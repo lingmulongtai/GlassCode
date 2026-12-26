@@ -1,12 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ServerUpdateStage, ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type AuthSessionState,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react-native";
 import { useEffect } from "react";

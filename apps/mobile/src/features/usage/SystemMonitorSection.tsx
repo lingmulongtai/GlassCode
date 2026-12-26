@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View, type ViewInstance } from "react-native";

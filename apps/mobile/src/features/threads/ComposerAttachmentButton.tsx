@@ -9,6 +9,8 @@ import { Menu } from "../../components/ui/Menu";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { useComposerCamera } from "./ComposerCamera";
 
+const SECRET_MENU_ACTION_ID = "secret";
+
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
@@ -20,6 +22,8 @@ export function ComposerAttachmentButton(props: {
   readonly onOpenMentions?: () => void;
   readonly onOpenActions?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -53,6 +57,9 @@ export function ComposerAttachmentButton(props: {
     },
     ...(props.supportsFiles && props.onPickFiles
       ? [{ id: "files", title: m(msg("Files")), image: "paperclip" }]
+      : []),
+    ...(props.onAddSecret
+      ? [{ id: SECRET_MENU_ACTION_ID, title: m(msg("Add Secret")), image: "lock" }]
       : []),
   ];
 
@@ -103,6 +110,8 @@ export function ComposerAttachmentButton(props: {
               props.onOpenMentions?.();
             } else if (nativeEvent.event === "actions") {
               props.onOpenActions?.();
+            } else if (nativeEvent.event === SECRET_MENU_ACTION_ID) {
+              props.onAddSecret?.();
             }
           }}
         >

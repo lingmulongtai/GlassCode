@@ -16,8 +16,8 @@ export function ThreadCreationFailedCard(props: {
   const cardBorderColor = isDark ? "rgba(251, 113, 133, 0.28)" : "rgba(225, 29, 72, 0.26)";
   const content = (
     <>
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-danger-foreground">
-        <T>Could not start task</T>
+      <Text className="font-t3-bold text-2xs tracking-[1.1px] text-danger-foreground">
+        {gt`Could not start task`.toUpperCase()}
       </Text>
       <Text className="font-sans text-sm leading-normal text-foreground-secondary">
         {props.reason}

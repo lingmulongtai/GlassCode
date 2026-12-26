@@ -1,11 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  AuthSettingsWriteScope,
-  sessionGrantsScope,
-  type EnvironmentId,
-  type UsageModelPriceOverride,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import type { ModelTotals } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";

@@ -4,7 +4,7 @@ import {
   type ConnectionCatalogEntry,
   type NetworkStatus,
 } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state/shell";
 import { workspaceStatesEqual } from "@t3tools/client-runtime/state/workspace";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentShell } from "./shell";
 import { isEnvironmentShellPending, projectWorkspaceState } from "./workspaceModel";

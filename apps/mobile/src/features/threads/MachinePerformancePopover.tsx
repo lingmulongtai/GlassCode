@@ -1,11 +1,9 @@
 import { peekSystemMonitorState } from "@t3tools/client-runtime/state/terminal";
-import {
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type HostPressureKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { HostPressureKind } from "@t3tools/contracts/resourceTelemetry";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo, useRef, useState } from "react";

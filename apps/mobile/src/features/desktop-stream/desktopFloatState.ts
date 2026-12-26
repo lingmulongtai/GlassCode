@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopCaptureSource,
   DesktopParsecInfo,
   DesktopStreamPlatform,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import { useSyncExternalStore } from "react";
 
 export type DesktopFloatMode = "pip" | "stashed" | "full" | "closed";

@@ -1,4 +1,4 @@
-import type { GitHubDashboardRepository } from "@t3tools/contracts";
+import type { GitHubDashboardRepository } from "@t3tools/contracts/githubDashboard";
 import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";

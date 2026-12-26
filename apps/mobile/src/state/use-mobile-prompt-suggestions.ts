@@ -8,11 +8,11 @@ import {
 import {
   ThreadId,
   type EnvironmentId,
-  type OrchestrationV2Run,
   type ProjectId,
   type RunId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { useEffect, useState } from "react";
 

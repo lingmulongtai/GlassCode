@@ -51,6 +51,7 @@ describe("filterSettingsSections", () => {
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
     { query: "suggestion model", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
+    { query: "opening threads", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
     { query: "vpn", expected: [["Connections", ["Environments"]]] },
     { query: "tailscale prompt", expected: [["Connections", ["Environments"]]] },

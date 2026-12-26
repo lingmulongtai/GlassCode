@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as Haptics from "expo-haptics";
 import {
   EMPTY_MOBILE_PROMPT_SUGGESTIONS,
@@ -10,7 +11,8 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   isSkillReloadCommand,
   resolveProviderSkillsForCwd,
@@ -23,18 +25,16 @@ import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import * as Option from "effect/Option";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type EnvironmentId,
-  type MessageId,
-  type ModelSelection,
-  type ProviderOptionSelection,
-  type ServerConfig as T3ServerConfig,
-  type ServerProvider,
-  type UsageLimitsReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerConfig as T3ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -100,12 +100,14 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   appendComposerDraftAttachments,
+  type ComposerDraftInsertion,
   captureComposerDraftInsertion,
   clearComposerDraftContent,
   composerContextImportsAtom,
   composerDraftsAtom,
-  countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
+  insertComposerDraftText,
   isFreshSessionPending,
   mergeComposerDraftContent,
   rememberComposerDraftSelection,
@@ -136,6 +138,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
+import { useSecurePastedKeys } from "./useSecurePastedKeys";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import {
@@ -462,6 +467,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   offersUsageLimits,
   onUsageLimits,
   onOpenModelPicker,
+  onOpenWrapped,
+  onAddSecret,
   onFreshSession,
   onForkLatest,
   offersSideChat,
@@ -497,6 +504,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
   readonly offersUsageLimits: boolean;
   readonly onUsageLimits: (() => boolean) | undefined;
   readonly onOpenModelPicker: () => void;
+  readonly onOpenWrapped?: () => void;
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
   readonly onFreshSession: (() => void) | undefined;
   readonly onForkLatest: ForkLatest | undefined;
   readonly offersSideChat: boolean;
@@ -554,6 +563,8 @@ const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopo
     offersUsageLimits,
     onUsageLimits,
     onOpenModelPicker,
+    ...(onOpenWrapped ? { onOpenWrapped } : {}),
+    ...(onAddSecret ? { onAddSecret } : {}),
     modelOptions: mentionModelOptions,
     modelProviders: serverConfig?.providers,
     ...(onFreshSession === undefined ? {} : { onFreshSession }),
@@ -690,7 +701,9 @@ interface ThreadComposerEditorSlotProps extends Omit<
   readonly ownsActiveDraft: () => boolean;
   readonly serverConfig: ThreadComposerProps["serverConfig"];
   readonly directUploadRoute: boolean;
+  readonly queuedEdit: ThreadComposerProps["queuedEdit"] | null;
   readonly onChangeDraftMessage: (value: string) => void;
+  readonly onOfferToSecurePastedKeys?: (previous: string, next: string) => void;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onBeginTextPaste: () => (success: boolean) => void;
   readonly onSelectionChange: (selection: ComposerEditorSelection) => void;
@@ -705,7 +718,9 @@ const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
   ownsActiveDraft,
   serverConfig,
   directUploadRoute,
+  queuedEdit,
   onChangeDraftMessage,
+  onOfferToSecurePastedKeys,
   onNativePasteText,
   onBeginTextPaste,
   onSelectionChange,
@@ -756,7 +771,7 @@ const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
         // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
         if (composerLocked || !ownsActiveDraft()) return;
         // Mobile has no Tab key; a leading space has no other use in an empty draft.
-        if (offeredPromptSuggestion !== null && text === " ") {
+        if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
           const end = offeredPromptSuggestion.length;
           onChangeDraftMessage(offeredPromptSuggestion);
           // The typed space's caret is reported next and would be paired with the suggestion.
@@ -765,7 +780,9 @@ const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
           requestAnimationFrame(() => editorRef.current?.setSelection({ start: end, end }));
           return;
         }
+        const previous = getComposerDraftSnapshot(draftKey).text;
         onChangeDraftMessage(text);
+        onOfferToSecurePastedKeys?.(previous, text);
       }}
       onSelectionChange={handleSelectionChange}
       onPasteText={(paste) => {
@@ -792,12 +809,17 @@ const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
             Math.max(0, paste.selection.end - paste.selection.start) +
             paste.text.length >
           PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+        const retained = getComposerDraftAfterSelection(draftKey, {
+          text: paste.value,
+          ...paste.selection,
+        });
+        const keptCount =
+          queuedEdit == null
+            ? 0
+            : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
         const canAttach =
           maxBytes !== null &&
-          countComposerDraftAttachmentsAfterSelection(draftKey, {
-            text: paste.value,
-            ...paste.selection,
-          }) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+          retained.attachments.length + keptCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
           new TextEncoder().encode(paste.text).byteLength <= maxBytes;
         if (
           pastedTextDisposition({
@@ -843,7 +865,7 @@ export interface ThreadComposerProps {
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
   readonly rowRef?: AnimatedRef<Animated.View>;
-  readonly rowHeight?: SharedValue<number>;
+  readonly rowHeight?: SharedValue<number | null>;
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
@@ -1604,6 +1626,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStorePastedSecret = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
+  );
+  const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
+  const offerToSecurePastedKeys = useSecurePastedKeys({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    draftKey: composerDraftKey,
+    canStore: canAddSecret,
+    canFill: props.canOperateThread,
+  });
+  const [addingSecret, setAddingSecret] = useState<{
+    readonly target: ComposerDraftInsertion;
+    readonly takenNames: readonly string[];
+  } | null>(null);
+  // A caret, never a selection: edits made while the sheet is open must not be replaced.
+  const openAddSecret = (target: ComposerDraftInsertion) =>
+    setAddingSecret({
+      target: { ...target, end: target.start },
+      takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
+    });
+  const insertSecretReference = (reference: string) => {
+    const target = addingSecret?.target;
+    if (!target) return;
+    const prefix = leadingBoundary(target.text, target.start);
+    insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+  };
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
   const showingAudioHint = useRef(false);
   const closeInspectorSheet = use(InspectorSheetContext);
@@ -1634,13 +1687,31 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason: null,
     dispatchMountedSend: async () => ({ ok: false, reason: m(msg`Could not send the message.`) }),
   });
+  const lockedProviderInstanceId = props.canSwitchProvider
+    ? undefined
+    : currentModelSelection.instanceId;
+  const modelOptions = buildModelOptions(
+    props.serverConfig,
+    currentModelSelection,
+    lockedProviderInstanceId,
+    props.selectedThread.projectId,
+  );
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (uri, { signal }) =>
+        ? (uri, { signal, durationMillis }) =>
             attachVoiceRecording({
+              driver: selectedProviderStatus?.driver,
+              selectableModels: modelOptions
+                .filter((option) => !option.isHidden)
+                .map((option) => ({
+                  driver: option.providerDriver,
+                  supportsAudioInput: option.supportsAudioInput,
+                })),
+              capabilities: props.serverConfig?.environment.capabilities,
+              durationMillis,
               draftKey: composerDraftKey,
               uri,
               signal,
@@ -2444,15 +2515,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const submitDraft = hasPendingVoiceWork ? handleDictationSend : handleSend;
 
-  const lockedProviderInstanceId = props.canSwitchProvider
-    ? undefined
-    : currentModelSelection.instanceId;
-  const modelOptions = buildModelOptions(
-    workspaceConfig,
-    currentModelSelection,
-    lockedProviderInstanceId,
-    props.selectedThread.projectId,
-  );
   const currentModelOption =
     modelOptions.find(
       (option) =>
@@ -2493,11 +2555,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (props.isDraft) {
       return;
     }
-    rememberModelOptions(
-      currentModelSelection.instanceId,
-      currentModelSelection.model,
-      options ?? [],
-    );
+    rememberModelOptions({ ...currentModelSelection, options });
     selectThreadModel(
       {
         environmentId: props.environmentId,
@@ -2868,6 +2926,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined
           }
           onOpenModelPicker={settingsSheetPresentation.open}
+          onOpenWrapped={() =>
+            (navigation as { navigate: (name: string) => void }).navigate("Wrapped")
+          }
+          {...(canAddSecret ? { onAddSecret: openAddSecret } : {})}
           onFreshSession={props.onFreshSession}
           onForkLatest={props.onForkLatest}
           offersSideChat={props.offersSideChat === true}
@@ -3116,6 +3178,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={editorSkills}
                   dictationEdit={voiceInput.dictationEdit}
+                  queuedEdit={queuedEdit}
+                  onOfferToSecurePastedKeys={offerToSecurePastedKeys}
                   onChangeDraftMessage={(nextText) => {
                     if (activeComposerPopover !== null) {
                       setImmediatePopoverClose(false);
@@ -3180,6 +3244,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onOpenMentions={handleOpenMentionsTrigger}
                     onOpenActions={handleOpenActionsFromMenu}
                     onOpenChange={handleAttachmentMenuOpenChange}
+                    {...(canAddSecret
+                      ? {
+                          onAddSecret: () =>
+                            openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
+                        }
+                      : {})}
                   />
                   <Animated.View
                     key={
@@ -3312,6 +3382,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {addingSecret ? (
+        <ComposerAddSecretSheet
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          takenNames={addingSecret.takenNames}
+          onAdded={insertSecretReference}
+          onClose={() => setAddingSecret(null)}
+        />
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

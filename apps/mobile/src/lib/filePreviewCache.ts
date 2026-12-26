@@ -1,4 +1,4 @@
-import type { AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 
 export const FILE_PREVIEW_CACHE_DIRECTORY = "t3-file-preview-cache";

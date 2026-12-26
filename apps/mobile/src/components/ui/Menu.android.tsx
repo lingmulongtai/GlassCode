@@ -1,19 +1,39 @@
 import * as Haptics from "expo-haptics";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import type { PressableProps } from "react-native";
+
+import { isHeldPress } from "../../lib/heldPress";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import type { MenuProps } from "./Menu.types";
 
-type PressableLikeProps = {
-  readonly onPress?: (...args: unknown[]) => unknown;
-  readonly onLongPress?: () => void;
+type PressableLikeProps = Pick<
+  PressableProps,
+  "android_disableSound" | "onLongPress" | "onPress"
+> & {
   readonly accessibilityRole?: string;
   readonly children?: ReactNode;
 };
 
+function cloneWithLongPress(
+  element: ReactElement<PressableLikeProps>,
+  openFromHold: () => void,
+): ReactElement<PressableLikeProps> {
+  const { onPress } = element.props;
+  return cloneElement(element, {
+    // A child without a press of its own stays silent when tapped.
+    android_disableSound: onPress ? element.props.android_disableSound : true,
+    onLongPress: openFromHold,
+    onPress: (event) => {
+      if (isHeldPress(event)) openFromHold();
+      else onPress?.(event);
+    },
+  });
+}
+
 // Walk past non-interactive wrappers (such as GlassSurface) so the inner pressable receives onLongPress.
 function attachLongPress(
   node: ReactNode,
-  handleLongPress: () => void,
+  openFromHold: () => void,
   depth = 0,
 ): { readonly node: ReactNode; readonly attached: boolean } {
   if (!isValidElement(node) || depth > 3) return { node, attached: false };
@@ -24,12 +44,12 @@ function attachLongPress(
     element.props.accessibilityRole === "button"
   ) {
     return {
-      node: cloneElement(element, { onLongPress: handleLongPress }),
+      node: cloneWithLongPress(element, openFromHold),
       attached: true,
     };
   }
   if (isValidElement(element.props.children)) {
-    const nested = attachLongPress(element.props.children, handleLongPress, depth + 1);
+    const nested = attachLongPress(element.props.children, openFromHold, depth + 1);
     if (nested.attached) {
       return {
         node: cloneElement(element, undefined, nested.node),
@@ -42,7 +62,7 @@ function attachLongPress(
 
 export function Menu(props: MenuProps) {
   if (props.shouldOpenOnLongPress && isValidElement(props.children)) {
-    const child = props.children as ReactElement<{ onLongPress?: () => void }>;
+    const child = props.children as ReactElement<PressableLikeProps>;
     return (
       <AndroidAnchoredMenu
         actions={props.actions}
@@ -54,14 +74,12 @@ export function Menu(props: MenuProps) {
         glassVariant={props.glassVariant}
       >
         {(open) => {
-          const handleLongPress = () => {
+          const openFromHold = () => {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
             open();
           };
-          const result = attachLongPress(child, handleLongPress);
-          return result.attached
-            ? result.node
-            : cloneElement(child, { onLongPress: handleLongPress });
+          const result = attachLongPress(child, openFromHold);
+          return result.attached ? result.node : cloneWithLongPress(child, openFromHold);
         }}
       </AndroidAnchoredMenu>
     );

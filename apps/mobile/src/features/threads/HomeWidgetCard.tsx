@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect } from "@react-navigation/native";
-import type {
-  EnvironmentId,
-  HomeWidget,
-  HomeWidgetElement,
-  HomeWidgetTone,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HomeWidget, HomeWidgetElement, HomeWidgetTone } from "@t3tools/contracts/homeWidget";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";

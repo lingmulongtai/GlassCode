@@ -17,6 +17,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -28,9 +29,10 @@ import {
 const TOP_UNDO_MAX_WIDTH = 380;
 
 /**
- * Top header-dropped undo notification banner paired with the bottom machine load pill / selection
- * bar slot. `onClearanceChange` reports how far above the bottom a list must end to stay clear of
- * the bottom slot. The brief top undo notice keeps what was reserved so the list does not jump.
+ * Top header-dropped undo notification banner paired with the bottom machine load pill, store
+ * update fallback, or selection bar slot. `onClearanceChange` reports how far above the bottom a
+ * list must end to stay clear of the bottom slot. The brief top undo notice keeps what was
+ * reserved so the list does not jump.
  */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
@@ -109,6 +111,10 @@ export function ThreadUndoNotice(props: {
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
     props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+  };
+  const reportPillHeight = (height: number) => {
+    pillHeight.current = height;
+    reportClearance();
   };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
@@ -197,10 +203,8 @@ export function ThreadUndoNotice(props: {
         ) : notice === null ? (
           <HostPressurePill
             onOpenThread={props.onOpenThread}
-            onCollapsedHeightChange={(height) => {
-              pillHeight.current = height;
-              reportClearance();
-            }}
+            onCollapsedHeightChange={reportPillHeight}
+            fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
           />
         ) : null}
       </View>

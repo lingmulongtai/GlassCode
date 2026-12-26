@@ -3,7 +3,7 @@ import type {
   DesktopCaptureSourceKind,
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import desktopStreamScript from "@t3tools/mobile-desktop-stream";
 import { msg, useGT } from "gt-react-native";
 import {

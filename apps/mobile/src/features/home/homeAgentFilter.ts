@@ -1,11 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { formatModelSlugName } from "@t3tools/shared/model";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

@@ -1,8 +1,10 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
+import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -77,9 +79,11 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
-import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { computeShareBarWidths, type UsageChartScrubPoint } from "./usageVisualHelpers";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -179,6 +183,8 @@ function UsageScreen(props: {
   readonly initialEnvironmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
+  const isWrappedUnopened = useWrappedUnopened();
+  const navigation = useNavigation();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
@@ -433,6 +439,7 @@ function UsageScreen(props: {
       },
     ],
   };
+  const symbolOf = useEnvironmentSymbol();
   const filterMenu = {
     title: hideProviderFilter ? gt`Filter usage environments` : gt`Filters`,
     icon:
@@ -449,6 +456,7 @@ function UsageScreen(props: {
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
         title: environment.label,
+        icon: symbolOf(environment.environmentId),
         subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
@@ -575,6 +583,12 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+            <WrappedBanner
+              unopened={isWrappedUnopened}
+              onPress={() =>
+                (navigation as { navigate: (name: string) => void }).navigate("Wrapped")
+              }
+            />
             {usesSidebarSections ? (
               showingLimits || showingSystem ? null : (
                 <View className="w-full max-w-[460px]">
@@ -937,6 +951,69 @@ function UsageScreen(props: {
         />
       ) : null}
     </SettingsScreen>
+  );
+}
+
+function WrappedBanner({
+  unopened,
+  onPress,
+}: {
+  readonly unopened: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const content = (
+    <>
+      <View className="flex-1 gap-0.5 pr-3">
+        <View className="flex-row items-center gap-1.5">
+          <Text className="text-xs font-t3-semibold text-primary">
+            <T>Wrapped 2026</T>
+          </Text>
+          {unopened ? <View className="size-2 rounded-full bg-primary" /> : null}
+        </View>
+        <Text className="text-base font-t3-medium text-foreground">
+          <T>See your year across connected machines</T>
+        </Text>
+      </View>
+      <SymbolView
+        name="chevron.right"
+        size={13}
+        tintColorClassName="accent-foreground-tertiary"
+      />
+    </>
+  );
+
+  if (Platform.OS === "android" || Platform.OS === "ios") {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Open Wrapped 2026`}
+        onPress={onPress}
+        className="active:opacity-80"
+      >
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="flex-row items-center justify-between px-4 py-3.5"
+        >
+          {content}
+        </GlassSurface>
+      </Pressable>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Open Wrapped 2026`}
+      onPress={onPress}
+      className="flex-row items-center justify-between rounded-[24px] border-continuous bg-grouped-card px-4 py-3.5 active:opacity-80"
+    >
+      {content}
+    </Pressable>
   );
 }
 

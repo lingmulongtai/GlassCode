@@ -41,7 +41,7 @@ import { Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Split, Stack, type SplitHostCommands } from "react-native-screens";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/layout";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
@@ -59,6 +59,7 @@ import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
+import { threadSelectionDeferral } from "./deferred-navigation";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
@@ -88,7 +89,9 @@ import {
 import { useWorkspaceSidebarHeaderItem } from "./useWorkspaceSidebarHeaderItem";
 import type { AppNativeStackNavigationOptions } from "../../native/StackHeader";
 import {
+  detailScreenKey,
   nativeWorkspacePopAction,
+  nextDetailScreenKeys,
   projectWorkspaceStack,
   partitionStackPresentations,
   reconcileStackScreens,
@@ -172,7 +175,7 @@ const WorkspaceTabSlotBody = memo(function WorkspaceTabSlotBody(props: {
     <V5CardStackView
       {...viewProps}
       onRootVisibilityChange={onRootVisibilityChange}
-      onNativePopChange={setNativelyPoppingWorkspaceRoute}
+      onNativePopChange={followNativeCardPop}
       descriptors={slotDescriptors}
       state={{
         ...viewProps.state,
@@ -212,10 +215,6 @@ const WorkspaceTabSlot = memo(function WorkspaceTabSlot(props: {
 function renderWorkspaceTabSlot(slotWorkspace: SlotWorkspace, headerOnly: boolean) {
   return <WorkspaceTabSlot slotWorkspace={slotWorkspace} headerOnly={headerOnly} />;
 }
-
-/** Beside the list, the first Settings page shows on one native screen that swaps its content. */
-const SETTINGS_DETAIL_SCREEN = "settings-detail";
-
 function ColumnScreen(props: {
   readonly descriptor: Descriptor;
   readonly screenKey?: string;
@@ -352,7 +351,8 @@ function WorkspaceColumns(
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const sharedColumns = use(WorkspaceColumnMetricsContext);
   const slotOptions = use(WorkspaceSlotOptionsContext);
-  const inspectorWidth = nativeInspectorWidth;
+  // UIKit can reserve a blank column if a rotation hides the inspector but still gives it a width.
+  const inspectorWidth = panes.supportsAuxiliaryPane ? nativeInspectorWidth : 0;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
@@ -363,13 +363,20 @@ function WorkspaceColumns(
     observedRoutes: props.detail,
     observedDescriptors: props.descriptors,
     completed: new Set<string>(),
+    screenKeys: nextDetailScreenKeys(
+      { slot: undefined, byRoute: {} },
+      new Set(),
+      props.detail,
+      settingsDetailIn(props.detail)?.key,
+    ),
   });
+  const settingsSlot = settingsDetailIn(props.detail);
   if (
     screens.observedRoutes !== props.detail ||
-    screens.observedDescriptors !== props.descriptors
+    screens.observedDescriptors !== props.descriptors ||
+    screens.screenKeys.slot !== settingsSlot?.key
   ) {
     const active = new Set(props.detail.map((route) => route.key));
-    const settingsSlot = settingsDetailIn(props.detail);
     const routes = reconcileStackScreens(screens.routes, props.detail, screens.completed).filter(
       // The slot's native screen stays; the pages it showed, and any above them, just go.
       (route) => !settingsSlot || active.has(route.key) || !isSettingsRoute(route.name),
@@ -385,6 +392,12 @@ function WorkspaceColumns(
       observedRoutes: props.detail,
       observedDescriptors: props.descriptors,
       completed: new Set([...screens.completed].filter((key) => active.has(key))),
+      screenKeys: nextDetailScreenKeys(
+        screens.screenKeys,
+        new Set(screens.routes.map((route) => route.key)),
+        routes,
+        settingsSlot?.key,
+      ),
     });
   }
 
@@ -394,8 +407,10 @@ function WorkspaceColumns(
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
-  // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
+  // The page a tab opens with should also appear in place on first selection.
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
   if (shownPages.headerOnly !== headerOnly)
     setShownPages({
@@ -403,10 +418,30 @@ function WorkspaceColumns(
       keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
     });
   const inspector = use(NativeWorkspaceInspectorContext);
-  const hideInspector = () => {
-    if (inspector.visible) toggleAuxiliaryPane();
-  };
   const activeDetailKey = props.detail.at(-1)?.key;
+  // Every retained tab has its own split, and a column opened in a hidden one can stay open. The
+  // page that registers an inspector is on top, and its tab keeps it until another page registers:
+  // that happens after a push or pop commits, and letting go in between would close the column.
+  const tabActive = tabActivity?.active === true;
+  const [owned, setOwned] = useState<{ tabActive: boolean; routeKey: string | undefined }>({
+    tabActive,
+    routeKey: undefined,
+  });
+  let ownedRouteKey = owned.routeKey;
+  if (activeDetailKey !== undefined && activeDetailKey === inspector.routeKey)
+    ownedRouteKey = activeDetailKey;
+  // A tab reopens on its own page, which may not be the one it owned.
+  else if (tabActive && !owned.tabActive) ownedRouteKey = undefined;
+  if (owned.tabActive !== tabActive || owned.routeKey !== ownedRouteKey)
+    setOwned({ tabActive, routeKey: ownedRouteKey });
+  const showInspector =
+    tabActive &&
+    inspector.visible &&
+    ownedRouteKey !== undefined &&
+    ownedRouteKey === inspector.routeKey;
+  const hideInspector = () => {
+    if (showInspector) toggleAuxiliaryPane();
+  };
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
@@ -480,7 +515,7 @@ function WorkspaceColumns(
     layout.usesSplitView &&
     !sidebarFloats &&
     (sidebarByOrientation ? sidebarByOrientation.landscape : panes.primarySidebarVisible);
-  const adjacentInspectorVisible = layout.usesSplitView && inspector.visible;
+  const adjacentInspectorVisible = layout.usesSplitView && showInspector;
   const measuredPrimaryWidth = sharedColumns?.byColumn.get("primary")?.width;
   const measuredInspectorWidth = sharedColumns?.byColumn.get("inspector")?.width;
   const effectivePrimaryWidth = measuredPrimaryWidth ?? primaryColumnWidth;
@@ -550,7 +585,7 @@ function WorkspaceColumns(
               }}
               displayModeButtonVisibility="never"
               presentsWithGesture
-              showInspector={inspector.visible}
+              showInspector={showInspector}
               onInspectorHide={hideInspector}
               columnMetrics={{
                 minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
@@ -663,8 +698,7 @@ function WorkspaceColumns(
                   {screens.routes.map((route) => {
                     const descriptor =
                       props.descriptors[route.key] ?? screens.descriptors[route.key];
-                    const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
-                    const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
+                    const screenKey = detailScreenKey(screens.screenKeys, route.key);
                     const attached = props.detail.some((current) => current.key === route.key);
                     return descriptor ? (
                       <ColumnScreen
@@ -676,7 +710,7 @@ function WorkspaceColumns(
                         alignBackdropToWindow={layout.usesSplitView}
                         disableAsciiWebView={!attached || route.key !== activeDetailKey}
                         attached={attached}
-                        animatesPush={!shownPages.keys.has(route.key)}
+                        animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
                         onDismiss={handleNativeDismiss}
                         onAppearance={followAppearance}
                         navigation={props.navigation}
@@ -692,7 +726,7 @@ function WorkspaceColumns(
                 alignBackdropToWindow={layout.usesSplitView}
                 onClose={hideInspector}
                 overlay={
-                  inspector.visible ? (
+                  showInspector ? (
                     <GestureHandlerRootView
                       style={[StyleSheet.absoluteFill, { zIndex: 100 }]}
                       pointerEvents="box-none"
@@ -732,6 +766,16 @@ function WorkspaceColumns(
       </SplitHeaderSidebarFloatsContext>
     </SplitHeaderSidebarSideContext>
   );
+}
+
+/**
+ * Native Back takes a card off UIKit's stack when the pop starts. A selection that mounts before
+ * the pop ends makes react-native-screens drop Home in that card's place, leaving the selection
+ * with no Back, so thread selection waits until UIKit finishes or cancels the pop.
+ */
+function followNativeCardPop(key: string | null) {
+  setNativelyPoppingWorkspaceRoute(key);
+  threadSelectionDeferral.hold(key !== null);
 }
 
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {

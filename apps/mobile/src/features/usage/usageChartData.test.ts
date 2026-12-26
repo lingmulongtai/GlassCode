@@ -1,5 +1,5 @@
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
-import { UsageDay } from "@t3tools/contracts";
+import { UsageDay } from "@t3tools/contracts/usage";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("./usageProviders", () => ({

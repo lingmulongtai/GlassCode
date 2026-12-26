@@ -2,7 +2,7 @@ import {
   createDesktopStreamAccessAtomFamily,
   createDesktopStreamEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/desktopStream";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../connection/runtime";

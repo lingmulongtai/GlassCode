@@ -1,4 +1,4 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import {

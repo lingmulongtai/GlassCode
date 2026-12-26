@@ -5,8 +5,9 @@ import {
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
-import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform, DeviceServiceState } from "@t3tools/contracts/device";
 import { msg, T, useGT } from "gt-react-native";
 import { useState, type RefObject } from "react";
 import { Pressable, View } from "react-native";
@@ -109,7 +110,7 @@ export function useDeviceViewerMenuItems(input: {
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.alert(m(msg("Could not shut down device")), atomCommandFailureMessage(result, m));
     }
   };
 

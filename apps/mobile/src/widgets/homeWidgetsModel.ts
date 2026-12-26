@@ -1,11 +1,10 @@
 import {
   EnvironmentId,
-  HomeWidgetElement,
   HomeWidgetId,
   ScheduledTaskId,
   ThreadId,
-  type HomeWidget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { HomeWidgetElement, type HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Schema from "effect/Schema";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react-native";

@@ -7,6 +7,7 @@ import { Pressable, type ColorValue, type ViewStyle } from "react-native";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { isHeldPress } from "../../lib/heldPress";
 
 const COPY_FEEDBACK_DURATION_MS = 1200;
 
@@ -87,7 +88,11 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
       disabled={props.text.length === 0}
       hitSlop={6}
       onLongPress={props.onLongPress}
-      onPress={async () => {
+      onPress={async (event) => {
+        if (props.onLongPress && isHeldPress(event)) {
+          props.onLongPress();
+          return;
+        }
         props.onBeforeCopy?.();
         try {
           if (props.onCopy) await props.onCopy();

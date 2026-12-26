@@ -392,7 +392,9 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       );
       return;
     }
-    close("select", action.id ?? action.title);
+    if (!action.attributes?.keepsMenuPresented) {
+      close("select", action.id ?? action.title);
+    }
     if (action.id !== undefined) {
       props.onPressAction?.({
         nativeEvent: { event: action.id },

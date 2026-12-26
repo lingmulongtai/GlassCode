@@ -11,18 +11,18 @@ import {
 import type { ServerUpdateStage, ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   AuthProvidersManageScope,
-  PROVIDER_DISPLAY_NAMES,
   sessionGrantsScope,
   type AuthSessionState,
-  type EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
-  type ExecutionEnvironmentDescriptor,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerConfig,
-  type ServerProvider,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ExecutionEnvironmentDescriptor,
+  ServerSelfUpdateCapability,
+} from "@t3tools/contracts/environment";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf, type CliReleaseChannel } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { AsyncResult } from "effect/reactivity";

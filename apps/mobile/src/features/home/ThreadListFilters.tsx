@@ -6,7 +6,7 @@ import { Chip } from "../../components/ui/Chip";
 import { cn } from "../../lib/cn";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HomeListFilterMenuAgent,
   HomeListFilterMenuEnvironment,

@@ -5,14 +5,16 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -25,6 +27,7 @@ import { enqueueThreadOutboxMessage, type QueuedThreadMessage } from "./thread-o
 import {
   appendComposerDraftAttachments,
   clearComposerDraftContent,
+  flushComposerDrafts,
   mergeComposerDraftContent,
   scheduleUnusedComposerAttachmentCleanup,
   setFreshSessionPending,
@@ -75,6 +78,7 @@ export function dispatchThreadDraftToOutbox(input: {
   readonly followUpDispatchMode: "queue" | "steer" | "restart" | null;
   readonly freshContext: boolean;
   readonly compactBeforeSend: boolean;
+  readonly keptFullHistory?: boolean;
   readonly createdAt?: string;
   readonly messageId?: MessageId;
   readonly commandId?: CommandId;
@@ -119,9 +123,16 @@ export function dispatchThreadDraftToOutbox(input: {
     clearComposerDraftContent(input.threadKey, { deferAttachmentCleanup: true });
     if (input.freshContext) setFreshSessionPending(input.threadKey, false);
   }
+  const keptFullHistory =
+    input.keptFullHistory ?? appAtomRegistry.get(fullHistoryThreadKeysAtom)[input.threadKey] === true;
   const settled = enqueuePromise.then(
     () => {
-      setKeepFullHistory(input.threadKey, false);
+      // A toggle made while this send was in flight belongs to the next message.
+      if (keptFullHistory) setKeepFullHistory(input.threadKey, false);
+      // The outbox now holds the message; a kill before the debounced save would bring the draft back.
+      void flushComposerDrafts().catch((error) => {
+        console.warn("[composer-drafts] failed to persist a sent draft", error);
+      });
       scheduleUnusedComposerAttachmentCleanup(input.attachments);
       return { ok: true as const, messageId };
     },

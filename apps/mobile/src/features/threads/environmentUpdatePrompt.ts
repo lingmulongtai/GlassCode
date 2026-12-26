@@ -1,6 +1,6 @@
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-react-native";

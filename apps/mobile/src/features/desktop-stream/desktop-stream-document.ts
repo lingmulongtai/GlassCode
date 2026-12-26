@@ -3,7 +3,7 @@ import type {
   DesktopCaptureSourceKind,
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopStream";
 import type { PlatformOSType } from "react-native";
 
 export type DesktopPointerMode = "trackpad" | "direct";

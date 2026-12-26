@@ -1,16 +1,13 @@
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
-  AssetResource,
-  ChatAttachment,
-  EnvironmentId,
-  MessageId,
-  OrchestrationMessageContext,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { GENERIC_MIME_TYPES, imageMimeType } from "@t3tools/shared/image";
 import { parseMarkdownFileLink, safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";

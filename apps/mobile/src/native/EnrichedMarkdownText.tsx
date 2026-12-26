@@ -1,14 +1,7 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import * as Clipboard from "expo-clipboard";
-import {
-  markdownForNativeRendering,
-  markdownWithFileEmbeds,
-  markdownForNativeParsing,
-  markdownWithInlineFileLinks,
-  markdownWithNativeEmphasis,
-  markdownWithTableBreaks,
-  markdownWithTextDirection,
-} from "../lib/markdownDocument";
+import { markdownWithNativeEmphasis } from "../lib/markdownDocument";
+import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import {
   classifyMarkdownImagePlacements,
   createEffectiveNativeImageSourceResolver,
@@ -128,14 +121,23 @@ export function prepareMarkdownForNative(input: {
   readonly markdown: string;
   readonly mathEnabled: boolean;
   readonly windowsDrivePaths: boolean | undefined;
+  readonly localFileLinks?: boolean;
   readonly fileEmbedLabel: SelectableMarkdownTextProps["fileEmbedLabel"];
 }): PreparedNativeMarkdown {
-  const { markdown: rawMarkdown, mathEnabled, windowsDrivePaths, fileEmbedLabel } = input;
+  const {
+    markdown: rawMarkdown,
+    mathEnabled,
+    windowsDrivePaths,
+    localFileLinks = true,
+    fileEmbedLabel,
+  } = input;
   const mayHaveEmbeds =
-    fileEmbedLabel !== undefined && (rawMarkdown.includes("![") || /<img\b/i.test(rawMarkdown));
+    localFileLinks &&
+    fileEmbedLabel !== undefined &&
+    (rawMarkdown.includes("![") || /<img\b/i.test(rawMarkdown));
   const cacheable = rawMarkdown.length <= MAX_CACHED_MARKDOWN_CHARS;
   const cacheKey = cacheable
-    ? `${mathEnabled ? "1" : "0"}:${windowsDrivePaths ? "1" : "0"}:${rawMarkdown}`
+    ? `${mathEnabled ? "1" : "0"}:${windowsDrivePaths ? "1" : "0"}:${localFileLinks ? "1" : "0"}:${rawMarkdown}`
     : null;
 
   if (cacheKey !== null) {
@@ -149,38 +151,21 @@ export function prepareMarkdownForNative(input: {
     }
   }
 
-  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  const fileLink = localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined;
   const source = mathEnabled ? markdownWithNativeMath(rawMarkdown) : rawMarkdown;
-  let result: PreparedNativeMarkdown;
-  if (!mayHaveEmbeds) {
-    const prepared = markdownWithTextDirection(
-      markdownForNativeRendering(source, fileLink),
-      mathEnabled,
-    );
-    const emphasized = markdownWithNativeEmphasis(prepared, {
-      mathRenderingEnabled: mathEnabled,
-    });
-    result = {
-      markdown: emphasized,
-      fileHrefs: EMPTY_FILE_HREFS,
-      hasInjectedEmphasis: emphasized !== prepared,
-    };
-  } else {
-    const content = markdownWithInlineFileLinks(markdownForNativeParsing(source), fileLink);
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    const prepared = markdownWithTextDirection(
-      markdownWithTableBreaks(files.markdown),
-      mathEnabled,
-    );
-    const emphasized = markdownWithNativeEmphasis(prepared, {
-      mathRenderingEnabled: mathEnabled,
-    });
-    result = {
-      ...files,
-      markdown: emphasized,
-      hasInjectedEmphasis: emphasized !== prepared,
-    };
-  }
+  const prepared = nativeMarkdown(source, {
+    fileLink,
+    math: mathEnabled,
+    fileEmbedLabel: mayHaveEmbeds ? fileEmbedLabel : undefined,
+  });
+  const emphasized = markdownWithNativeEmphasis(prepared.markdown, {
+    mathRenderingEnabled: mathEnabled,
+  });
+  const result: PreparedNativeMarkdown = {
+    markdown: emphasized,
+    fileHrefs: mayHaveEmbeds ? prepared.fileHrefs : EMPTY_FILE_HREFS,
+    hasInjectedEmphasis: emphasized !== prepared.markdown,
+  };
 
   if (cacheKey !== null) {
     if (!mayHaveEmbeds) {
@@ -501,16 +486,17 @@ export function MobileEnrichedMarkdownText(
     }),
     [gt],
   );
-  const { windowsDrivePaths } = props;
+  const { windowsDrivePaths, localFileLinks = true } = props;
   const { markdown, fileHrefs, hasInjectedEmphasis } = useMemo(
     () =>
       prepareMarkdownForNative({
         markdown: effectiveSourceMarkdown,
         mathEnabled,
         windowsDrivePaths,
+        localFileLinks,
         fileEmbedLabel,
       }),
-    [effectiveSourceMarkdown, fileEmbedLabel, mathEnabled, windowsDrivePaths],
+    [effectiveSourceMarkdown, fileEmbedLabel, localFileLinks, mathEnabled, windowsDrivePaths],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {

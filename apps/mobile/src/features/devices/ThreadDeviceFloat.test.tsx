@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { AsyncResult } from "effect/reactivity";
 import { act, useEffect, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";

@@ -20,6 +20,7 @@ import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const MEDIA_ACTION_ICON: Record<MediaActionId | "add-to-chat", Extract<AppSymbolName, string>> = {
   "add-to-chat": "plus.bubble",
+  "copy-file": "doc.on.doc",
   "copy-full-path": "doc.on.doc",
   "copy-image": "doc.on.doc",
   "copy-relative-path": "doc.on.doc",

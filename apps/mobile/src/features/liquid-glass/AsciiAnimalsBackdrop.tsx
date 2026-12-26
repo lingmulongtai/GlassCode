@@ -52,6 +52,8 @@ const ASCII_ANIMALS_OCCLUDING_ROUTES: ReadonlySet<string> = new Set([
   "SettingsOpenSourceLicenses",
   "SettingsOpenSourceLicense",
   "SettingsDiagnostics",
+  "Wrapped",
+  "Welcome",
 ]);
 
 let routeOccluded = false;

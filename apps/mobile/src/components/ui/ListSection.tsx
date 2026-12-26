@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Children, Fragment, isValidElement, useEffect, type ReactNode } from "react";
+import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
@@ -14,7 +14,12 @@ export function ListSection(props: {
   readonly titleIcon?: ReactNode;
   readonly trailing?: ReactNode;
   readonly children: ReactNode;
+  /** Explains the section, or why its rows are locked. */
   readonly footer?: string;
+  /** What is wrong with the section's values, above the footer and read out when it appears. */
+  readonly problem?: string | undefined;
+  /** Draws a hairline between rows, for forms. */
+  readonly separated?: boolean;
 }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
@@ -54,25 +59,41 @@ export function ListSection(props: {
           {props.trailing}
         </View>
       ) : null}
-      {usesGlassCards ? (
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={26}
-          blurRadius={22}
-          refraction={0.22}
-          className="overflow-hidden"
-        >
-          {props.children}
-        </GlassSurface>
-      ) : (
-        <View
-          className="overflow-hidden border-continuous bg-grouped-card"
-          style={{ borderRadius: LIST_SECTION_RADIUS }}
-        >
-          {props.children}
-        </View>
-      )}
+      {(() => {
+        const rows = props.separated
+          ? Children.toArray(props.children).map((row, index) => (
+              <Fragment key={isValidElement(row) ? row.key : index}>
+                {index > 0 ? (
+                  <View
+                    className="ml-4 bg-border-subtle"
+                    style={{ height: StyleSheet.hairlineWidth }}
+                  />
+                ) : null}
+                {row}
+              </Fragment>
+            ))
+          : props.children;
+        return usesGlassCards ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={26}
+            blurRadius={22}
+            refraction={0.22}
+            className="overflow-hidden"
+          >
+            {rows}
+          </GlassSurface>
+        ) : (
+          <View
+            className="overflow-hidden border-continuous bg-grouped-card"
+            style={{ borderRadius: LIST_SECTION_RADIUS }}
+          >
+            {rows}
+          </View>
+        );
+      })()}
+      {props.problem ? <SectionProblem message={props.problem} /> : null}
       {props.footer ? (
         usesGlassCards ? (
           <GlassSurface
@@ -96,5 +117,23 @@ export function ListSection(props: {
         )
       ) : null}
     </View>
+  );
+}
+
+function SectionProblem(props: { readonly message: string }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
+  useEffect(() => {
+    // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
+  }, [props.message]);
+  return (
+    <Text
+      textRole="footnote"
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      className="px-4 text-danger-foreground"
+    >
+      {props.message}
+    </Text>
   );
 }

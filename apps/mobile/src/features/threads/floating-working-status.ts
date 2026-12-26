@@ -13,14 +13,13 @@ import type {
   ThreadFeedActivity,
   ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2TurnItem,
-  ProviderInteractionMode,
-  RunId,
-  ScheduledTask,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { isPendingThreadOneShotTimer } from "@t3tools/shared/agentAwareness";
 import { classifyToolActivity } from "@t3tools/shared/toolActivity";
 import { mSource, msg } from "gt-react-native";

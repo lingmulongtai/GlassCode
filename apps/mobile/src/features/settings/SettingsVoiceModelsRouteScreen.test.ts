@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import { recommendSpeechModels } from "@t3tools/shared/speech";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));

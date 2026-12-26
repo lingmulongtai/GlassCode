@@ -62,6 +62,7 @@ export function PullRequestActivityFilters({
             )}`}
             accessibilityState={{ selected: hiddenCount > 0 }}
             hitSlop={6}
+            className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 active:opacity-60"
           >
             <Chip
               label={

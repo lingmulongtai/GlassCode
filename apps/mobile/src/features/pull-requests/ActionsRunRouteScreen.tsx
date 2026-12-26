@@ -4,12 +4,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  EnvironmentId,
-  ProjectId,
-  type GitHubActionsJob,
-  type GitHubActionsRun,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { GitHubActionsJob, GitHubActionsRun } from "@t3tools/contracts/githubActions";
 import { T, Var, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";

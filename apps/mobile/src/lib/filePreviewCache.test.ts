@@ -1,6 +1,6 @@
 import * as NodeFS from "node:fs";
-import type { AssetResource } from "@t3tools/contracts";
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

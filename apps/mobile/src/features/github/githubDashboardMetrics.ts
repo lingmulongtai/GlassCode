@@ -1,4 +1,7 @@
-import type { GitHubContributionCalendar, GitHubContributionDay } from "@t3tools/contracts";
+import type {
+  GitHubContributionCalendar,
+  GitHubContributionDay,
+} from "@t3tools/contracts/githubDashboard";
 
 import {
   parseIsoDateEpochDay,

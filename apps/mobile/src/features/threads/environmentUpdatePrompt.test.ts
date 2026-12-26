@@ -1,5 +1,6 @@
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { MachineUpdatePlan, UpdatableProviderPlan } from "../settings/environmentFleetUpdates";

@@ -21,6 +21,9 @@ vi.mock("react-native-reanimated", () => ({
   useSharedValue: (v: number) => ({ value: v }),
 }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
+vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn(async () => true) }));
 vi.mock("../../state/entities", () => ({ useServerConfigs: () => new Map() }));
 vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: { v2: { commandOutput: () => null } },

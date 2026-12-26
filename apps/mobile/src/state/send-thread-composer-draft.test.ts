@@ -1,10 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -122,6 +118,7 @@ vi.mock("./use-composer-drafts", async () => {
   return {
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
+    flushComposerDrafts: vi.fn(async () => {}),
     isFreshSessionPending: () => false,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
