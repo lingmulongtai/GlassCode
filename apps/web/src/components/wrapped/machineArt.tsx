@@ -43,6 +43,22 @@ const TOWER: Shape = {
   rows: 9,
   body: "M12 0H126A12 12 0 0 1 138 12V194A12 12 0 0 1 126 206H122V212H104V206H34V212H16V206H12A12 12 0 0 1 0 194V12A12 12 0 0 1 12 0Z",
 };
+const PHONE: Shape = {
+  width: 108,
+  height: 212,
+  screen: { x: 11, y: 18, width: 86, height: 176 },
+  columns: 5,
+  rows: 10,
+  body: "M16 0H92A16 16 0 0 1 108 16V196A16 16 0 0 1 92 212H16A16 16 0 0 1 0 196V16A16 16 0 0 1 16 0Z",
+};
+const TABLET: Shape = {
+  width: 162,
+  height: 212,
+  screen: { x: 13, y: 16, width: 136, height: 180 },
+  columns: 8,
+  rows: 10,
+  body: "M14 0H148A14 14 0 0 1 162 14V198A14 14 0 0 1 148 212H14A14 14 0 0 1 0 198V14A14 14 0 0 1 14 0Z",
+};
 
 const SHAPES: Record<EnvironmentMachineKind, Shape> = {
   laptop: LAPTOP,
@@ -52,6 +68,8 @@ const SHAPES: Record<EnvironmentMachineKind, Shape> = {
   server: TOWER,
   cloud: TOWER,
   linux: TOWER,
+  phone: PHONE,
+  tablet: TABLET,
 };
 
 /** The widest a machine gets for its height, to share a row between several. */

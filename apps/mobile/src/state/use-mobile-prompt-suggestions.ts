@@ -11,6 +11,7 @@ import {
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -56,7 +57,7 @@ const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\
 const WHITESPACE_RE = /\s+/g;
 const UNSAFE_SHELL_CHARS_RE = /[\0\r\n]/;
 
-export type ClientPromptSuggestionOs = "darwin" | "linux" | "windows" | "unknown";
+export type ClientPromptSuggestionOs = ExecutionEnvironmentPlatformOs;
 
 let terminalSessionSeq = 0;
 

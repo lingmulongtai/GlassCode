@@ -235,10 +235,16 @@ describe("systemMonitor", () => {
     expect(isSystemMonitorSupportedOs("windows")).toBe(true);
     expect(isSystemMonitorSupportedOs("darwin")).toBe(true);
     expect(isSystemMonitorSupportedOs("linux")).toBe(false);
+    expect(isSystemMonitorSupportedOs("android")).toBe(false);
+    expect(isSystemMonitorSupportedOs("ios")).toBe(false);
     expect(isSystemMonitorSupportedOs("unknown")).toBe(false);
     expect(buildSystemMonitorProbeCommand("linux")).toBeNull();
+    expect(buildSystemMonitorProbeCommand("android")).toBeNull();
+    expect(buildSystemMonitorProbeCommand("ios")).toBeNull();
     expect(buildSystemMonitorProbeCommand("unknown")).toBeNull();
     expect(buildSystemMonitorInstallChunks("linux")).toBeNull();
+    expect(buildSystemMonitorInstallChunks("android")).toBeNull();
+    expect(buildSystemMonitorInstallChunks("ios")).toBeNull();
     expect(buildSystemMonitorInstallChunks("unknown")).toBeNull();
   });
 

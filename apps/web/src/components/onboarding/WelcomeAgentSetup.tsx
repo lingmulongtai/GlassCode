@@ -1,5 +1,6 @@
 import { textDirection } from "~/textDirection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -53,7 +54,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
-type Platform = "darwin" | "linux" | "windows" | "unknown";
+type Platform = ExecutionEnvironmentPlatformOs;
 
 const QUIET = { reportFailure: false, reportDefect: false } as const;
 // How long Set up waits for the agent's status to show a finished step before it stops.

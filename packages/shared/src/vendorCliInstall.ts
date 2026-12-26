@@ -29,7 +29,7 @@ function isVendorCliInstallDriver(driver: string): driver is VendorCliInstallDri
 
 export function vendorCliInstallCommand(
   driver: VendorCliInstallDriver,
-  platform: "darwin" | "linux" | "windows" | "unknown",
+  platform: "darwin" | "linux" | "windows" | "android" | "ios" | "unknown",
 ): string {
   const commands = VENDOR_CLI_INSTALL_COMMANDS[driver];
   return platform === "windows" ? commands.windows : commands.posix;

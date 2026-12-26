@@ -28,6 +28,8 @@ export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
   "linux",
   "windows",
+  "android",
+  "ios",
   "unknown",
 ]);
 export type ExecutionEnvironmentPlatformOs = typeof ExecutionEnvironmentPlatformOs.Type;
@@ -43,6 +45,8 @@ export const ENVIRONMENT_MACHINE_KINDS = [
   "laptop",
   "mac-mini",
   "mac-studio",
+  "phone",
+  "tablet",
 ] as const;
 export const EnvironmentMachineKind = Schema.Literals(ENVIRONMENT_MACHINE_KINDS);
 export type EnvironmentMachineKind = typeof EnvironmentMachineKind.Type;
@@ -290,6 +294,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /** Server answers `assets.createUrls` to mint asset URLs in batches. */
   batchAssetUrls: Schema.optionalKey(Schema.Boolean),
+  /** Environment runs directly on a mobile device (Android/iOS) via GlassCode's embedded mobile host. */
+  mobileHost: Schema.optionalKey(Schema.Boolean),
+  /** Environment supports native phone UI automation (Android AccessibilityService). */
+  mobilePhoneAutomation: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

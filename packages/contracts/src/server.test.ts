@@ -401,6 +401,18 @@ describe("resolveEnvironmentMachineKind", () => {
       resolveEnvironmentMachineKind({ environment: parsed, settings: decodeSettings({}) }),
     ).toBe("server");
   });
+
+  it("resolves phone and tablet from detected platform machine and environmentIcon overrides", () => {
+    const androidPhone = descriptor({ os: "android", arch: "arm64", machine: "phone" });
+    expect(
+      resolveEnvironmentMachineKind({ environment: androidPhone, settings: decodeSettings({}) }),
+    ).toBe("phone");
+
+    const overridden = decodeSettings({ environmentIcon: "tablet" });
+    expect(resolveEnvironmentMachineKind({ environment: androidPhone, settings: overridden })).toBe(
+      "tablet",
+    );
+  });
 });
 
 describe("model capability profiles", () => {

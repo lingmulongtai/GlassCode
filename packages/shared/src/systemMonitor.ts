@@ -78,7 +78,7 @@ const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
 const SYSTEM_MONITOR_UNSUPPORTED_MARKER = "@@SM-UNSUPPORTED@@";
 
-export type SystemMonitorOs = "windows" | "darwin" | "linux" | "unknown";
+export type SystemMonitorOs = "windows" | "darwin" | "linux" | "android" | "ios" | "unknown";
 
 export function isSystemMonitorSupportedOs(os: SystemMonitorOs): os is "windows" | "darwin" {
   return os === "windows" || os === "darwin";

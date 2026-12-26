@@ -15,6 +15,8 @@ const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string | M
   laptop: msg("Laptop"),
   "mac-mini": msg("Mini PC"),
   "mac-studio": msg("Workstation"),
+  phone: msg({ context: "machine type" })`Phone`,
+  tablet: msg({ context: "machine type" })`Tablet`,
 };
 
 export function EnvironmentMachineSymbol(props: {

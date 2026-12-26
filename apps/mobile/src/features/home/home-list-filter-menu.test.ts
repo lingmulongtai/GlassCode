@@ -10,6 +10,8 @@ vi.mock("../../components/EnvironmentMachineSymbol", () => ({
     laptop: "laptopcomputer",
     "mac-mini": "macmini",
     "mac-studio": "macstudio",
+    phone: "iphone",
+    tablet: "ipad",
   },
 }));
 

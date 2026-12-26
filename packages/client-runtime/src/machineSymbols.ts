@@ -13,6 +13,8 @@ export const MACHINE_SYMBOLS = {
   laptop: "laptopcomputer",
   "mac-mini": "macmini",
   "mac-studio": "macstudio",
+  phone: "iphone",
+  tablet: "ipad",
 } as const satisfies Record<EnvironmentMachineKind, string>;
 
 /** The symbol of an environment, for a menu that lists several. */

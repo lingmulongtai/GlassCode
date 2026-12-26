@@ -59,6 +59,8 @@ describe("AppSymbol.android SF Symbol coverage", () => {
       "rectangle.portrait.and.arrow.right",
       "arrow.up.arrow.down",
       "yensign.circle",
+      "iphone",
+      "ipad",
     ] as const;
 
     const missing = requiredSymbols.filter((symbol) => !mappedKeys.has(symbol));
