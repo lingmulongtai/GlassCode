@@ -11,6 +11,19 @@ Remote updates replace only the server child, not the launcher, so every existin
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
+Older launchers give a trial a fixed deadline, and a fix to it never reaches a service that already
+runs one. So a launcher that waits for migrations says so in its context, and without that the
+staged target's preflight refuses a remote update that is likely to outlast the deadline and points
+at `t3 update --yes`. Do not infer this from the protocol, which did not change, or from the
+installed unit: a committed update repoints the unit while the old launcher keeps running. The first
+nightlies that wait do not say so and are treated like older launchers. That refuses only a retry
+after a timeout, since they have already run the migrations that are too slow. A local
+`t3 update` passes the same arguments, but must never be refused this way: it has no deadline and is
+the way out. Only the server's own request runs the preflight with the launcher's context and no
+agent thread id. A local update clears the context, but older CLIs pass on what their shell
+inherited. T3 terminals and most agents set the thread id, which covers those; an agent shell that
+does not can still be refused, so the message says to use a terminal outside T3 Code.
+
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
@@ -25,7 +38,37 @@ restarts never depend on npm cache eviction or a moving tag.
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
+<<<<<<< GlassCode
    snapshot before booting the old version.
+||||||| Base(Dec20)
+   snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
+   `sqlite3` session) can have the database open, and copying over files it holds corrupts the
+   restore. Copy in place under SQLite's exclusive lock. SQLite grants it only when no other
+   connection holds state for the database, and a connection that opens or first reads later
+   waits. That needs a copy into the same file: macOS `cp -c` replaces the file, so there a
+   connection opened earlier keeps the old one. If a process keeps the database open, restore
+   into a new file and rename it into place, so that process keeps the old files. Copy in place
+   without the lock only when nothing shows another process: SQLite cannot lock the file at all
+   (a full disk, not a database), or on Windows, where the lock is untested. Keep that snapshot
+   through service restarts in case the old version cannot open the restore. Mark it `.retained`
+   only after recording the outcome.
+   The next valid update request reclaims it even if a reinstall cleared the update record.
+=======
+   snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
+   `sqlite3` session) can have the database open, and copying over files it holds corrupts the
+   restore. Copy in place under SQLite's exclusive lock. SQLite grants it only when no other
+   connection holds state for the database, and a connection that opens or first reads later
+   waits. That needs a copy into the same file: macOS `cp -c` replaces the file, so there a
+   connection opened earlier keeps the old one. If a process keeps the database open, restore
+   into a new file and rename it into place, so that process keeps the old files. Copy in place
+   without the lock only when nothing shows another process: SQLite cannot lock the file at all
+   (a full disk, not a database), or on Windows, where the lock is untested. A restore that runs
+   out of space waits and retries inside the launcher: exiting would use up the service manager's
+   restart limit and leave the service down after space is freed. Keep that snapshot
+   through service restarts in case the old version cannot open the restore. Mark it `.retained`
+   only after recording the outcome.
+   The next valid update request reclaims it even if a reinstall cleared the update record.
+>>>>>>> Upstream(v0.1.18+)
 
 ## Client acknowledgement
 
