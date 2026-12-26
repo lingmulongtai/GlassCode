@@ -351,6 +351,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListSearchMatches({
     threads,
     projects,
+    projectDisplayNameByKey,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
     projectRefs: selectedProjectScope?.projectRefs ?? null,

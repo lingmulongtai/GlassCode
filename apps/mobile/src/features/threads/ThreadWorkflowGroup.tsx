@@ -34,7 +34,7 @@ import {
   workflowRail,
   type WorkflowRailTone,
 } from "./threadAgentsPresentation";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 
 const RAIL_ICON = {
@@ -95,7 +95,7 @@ export function ThreadWorkflowGroup(props: {
             >
               {statusLabel}
             </Text>
-            <WorkflowElapsed timing={group.workflow} />
+            <WorkflowElapsed environmentId={props.environmentId} timing={group.workflow} />
           </>
         }
         onPress={
@@ -244,7 +244,7 @@ function WorkflowMemberRow(props: {
             {presentation.statusLabel}
           </Text>
           {cached === null ? (
-            <WorkflowElapsed timing={member} />
+            <WorkflowElapsed environmentId={props.environmentId} timing={member} />
           ) : (
             <>
               <MetaSeparator />
@@ -324,8 +324,11 @@ export function MetaSeparator() {
   );
 }
 
-function WorkflowElapsed(props: { readonly timing: ElapsedTiming }) {
-  const elapsed = useElapsedLabel(props.timing);
+function WorkflowElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly timing: ElapsedTiming;
+}) {
+  const elapsed = useElapsedLabel(props.environmentId, props.timing);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />
@@ -338,9 +341,12 @@ function WorkflowElapsed(props: { readonly timing: ElapsedTiming }) {
 
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
-function useElapsedLabel(timing: ElapsedTiming): string | null {
+function useElapsedLabel(environmentId: EnvironmentId, timing: ElapsedTiming): string | null {
   const running = isActiveSubagentStatus(timing.status);
-  const nowMs = useVisibleSecondClock(running && Boolean(timing.startedAt));
+  const nowMs = useVisibleElapsedClock(
+    environmentId,
+    running && timing.startedAt ? Date.parse(timing.startedAt) : null,
+  );
   const messages = useMessages();
   const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
