@@ -2201,4 +2201,50 @@ describe("global voice input", () => {
     expect(session.getSnapshot().resultsByOwner.has("env:raw-audio")).toBe(false);
     session.dispose();
   });
+
+  it("restores and releases detached snapshot when resuming dictation from a failed unfocused result", async () => {
+    const { session, recorder, prepare } = createSession();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: async () => "spoken follow-up",
+    });
+    const restore = vi.fn();
+    const release = vi.fn();
+    let draftText = "";
+    recorder.uri = "file:///clip-resume.m4a";
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:resume-detached",
+        () => draftText,
+        (next) => {
+          draftText = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      label: "Detached thread",
+      captureSendSnapshot: () => ({
+        text: "original draft",
+        selection: { start: 14, end: 14 },
+        hasAttachmentsOrContext: true,
+        payload: { id: "snap-resume" },
+        restore,
+        release,
+      }),
+      sendDetachedDraft: async () => ({ ok: false, reason: "Offline" }),
+    });
+
+    await session.stopAndSend();
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().resultsByOwner.has("env:resume-detached")).toBe(true),
+    );
+    expect(restore).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+
+    // Resuming from the failed detached result must restore the draft and release the hold.
+    await session.resumeFromResult("env:resume-detached");
+    expect(restore).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+    session.dispose();
+  });
 });

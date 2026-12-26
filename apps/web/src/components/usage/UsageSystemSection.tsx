@@ -169,7 +169,10 @@ export function UsageSystemSection(props: {
     props.environments[0] ??
     null;
   const environmentId = selectedEnvironment?.environmentId ?? null;
-  const { status, phase, progress, samples } = useWebSystemMonitor(environmentId, props.active);
+  const { status, phase, progress, samples, permissionDenied } = useWebSystemMonitor(
+    environmentId,
+    props.active,
+  );
   const latest = samples.at(-1);
   const pick = (read: (sample: SystemMonitorSample) => number) => samples.map(read);
 
@@ -204,7 +207,9 @@ export function UsageSystemSection(props: {
           ? gt`Connect to a computer to see its live system stats.`
           : status === "unsupported"
             ? gt`The system monitor supports Windows and Mac computers.`
-            : gt`Could not open a terminal on this computer.`;
+            : permissionDenied
+              ? gt`Pair this client again with permission to run terminal commands.`
+              : gt`Could not open a terminal on this computer.`;
       return (
         <div className="space-y-4">
           {picker}

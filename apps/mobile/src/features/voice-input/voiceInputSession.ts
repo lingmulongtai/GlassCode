@@ -1181,7 +1181,7 @@ export class VoiceInputSession {
     outboxWatch?.dispose?.();
     this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
     if (this.snapshot.focusedOwners.has(ownerKey)) {
-      this.resultTargets.delete(ownerKey);
+      this.deleteResultTarget(ownerKey, { restoreDetached: true });
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(ownerKey);
       this.publishWithDerived({
@@ -1196,7 +1196,7 @@ export class VoiceInputSession {
       return outcome;
     }
 
-    this.resultTargets.set(ownerKey, stored);
+    this.setResultTarget(ownerKey, stored);
     const failedResults = new Map(this.snapshot.resultsByOwner);
     failedResults.set(ownerKey, { ...fallbackResult, sending: false, sendError: outcome.reason });
     this.publishWithDerived({
@@ -1333,7 +1333,7 @@ export class VoiceInputSession {
     // Transfer detached snapshot ownership back to resultTargets before deleting the send job.
     job.detachedSnapshot = null;
     this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
-    this.resultTargets.set(key, stored);
+    this.setResultTarget(key, stored);
     const failedResults = new Map(this.snapshot.resultsByOwner);
     failedResults.set(key, { ...fallbackResult, sending: false, sendError: outcome.reason });
     this.publishWithDerived({
@@ -1349,6 +1349,7 @@ export class VoiceInputSession {
     if (!key || isVoiceInputCapturing(this.controller.currentState)) return Promise.resolve();
     const stored = this.resultTargets.get(key);
     if (!stored) return Promise.resolve();
+    this.deleteResultTarget(key, { restoreDetached: true });
     const nextTarget = this.buildResumeTarget(stored.target, stored.committed);
     this.removeResultAndPublish(key, { clearMatchingAutoStop: true });
     return this.start(nextTarget);
@@ -1357,9 +1358,7 @@ export class VoiceInputSession {
   dismissResult(ownerKey?: string): void {
     const key = ownerKey ?? this.snapshot.activeResultOwnerKey;
     if (!key || !this.snapshot.resultsByOwner.has(key)) return;
-    const stored = this.resultTargets.get(key);
-    stored?.detachedRetry?.snapshot.restore();
-    stored?.detachedRetry?.snapshot.release?.();
+    this.deleteResultTarget(key, { restoreDetached: true });
     this.removeResultAndPublish(key, { clearMatchingAutoStop: false });
   }
 
@@ -2197,7 +2196,7 @@ export class VoiceInputSession {
     let resultsByOwner = this.snapshot.resultsByOwner;
     let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
     if (!pendingJobSend && !this.snapshot.focusedOwners.has(job.ownerKey)) {
-      this.resultTargets.set(job.ownerKey, {
+      this.setResultTarget(job.ownerKey, {
         target: job.target,
         committed: committedRecord,
       });
@@ -2320,7 +2319,7 @@ export class VoiceInputSession {
         return outcome;
       }
       this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
-      this.resultTargets.delete(ownerKey);
+      this.deleteResultTarget(ownerKey, { restoreDetached: true });
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(ownerKey);
       this.publishWithDerived({
@@ -2335,18 +2334,10 @@ export class VoiceInputSession {
       return outcome;
     }
 
-    const previousStored = this.resultTargets.get(ownerKey);
-    if (
-      previousStored?.detachedRetry &&
-      previousStored.detachedRetry.snapshot !== job.detachedSnapshot
-    ) {
-      previousStored.detachedRetry.snapshot.restore();
-      previousStored.detachedRetry.snapshot.release?.();
-    }
     // Transfer detached snapshot ownership to resultTargets before deleting the send job.
     job.detachedSnapshot = null;
     this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
-    this.resultTargets.set(ownerKey, failedFallbackStored);
+    this.setResultTarget(ownerKey, failedFallbackStored);
     const nextResults = new Map(this.snapshot.resultsByOwner);
     nextResults.set(ownerKey, {
       ...fallbackResult,
@@ -2392,7 +2383,7 @@ export class VoiceInputSession {
       if (update.kind === "failed") {
         this.jobsById.delete(job.id);
         this.jobsDirty = true;
-        this.resultTargets.set(job.ownerKey, input.fallback.stored);
+        this.setResultTarget(job.ownerKey, input.fallback.stored);
         const nextResults = new Map(this.snapshot.resultsByOwner);
         nextResults.set(job.ownerKey, {
           ...input.fallback.result,
@@ -2551,12 +2542,38 @@ export class VoiceInputSession {
     }
   }
 
+  private setResultTarget(ownerKey: string, next: StoredResultTarget): void {
+    const previous = this.resultTargets.get(ownerKey);
+    if (
+      previous?.detachedRetry !== undefined &&
+      previous.detachedRetry.snapshot !== next.detachedRetry?.snapshot
+    ) {
+      previous.detachedRetry.snapshot.restore();
+      previous.detachedRetry.snapshot.release?.();
+    }
+    this.resultTargets.set(ownerKey, next);
+  }
+
+  private deleteResultTarget(
+    ownerKey: string,
+    options: { readonly restoreDetached: boolean },
+  ): void {
+    const previous = this.resultTargets.get(ownerKey);
+    this.resultTargets.delete(ownerKey);
+    if (previous?.detachedRetry !== undefined) {
+      if (options.restoreDetached) {
+        previous.detachedRetry.snapshot.restore();
+      }
+      previous.detachedRetry.snapshot.release?.();
+    }
+  }
+
   private removeResultAndPublish(
     ownerKey: string,
     options: { readonly clearMatchingAutoStop: boolean },
   ): void {
     this.bumpSendSequence(ownerKey);
-    this.resultTargets.delete(ownerKey);
+    this.deleteResultTarget(ownerKey, { restoreDetached: true });
     const hadResult = this.snapshot.resultsByOwner.has(ownerKey);
     const nextResults = hadResult
       ? new Map(this.snapshot.resultsByOwner)

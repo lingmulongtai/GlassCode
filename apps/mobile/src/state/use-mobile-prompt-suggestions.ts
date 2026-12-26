@@ -223,7 +223,7 @@ function buildWindowsRunnerScript(input: {
       : [
           `$__mcpList=(& ${bin} -c 'features.connectors=false' -c 'features.plugins=false' -c 'features.apps=false' mcp list --json 2>$null | Out-String)`,
           `$__mcpOff=$null`,
-          `if($__mcpList){try{$__sv=@($__mcpList|ConvertFrom-Json|Where-Object{$_.enabled -and $_.name}|ForEach-Object{(ConvertTo-Json ([string]$_.name) -Compress)+'={enabled=false}'});if($__sv.Count -gt 0){$__mcpOff='mcp_servers={'+($__sv -join ',')+'}'}}catch{}}`,
+          `if($__mcpList){try{$__sv=@($__mcpList|ConvertFrom-Json|Where-Object{$_.enabled -and $_.name}|ForEach-Object{$__n=[string]$_.name;if($__n -match "['\\r\\n]"){((ConvertTo-Json $__n -Compress) -replace '(\\\\*)\\"','$1$1\\"')+'={enabled=false}'}else{"'"+$__n+"'={enabled=false}"}});if($__sv.Count -gt 0){$__mcpOff='mcp_servers={'+($__sv -join ',')+'}'}}catch{}}`,
           `$__args=@('exec','--ephemeral','--skip-git-repo-check','-s','read-only','--model',${model},'-c',"model_reasoning_effort='low'",'-c','features.codex_hooks=false','-c','features.hooks=false','-c','features.connectors=false','-c','features.plugins=false','-c','features.apps=false')`,
           `if($__mcpOff){$__args+=@('-c',$__mcpOff)}`,
           `$__args+=@('-o',$__out,'-')`,

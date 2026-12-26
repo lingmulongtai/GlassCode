@@ -847,4 +847,28 @@ describe("runTerminalOneShotSuggestion end-to-end terminal lifecycle", () => {
     expect(output).toBeNull();
     expect(closedInputs).toEqual([{ deleteHistory: true }]);
   });
+
+  it("uses PowerShell 5.1-safe TOML literal quoting for Windows codex MCP disable list", () => {
+    const plan = buildClientSuggestionTerminalPlan({
+      os: "windows",
+      candidate: {
+        driver: "codex",
+        instanceId: ProviderInstanceId.make("codex"),
+        binaryPath: "codex",
+        homePath: null,
+        model: "gpt-5.3-codex-spark",
+        supportsNoSessionPersistence: false,
+      },
+      prompt: "Suggest next step",
+      nonce: "winmcp1234",
+    });
+    expect(plan).not.toBeNull();
+    const endIdx = plan!.bodyChunks.indexOf(".\r");
+    expect(endIdx).toBeGreaterThan(0);
+    const scriptB64 = plan!.bodyChunks.slice(0, endIdx).join("").replace(/\r/g, "");
+    const decoded = Buffer.from(scriptB64, "base64").toString("utf8");
+    expect(decoded).toContain(`$__n -match "['\\r\\n]"`);
+    expect(decoded).toContain(`"'"+$__n+"'={enabled=false}"`);
+    expect(decoded).toContain(`-replace '(\\\\*)\\"','$1$1\\"'`);
+  });
 });

@@ -148,15 +148,19 @@ export function useSecurePastedKeys(input: {
     };
     const names = paste.secrets.map((secret) => secret.name).join(", ");
     const single = paste.secrets.length === 1;
-    void Dialog.confirm({
-      title: single ? gt`Save this key privately?` : gt`Save these keys privately?`,
-      message: single
-        ? gt`${{ names }} looks like an API key. Save it to a private file and the chat shows only its name. The agent's commands can read it for 24 hours.`
-        : gt`${{ names }} look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours.`,
-      cancelText: gt`Paste as text`,
-      confirmText: gt`Save privately`,
-      onCancel: done,
-      onConfirm: () => void secure(paste, next).finally(done),
-    }).catch(done);
+    void Promise.resolve()
+      .then(() =>
+        Dialog.confirm({
+          title: single ? gt`Save this key privately?` : gt`Save these keys privately?`,
+          message: single
+            ? gt`${{ names }} looks like an API key. Save it to a private file and the chat shows only its name. The agent's commands can read it for 24 hours.`
+            : gt`${{ names }} look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours.`,
+          cancelText: gt`Paste as text`,
+          confirmText: gt`Save privately`,
+          onCancel: done,
+          onConfirm: () => void secure(paste, next).finally(done),
+        }),
+      )
+      .catch(done);
   };
 }
