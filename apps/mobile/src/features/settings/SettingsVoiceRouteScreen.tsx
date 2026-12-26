@@ -68,6 +68,7 @@ import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -303,7 +304,12 @@ export function SettingsVoiceRouteScreen() {
   const deviceSpeechModelId = useAtomValue(deviceSpeechModelIdAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const mobileHost = useMobileHostState();
+  const localMobileHostEnvId = mobileHost.config.environmentId;
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
+  const remoteEnvironments = environments.filter(
+    (environment) => environment.environmentId !== localMobileHostEnvId,
+  );
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
   // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
@@ -366,7 +372,7 @@ export function SettingsVoiceRouteScreen() {
             }}
           />
           {hasEnvironmentVoiceCapture &&
-            environments.map((environment) => (
+            remoteEnvironments.map((environment) => (
               <EnvironmentChoice
                 key={environment.environmentId}
                 environment={environment}
@@ -461,7 +467,12 @@ export function SettingsVoiceRouteScreen() {
 
 export function SettingsVoiceAdvancedRouteScreen() {
   const gt = useGT();
+  const mobileHost = useMobileHostState();
+  const localMobileHostEnvId = mobileHost.config.environmentId;
   const { grant, environments, grantEnvironment } = useGrantEnvironment();
+  const remoteEnvironments = environments.filter(
+    (environment) => environment.environmentId !== localMobileHostEnvId,
+  );
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -544,7 +555,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
       >
         {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
           <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
-        ) : environments.length > 0 ? (
+        ) : remoteEnvironments.length > 0 ? (
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
           </Text>

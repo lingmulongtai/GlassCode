@@ -47,6 +47,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   clearFleetUpdateFeedback,
@@ -69,6 +70,7 @@ import {
   type SystemMonitorScheme,
 } from "../usage/systemMonitorModel";
 import { AnimatedMeterBar } from "../usage/SystemMonitorPrimitives";
+import { useDeviceSystemMonitor } from "../usage/useDeviceSystemMonitor";
 import { useSystemMonitor } from "../usage/useSystemMonitor";
 import { formatPreSendUpdatePromptMessage } from "./environmentUpdatePrompt";
 import { useEnvironmentMachineUpdate } from "./useEnvironmentMachineUpdate";
@@ -858,30 +860,37 @@ function MachinePerformancePopoverBody(props: {
   };
 
   const health = deriveMachineHealthStatus(props.connectionState, props.serverConfig?.hostPressure);
+  const mobileHost = useMobileHostState();
+  const isLocalMobileHost = props.environmentId === mobileHost.config.environmentId;
+  const deviceMonitor = useDeviceSystemMonitor(isLocalMobileHost && props.active && appActive);
   const canOperateTerminal = useEnvironmentScope(props.environmentId, AuthTerminalOperateScope);
   const monitor = useSystemMonitor(
     props.environmentId,
-    props.active && appActive && health.isConnected && canOperateTerminal,
+    !isLocalMobileHost && props.active && appActive && health.isConnected && canOperateTerminal,
   );
   const liveHostResources = useEnvironmentQuery(
-    props.active && appActive && health.isConnected
+    !isLocalMobileHost && props.active && appActive && health.isConnected
       ? serverEnvironment.liveHostResources({ environmentId: props.environmentId, input: {} })
       : null,
   );
 
   // When offline, surface any cached sticky monitor samples (marked stale) rather than blanking.
   const cachedOfflineSamples: readonly SystemMonitorSample[] =
-    !health.isConnected && monitor.samples.length === 0
+    !isLocalMobileHost && !health.isConnected && monitor.samples.length === 0
       ? (peekSystemMonitorState(props.environmentId)?.samples ?? [])
       : [];
-  const samples = monitor.samples.length > 0 ? monitor.samples : cachedOfflineSamples;
+  const samples = isLocalMobileHost
+    ? deviceMonitor.samples
+    : monitor.samples.length > 0
+      ? monitor.samples
+      : cachedOfflineSamples;
   const latest = samples.at(-1) ?? null;
-  const isStaleOffline = !health.isConnected && latest !== null;
+  const isStaleOffline = !isLocalMobileHost && !health.isConnected && latest !== null;
 
   const clock = useSystemMonitorDisplayClock({
     environmentKey: props.environmentId,
     newestSampleMs: latest?.t ?? 0,
-    active: props.active && health.isConnected && appActive,
+    active: props.active && (isLocalMobileHost || health.isConnected) && appActive,
     paused: false,
     scrubbing: false,
     reduceMotion,
@@ -1006,6 +1015,11 @@ function MachinePerformancePopoverBody(props: {
   const statusDotColor = machineHealthDotColor(health.tone, scheme);
 
   const statusBadgeLabel = (() => {
+    if (isLocalMobileHost) {
+      if (latest !== null) return gt`Live`;
+      if (deviceMonitor.supported) return gt`Connecting…`;
+      return gt({ context: "connection status" })`Connected`;
+    }
     if (!health.isConnected) {
       if (props.connectionState === "reconnecting") return gt`Reconnecting…`;
       if (props.connectionState === "connecting") return gt`Connecting…`;
@@ -1044,11 +1058,16 @@ function MachinePerformancePopoverBody(props: {
   })();
 
   const startingCaption =
-    health.isConnected && canOperateTerminal && monitor.status === "starting"
-      ? monitor.phase === "installing" && monitor.progress !== null
-        ? gt`Installing the system monitor… ${{ percent: Math.round(monitor.progress * 100) }}%`
-        : gt`Loading live graphs…`
-      : null;
+    isLocalMobileHost && deviceMonitor.supported && latest === null
+      ? gt`Reading device stats…`
+      : !isLocalMobileHost &&
+          health.isConnected &&
+          canOperateTerminal &&
+          monitor.status === "starting"
+        ? monitor.phase === "installing" && monitor.progress !== null
+          ? gt`Installing the system monitor… ${{ percent: Math.round(monitor.progress * 100) }}%`
+          : gt`Loading live graphs…`
+        : null;
 
   const hasFallbackGauges =
     fallbackMetrics !== null &&
@@ -1269,7 +1288,7 @@ function MachinePerformancePopoverBody(props: {
             </Text>
           ) : null}
         </View>
-      ) : !health.isConnected ? (
+      ) : !isLocalMobileHost && !health.isConnected ? (
         <View
           className="flex-row items-center gap-2.5 rounded-xl px-3 py-3"
           style={{ backgroundColor: tileBg, borderWidth: 1, borderColor: tileBorder }}
@@ -1286,7 +1305,7 @@ function MachinePerformancePopoverBody(props: {
               : gt`${{ machine: props.machineLabel }} is offline.`}
           </Text>
         </View>
-      ) : startingCaption !== null || liveHostResources.isPending ? (
+      ) : startingCaption !== null || (!isLocalMobileHost && liveHostResources.isPending) ? (
         <View
           className="flex-row items-center justify-center gap-2 rounded-xl px-3 py-4"
           style={{ backgroundColor: tileBg, borderWidth: 1, borderColor: tileBorder }}

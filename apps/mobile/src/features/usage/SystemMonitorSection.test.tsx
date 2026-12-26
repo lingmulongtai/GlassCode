@@ -32,6 +32,17 @@ const mockState = vi.hoisted(() => ({
     busyKind: null as import("./pcCleanupPrompt").PcCleanupKind | null,
     startCleanup: vi.fn(),
   },
+  mobileHost: {
+    config: {
+      enabled: false,
+      environmentId: "env-local-mobile-host" as EnvironmentId,
+      deviceName: "",
+      platform: "ios" as "android" | "ios",
+      deviceKind: "phone" as "phone" | "tablet",
+    },
+  },
+  serverConfigs: new Map<string, import("@t3tools/contracts/server").ServerConfig | null>(),
+  serverConfigAtoms: new Map<string, unknown>(),
   appActive: true,
   useSystemMonitorCalls: [] as Array<{ readonly environmentId: unknown; readonly active: boolean }>,
   activityIndicatorAnimating: [] as Array<boolean | undefined>,
@@ -324,14 +335,21 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ui/Chip", () => ({
   Chip: ({
     label,
+    icon,
     onPress,
     selected,
   }: {
     readonly label: string;
+    readonly icon?: unknown;
     readonly onPress?: () => void;
     readonly selected?: boolean;
   }) => (
-    <button type="button" aria-selected={selected} onClick={onPress}>
+    <button
+      type="button"
+      data-icon={typeof icon === "string" ? icon : undefined}
+      aria-selected={selected}
+      onClick={onPress}
+    >
       {label}
     </button>
   ),
@@ -405,6 +423,23 @@ vi.mock("../../components/ui/useControlTheme", () => ({
 vi.mock("../../lib/appState", () => ({
   useAppActive: () => mockState.appActive,
   useReduceMotionEnabled: () => mockState.reduceMotion,
+}));
+vi.mock("../../state/server", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    serverEnvironment: {
+      configValueAtom: (id: EnvironmentId) => {
+        const existing = mockState.serverConfigAtoms.get(id);
+        if (existing) return existing;
+        const atom = Atom.make(() => mockState.serverConfigs.get(id) ?? null);
+        mockState.serverConfigAtoms.set(id, atom);
+        return atom;
+      },
+    },
+  };
+});
+vi.mock("../mobile-host/mobileHostController", () => ({
+  useMobileHostState: () => mockState.mobileHost,
 }));
 vi.mock("./useDeviceSystemMonitor", () => ({
   useDeviceSystemMonitor: () => mockState.deviceMonitor,
@@ -638,6 +673,17 @@ afterEach(() => {
     busyKind: null,
     startCleanup: vi.fn(),
   };
+  mockState.mobileHost = {
+    config: {
+      enabled: false,
+      environmentId: "env-local-mobile-host" as EnvironmentId,
+      deviceName: "",
+      platform: "ios",
+      deviceKind: "phone",
+    },
+  };
+  mockState.serverConfigs.clear();
+  mockState.serverConfigAtoms.clear();
   mockState.appActive = true;
   mockState.useSystemMonitorCalls.length = 0;
   mockState.activityIndicatorAnimating.length = 0;
@@ -2020,5 +2066,181 @@ describe("SystemMonitorSection component rendering", () => {
       environmentId: offlineEnv,
       active: true,
     });
+  });
+
+  it("unifies the local mobile host environment with This device and avoids duplicate picker chips", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const localHostEnvId = "env-local-phone" as EnvironmentId;
+    const pcEnvId = "env-pc-1" as EnvironmentId;
+    mockState.mobileHost = {
+      config: {
+        enabled: true,
+        environmentId: localHostEnvId,
+        deviceName: "This Android Phone",
+        platform: "android",
+        deviceKind: "phone",
+      },
+    };
+    const localSample: SystemMonitorSample = {
+      ...V5_SAMPLE,
+      static: { ...V5_SAMPLE.static, host: "Pixel 9 Pro", os: "Android 15" },
+      top: [],
+    };
+    mockState.deviceMonitor = {
+      ...mockState.deviceMonitor,
+      supported: true,
+      samples: [localSample],
+    };
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [FULL_V6_SAMPLE],
+      history: [],
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    // Passing initialEnvironmentId = mobileHost.config.environmentId activates unified local view directly.
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[
+            { environmentId: pcEnvId, label: "Argus Box", isConnected: true },
+            { environmentId: localHostEnvId, label: "My Pixel 9", isConnected: true },
+          ]}
+          initialEnvironmentId={localHostEnvId}
+          active
+          wide={false}
+        />,
+      );
+    });
+
+    const pickerButtons = [...container.querySelectorAll("button")].filter(
+      (btn) => btn.textContent === "Argus Box" || btn.textContent === "My Pixel 9",
+    );
+    expect(pickerButtons.map((btn) => btn.textContent)).toEqual(["Argus Box", "My Pixel 9"]);
+    expect(pickerButtons[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(pickerButtons[1]?.getAttribute("data-icon")).toBe("iphone");
+    expect(container.textContent).toContain("Pixel 9 Pro");
+    expect(container.textContent).toContain("This device");
+    expect(mockState.useSystemMonitorCalls.at(-1)).toEqual({
+      environmentId: null,
+      active: false,
+    });
+
+    // When ONLY this device's mobile host environment exists, omit the redundant 1-item picker.
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: localHostEnvId, label: "My Pixel 9", isConnected: true }]}
+          active
+          wide={false}
+        />,
+      );
+    });
+    const soloPickerButtons = [...container.querySelectorAll("button")].filter(
+      (btn) => btn.textContent === "My Pixel 9",
+    );
+    expect(soloPickerButtons).toHaveLength(0);
+    expect(container.textContent).toContain("Pixel 9 Pro");
+    expect(container.textContent).toContain("This device");
+  });
+
+  it("hides Processes and PC cleanup and uses mobile copy/icons for remote Android/iOS hosts", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const remoteAndroidId = "env-remote-android" as EnvironmentId;
+    const remoteIpadId = "env-remote-ipad" as EnvironmentId;
+    mockState.serverConfigs.set(remoteAndroidId, {
+      environment: {
+        platform: { os: "android", arch: "arm64", machine: "phone" },
+      },
+    } as import("@t3tools/contracts/server").ServerConfig);
+    mockState.serverConfigs.set(remoteIpadId, {
+      environment: {
+        platform: { os: "ios", arch: "arm64", machine: "tablet" },
+      },
+    } as import("@t3tools/contracts/server").ServerConfig);
+    mockState.monitor = {
+      status: "starting",
+      phase: "opening",
+      progress: null,
+      samples: [],
+      history: [],
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[
+            { environmentId: remoteAndroidId, label: "Pixel 9", isConnected: true },
+            { environmentId: remoteIpadId, label: "iPad Pro", isConnected: true },
+          ]}
+          active
+          wide={false}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain("Reading device stats from Pixel 9…");
+    const pixelChip = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Pixel 9",
+    );
+    const ipadChip = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "iPad Pro",
+    );
+    expect(pixelChip?.getAttribute("data-icon")).toBe("iphone");
+    expect(ipadChip?.getAttribute("data-icon")).toBe("ipad");
+
+    // Once live, remote Android hides Processes tab and PC cleanup even when canOperate is true.
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [
+        {
+          ...V5_SAMPLE,
+          static: { ...V5_SAMPLE.static, host: "Pixel 9", os: "Android 15" },
+          disk: {
+            read: 0,
+            write: 0,
+            active: 0,
+            volumes: [
+              { name: "Internal", label: "Storage", size: 256 * 1024 ** 3, free: 120 * 1024 ** 3 },
+            ],
+          },
+          top: [],
+        },
+      ],
+      history: [],
+    };
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[
+            { environmentId: remoteAndroidId, label: "Pixel 9", isConnected: true },
+            { environmentId: remoteIpadId, label: "iPad Pro", isConnected: true },
+          ]}
+          active
+          wide={false}
+        />,
+      );
+    });
+    expect(container.querySelector('button[data-option="processes"]')).toBeNull();
+    expect(container.textContent).toContain("Storage");
+    const memoryTile = container.querySelector('button[aria-label^="Memory:"]');
+    expect(memoryTile).not.toBeNull();
+    act(() => {
+      (memoryTile as HTMLButtonElement).click();
+    });
+    expect(container.textContent).not.toContain("PC cleanup");
   });
 });

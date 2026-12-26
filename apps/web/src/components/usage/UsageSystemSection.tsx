@@ -20,6 +20,7 @@ const COLORS = {
   cpu: "#3b82f6",
   mem: "#a855f7",
   gpu: "#22c55e",
+  battery: "#22c55e",
   temp: "#ef4444",
   disk: "#f59e0b",
   down: "#06b6d4",
@@ -206,7 +207,7 @@ export function UsageSystemSection(props: {
         environmentId === null
           ? gt`Connect to a computer to see its live system stats.`
           : status === "unsupported"
-            ? gt`The system monitor supports Windows and Mac computers.`
+            ? gt`The system monitor supports Windows, Mac, Android, and iOS devices.`
             : permissionDenied
               ? gt`Pair this client again with permission to run terminal commands.`
               : gt`Could not open a terminal on this computer.`;
@@ -232,7 +233,7 @@ export function UsageSystemSection(props: {
     );
   }
 
-  const { cpu, mem, gpu, disk, net } = latest;
+  const { cpu, mem, gpu, disk, net, battery } = latest;
   const cpuTemp = cpu.temp ?? null;
   const gpuTemp = gpu?.temp ?? null;
   const celsius = (value: number) => `${Math.round(value)}°C`;
@@ -361,28 +362,60 @@ export function UsageSystemSection(props: {
             />
           }
         />
+        {battery ? (
+          <MetricCard
+            title={gt`Battery`}
+            color={COLORS.battery}
+            value={percent(battery.percent)}
+            detail={[
+              battery.charging
+                ? battery.watts === 0
+                  ? gt`Plugged in`
+                  : gt`Charging`
+                : gt`On battery`,
+              battery.watts !== null && battery.watts !== undefined && Math.abs(battery.watts) > 0
+                ? `${Math.abs(battery.watts).toFixed(1)} W`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            chart={
+              <Sparkline
+                max={100}
+                series={[
+                  {
+                    values: samples.flatMap((s) => s.battery?.percent ?? []),
+                    color: COLORS.battery,
+                  },
+                ]}
+              />
+            }
+          />
+        ) : null}
       </div>
 
-      <MonitorCard className="space-y-3">
-        <div className="text-sm font-medium text-foreground">
-          {gt`CPU cores (${cpu.cores.length})`}
-        </div>
-        <div className="grid grid-cols-6 gap-2 sm:grid-cols-12">
-          {cpu.cores.map((load, core) => (
-            <div key={`core-${String(core)}`} className="flex flex-col items-center gap-1">
-              <div className="flex h-10 w-full items-end overflow-hidden rounded bg-muted">
-                <div
-                  className="w-full transition-all"
-                  style={{ height: `${Math.min(100, load)}%`, backgroundColor: COLORS.cpu }}
-                />
+      {cpu.cores.length > 0 ? (
+        <MonitorCard className="space-y-3">
+          <div className="text-sm font-medium text-foreground">
+            {gt`CPU cores (${cpu.cores.length})`}
+          </div>
+          <div className="grid grid-cols-6 gap-2 sm:grid-cols-12">
+            {cpu.cores.map((load, core) => (
+              <div key={`core-${String(core)}`} className="flex flex-col items-center gap-1">
+                <div className="flex h-10 w-full items-end overflow-hidden rounded bg-muted">
+                  <div
+                    className="w-full transition-all"
+                    style={{ height: `${Math.min(100, load)}%`, backgroundColor: COLORS.cpu }}
+                  />
+                </div>
+                <span className="text-3xs tabular-nums text-muted-foreground">{load}</span>
               </div>
-              <span className="text-3xs tabular-nums text-muted-foreground">{load}</span>
-            </div>
-          ))}
-        </div>
-      </MonitorCard>
+            ))}
+          </div>
+        </MonitorCard>
+      ) : null}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className={cn("grid grid-cols-1 gap-3", latest.top.length > 0 && "lg:grid-cols-2")}>
         <MonitorCard className="space-y-3">
           <div className="text-sm font-medium text-foreground">{gt`Drives`}</div>
           {disk.volumes.map((volume) => {
@@ -411,25 +444,27 @@ export function UsageSystemSection(props: {
           })}
         </MonitorCard>
 
-        <MonitorCard className="space-y-2.5">
-          <div className="text-sm font-medium text-foreground">{gt`Top processes`}</div>
-          <div className="space-y-1.5">
-            {latest.top.map((process, rank) => (
-              <div
-                key={`${process.name}-${String(rank)}`}
-                className="flex items-center gap-3 text-xs"
-              >
-                <span className="min-w-0 flex-1 truncate text-foreground">{process.name}</span>
-                <span className="w-14 text-right tabular-nums text-muted-foreground">
-                  {`${process.cpu.toFixed(1)}%`}
-                </span>
-                <span className="w-16 text-right tabular-nums text-muted-foreground">
-                  {formatSystemBytes(process.mem)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </MonitorCard>
+        {latest.top.length > 0 ? (
+          <MonitorCard className="space-y-2.5">
+            <div className="text-sm font-medium text-foreground">{gt`Top processes`}</div>
+            <div className="space-y-1.5">
+              {latest.top.map((process, rank) => (
+                <div
+                  key={`${process.name}-${String(rank)}`}
+                  className="flex items-center gap-3 text-xs"
+                >
+                  <span className="min-w-0 flex-1 truncate text-foreground">{process.name}</span>
+                  <span className="w-14 text-right tabular-nums text-muted-foreground">
+                    {`${process.cpu.toFixed(1)}%`}
+                  </span>
+                  <span className="w-16 text-right tabular-nums text-muted-foreground">
+                    {formatSystemBytes(process.mem)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </MonitorCard>
+        ) : null}
       </div>
 
       <MonitorCard className="space-y-1.5">

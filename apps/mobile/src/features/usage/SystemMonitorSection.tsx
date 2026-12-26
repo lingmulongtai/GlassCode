@@ -1,9 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react-native";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View, type ViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { Progress } from "../../components/ui/Progress";
@@ -11,6 +15,8 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { serverEnvironment } from "../../state/server";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 import type { SystemMonitorHistoryPoint, SystemMonitorSample } from "./systemMonitor";
 import { useSystemMonitorDisplayClock } from "./SystemMonitorChart";
 import { SystemMonitorHistory } from "./SystemMonitorHistory";
@@ -27,10 +33,30 @@ const CLIENT_DEVICE_TARGET_ID = "__client_device__" as const;
 type SystemMonitorTarget = EnvironmentId | typeof CLIENT_DEVICE_TARGET_ID;
 
 const EMPTY_HISTORY: readonly SystemMonitorHistoryPoint[] = [];
+const nullServerConfigAtom = Atom.make<ServerConfig | null>(() => null);
+
+function RemoteEnvironmentChip(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}) {
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const os = serverConfig?.environment.platform.os ?? null;
+  const machineKind = serverConfig ? resolveEnvironmentMachineKind(serverConfig) : null;
+  const icon: AppSymbolName | undefined =
+    machineKind === "tablet"
+      ? "ipad"
+      : machineKind === "phone" || os === "android" || os === "ios"
+        ? "iphone"
+        : undefined;
+  return <Chip icon={icon} label={props.label} selected={props.selected} onPress={props.onPress} />;
+}
 
 function ConnectingCard(props: {
   readonly active: boolean;
   readonly computer: string;
+  readonly isMobile?: boolean;
   readonly phase: SystemMonitorPhase;
   readonly progress: number | null;
 }) {
@@ -53,7 +79,9 @@ function ConnectingCard(props: {
   const installPercent = Math.round((props.progress ?? 0) * 100);
   const phaseLabel =
     props.phase === "opening"
-      ? gt`Opening a terminal on ${{ computer: props.computer }}…`
+      ? props.isMobile
+        ? gt`Reading device stats from ${{ device: props.computer }}…`
+        : gt`Opening a terminal on ${{ computer: props.computer }}…`
       : props.phase === "installing"
         ? gt`Installing the system monitor… ${{ percent: installPercent }}%`
         : props.phase === "reconnecting"
@@ -94,8 +122,26 @@ export function SystemMonitorSection(props: {
   const { colorScheme } = useControlTheme();
   const appActive = useAppActive();
   const reduceMotion = useReduceMotionEnabled();
+  const mobileHost = useMobileHostState();
+  const localMobileHostEnvId = mobileHost.config.environmentId;
+  const localDeviceKind = mobileHost.config.deviceKind;
   const scheme = colorScheme === "light" ? "light" : "dark";
   const palette = useMemo(() => getSystemMonitorPalette(scheme), [scheme]);
+
+  const localHostEnvironment =
+    props.environments.find((environment) => environment.environmentId === localMobileHostEnvId) ??
+    null;
+  const remoteEnvironments = (() => {
+    const seen = new Set<EnvironmentId>();
+    const list: Array<(typeof props.environments)[number]> = [];
+    for (const environment of props.environments) {
+      if (environment.environmentId === localMobileHostEnvId) continue;
+      if (seen.has(environment.environmentId)) continue;
+      seen.add(environment.environmentId);
+      list.push(environment);
+    }
+    return list;
+  })();
 
   const [selection, setSelection] = useState<{
     readonly initial: EnvironmentId | undefined;
@@ -113,22 +159,35 @@ export function SystemMonitorSection(props: {
   const chosen = selection.chosen;
   const setChosen = (nextId: SystemMonitorTarget | null) =>
     setSelection({ initial: props.initialEnvironmentId, chosen: nextId });
+  const chosenIsLocalHost = chosen === localMobileHostEnvId;
   const chosenEnvironment =
-    chosen !== null && chosen !== CLIENT_DEVICE_TARGET_ID
-      ? (props.environments.find((environment) => environment.environmentId === chosen) ?? null)
+    chosen !== null && chosen !== CLIENT_DEVICE_TARGET_ID && !chosenIsLocalHost
+      ? (remoteEnvironments.find((environment) => environment.environmentId === chosen) ?? null)
       : null;
   const connectedEnvironment =
-    props.environments.find((environment) => environment.isConnected) ?? null;
+    remoteEnvironments.find((environment) => environment.isConnected) ?? null;
   const wantsClientDevice =
     chosen === CLIENT_DEVICE_TARGET_ID ||
+    chosenIsLocalHost ||
     (chosenEnvironment === null && connectedEnvironment === null);
   const monitorActive = props.active && appActive;
   const deviceMonitor = useDeviceSystemMonitor(monitorActive && wantsClientDevice);
   const viewingClientDevice = deviceMonitor.supported && wantsClientDevice;
   const selectedEnvironment = viewingClientDevice
     ? null
-    : (chosenEnvironment ?? connectedEnvironment ?? props.environments[0] ?? null);
+    : (chosenEnvironment ??
+      (chosenIsLocalHost ? localHostEnvironment : null) ??
+      connectedEnvironment ??
+      remoteEnvironments[0] ??
+      localHostEnvironment ??
+      null);
   const environmentId = viewingClientDevice ? null : (selectedEnvironment?.environmentId ?? null);
+  const selectedServerConfig = useAtomValue(
+    environmentId ? serverEnvironment.configValueAtom(environmentId) : nullServerConfigAtom,
+  );
+  const selectedOs = selectedServerConfig?.environment.platform.os ?? null;
+  const isRemoteMobile = !viewingClientDevice && (selectedOs === "android" || selectedOs === "ios");
+  const hideProcessesTab = viewingClientDevice || isRemoteMobile;
   const targetKey: string = viewingClientDevice
     ? CLIENT_DEVICE_TARGET_ID
     : (environmentId ?? "none");
@@ -141,7 +200,7 @@ export function SystemMonitorSection(props: {
 
   const [subTab, setSubTab] = useState<SystemMonitorSubTab>("performance");
   const effectiveSubTab: SystemMonitorSubTab =
-    viewingClientDevice && subTab === "processes" ? "performance" : subTab;
+    hideProcessesTab && subTab === "processes" ? "performance" : subTab;
   const deferredSubTab = useDeferredValue(effectiveSubTab);
   const [paused, setPaused] = useState(false);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
@@ -180,9 +239,10 @@ export function SystemMonitorSection(props: {
   const pcCleanup = useStartPcCleanupTask({
     environmentId,
     computerLabel: selectedEnvironment?.label ?? latest?.static.host ?? "",
-    sample: viewingClientDevice ? null : (latest ?? null),
+    sample: viewingClientDevice || isRemoteMobile ? null : (latest ?? null),
   });
-  const canRunPcCleanup = !viewingClientDevice && environmentId !== null && pcCleanup.canOperate;
+  const canRunPcCleanup =
+    !viewingClientDevice && !isRemoteMobile && environmentId !== null && pcCleanup.canOperate;
 
   const clock = useSystemMonitorDisplayClock({
     environmentKey: targetKey,
@@ -214,14 +274,26 @@ export function SystemMonitorSection(props: {
     handleScrubActiveChange(false);
   };
 
-  const deviceChipLabel = deviceMonitor.samples.at(-1)?.static.host ?? gt`This device`;
+  const localDeviceIcon: AppSymbolName =
+    localDeviceKind === "tablet" || (Platform.OS === "ios" && Platform.isPad) ? "ipad" : "iphone";
+  const deviceChipLabel =
+    localHostEnvironment?.label ||
+    deviceMonitor.samples.at(-1)?.static.host ||
+    mobileHost.config.deviceName.trim() ||
+    gt`This device`;
+  const pickerEnvironments = deviceMonitor.supported
+    ? remoteEnvironments
+    : localHostEnvironment
+      ? [...remoteEnvironments, localHostEnvironment]
+      : remoteEnvironments;
   const showPicker =
-    props.environments.length > 1 || (deviceMonitor.supported && props.environments.length > 0);
+    pickerEnvironments.length > 1 || (deviceMonitor.supported && pickerEnvironments.length > 0);
   const picker = showPicker ? (
     <View className="flex-row flex-wrap gap-2">
-      {props.environments.map((environment) => (
-        <Chip
+      {pickerEnvironments.map((environment) => (
+        <RemoteEnvironmentChip
           key={environment.environmentId}
+          environmentId={environment.environmentId}
           label={environment.label}
           selected={!viewingClientDevice && environment.environmentId === environmentId}
           onPress={() => selectTarget(environment.environmentId)}
@@ -230,7 +302,7 @@ export function SystemMonitorSection(props: {
       {deviceMonitor.supported ? (
         <Chip
           key={CLIENT_DEVICE_TARGET_ID}
-          icon="iphone"
+          icon={localDeviceIcon}
           label={deviceChipLabel}
           selected={viewingClientDevice}
           onPress={() => selectTarget(CLIENT_DEVICE_TARGET_ID)}
@@ -258,7 +330,7 @@ export function SystemMonitorSection(props: {
         environmentId === null
           ? gt`Connect to a computer to see its live system stats.`
           : status === "unsupported"
-            ? gt`The system monitor supports Windows and Mac computers.`
+            ? gt`The system monitor supports Windows, Mac, Android, and iOS devices.`
             : gt`Could not open a terminal on this computer.`;
       return (
         <View className="gap-4">
@@ -279,7 +351,10 @@ export function SystemMonitorSection(props: {
         {picker}
         <ConnectingCard
           active={monitorActive}
-          computer={selectedEnvironment?.label ?? gt`this computer`}
+          computer={
+            selectedEnvironment?.label ?? (isRemoteMobile ? gt`this device` : gt`this computer`)
+          }
+          isMobile={isRemoteMobile}
           phase={phase}
           progress={progress}
         />
@@ -287,7 +362,7 @@ export function SystemMonitorSection(props: {
     );
   }
 
-  const subTabOptions = viewingClientDevice
+  const subTabOptions = hideProcessesTab
     ? [
         { value: "performance" as const, label: gt`Performance` },
         { value: "history" as const, label: gt`History` },
@@ -331,6 +406,13 @@ export function SystemMonitorSection(props: {
                 {statusLabel}
               </Text>
             </View>
+            {viewingClientDevice && localHostEnvironment !== null ? (
+              <View className="rounded-full bg-subtle/70 px-2 py-0.5">
+                <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                  {gt`This device`}
+                </Text>
+              </View>
+            ) : null}
             {showThermalBadge ? (
               <View className="rounded-full bg-subtle/70 px-2 py-0.5">
                 <Text
@@ -398,7 +480,7 @@ export function SystemMonitorSection(props: {
             clock={clock}
             wide={props.wide}
             palette={palette}
-            isClientDevice={viewingClientDevice}
+            isClientDevice={viewingClientDevice || isRemoteMobile}
             deviceExtra={viewingClientDevice ? deviceMonitor.extra : null}
             clientTempSamples={viewingClientDevice ? deviceMonitor.tempSamples : undefined}
             freeingMemory={viewingClientDevice ? deviceMonitor.freeingMemory : false}
@@ -428,7 +510,7 @@ export function SystemMonitorSection(props: {
             samples={displayedSamples}
             wide={props.wide}
             palette={palette}
-            isClientDevice={viewingClientDevice}
+            isClientDevice={viewingClientDevice || isRemoteMobile}
           />
         )}
       </View>
