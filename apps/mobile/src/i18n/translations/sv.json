@@ -836,6 +836,7 @@
   "9d28d58651b90271": "Markera som oläst",
   "be9c6f9e4e9bd781": "Gör om till projekt",
   "b4ed06cfd051c3f4": "Väck tråd",
+  "cc531180acc2a54e": "Usage",
   "eec130d86f216ead": ["Running on ", ["machine"], ". View performance and switch machine"],
   "e6a98b2cb5f21f11": "Delete temporary chat",
   "3bcac46e6636e88c": [
@@ -4303,20 +4304,27 @@
   "caba8b8c1ca63a47": [["tokens"], " token"],
   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "5994784ab1680709": "Använder…",
-  "46e13a4e1883db9e": "0 tok",
+  "9c8b4dc8d5019c9f": "(Blocked by weekly)",
+  "5c8e4852607adc03": "tok",
+  "a787c9b001e1df2b": "Weekly limit",
+  "9f9fcb1ab2437574": "Live",
+  "4f1078635f3c5b1b": "Blended",
+  "27b26aedc0561730": "Past windows",
+  "598d0f6235ad1bfe": ["≈ ", ["cost"], " left"],
   "820195ba9474445b": ["~", ["tokens"], " tok"],
+  "b9a7745c17846aec": ["≈ ", ["cost"], " total"],
   "9b9e4b0c5601440f": [["tokens"], " tok"],
-  "934607dea8204836": ["~", ["cost"], " left"],
-  "602377e77074c5a5": ["~", ["cost"], " total"],
   "9f8140fbe3a93342": [["cost"], " used"],
   "ab75fcc55bc104f3": "Estimated remaining",
   "8cf5e26282c77023": "Window used",
   "e6ae0974aa00fecc": "Est. capacity",
-  "94a42080473c4442": "Est. API value",
+  "6c61b6ba9e8f3f93": "Basis models",
   "490557ab1227b83b": "Använda en återställningskredit?",
   "29178d667d6088bb": "Använd kredit",
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
+  "4f8f8a3db93246e7": "% used",
+  "b78608eb2429b41d": "% left",
   "b00acc791a8e0a29": "Före takten",
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
@@ -4348,7 +4356,50 @@
   "30337227be32fc13": "Cachad indata",
   "5867d500a13a9f32": [["share"], " av observerad indata"],
   "75c9bfc379dc7215": "Ej cachad indata",
+  "a3e9a5bb7c1edc96": ["Reasoning ", ["tokens"], " (", ["percent"], "%)"],
+  "a7f77e2d82a47a49": ["~", ["percent"], " of ", ["window"]],
+  "36d806a1659ae7dd": "Completion tokens",
+  "4945d899d63e1195": "Usage",
+  "d68da5c8dc774216": "Input & cache",
   "4d2f2a8680252882": "Utdata",
+  "1f6bb023f548f4e2": ["~", ["percent"], " of limit"],
+  "ddc164a14b137ae4": [["used"], " of ~", ["capacity"], " est."],
+  "9285d6926c8d2445": [["remaining"], "% left now"],
+  "19cdfa6d5ed96972": ["In ", ["input"], " · Out ", ["output"]],
+  "2a116a1bc00fb9b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " turn in this thread (interrupted, running, or older) did not report token counters. Totals reflect the ",
+          ["measured"],
+          " measured turns."
+        ],
+        "other": [
+          ["count"],
+          " turns in this thread (interrupted, running, or older) did not report token counters. Totals reflect the ",
+          ["measured"],
+          " measured turns."
+        ]
+      }
+    ]
+  ],
+  "06758ae59faab843": "Thread usage",
+  "2adc9555e4c430f3": "tok",
+  "3a4954226cf7d55b": [
+    "Includes ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens from subagents or compaction."
+  ],
+  "847abc4dbecec46d": "Token counters appear once a completed provider turn reports usage for this thread.",
+  "9c3b01baede13c44": "Limit impact",
+  "bde36a995a6365ba": "Estimated share",
+  "d35066a35d09ef74": "Estimated cost excludes models without configured or observed API pricing.",
   "d86785f65e61d31d": ["inkl. ", ["tokens"], " resonerande"],
   "1b5bc8f1067541c6": "Utan pris",
   "ed0cb4855d8883bf": "av posterna, inte med i kostnaden",
@@ -4385,6 +4436,7 @@
   "7fc8f79fcdf6155a": ["↻ +", ["percent"], " % nu"],
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Återställs strax"],
   "1375fbce39327151": ["↻ +", ["percent"], " % om ", ["duration"]],
+  "3aae27d6d78f5d21": "0 tok left (Blocked by weekly)",
   "4865bb7621f70287": "0 tok left",
   "206a36951746970d": ["~", ["tokens"], " tok left"],
   "acceb71163899fef": "Utkast",
@@ -12741,6 +12793,12 @@
   "8997087b813570a4": "Svenska",
   "a3a5f88f6a64022f": "Förslagsmodell",
   "faea37d48be56c0b": "Stäng förslagsmodeller",
+  "39f9cc7b9b02dc3f": "Official T3 Code servers skip Antigravity suggestions on Automatic.",
+  "a8e5bfd91f784d17": [
+    "Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Pick a fast model like ",
+    ["model"],
+    " to enable server-side suggestions for Antigravity chats."
+  ],
   "f10140213f08c31a": "Automatic uses the chat provider when it supports text generation, or falls back to another ready text-generation model on this machine. Choosing a specific model sends it the latest request and reply after each turn.",
   "df905042fc5c46ae": "Stäng förslagsspråk",
   "e0dae793fefc134b": "Följ konversationen",
@@ -12749,8 +12807,13 @@
   "430a6147c31e59ea": "Följer alltid gränssnittsspråket i GlassCode.",
   "9f485fdf1760062d": "Fast språk",
   "f6ef6438d6a785a5": "Promptförslag",
+  "75aa8ce53ed5ae89": "Client-side AI fallback",
+  "213e136195324792": "Generate real AI suggestions on mobile when the connected server does not send one (such as Antigravity on official T3 Code servers).",
+  "92b2af7fb4eb192a": "Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Tap above to save a fast suggestion model on this computer, or keep Client-side AI fallback on.",
+  "bef6827ed0953088": "Official T3 Code servers skip Antigravity suggestions under Automatic + Match conversation. Connect a fast provider such as Codex or Claude on this computer to enable suggestions.",
   "e6f9940f1a8d0a18": ["Promptförslag · ", ["computer"]],
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
+  "4c77b3be9f01284b": "Use recommended fast model",
   "e127a4080352792f": "Anslut för att läsa in modeller",
   "4a5edce8eacf5f5a": "Ta bort ofullständig anslutning",
   "76a590ec14e574b9": "Kunde inte öppna leverantörens dokumentation.",
@@ -13608,6 +13671,29 @@
       "v": "v"
     }
   ],
+  "bcd3d4e71dcae2ae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Settle ", ["count"], " inactive thread?"],
+        "other": ["Settle ", ["count"], " inactive threads?"]
+      }
+    ]
+  ],
+  "a294537009da0d63": "Working, waiting, and snoozed threads will stay active.",
+  "0d61f53df96aa134": "Settle",
+  "7ad0f2e39c3f59d8": "Could not settle all threads",
+  "c5a14448afdfd20f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not be settled."],
+        "other": [["count"], " threads could not be settled."]
+      }
+    ]
+  ],
   "68e0659cf15860dd": "Could not send message",
   "640735abeed14519": "Kopiera plan",
   "5775e5e751d0b204": "Ange en sökväg relativt trådens arbetsyta. En fil som redan finns på den sökvägen ersätts.",
@@ -13941,6 +14027,10 @@
   "fb66d39aaa1fec32": ["Öppna sidochatten ", ["title"], ", behöver godkännande"],
   "3ed6c4abd72e6b31": ["Öppna sidochatten ", ["title"], ", behöver indata"],
   "0393de22f4c75ab3": "Sidochattar",
+  "b6c11a66d49c6a66": "No token data yet",
+  "7cf8905f5e0645f6": [["measured"], "/", ["total"], " turns measured"],
+  "2262b315dc3d4f5a": ["Cached ", ["tokens"], " (", ["percent"], "%)"],
+  "c00818ebf60bb1ff": ["Cache write ", ["tokens"]],
   "7f2677966de2725a": ["Arbetsflödet ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Fäller ihop arbetsflödet",
   "b176915355b94aa1": "Öppnar den aktuella fasen",
@@ -14452,6 +14542,9 @@
   "7cc80cd1c69b6a79": "Clears GlassCode image and runtime memory caches to reduce app footprint.",
   "9548b58e5beba41b": "Freeing…",
   "aa19c8a8d4bfcafe": "Free memory",
+  "733223d570a70fae": "Free storage",
+  "7d96fd60a5be8fdf": "PC cleanup",
+  "54c34f6c06bcb618": "Starts a temporary chat on this PC to safely free caches with your approval.",
   "afd856e62f10227e": "System settings",
   "009d54a3c33f470b": "Storage",
   "37e4baa739f86ded": "Internal storage",
@@ -14577,6 +14670,52 @@
       }
     ]
   ],
+  "eea200a1bede92b3": [["count"], " waiting"],
+  "0f8bf9c96f5dc5c4": [["count"], " active"],
+  "4af26deafc330aa9": [["count"], " settled"],
+  "ea16491818ddb535": "Unknown model",
+  "be08655de7f8a71f": "None",
+  "5ec2998fb2e355f4": "Loading models…",
+  "9b1bc097608da6cf": "No usage yet",
+  "03cefaed2b165c6f": [["percent"], "% share · +", ["count"], " more"],
+  "e4387d4fc45e4fb4": [["percent"], "% share"],
+  "73dd600614203241": ["Loading ", ["loaded"], "/", ["total"], "…"],
+  "c9922521fd608a67": [["measured"], "/", ["total"], " threads"],
+  "8709aefb69218cbb": "Project",
+  "28b9e6cf5bdd6c99": ["Loading usage ", ["loaded"], "/", ["total"], "…"],
+  "1a2b78dce04e2bb7": [
+    ["measured"],
+    "/",
+    ["sampled"],
+    " recent threads measured (",
+    ["all"],
+    " total)"
+  ],
+  "f3fb1e32ed9369a8": [["measured"], "/", ["total"], " threads measured"],
+  "0899e92869f142b6": "Total tokens",
+  "9cd33d920806403f": [["tokens"], " tok"],
+  "a6d33cb1253afcc8": "Top model",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ],
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " model"],
+        "other": [["count"], " models"]
+      }
+    ]
+  ],
+  "00ca0fc58eb8de2c": [["share"], " · ", ["turns"], " turns"],
   "fed209b71d1ce0a1": [["name"], ", CPU ", ["cpu"], ", Memory ", ["mem"]],
   "ffe39b5b9e26d35d": [["shown"], " of ", ["total"], " processes"],
   "890cdce94f210444": [
@@ -14717,12 +14856,11 @@
     },
     " % av poolen"
   ],
-  "4524695ac743955e": "Token estimate",
   "427c46cf712e8cb6": "Återställningskrediter",
   "79846f578813afa9": "Dölj kontoetikett",
   "405bf172f0f71621": "Visa kontoetikett",
   "fd121a8a212b5242": "Den här anslutningen kan inte hantera leverantörskonton.",
-  "5cd9ffaee01fdb55": "Estimated from past windows",
+  "64545b0f9b0d5a93": "Blocked until the weekly limit resets.",
   "624edfb10567d447": "Priserna har inte lästs in",
   "2614b8d802282577": "Skrivskyddad åtkomst",
   "680b541ec30220d7": "Blandat",
@@ -14830,6 +14968,33 @@
   "897bd3b03083717b": "Uppskattning för GPT-5.4 Mini-granskningsnivå",
   "44e0cfb3887a00b2": "API-uppskattning för Muse-Glimmer-30B",
   "e16e2d822286a9a0": "Variant av basmodell",
+  "023e15e42057458e": "Permission required",
+  "4c890397e6704b16": ["You do not have permission to start agent tasks on ", ["computer"], "."],
+  "56f63d134dba17f3": "Computer offline",
+  "47073c4a3d8416c3": ["Connect to ", ["computer"], " to run cleanup."],
+  "d02420a86260741a": "Could not start cleanup",
+  "68031cfa66889500": ["Could not prepare a temporary chat on ", ["computer"], "."],
+  "fe0b2b81801515d3": ["No project is available on ", ["computer"], " to run this cleanup task."],
+  "96ae6672e460e753": "No model available",
+  "3687dbe6a9efd929": [
+    "Configure an enabled AI provider on ",
+    ["computer"],
+    " before running cleanup."
+  ],
+  "23d60d0f65edd8e9": ["Could not start the cleanup task on ", ["computer"], "."],
+  "7a315889ecb9643e": ["Free memory on ", ["computer"], "?"],
+  "d1ab67bafa5b9a79": ["Free storage on ", ["computer"], "?"],
+  "04d782a93402b58c": [
+    "GlassCode will start a temporary chat on ",
+    ["computer"],
+    " and ask the agent to safely inspect and free memory."
+  ],
+  "2cef30e32bf39148": [
+    "GlassCode will start a temporary chat on ",
+    ["computer"],
+    " and ask the agent to safely inspect and free storage."
+  ],
+  "b72e8f72cbb9e9b3": "Start",
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "f03e8cc5b9869a42": "Finish dictation",
   "e530f384a0d19632": "Avbryt diktering",
@@ -15210,8 +15375,31 @@
   "0b27c2ea7684e0ce": [["project"], ", misslyckades"],
   "14f5d6a341385b4b": [["project"], ", klar"],
   "330909a8f9f827e3": [["project"], ", arbetar"],
+  "85c619d1e4468242": "Long press for project usage and actions.",
   "b7bfa703a1644cf6": "Delete all temporary chats",
   "b99c74d865c57b2f": "New temporary chat",
+  "ae15eb8aacc335cf": ["Settle inactive threads (", ["count"], ")"],
+  "52c1bc141e62bd61": "Settle inactive threads",
+  "601d6b5b1106eba6": "No idle unsettled threads in this project",
+  "8826f152c05f3d42": "Expand folder",
+  "06df9d62810879ab": "Collapse folder",
+  "b122b7944f0afaaa": ["Delete all temporary chats (", ["count"], ")"],
+  "1c5a19e8bf7d174d": "Copy workspace path",
+  "5084185748caa1db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Environment",
+        "other": "Environments"
+      }
+    ]
+  ],
+  "3634d2b0e0af50f3": "Top threads",
+  "d79f862b9292c974": "By tokens",
+  "3998c67c2898b9c5": "By model",
+  "8fd76fb760f07d7b": "Actions",
+  "b969a1b480d68ad4": "Workspace",
   "58781dc210c29b9b": "Fäst",
   "7e5ae6b7615b70f6": "Fästa miljöer visas först i miljöväljare.",
   "5ad6230195833b32": ["Lossa ", ["environment"]],
