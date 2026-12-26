@@ -133,6 +133,18 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
+  if (normalizedProvider === "mobile_kimi") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path fill="#0EA5E9" d="M10.82 4.03A8.5 8.5 0 1 0 19.44 15.52A7.2 7.2 0 0 1 10.82 4.03Z" />
+        <Path
+          fill="#0EA5E9"
+          d="M17.5 3.2C17.85 5.35 18.65 6.15 20.8 6.5C18.65 6.85 17.85 7.65 17.5 9.8C17.15 7.65 16.35 6.85 14.2 6.5C16.35 6.15 17.15 5.35 17.5 3.2Z"
+        />
+      </Svg>
+    );
+  }
+
   if (normalizedProvider === "mobile_custom") {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -149,11 +161,13 @@ export function ProviderIcon(props: ProviderIconProps) {
   const packageIcon =
     props.provider === "openrouter" || normalizedProvider === "mobile_openrouter"
       ? openRouterIcon
-      : props.provider === "xai" || props.provider === "grok"
+      : props.provider === "xai" || props.provider === "grok" || normalizedProvider === "mobile_xai"
         ? xaiIcon
         : props.provider === "elevenlabs"
           ? elevenLabsIcon
-          : getProviderClient(props.provider)?.icon;
+          : normalizedProvider === "mobile_copilot"
+            ? getProviderClient("githubCopilot")?.icon
+            : getProviderClient(props.provider)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;

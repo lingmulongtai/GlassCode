@@ -39,7 +39,7 @@ export function MobileHostSection() {
         )}`,
       );
     } else {
-      summaryParts.push(gt`Add API key`);
+      summaryParts.push(gt`Add subscription or API key`);
     }
     if (Platform.OS === "android" && host.serverStatus.running) {
       const port = host.serverStatus.port || host.config.port;
