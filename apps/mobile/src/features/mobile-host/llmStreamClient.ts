@@ -1,0 +1,927 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Server-side LLM client prompts and provider diagnostics stay English per docs/internals/14_i18n.md. */
+import { MOBILE_HOST_PROVIDER_META, type MobileHostProviderId } from "./types";
+
+export type MobileLlmContentPart =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image"; readonly mimeType: string; readonly base64Data: string };
+
+export interface MobileLlmToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+  readonly rawArguments: string;
+  readonly thoughtSignature?: string | undefined;
+}
+
+export type MobileLlmMessage =
+  | {
+      readonly role: "user";
+      readonly content: ReadonlyArray<MobileLlmContentPart>;
+    }
+  | {
+      readonly role: "assistant";
+      readonly text: string;
+      readonly toolCalls?: ReadonlyArray<MobileLlmToolCall> | undefined;
+    }
+  | {
+      readonly role: "tool";
+      readonly toolCallId: string;
+      readonly toolName: string;
+      readonly content: string;
+      readonly image?: { readonly mimeType: string; readonly base64Data: string } | undefined;
+    };
+
+export interface MobileLlmToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+}
+
+export interface MobileLlmUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly cachedInputTokens?: number | undefined;
+}
+
+export interface MobileLlmStreamResult {
+  readonly text: string;
+  readonly toolCalls: ReadonlyArray<MobileLlmToolCall>;
+  readonly usage?: MobileLlmUsage | undefined;
+  readonly stopReason?: string | undefined;
+}
+
+export interface StreamMobileLlmCompletionInput {
+  readonly provider: MobileHostProviderId;
+  readonly apiKey: string;
+  readonly baseUrl?: string | undefined;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly messages: ReadonlyArray<MobileLlmMessage>;
+  readonly tools?: ReadonlyArray<MobileLlmToolDefinition> | undefined;
+  readonly maxTokens?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly onTextDelta?: ((delta: string) => void) | undefined;
+}
+
+export interface TestMobileProviderConnectionInput {
+  readonly provider: MobileHostProviderId;
+  readonly apiKey: string;
+  readonly baseUrl?: string | undefined;
+  readonly model: string;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
+}
+
+export type TestMobileProviderConnectionResult =
+  | { readonly ok: true; readonly latencyMs: number; readonly model: string }
+  | { readonly ok: false; readonly latencyMs: number; readonly error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJsonObjectSafe(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isRecord(parsed) ? parsed : { value: parsed };
+  } catch {
+    return {};
+  }
+}
+
+function trimTrailingSlashes(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function resolveProviderBaseUrl(provider: MobileHostProviderId, baseUrl?: string): string {
+  const candidate = baseUrl?.trim();
+  if (candidate) return trimTrailingSlashes(candidate);
+  return MOBILE_HOST_PROVIDER_META[provider].defaultBaseUrl;
+}
+
+interface SseEvent {
+  readonly event: string | undefined;
+  readonly data: string;
+}
+
+async function consumeSseResponse(
+  response: Response,
+  onEvent: (event: SseEvent) => void,
+): Promise<void> {
+  let buffer = "";
+  let currentEvent: string | undefined;
+  let dataLines: Array<string> = [];
+
+  const flushEvent = (): void => {
+    if (dataLines.length === 0) {
+      currentEvent = undefined;
+      return;
+    }
+    const payload = dataLines.join("\n");
+    const eventName = currentEvent;
+    currentEvent = undefined;
+    dataLines = [];
+    onEvent({ event: eventName, data: payload });
+  };
+
+  const processChunkText = (chunkText: string): void => {
+    buffer += chunkText;
+    let newlineIndex = buffer.indexOf("\n");
+    while (newlineIndex !== -1) {
+      let line = buffer.slice(0, newlineIndex);
+      buffer = buffer.slice(newlineIndex + 1);
+      if (line.endsWith("\r")) {
+        line = line.slice(0, -1);
+      }
+      if (line === "") {
+        flushEvent();
+      } else if (line.startsWith(":")) {
+        // SSE comment line
+      } else if (line.startsWith("event:")) {
+        currentEvent = line.slice("event:".length).trim();
+      } else if (line.startsWith("data:")) {
+        const value = line.slice("data:".length);
+        dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+      }
+      newlineIndex = buffer.indexOf("\n");
+    }
+  };
+
+  const body = response.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          processChunkText(decoder.decode(value, { stream: true }));
+        }
+      }
+      const trailing = decoder.decode();
+      if (trailing) {
+        processChunkText(trailing);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    // Hermes / React Native fetch often returns a Response without ReadableStream.getReader().
+    processChunkText(await response.text());
+  }
+
+  if (buffer.length > 0) {
+    const remaining = buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer;
+    if (remaining.startsWith("data:")) {
+      const value = remaining.slice("data:".length);
+      dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+    }
+  }
+  flushEvent();
+}
+
+async function readErrorSummary(response: Response): Promise<string> {
+  let detail = "";
+  try {
+    const text = (await response.text()).trim();
+    if (text.length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (isRecord(parsed)) {
+          const err = parsed.error;
+          if (isRecord(err) && typeof err.message === "string" && err.message.trim()) {
+            detail = err.message.trim();
+          } else if (typeof err === "string" && err.trim()) {
+            detail = err.trim();
+          } else if (typeof parsed.message === "string" && parsed.message.trim()) {
+            detail = parsed.message.trim();
+          }
+        }
+      } catch {
+        detail = text.slice(0, 300);
+      }
+    }
+  } catch {
+    // Ignore body read error when building status summary.
+  }
+  return detail
+    ? `HTTP ${response.status}: ${detail}`
+    : `HTTP ${response.status} ${response.statusText || "Request failed"}`.trim();
+}
+
+function buildGeminiContents(
+  messages: ReadonlyArray<MobileLlmMessage>,
+): ReadonlyArray<Record<string, unknown>> {
+  const contents: Array<Record<string, unknown>> = [];
+  let index = 0;
+
+  while (index < messages.length) {
+    const message = messages[index]!;
+    if (message.role === "user") {
+      const parts = message.content.map((part) =>
+        part.type === "text"
+          ? { text: part.text }
+          : { inlineData: { mimeType: part.mimeType, data: part.base64Data } },
+      );
+      contents.push({
+        role: "user",
+        parts: parts.length > 0 ? parts : [{ text: "" }],
+      });
+      index += 1;
+      continue;
+    }
+
+    if (message.role === "assistant") {
+      const parts: Array<Record<string, unknown>> = [];
+      if (message.text.length > 0) {
+        parts.push({ text: message.text });
+      }
+      for (const toolCall of message.toolCalls ?? []) {
+        parts.push({
+          functionCall: {
+            name: toolCall.name,
+            args: toolCall.arguments,
+          },
+          ...(toolCall.thoughtSignature !== undefined
+            ? { thoughtSignature: toolCall.thoughtSignature }
+            : {}),
+        });
+      }
+      if (parts.length > 0) {
+        contents.push({ role: "model", parts });
+      }
+      index += 1;
+      continue;
+    }
+
+    // Group consecutive tool results into one user turn for Gemini.
+    const toolParts: Array<Record<string, unknown>> = [];
+    while (index < messages.length && messages[index]!.role === "tool") {
+      const toolMsg = messages[index] as Extract<MobileLlmMessage, { readonly role: "tool" }>;
+      let responseObj: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(toolMsg.content);
+        responseObj = isRecord(parsed) ? parsed : { result: parsed };
+      } catch {
+        responseObj = { result: toolMsg.content };
+      }
+      toolParts.push({
+        functionResponse: {
+          name: toolMsg.toolName,
+          response: responseObj,
+        },
+      });
+      if (toolMsg.image) {
+        toolParts.push({
+          inlineData: {
+            mimeType: toolMsg.image.mimeType,
+            data: toolMsg.image.base64Data,
+          },
+        });
+      }
+      index += 1;
+    }
+    if (toolParts.length > 0) {
+      contents.push({ role: "user", parts: toolParts });
+    }
+  }
+
+  return contents;
+}
+
+async function streamGeminiCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+): Promise<MobileLlmStreamResult> {
+  const baseUrl = resolveProviderBaseUrl("gemini", input.baseUrl);
+  const endpoint = `${baseUrl}/v1beta/models/${encodeURIComponent(input.model)}:streamGenerateContent?alt=sse`;
+
+  const body: Record<string, unknown> = {
+    contents: buildGeminiContents(input.messages),
+    ...(input.systemPrompt.trim().length > 0
+      ? { systemInstruction: { parts: [{ text: input.systemPrompt }] } }
+      : {}),
+    ...(input.tools && input.tools.length > 0
+      ? {
+          tools: [
+            {
+              functionDeclarations: input.tools.map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.parameters,
+              })),
+            },
+          ],
+        }
+      : {}),
+    ...(input.maxTokens !== undefined
+      ? { generationConfig: { maxOutputTokens: input.maxTokens } }
+      : {}),
+  };
+
+  const response = await fetchFn(endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-goog-api-key": input.apiKey,
+    },
+    body: JSON.stringify(body),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gemini request failed (${await readErrorSummary(response)})`);
+  }
+
+  let fullText = "";
+  const toolCalls: Array<MobileLlmToolCall> = [];
+  let usage: MobileLlmUsage | undefined;
+  let stopReason: string | undefined;
+  let callCounter = 0;
+
+  await consumeSseResponse(response, (sse) => {
+    const trimmed = sse.data.trim();
+    if (!trimmed || trimmed === "[DONE]") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!isRecord(parsed)) return;
+
+    if (isRecord(parsed.error)) {
+      const msg =
+        typeof parsed.error.message === "string" ? parsed.error.message : "Gemini stream error";
+      throw new Error(msg);
+    }
+
+    if (Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
+      const candidate = parsed.candidates[0];
+      if (isRecord(candidate)) {
+        if (typeof candidate.finishReason === "string" && candidate.finishReason.length > 0) {
+          stopReason = candidate.finishReason;
+        }
+        const content = candidate.content;
+        if (isRecord(content) && Array.isArray(content.parts)) {
+          for (const part of content.parts) {
+            if (!isRecord(part)) continue;
+            if (typeof part.text === "string" && part.text.length > 0 && part.thought !== true) {
+              fullText += part.text;
+              input.onTextDelta?.(part.text);
+            }
+            if (isRecord(part.functionCall) && typeof part.functionCall.name === "string") {
+              callCounter += 1;
+              const args = isRecord(part.functionCall.args) ? part.functionCall.args : {};
+              const thoughtSignature =
+                typeof part.thoughtSignature === "string" ? part.thoughtSignature : undefined;
+              toolCalls.push({
+                id: `call_gemini_${callCounter}`,
+                name: part.functionCall.name,
+                arguments: args,
+                rawArguments: JSON.stringify(args),
+                ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    if (isRecord(parsed.usageMetadata)) {
+      const meta = parsed.usageMetadata;
+      const inputTokens = typeof meta.promptTokenCount === "number" ? meta.promptTokenCount : 0;
+      const outputTokens =
+        typeof meta.candidatesTokenCount === "number" ? meta.candidatesTokenCount : 0;
+      const totalTokens =
+        typeof meta.totalTokenCount === "number"
+          ? meta.totalTokenCount
+          : inputTokens + outputTokens;
+      const cachedInputTokens =
+        typeof meta.cachedContentTokenCount === "number" ? meta.cachedContentTokenCount : undefined;
+      usage = {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+      };
+    }
+  });
+
+  return {
+    text: fullText,
+    toolCalls,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
+}
+
+function buildOpenAiMessages(
+  systemPrompt: string,
+  messages: ReadonlyArray<MobileLlmMessage>,
+): ReadonlyArray<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  if (systemPrompt.trim().length > 0) {
+    out.push({ role: "system", content: systemPrompt });
+  }
+
+  let index = 0;
+  while (index < messages.length) {
+    const message = messages[index]!;
+    if (message.role === "user") {
+      const hasImage = message.content.some((part) => part.type === "image");
+      if (!hasImage && message.content.length === 1 && message.content[0]!.type === "text") {
+        out.push({ role: "user", content: message.content[0]!.text });
+      } else {
+        out.push({
+          role: "user",
+          content: message.content.map((part) =>
+            part.type === "text"
+              ? { type: "text", text: part.text }
+              : {
+                  type: "image_url",
+                  image_url: { url: `data:${part.mimeType};base64,${part.base64Data}` },
+                },
+          ),
+        });
+      }
+      index += 1;
+      continue;
+    }
+
+    if (message.role === "assistant") {
+      const entry: Record<string, unknown> = {
+        role: "assistant",
+        content: message.text.length > 0 ? message.text : null,
+      };
+      if (message.toolCalls && message.toolCalls.length > 0) {
+        entry.tool_calls = message.toolCalls.map((call) => ({
+          id: call.id,
+          type: "function",
+          function: {
+            name: call.name,
+            arguments: call.rawArguments || JSON.stringify(call.arguments),
+          },
+        }));
+      }
+      out.push(entry);
+      index += 1;
+      continue;
+    }
+
+    // Collect tool responses; attach any captured screenshots as a follow-up user vision message.
+    const pendingImages: Array<{ readonly mimeType: string; readonly base64Data: string }> = [];
+    while (index < messages.length && messages[index]!.role === "tool") {
+      const toolMsg = messages[index] as Extract<MobileLlmMessage, { readonly role: "tool" }>;
+      out.push({
+        role: "tool",
+        tool_call_id: toolMsg.toolCallId,
+        content: toolMsg.content,
+      });
+      if (toolMsg.image) {
+        pendingImages.push(toolMsg.image);
+      }
+      index += 1;
+    }
+    if (pendingImages.length > 0) {
+      out.push({
+        role: "user",
+        content: [
+          { type: "text", text: "Screenshot captured from the previous tool call." },
+          ...pendingImages.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mimeType};base64,${img.base64Data}` },
+          })),
+        ],
+      });
+    }
+  }
+
+  return out;
+}
+
+async function streamOpenAiCompatibleCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+): Promise<MobileLlmStreamResult> {
+  const baseUrl = resolveProviderBaseUrl(input.provider, input.baseUrl);
+  const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  const trimmedKey = input.apiKey.trim();
+  if (trimmedKey.length > 0) {
+    headers.authorization = `Bearer ${trimmedKey}`;
+  }
+  if (input.provider === "openrouter") {
+    headers["HTTP-Referer"] = "https://t3.codes";
+    headers["X-Title"] = "GlassCode Mobile Host";
+  }
+
+  const body: Record<string, unknown> = {
+    model: input.model,
+    messages: buildOpenAiMessages(input.systemPrompt, input.messages),
+    stream: true,
+    stream_options: { include_usage: true },
+    ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
+    ...(input.tools && input.tools.length > 0
+      ? {
+          tools: input.tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters,
+            },
+          })),
+        }
+      : {}),
+  };
+
+  const response = await fetchFn(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+
+  if (!response.ok) {
+    throw new Error(`${input.provider} request failed (${await readErrorSummary(response)})`);
+  }
+
+  let fullText = "";
+  let usage: MobileLlmUsage | undefined;
+  let stopReason: string | undefined;
+  const toolBuffers = new Map<number, { id: string; name: string; rawArguments: string }>();
+
+  await consumeSseResponse(response, (sse) => {
+    const trimmed = sse.data.trim();
+    if (!trimmed || trimmed === "[DONE]") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!isRecord(parsed)) return;
+
+    if (isRecord(parsed.error)) {
+      const msg =
+        typeof parsed.error.message === "string" ? parsed.error.message : "Provider stream error";
+      throw new Error(msg);
+    }
+
+    if (Array.isArray(parsed.choices) && parsed.choices.length > 0) {
+      const choice = parsed.choices[0];
+      if (isRecord(choice)) {
+        if (typeof choice.finish_reason === "string" && choice.finish_reason.length > 0) {
+          stopReason = choice.finish_reason;
+        }
+        const delta = choice.delta;
+        if (isRecord(delta)) {
+          if (typeof delta.content === "string" && delta.content.length > 0) {
+            fullText += delta.content;
+            input.onTextDelta?.(delta.content);
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            for (const rawToolDelta of delta.tool_calls) {
+              if (!isRecord(rawToolDelta)) continue;
+              const idx = typeof rawToolDelta.index === "number" ? rawToolDelta.index : 0;
+              const existing = toolBuffers.get(idx) ?? {
+                id: `call_openai_${idx + 1}`,
+                name: "",
+                rawArguments: "",
+              };
+              if (typeof rawToolDelta.id === "string" && rawToolDelta.id.length > 0) {
+                existing.id = rawToolDelta.id;
+              }
+              if (isRecord(rawToolDelta.function)) {
+                if (
+                  typeof rawToolDelta.function.name === "string" &&
+                  rawToolDelta.function.name.length > 0
+                ) {
+                  existing.name += rawToolDelta.function.name;
+                }
+                if (typeof rawToolDelta.function.arguments === "string") {
+                  existing.rawArguments += rawToolDelta.function.arguments;
+                }
+              }
+              toolBuffers.set(idx, existing);
+            }
+          }
+        }
+      }
+    }
+
+    if (isRecord(parsed.usage)) {
+      const u = parsed.usage;
+      const inputTokens = typeof u.prompt_tokens === "number" ? u.prompt_tokens : 0;
+      const outputTokens = typeof u.completion_tokens === "number" ? u.completion_tokens : 0;
+      const totalTokens =
+        typeof u.total_tokens === "number" ? u.total_tokens : inputTokens + outputTokens;
+      const details = isRecord(u.prompt_tokens_details) ? u.prompt_tokens_details : undefined;
+      const cachedInputTokens =
+        details && typeof details.cached_tokens === "number" ? details.cached_tokens : undefined;
+      usage = {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+      };
+    }
+  });
+
+  const toolCalls: Array<MobileLlmToolCall> = [...toolBuffers.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .filter(([, buf]) => buf.name.length > 0)
+    .map(([, buf]) => ({
+      id: buf.id,
+      name: buf.name,
+      arguments: parseJsonObjectSafe(buf.rawArguments),
+      rawArguments: buf.rawArguments,
+    }));
+
+  return {
+    text: fullText,
+    toolCalls,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
+}
+
+function buildAnthropicMessages(
+  messages: ReadonlyArray<MobileLlmMessage>,
+): ReadonlyArray<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  let index = 0;
+
+  while (index < messages.length) {
+    const message = messages[index]!;
+    if (message.role === "user") {
+      out.push({
+        role: "user",
+        content: message.content.map((part) =>
+          part.type === "text"
+            ? { type: "text", text: part.text }
+            : {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: part.mimeType,
+                  data: part.base64Data,
+                },
+              },
+        ),
+      });
+      index += 1;
+      continue;
+    }
+
+    if (message.role === "assistant") {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (message.text.length > 0) {
+        blocks.push({ type: "text", text: message.text });
+      }
+      for (const toolCall of message.toolCalls ?? []) {
+        blocks.push({
+          type: "tool_use",
+          id: toolCall.id,
+          name: toolCall.name,
+          input: toolCall.arguments,
+        });
+      }
+      if (blocks.length > 0) {
+        out.push({ role: "assistant", content: blocks });
+      }
+      index += 1;
+      continue;
+    }
+
+    const blocks: Array<Record<string, unknown>> = [];
+    while (index < messages.length && messages[index]!.role === "tool") {
+      const toolMsg = messages[index] as Extract<MobileLlmMessage, { readonly role: "tool" }>;
+      blocks.push({
+        type: "tool_result",
+        tool_use_id: toolMsg.toolCallId,
+        content: toolMsg.image
+          ? [
+              { type: "text", text: toolMsg.content },
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: toolMsg.image.mimeType,
+                  data: toolMsg.image.base64Data,
+                },
+              },
+            ]
+          : toolMsg.content,
+      });
+      index += 1;
+    }
+    if (blocks.length > 0) {
+      out.push({ role: "user", content: blocks });
+    }
+  }
+
+  return out;
+}
+
+async function streamAnthropicCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+): Promise<MobileLlmStreamResult> {
+  const baseUrl = resolveProviderBaseUrl("anthropic", input.baseUrl);
+  const endpoint = baseUrl.endsWith("/v1/messages") ? baseUrl : `${baseUrl}/v1/messages`;
+
+  const body: Record<string, unknown> = {
+    model: input.model,
+    max_tokens: input.maxTokens ?? 4096,
+    stream: true,
+    ...(input.systemPrompt.trim().length > 0 ? { system: input.systemPrompt } : {}),
+    messages: buildAnthropicMessages(input.messages),
+    ...(input.tools && input.tools.length > 0
+      ? {
+          tools: input.tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            input_schema: tool.parameters,
+          })),
+        }
+      : {}),
+  };
+
+  const response = await fetchFn(endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": input.apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify(body),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Anthropic request failed (${await readErrorSummary(response)})`);
+  }
+
+  let fullText = "";
+  let stopReason: string | undefined;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens: number | undefined;
+  let sawUsage = false;
+
+  const toolBlocks = new Map<number, { id: string; name: string; rawJson: string }>();
+
+  await consumeSseResponse(response, (sse) => {
+    const trimmed = sse.data.trim();
+    if (!trimmed) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!isRecord(parsed)) return;
+
+    const eventType = typeof parsed.type === "string" ? parsed.type : sse.event;
+
+    if (eventType === "error") {
+      const err = parsed.error;
+      const msg =
+        isRecord(err) && typeof err.message === "string" ? err.message : "Anthropic stream error";
+      throw new Error(msg);
+    }
+
+    if (eventType === "message_start" && isRecord(parsed.message)) {
+      const msgUsage = parsed.message.usage;
+      if (isRecord(msgUsage)) {
+        sawUsage = true;
+        if (typeof msgUsage.input_tokens === "number") {
+          inputTokens = msgUsage.input_tokens;
+        }
+        if (typeof msgUsage.cache_read_input_tokens === "number") {
+          cachedInputTokens = msgUsage.cache_read_input_tokens;
+        }
+      }
+      return;
+    }
+
+    if (eventType === "content_block_start" && isRecord(parsed.content_block)) {
+      const idx = typeof parsed.index === "number" ? parsed.index : toolBlocks.size;
+      const block = parsed.content_block;
+      if (block.type === "tool_use" && typeof block.name === "string") {
+        toolBlocks.set(idx, {
+          id: typeof block.id === "string" ? block.id : `call_anthropic_${idx + 1}`,
+          name: block.name,
+          rawJson: "",
+        });
+      }
+      return;
+    }
+
+    if (eventType === "content_block_delta" && isRecord(parsed.delta)) {
+      const idx = typeof parsed.index === "number" ? parsed.index : 0;
+      const delta = parsed.delta;
+      if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+        fullText += delta.text;
+        input.onTextDelta?.(delta.text);
+      } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+        const active = toolBlocks.get(idx);
+        if (active) {
+          active.rawJson += delta.partial_json;
+        }
+      }
+      return;
+    }
+
+    if (eventType === "message_delta") {
+      if (isRecord(parsed.delta) && typeof parsed.delta.stop_reason === "string") {
+        stopReason = parsed.delta.stop_reason;
+      }
+      if (isRecord(parsed.usage) && typeof parsed.usage.output_tokens === "number") {
+        sawUsage = true;
+        outputTokens = parsed.usage.output_tokens;
+      }
+    }
+  });
+
+  const toolCalls: Array<MobileLlmToolCall> = [...toolBlocks.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .map(([, block]) => ({
+      id: block.id,
+      name: block.name,
+      arguments: parseJsonObjectSafe(block.rawJson),
+      rawArguments: block.rawJson,
+    }));
+
+  const usage: MobileLlmUsage | undefined = sawUsage
+    ? {
+        inputTokens,
+        outputTokens,
+        totalTokens: inputTokens + outputTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+      }
+    : undefined;
+
+  return {
+    text: fullText,
+    toolCalls,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
+}
+
+export async function streamMobileLlmCompletion(
+  input: StreamMobileLlmCompletionInput,
+): Promise<MobileLlmStreamResult> {
+  const fetchFn = input.fetchFn ?? globalThis.fetch;
+  switch (input.provider) {
+    case "gemini":
+      return streamGeminiCompletion(input, fetchFn);
+    case "anthropic":
+      return streamAnthropicCompletion(input, fetchFn);
+    case "openai":
+    case "openrouter":
+    case "custom":
+      return streamOpenAiCompatibleCompletion(input, fetchFn);
+  }
+}
+
+export async function testMobileProviderConnection(
+  input: TestMobileProviderConnectionInput,
+): Promise<TestMobileProviderConnectionResult> {
+  const startedAt = Date.now();
+  try {
+    await streamMobileLlmCompletion({
+      provider: input.provider,
+      apiKey: input.apiKey,
+      baseUrl: input.baseUrl,
+      model: input.model,
+      systemPrompt: "Reply with a single word: ok",
+      messages: [{ role: "user", content: [{ type: "text", text: "ok" }] }],
+      maxTokens: 8,
+      signal: input.signal,
+      fetchFn: input.fetchFn,
+    });
+    return {
+      ok: true,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      model: input.model,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
