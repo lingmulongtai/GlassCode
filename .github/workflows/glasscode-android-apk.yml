@@ -364,7 +364,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           set -euo pipefail
-          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest :t3-agent-notifications:testDebugUnitTest :t3-android-widgets:testDebugUnitTest :t3-composer-editor:testDebugUnitTest :t3-terminal:testDebugUnitTest assembleRelease \
+          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest :t3-agent-notifications:testDebugUnitTest :t3-android-widgets:testDebugUnitTest :t3-composer-editor:testDebugUnitTest :t3tools-mobile-terminal-native:testDebugUnitTest assembleRelease \
             -I ci-ccache.gradle \
             -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" \
             --build-cache \
