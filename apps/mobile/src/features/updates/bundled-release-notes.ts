@@ -2,6 +2,10 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.78": [
+    "- **Critical Startup Crash Hotfix (Android & iOS Hermes)**: Routes Mobile Host CSPRNG generation (`fillRandomBytes`) through `expo-crypto`'s native JSI `ExpoCrypto.getRandomValues` (`SecureRandom` on Android, `SecRandomCopyBytes` on iOS) instead of assuming Web `globalThis.crypto.getRandomValues`, fixing the immediate launch brick introduced in `v2.4.77` and adding a pure-JS UTF-8 fallback in QR encoding.",
+    "- **Resilient Startup Error Recovery**: Wraps `installMobileHostRuntime()` in a non-fatal startup guard and adds a `.catch()` launch fallback in `index.ts` that dismisses the native splash screen and displays a readable error screen if startup initialization ever throws.",
+  ].join("\n"),
   "2.4.77": [
     "- **Mobile Devices as Full Environments (No PC Needed)**: Turn your Android phone, tablet, or iOS device into a first-class GlassCode environment right beside your computers with Phone and Tablet icons across mobile, web, and desktop, backed by an embedded on-device T3 protocol host and encrypted SecureStore direct-API providers (Google Gemini, OpenAI, Anthropic, OpenRouter, and Custom OpenAI-compatible / Tailscale local LLMs) with live `expo/fetch` streaming, image attachments, and connection testing.",
     "- **Root-Free Android Phone Automation with Safety Gates**: Adds the native `t3-mobile-host` Android `AccessibilityService` giving the on-device agent 12 phone tools (compact UI tree reading with strict password redaction, Android 11+ screenshots, taps, long-presses, swipes, node clicks, text entry, system actions, app search/launch, and safe URL opening) protected by `Smart` / `Always ask` / `Auto` confirmation cards before sending, buying, deleting, or launching custom schemes.",

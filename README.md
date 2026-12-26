@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.77)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.78)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Hermes CSPRNG Startup Crash Hotfix & Launch Error Recovery (`v2.4.78`)**: Fixes the immediate Android and iOS Hermes launch crash introduced in `v2.4.77` by routing Mobile Host CSPRNG calls through `expo-crypto`'s native JSI `ExpoCrypto.getRandomValues` (`SecureRandom` / `SecRandomCopyBytes`), adds a pure-JS UTF-8 fallback for QR encoding, wraps `installMobileHostRuntime()` in a non-fatal guard, and adds a splash-dismissing startup error view in `apps/mobile/index.ts`.
 - **Mobile Devices as Full Environments, Root-Free Android Phone Automation, LAN/Tailscale QR Host & PR ASCII Fix (`v2.4.77`)**: Turns Android phones/tablets and iOS devices into first-class T3 Code environments (`phone`/`tablet` icons across mobile, web, and desktop) with an embedded on-device T3 protocol engine, encrypted SecureStore Direct-API streaming (Google Gemini, OpenAI, Anthropic, OpenRouter, and Custom OpenAI-compatible endpoints) requiring zero PC, a native Android `AccessibilityService` exposing 12 phone-control tools (UI tree reading with password redaction, Android 11+ screenshots, gestures, node clicks, text entry, app launch, and safe URL opening) guarded by `Smart` / `Always ask` / `Auto` approval cards, an Android Foreground Service LAN/Tailscale HTTP+WebSocket host server with ISO SVG QR pairing so Macs, Windows PCs, iPads, and other phones can connect remotely, full 11-locale translations, and a fix keeping ASCII Animals live behind translucent Pull Request, Files, Actions Run, and Media Gallery Liquid Glass screens.
 - **Android Pasted-Key Crash Fix, Voice Hold Hygiene, Remaining Liquid Glass Parity & Full Animation Speed (`v2.4.76`)**: Fixes an Android runtime crash when pasting API keys or tokens into the composer (`useSecurePastedKeys` handling of synchronous `Dialog.confirm`), releases overwritten or resumed detached voice attachment holds cleanly, fixes Windows PowerShell 5.1 quoting for Codex MCP discovery in mobile AI prompt-suggestion fallback, displays the terminal permission hint in Web Usage System Monitor, converts `UsageModelPricesSheet`, `ReviewCommentComposerSheet`, `PullRequestTimeline`, and the unavailable `BrowserPreviewRouteScreen` view to Liquid Glass, and completes GlassCode **Animation speed** coverage across voice dictation pills, floating controls, approval cards, media viewers, welcome screens, and rolling numbers.
 - **Post-`v0.1.18` Upstream Sync, Voice/Secret Attachment Safety, Real AI Suggestion Hardening, Copilot Quotas, Full Android Icons & App-Wide Animation Speed (`v2.4.75`)**: Pulls 31 additional upstream fixes through `ce5fb0428f` (Antigravity compaction prompt retention, ACP idle completion, host-clock timers, draft attachment restoration); protects detached voice snapshot attachments from upload cancellation or file deletion during transcription, blocks background sends during `/secret` or pasted-key prompts, preserves failed Raw Audio Retry UI, and removes stale New Chat send closures; hardens mobile Client-side AI prompt-suggestion fallback (works on stock servers without permanent error caching, disables heavy user MCP servers during CLI runs, tracks steered/rolled-back runs, and retries when drafts clear) and server-side Claude non-`auto` fallback plus 0x Automatic Copilot selection; fixes Copilot request-quota estimation and `overageAllowed` styling, gates System Monitor on terminal scope without infinite reconnects, hardens PC cleanup offline/model/unmount checks, skips `localCommand` turns and normalizes Copilot Claude IDs in Thread Usage; completes all 20 missing Android SF Symbols (with regression test), fixes iOS 26+ sheet double-glass haze, eliminates remaining opaque surfaces over Liquid Glass, and wires GlassCode's **Animation speed** setting across Android sheets, popovers, composer, toasts, headers, segmented controls, and disclosure transitions.
@@ -292,7 +293,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.77.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.78.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
