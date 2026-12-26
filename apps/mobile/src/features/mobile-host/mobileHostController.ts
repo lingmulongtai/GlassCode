@@ -16,6 +16,7 @@ import {
   bindNativeMobileHostBridge,
   getActiveMobileHostEngine,
   setActiveMobileHostEngine,
+  setMobileHostBootstrapPromise,
 } from "./mobileHostTransport";
 import {
   MOBILE_HOST_LOOPBACK_ORIGIN,
@@ -101,7 +102,7 @@ export interface MobileHostNativeAdapter {
   readonly subscribeServerStatus: (
     listener: (status: MobileHostServerStatus) => void,
   ) => NativeMobileHostSubscription;
-  readonly bindBridge: (engine: MobileHostEngine) => () => void;
+  readonly bindBridge: (engine: MobileHostEngine) => Promise<() => void> | (() => void);
   readonly getAutomationBackend: () => Promise<PhoneAutomationBackend | undefined>;
 }
 
@@ -123,6 +124,7 @@ export interface MobileHostControllerDeps {
     expectedEnvironmentId: EnvironmentId,
   ) => Promise<{ readonly ok: boolean; readonly error: string | null }>;
   readonly emitManualConnectionWakeup: () => Promise<void> | void;
+  readonly requestAndroidNotificationPermission?: (() => Promise<void>) | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly now?: (() => number) | undefined;
   readonly resolveMessage?: ((message: string | Msg) => Promise<string>) | undefined;
@@ -233,6 +235,44 @@ function buildLanPairingUrls(
   return urls;
 }
 
+function formatHttpOriginForIp(ip: string, port: number): string {
+  const host = ip.includes(":") && !ip.startsWith("[") ? `[${ip}]` : ip;
+  return `http://${host}:${port}`;
+}
+
+function buildEngineDirectEndpoints(
+  config: MobileHostConfig,
+  serverStatus: MobileHostServerStatus,
+  networkInfo: MobileHostNetworkInfo,
+): ReadonlyArray<{ readonly kind: "lan" | "tailnet"; readonly httpBaseUrl: string }> {
+  if (!serverStatus.running) return [];
+  const port =
+    serverStatus.port > 0
+      ? serverStatus.port
+      : networkInfo.port > 0
+        ? networkInfo.port
+        : config.port;
+  if (port <= 0) return [];
+  const seen = new Set<string>();
+  const endpoints: Array<{ readonly kind: "lan" | "tailnet"; readonly httpBaseUrl: string }> = [];
+
+  for (const rawIp of networkInfo.tailscaleAddresses) {
+    const ip = rawIp.trim();
+    if (!ip || seen.has(ip)) continue;
+    seen.add(ip);
+    endpoints.push({ kind: "tailnet", httpBaseUrl: formatHttpOriginForIp(ip, port) });
+  }
+
+  for (const rawIp of networkInfo.lanAddresses) {
+    const ip = rawIp.trim();
+    if (!ip || seen.has(ip)) continue;
+    seen.add(ip);
+    endpoints.push({ kind: "lan", httpBaseUrl: formatHttpOriginForIp(ip, port) });
+  }
+
+  return endpoints;
+}
+
 function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
   const loadNative = () => import("../../native/mobileHost");
 
@@ -333,6 +373,22 @@ function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
       const { emitManualConnectionWakeup } = await import("../../connection/platform");
       emitManualConnectionWakeup();
     },
+    requestAndroidNotificationPermission: async () => {
+      try {
+        const rn = await import("react-native");
+        if (rn.Platform.OS !== "android") return;
+        const apiLevel =
+          typeof rn.Platform.Version === "number"
+            ? rn.Platform.Version
+            : Number.parseInt(String(rn.Platform.Version), 10);
+        if (!Number.isFinite(apiLevel) || apiLevel < 33) return;
+        const permission = rn.PermissionsAndroid?.PERMISSIONS?.POST_NOTIFICATIONS;
+        if (!permission || typeof rn.PermissionsAndroid?.request !== "function") return;
+        await rn.PermissionsAndroid.request(permission);
+      } catch {
+        // Non-blocking: gracefully ignore refusal or unavailable permission APIs.
+      }
+    },
   };
 }
 
@@ -362,6 +418,7 @@ export function createMobileHostController(
   let disposed = false;
   let startingLanServer = false;
   let bootstrapPromise: Promise<void> | null = null;
+  let resolveBootstrapDeferred: (() => void) | null = null;
 
   let ready = false;
   let busy = false;
@@ -421,9 +478,17 @@ export function createMobileHostController(
     unbindNativeBridge = null;
   };
 
+  const syncEngineDirectEndpoints = (targetEngine: MobileHostEngine | null = engine) => {
+    if (!targetEngine) return;
+    targetEngine.setDirectEndpoints(
+      buildEngineDirectEndpoints(store.config, serverStatus, networkInfo),
+    );
+  };
+
   const ensureEngineRunning = async (): Promise<MobileHostEngine> => {
     if (engine) {
       setActiveMobileHostEngine(engine);
+      syncEngineDirectEndpoints(engine);
       return engine;
     }
     const automationBackend = await deps.native.getAutomationBackend().catch(() => undefined);
@@ -437,6 +502,7 @@ export function createMobileHostController(
     });
     engine = nextEngine;
     setActiveMobileHostEngine(nextEngine);
+    syncEngineDirectEndpoints(nextEngine);
     return nextEngine;
   };
 
@@ -460,6 +526,7 @@ export function createMobileHostController(
     networkInfo = nextNetworkInfo;
     accessibilityEnabled = nextAccessibility;
     serverStatus = nextServerStatus;
+    syncEngineDirectEndpoints();
     emit();
   };
 
@@ -469,9 +536,20 @@ export function createMobileHostController(
   ): Promise<boolean> => {
     detachNativeBridge();
     startingLanServer = true;
-    unbindNativeBridge = deps.native.bindBridge(activeEngine);
     try {
+      const unbind = await deps.native.bindBridge(activeEngine);
+      if (disposed) {
+        unbind();
+        return false;
+      }
+      unbindNativeBridge = unbind;
+
       const status = await deps.native.startServer(port);
+      if (disposed) {
+        detachNativeBridge();
+        void deps.native.stopServer().catch(() => undefined);
+        return false;
+      }
       serverStatus = {
         running: status.running,
         port: status.port,
@@ -479,15 +557,18 @@ export function createMobileHostController(
       };
       if (!status.running) {
         detachNativeBridge();
+        syncEngineDirectEndpoints(activeEngine);
         error =
           status.error ?? (await resolveMessage(msg("Could not start the local network server.")));
         return false;
       }
       networkInfo = await deps.native.getNetworkInfo().catch(() => networkInfo);
+      syncEngineDirectEndpoints(activeEngine);
       return true;
     } catch (caught) {
       detachNativeBridge();
       serverStatus = EMPTY_SERVER_STATUS;
+      syncEngineDirectEndpoints(activeEngine);
       error =
         caught instanceof Error && caught.message.length > 0
           ? caught.message
@@ -502,6 +583,7 @@ export function createMobileHostController(
     detachNativeBridge();
     await deps.native.stopServer().catch(() => undefined);
     serverStatus = EMPTY_SERVER_STATUS;
+    syncEngineDirectEndpoints();
   };
 
   const handleNativeServerStatusEvent = (nextStatus: MobileHostServerStatus) => {
@@ -519,6 +601,7 @@ export function createMobileHostController(
         void store.save().catch(() => undefined);
       }
     }
+    syncEngineDirectEndpoints();
     emit();
   };
 
@@ -571,12 +654,30 @@ export function createMobileHostController(
     }
   };
 
+  const startBootstrap = (): Promise<void> => {
+    if (bootstrapPromise) return bootstrapPromise;
+    let resolveDeferred!: () => void;
+    const deferred = new Promise<void>((resolve) => {
+      resolveDeferred = resolve;
+    });
+    resolveBootstrapDeferred = resolveDeferred;
+    bootstrapPromise = deferred;
+    setMobileHostBootstrapPromise(deferred);
+    void runBootstrap().finally(() => {
+      if (resolveBootstrapDeferred === resolveDeferred) {
+        resolveBootstrapDeferred = null;
+      }
+      resolveDeferred();
+      if (!disposed) {
+        setMobileHostBootstrapPromise(null);
+      }
+    });
+    return deferred;
+  };
+
   const ensureReady = async (): Promise<void> => {
     if (ready) return;
-    if (!bootstrapPromise) {
-      bootstrapPromise = runBootstrap();
-    }
-    await bootstrapPromise;
+    await startBootstrap();
   };
 
   const install = (): (() => void) => {
@@ -591,13 +692,15 @@ export function createMobileHostController(
     });
     unsubNativeServerStatus = deps.native.subscribeServerStatus(handleNativeServerStatusEvent);
 
-    if (!bootstrapPromise) {
-      bootstrapPromise = runBootstrap();
-    }
+    startBootstrap();
 
     return () => {
       disposed = true;
       installed = false;
+      resolveBootstrapDeferred?.();
+      resolveBootstrapDeferred = null;
+      bootstrapPromise = null;
+      setMobileHostBootstrapPromise(null);
       unsubAppActive?.();
       unsubAppActive = null;
       unsubNativeServerStatus?.remove();
@@ -842,6 +945,9 @@ export function createMobileHostController(
 
     try {
       if (enabled) {
+        await deps.requestAndroidNotificationPermission?.().catch(() => undefined);
+        if (disposed) return;
+
         if (!store.config.enabled) {
           store.updateConfig((current) => ({
             ...current,

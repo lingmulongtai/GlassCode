@@ -11,7 +11,12 @@ import {
   createMemoryMobileHostPersistence,
   type MobileHostPersistenceAdapter,
 } from "./mobileHostStore";
-import { getActiveMobileHostEngine, setActiveMobileHostEngine } from "./mobileHostTransport";
+import {
+  createMobileHostFetch,
+  getActiveMobileHostEngine,
+  setActiveMobileHostEngine,
+  setMobileHostBootstrapPromise,
+} from "./mobileHostTransport";
 import {
   MOBILE_HOST_LOOPBACK_ORIGIN,
   createDefaultMobileHostConfig,
@@ -31,6 +36,8 @@ interface FakeHarness {
   bindCount: number;
   unbindCount: number;
   openAccessibilityCount: number;
+  notificationPermissionRequestCount: number;
+  notificationPermissionShouldReject: boolean;
   accessibilityEnabled: boolean;
   networkInfo: MobileHostNetworkInfo;
   serverStatus: MobileHostServerStatus;
@@ -66,6 +73,8 @@ function createHarness(options?: {
     bindCount: 0,
     unbindCount: 0,
     openAccessibilityCount: 0,
+    notificationPermissionRequestCount: 0,
+    notificationPermissionShouldReject: false,
     accessibilityEnabled: false,
     networkInfo: {
       lanAddresses: ["192.168.1.42"],
@@ -157,6 +166,12 @@ function createHarness(options?: {
     emitManualConnectionWakeup: () => {
       wakeupCalls.push(wakeupCalls.length + 1);
     },
+    requestAndroidNotificationPermission: async () => {
+      harness.notificationPermissionRequestCount += 1;
+      if (harness.notificationPermissionShouldReject) {
+        throw new Error("Permission refused");
+      }
+    },
     fetchFn: options?.fetchFn,
   };
 
@@ -165,6 +180,7 @@ function createHarness(options?: {
 }
 
 afterEach(() => {
+  setMobileHostBootstrapPromise(null);
   setActiveMobileHostEngine(null);
 });
 
@@ -370,8 +386,141 @@ describe("mobileHostController", () => {
       await iosController.setLanServerEnabled(true, 3774);
       expect(iosController.getState().error).toBeTruthy();
       expect(iosHarness.startServerCalls).toEqual([]);
+      expect(iosHarness.notificationPermissionRequestCount).toBe(0);
     } finally {
       disposeIos();
+    }
+  });
+
+  it("gates cold-start loopback requests until bootstrap finishes instead of returning 503", async () => {
+    const persistence = createMemoryMobileHostPersistence();
+    const seededConfig = createDefaultMobileHostConfig({
+      enabled: true,
+      platform: "android",
+      deviceKind: "phone",
+      deviceName: "Cold Boot Phone",
+    });
+    const seededStore = new MobileHostStore({
+      initialConfig: seededConfig,
+      persistence,
+    });
+    await seededStore.save();
+
+    let releaseDeviceInfo!: () => void;
+    const deviceInfoGate = new Promise<void>((resolve) => {
+      releaseDeviceInfo = resolve;
+    });
+
+    const harness = createHarness({ persistence, platform: "android", deviceKind: "phone" });
+    const controller = createMobileHostController({
+      ...harness.deps,
+      detectDeviceInfo: async () => {
+        await deviceInfoGate;
+        return { platform: "android", deviceKind: "phone" };
+      },
+    });
+
+    const dispose = controller.install();
+    try {
+      let fetchSettled = false;
+      const wrappedFetch = createMobileHostFetch((async () => {
+        throw new Error("Should not fall through to baseFetch for loopback URL");
+      }) as typeof fetch);
+
+      const responsePromise = wrappedFetch(
+        `${MOBILE_HOST_LOOPBACK_ORIGIN}/.well-known/t3/environment`,
+      ).then((res) => {
+        fetchSettled = true;
+        return res;
+      });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetchSettled).toBe(false);
+
+      releaseDeviceInfo();
+      const response = await responsePromise;
+      expect(response.status).toBe(200);
+      const descriptor = (await response.json()) as { readonly environmentId: string };
+      expect(descriptor.environmentId).toBe(seededConfig.environmentId);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("awaits async native bridge binding before starting server, syncs directEndpoints, and tolerates notification permission refusal", async () => {
+    const events: Array<string> = [];
+    const harness = createHarness({ platform: "android", deviceKind: "phone" });
+    harness.notificationPermissionShouldReject = true;
+
+    let releaseBridge!: () => void;
+    let markBridgeStarted!: () => void;
+    const bridgeStarted = new Promise<void>((resolve) => {
+      markBridgeStarted = resolve;
+    });
+    const bridgeGate = new Promise<void>((resolve) => {
+      releaseBridge = resolve;
+    });
+
+    const controller = createMobileHostController({
+      ...harness.deps,
+      native: {
+        ...harness.deps.native,
+        bindBridge: async () => {
+          events.push("bindBridge:start");
+          markBridgeStarted();
+          await bridgeGate;
+          events.push("bindBridge:resolved");
+          harness.bindCount += 1;
+          return () => {
+            harness.unbindCount += 1;
+          };
+        },
+        startServer: async (port) => {
+          events.push("startServer:called");
+          return await harness.deps.native.startServer(port);
+        },
+      },
+    });
+
+    const dispose = controller.install();
+    try {
+      await controller.setEnabled(true);
+      expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints ?? []).toEqual([]);
+
+      const startPromise = controller.setLanServerEnabled(true, 3779);
+      await bridgeStarted;
+      expect(events).toEqual(["bindBridge:start"]);
+
+      releaseBridge();
+      await startPromise;
+
+      expect(events).toEqual(["bindBridge:start", "bindBridge:resolved", "startServer:called"]);
+      expect(harness.notificationPermissionRequestCount).toBe(1);
+      expect(controller.getState().serverStatus.running).toBe(true);
+      expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints).toEqual([
+        { kind: "tailnet", httpBaseUrl: "http://100.90.12.34:3779" },
+        { kind: "lan", httpBaseUrl: "http://192.168.1.42:3779" },
+      ]);
+
+      // Network update refreshes directEndpoints on the active engine.
+      harness.networkInfo = {
+        lanAddresses: ["192.168.1.99"],
+        tailscaleAddresses: ["100.90.12.88"],
+        port: 3779,
+      };
+      await controller.refreshRuntimeStatus();
+      expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints).toEqual([
+        { kind: "tailnet", httpBaseUrl: "http://100.90.12.88:3779" },
+        { kind: "lan", httpBaseUrl: "http://192.168.1.99:3779" },
+      ]);
+
+      // Stopping LAN server clears directEndpoints and does not re-request notification permission.
+      await controller.setLanServerEnabled(false);
+      expect(harness.notificationPermissionRequestCount).toBe(1);
+      expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints ?? []).toEqual([]);
+    } finally {
+      dispose();
     }
   });
 });

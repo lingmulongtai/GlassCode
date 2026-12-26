@@ -14,6 +14,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { EnvironmentFleetUpdatesSection } from "./EnvironmentFleetUpdatesSection";
 import { MobileHostSection } from "../mobile-host/MobileHostSection";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -44,8 +45,13 @@ export function SettingsEnvironmentsRouteScreen() {
   } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const mobileHostState = useMobileHostState();
+  const mobileHostEnvironmentId = mobileHostState.config.environmentId;
+  const remoteConnectedEnvironments = connectedEnvironments.filter(
+    (environment) => environment.environmentId !== mobileHostEnvironmentId,
+  );
   const environmentSections = splitEnvironmentSections({
-    connectedEnvironments,
+    connectedEnvironments: remoteConnectedEnvironments,
     cloudEnvironments: null,
   });
   const localEnvironments = SHOWCASE_ENABLED
@@ -148,7 +154,7 @@ export function SettingsEnvironmentsRouteScreen() {
         }
       >
         <EnvironmentFleetUpdatesSection
-          connectedEnvironments={connectedEnvironments}
+          connectedEnvironments={remoteConnectedEnvironments}
           onOpenEnvironment={openEnvironment}
         />
         <View collapsable={false} className="mb-5">
@@ -174,9 +180,11 @@ export function SettingsEnvironmentsRouteScreen() {
             />
           </View>
         ) : null}
-        {/* Its empty state would claim nothing is connected while saved T3 Connect rows are listed below. */}
+        {/* Its empty state would claim nothing is connected while This device or saved T3 Connect rows are active. */}
         {unpinnedLocalEnvironments.length > 0 ||
-        (pinnedEnvironments.length === 0 && connectedCloudEnvironments.length === 0) ? (
+        (!mobileHostState.config.enabled &&
+          pinnedEnvironments.length === 0 &&
+          connectedCloudEnvironments.length === 0) ? (
           <View collapsable={false} className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}>
             {pinnedEnvironments.length > 0 ? (
               <View className="px-1">

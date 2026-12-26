@@ -17,6 +17,7 @@ import { TailscalePromptSettings } from "./TailscalePromptSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { MobileHostSection } from "../mobile-host/MobileHostSection";
+import { useMobileHostState } from "../mobile-host/mobileHostController";
 
 export function ConnectionsRouteScreen() {
   const gt = useGT();
@@ -28,8 +29,13 @@ export function ConnectionsRouteScreen() {
     onSetEnvironmentPinned,
     onUpdateEnvironment,
   } = useRemoteConnections();
-  const pinnedEnvironments = connectedEnvironments.filter((environment) => environment.isPinned);
-  const unpinnedEnvironments = connectedEnvironments.filter((environment) => !environment.isPinned);
+  const mobileHostState = useMobileHostState();
+  const mobileHostEnvironmentId = mobileHostState.config.environmentId;
+  const remoteEnvironments = connectedEnvironments.filter(
+    (environment) => environment.environmentId !== mobileHostEnvironmentId,
+  );
+  const pinnedEnvironments = remoteEnvironments.filter((environment) => environment.isPinned);
+  const unpinnedEnvironments = remoteEnvironments.filter((environment) => !environment.isPinned);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
@@ -96,7 +102,8 @@ export function ConnectionsRouteScreen() {
               />
             </View>
           ) : null}
-          {unpinnedEnvironments.length > 0 || pinnedEnvironments.length === 0 ? (
+          {unpinnedEnvironments.length > 0 ||
+          (pinnedEnvironments.length === 0 && !mobileHostState.config.enabled) ? (
             <View
               collapsable={false}
               className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}
@@ -125,7 +132,7 @@ export function ConnectionsRouteScreen() {
             </View>
           ) : null}
         </View>
-        {connectedEnvironments
+        {remoteEnvironments
           .filter((environment) => environment.connectionState === "connected")
           .map((environment) => (
             <Fragment key={environment.environmentId}>

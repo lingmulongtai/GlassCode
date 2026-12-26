@@ -1,13 +1,19 @@
 import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
-import { useEffect, useState } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Pressable, StyleSheet, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import {
+  AppText as Text,
+  AppTextInput,
+  PLAIN_INPUT_CLASS_NAME,
+  PLAIN_INPUT_LINE_STYLE,
+} from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -17,6 +23,7 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { resetRootStack, rootStackState } from "../../lib/root-stack-reset";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -73,7 +80,7 @@ function parsePortNumber(raw: string, fallback: number): number {
 
 export function SettingsMobileHostRouteScreen() {
   const gt = useGT();
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
   const isDark = useAppearancePreferences().themeAppearance === "dark";
   const host = useMobileHostState();
@@ -82,10 +89,25 @@ export function SettingsMobileHostRouteScreen() {
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<MobileHostProviderId | null>(null);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const portInputRef = useRef<TextInputInstance | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes native Accessibility, network, and server status when opening this settings screen
   useEffect(() => {
     void refreshMobileHostRuntimeStatus();
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copy feedback timer and tracks unmount so async callbacks do not update an unmounted screen
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
   }, []);
 
   const deviceNameValue = deviceNameDraft ?? host.config.deviceName;
@@ -118,12 +140,30 @@ export function SettingsMobileHostRouteScreen() {
 
   const handleCopyPairingUrl = (entry: MobileHostLanPairingUrl) => {
     void copyUrlWithHaptics(entry.url).then((ok) => {
-      if (!ok) return;
+      if (!ok || !mountedRef.current) return;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
       setCopiedIp(entry.ip);
-      setTimeout(() => {
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
         setCopiedIp((current) => (current === entry.ip ? null : current));
       }, 2000);
     });
+  };
+
+  const handleStartChatting = () => {
+    const state = rootStackState(navigation);
+    const hasWelcome = state?.routes.some((route) => route.name === "Welcome") ?? false;
+    if (hasWelcome) {
+      resetRootStack(navigation, (current) => {
+        const home = current.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+        const routes = [home, { name: "NewTaskProject" as const }];
+        return { ...current, index: routes.length - 1, routes };
+      });
+      return;
+    }
+    navigation.navigate("NewTaskProject");
   };
 
   const handleRegenerateCodePress = () => {
@@ -248,7 +288,7 @@ export function SettingsMobileHostRouteScreen() {
             tone="primary"
             icon="plus.bubble"
             label={gt`Start chatting`}
-            onPress={() => navigation.navigate("NewTaskProject")}
+            onPress={handleStartChatting}
           />
         </View>
       ) : null}
@@ -457,17 +497,40 @@ export function SettingsMobileHostRouteScreen() {
                   void setMobileHostLanServerEnabled(nextEnabled, targetPort);
                 }}
               />
-              <ListInputRow
-                label={gt`Port`}
-                accessibilityLabel={gt`Server port`}
-                keyboard="verbatim"
-                placeholder="3774"
-                value={portValue}
-                onChangeText={setPortDraft}
-                onSubmit={commitPortChange}
-                onEndEditing={commitPortChange}
-                returnKeyType="done"
-              />
+              <Pressable
+                accessible={false}
+                onPress={() => portInputRef.current?.focus()}
+                className="min-h-14 flex-row items-center gap-3 px-4 py-3"
+              >
+                <Text
+                  textRole="body"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  className="w-28 text-foreground"
+                >
+                  {gt`Port`}
+                </Text>
+                <AppTextInput
+                  ref={portInputRef}
+                  accessibilityLabel={gt`Server port`}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  autoCorrect={false}
+                  importantForAutofill="no"
+                  spellCheck={false}
+                  textContentType="none"
+                  keyboardType="number-pad"
+                  placeholder="3774"
+                  value={portValue}
+                  onChangeText={setPortDraft}
+                  onSubmitEditing={(event) => commitPortChange(event.nativeEvent.text)}
+                  onEndEditing={(event) => commitPortChange(event.nativeEvent.text)}
+                  returnKeyType="done"
+                  className={cn(PLAIN_INPUT_CLASS_NAME, "flex-1")}
+                  style={PLAIN_INPUT_LINE_STYLE}
+                  textAlignVertical="center"
+                />
+              </Pressable>
               {lanRunning ? (
                 host.primaryPairingUrl ? (
                   <View className="gap-4 px-4 py-4">

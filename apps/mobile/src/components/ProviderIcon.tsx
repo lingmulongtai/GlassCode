@@ -81,8 +81,9 @@ export function ProviderIcon(props: ProviderIconProps) {
   const gradientId = useId();
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
+  const normalizedProvider = props.provider?.trim().toLowerCase();
 
-  if (props.provider?.trim().toLowerCase() === "antigravity") {
+  if (normalizedProvider === "antigravity") {
     return (
       <Image
         source={require("../../assets/antigravity.png")}
@@ -95,7 +96,7 @@ export function ProviderIcon(props: ProviderIconProps) {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
 
-  if (props.provider === "claudeAgent") {
+  if (props.provider === "claudeAgent" || normalizedProvider === "mobile_anthropic") {
     return (
       <Svg width={size} height={size} viewBox="0 0 256 257" fill="none">
         <Path
@@ -106,8 +107,47 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
+  if (normalizedProvider === "mobile_gemini") {
+    const geminiGradientId = `${gradientId}-gemini`;
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Defs>
+          <LinearGradient
+            id={geminiGradientId}
+            x1="2"
+            y1="2"
+            x2="22"
+            y2="22"
+            gradientUnits="userSpaceOnUse"
+          >
+            <Stop offset="0%" stopColor="#4E8CFF" />
+            <Stop offset="55%" stopColor="#6D7CFF" />
+            <Stop offset="100%" stopColor="#A67CFF" />
+          </LinearGradient>
+        </Defs>
+        <Path
+          fill={`url(#${geminiGradientId})`}
+          d="M12 1.5C12.75 7.1 16.9 11.25 22.5 12C16.9 12.75 12.75 16.9 12 22.5C11.25 16.9 7.1 12.75 1.5 12C7.1 11.25 11.25 7.1 12 1.5Z"
+        />
+      </Svg>
+    );
+  }
+
+  if (normalizedProvider === "mobile_custom") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+          fill={mono}
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M5.25 3.5H18.75A2.25 2.25 0 0 1 21 5.75V8.25A2.25 2.25 0 0 1 18.75 10.5H5.25A2.25 2.25 0 0 1 3 8.25V5.75A2.25 2.25 0 0 1 5.25 3.5ZM7 5.75A1.25 1.25 0 1 0 7 8.25A1.25 1.25 0 1 0 7 5.75ZM12.25 6.25H16.75A0.75 0.75 0 0 1 16.75 7.75H12.25A0.75 0.75 0 0 1 12.25 6.25ZM5.25 13.5H18.75A2.25 2.25 0 0 1 21 15.75V18.25A2.25 2.25 0 0 1 18.75 20.5H5.25A2.25 2.25 0 0 1 3 18.25V15.75A2.25 2.25 0 0 1 5.25 13.5ZM7 15.75A1.25 1.25 0 1 0 7 18.25A1.25 1.25 0 1 0 7 15.75ZM12.25 16.25H16.75A0.75 0.75 0 0 1 16.75 17.75H12.25A0.75 0.75 0 0 1 12.25 16.25Z"
+        />
+      </Svg>
+    );
+  }
+
   const packageIcon =
-    props.provider === "openrouter"
+    props.provider === "openrouter" || normalizedProvider === "mobile_openrouter"
       ? openRouterIcon
       : props.provider === "xai" || props.provider === "grok"
         ? xaiIcon

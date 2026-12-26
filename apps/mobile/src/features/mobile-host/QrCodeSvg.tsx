@@ -1,5 +1,5 @@
 import { View } from "react-native";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Path, Rect } from "react-native-svg";
 
 import { encodeQrMatrix } from "./qrMatrix";
 
@@ -63,17 +63,18 @@ export function QrCodeSvg(props: {
       accessibilityLabel={props.accessibilityLabel}
       style={{
         alignSelf: "center",
-        padding: 14,
-        borderRadius: 18,
+        padding: 8,
+        borderRadius: 12,
         backgroundColor: "#FFFFFF",
       }}
     >
       <Svg
         width={pixelSize}
         height={pixelSize}
-        viewBox={`0 0 ${qr.size} ${qr.size}`}
+        viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`}
         accessibilityElementsHidden
       >
+        <Rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#FFFFFF" />
         <Path d={qr.path} fill="#0B1020" />
       </Svg>
     </View>

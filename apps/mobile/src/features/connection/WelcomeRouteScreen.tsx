@@ -87,6 +87,21 @@ export function WelcomeRouteScreen() {
         index: state.index - 2,
         routes: state.routes.slice(0, -2),
       }));
+      return;
+    }
+    if (
+      paired &&
+      routes?.some((route) => route.name === "Welcome") &&
+      routes.at(-1)?.name === "SettingsMobileHost"
+    ) {
+      resetRootStack(navigation, (state) => {
+        const nextRoutes = state.routes.filter((route) => route.name !== "Welcome");
+        return {
+          ...state,
+          index: Math.max(0, nextRoutes.length - 1),
+          routes: nextRoutes,
+        };
+      });
     }
   }, [accountPresented, focused, isSignedIn, navigation, paired]);
 
