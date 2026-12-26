@@ -72,6 +72,7 @@ import {
 } from "@t3tools/contracts/project";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { HostDiskSnapshot, HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   ServerConfig,
@@ -81,7 +82,22 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type {
+  TerminalAttachInput,
+  TerminalAttachStreamEvent,
+  TerminalCloseInput,
+  TerminalObserveInput,
+  TerminalOpenInput,
+  TerminalResizeInput,
+  TerminalSessionSnapshot,
+  TerminalWriteInput,
+} from "@t3tools/contracts/terminal";
 import { USAGE_CONTRACT_VERSION } from "@t3tools/contracts/usage";
+import {
+  MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+  encodeSystemMonitorFrame,
+  type SystemMonitorHistoryPoint,
+} from "@t3tools/shared/systemMonitor";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
@@ -90,11 +106,19 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 
+import type { ClientDeviceSystemSnapshot } from "../../native/deviceMonitor";
 import {
   streamMobileLlmCompletion,
   type MobileLlmContentPart,
   type MobileLlmUsage,
 } from "./llmStreamClient";
+import {
+  createMobileHostOAuthRefresher,
+  decodeBase64UrlToString,
+  enableGitHubCopilotModelPolicy,
+  isMobileHostOAuthExpired,
+  type MobileHostOAuthRefresher,
+} from "./mobileHostOAuth";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
   MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
@@ -119,10 +143,12 @@ import {
   generateMobileHostPairingCode,
   generateMobileHostSecretToken,
   generateMobileHostUuid,
+  getMobileHostEffectiveAuthMode,
   isMobileHostProviderConfigured,
   mobileHostProviderInstanceId,
   parseMobileHostProviderInstanceId,
   resolveMobileHostProviderModels,
+  type MobileHostAuthMode,
   type MobileHostHttpRequest,
   type MobileHostHttpResponse,
   type MobileHostNetworkInfo,
@@ -140,8 +166,12 @@ const OAUTH_RATE_LIMIT_WINDOW_MS = 60_000;
 const OAUTH_RATE_LIMIT_MAX_FAILURES = 10;
 const OAUTH_RATE_LIMIT_LOCKOUT_MS = 60_000;
 const DEFAULT_MAX_AGENT_STEPS = 16;
-const GRANTED_SCOPE_STRING = "orchestration:read orchestration:operate settings:write";
+const SYSTEM_MONITOR_POLL_INTERVAL_MS = 2_000;
+const SYSTEM_MONITOR_HISTORY_CHUNK_SIZE = 150;
+const SYSTEM_MONITOR_PROBE_MARKER = MOBILE_SYSTEM_MONITOR_PROBE_COMMAND.trim();
+const SYSTEM_MONITOR_UNSUPPORTED_OUTPUT = "@@SM-UNSUPPORTED@@\n";
 const GRANTED_SCOPES = AuthStandardClientScopes;
+const GRANTED_SCOPE_STRING = GRANTED_SCOPES.join(" ");
 
 export function constantTimeEqual(a: string, b: string): boolean {
   const lenA = a.length;
@@ -166,15 +196,25 @@ function isTaggedErrorValue(error: unknown): error is { readonly _tag: string } 
 }
 
 function decodeBase64ToUtf8(base64: string): string {
-  if (typeof globalThis.atob === "function") {
-    const binary = globalThis.atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return new TextDecoder().decode(bytes);
-  }
-  return Buffer.from(base64, "base64").toString("utf8");
+  return decodeBase64UrlToString(base64);
+}
+
+function virtualTerminalKey(threadId: string, terminalId: string): string {
+  return `${threadId}\0${terminalId}`;
+}
+
+function isSystemMonitorTerminal(threadId: string, terminalId: string): boolean {
+  return (
+    terminalId === "system-monitor" ||
+    terminalId.startsWith("system-monitor-") ||
+    threadId === "__glasscode_system_monitor__" ||
+    threadId === "t3-system-monitor"
+  );
+}
+
+function isUnauthorizedProviderError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bHTTP\s+401\b|\b401\b|\bunauthorized\b/i.test(message);
 }
 
 function extractRequestTextBody(request: MobileHostHttpRequest): string {
@@ -358,9 +398,35 @@ interface OAuthRateLimitBucket {
   lockedUntilMs: number;
 }
 
+interface VirtualTerminalSession {
+  readonly key: string;
+  readonly threadId: string;
+  readonly terminalId: string;
+  readonly cwd: string;
+  readonly isSystemMonitor: boolean;
+  cols: number;
+  rows: number;
+  status: TerminalSessionSnapshot["status"];
+  sessionGeneration: string;
+  sequence: number;
+  updatedAt: string;
+  readonly observers: Set<WsStreamSender>;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  pollInFlight: boolean;
+  backfillInFlight: boolean;
+  closed: boolean;
+}
+
+export interface MobileHostSystemMonitorProvider {
+  readonly readSample: () => Promise<ClientDeviceSystemSnapshot | null>;
+  readonly readHistory: () => Promise<readonly SystemMonitorHistoryPoint[]>;
+  readonly ensureHistoryRecording?: (() => Promise<boolean>) | undefined;
+}
+
 export interface MobileHostEngineOptions {
   readonly store: MobileHostStore;
   readonly automationBackend?: PhoneAutomationBackend | undefined;
+  readonly systemMonitorProvider?: MobileHostSystemMonitorProvider | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly maxAgentSteps?: number | undefined;
   readonly now?: (() => number) | undefined;
@@ -423,6 +489,7 @@ function extractQueryParams(req: MobileHostHttpRequest): URLSearchParams {
 export class MobileHostEngine {
   readonly store: MobileHostStore;
   readonly #automationBackend: PhoneAutomationBackend | undefined;
+  readonly #systemMonitorProvider: MobileHostSystemMonitorProvider | undefined;
   readonly #fetchFn: typeof fetch | undefined;
   readonly #maxAgentSteps: number;
   readonly #now: () => number;
@@ -431,9 +498,12 @@ export class MobileHostEngine {
   readonly #ids = makeEntityIds();
   readonly #serverEpoch = `mobile-${generateMobileHostUuid()}`;
   readonly #sessionId = AuthSessionId.make(`sess:mobile:${generateMobileHostUuid()}`);
+  readonly #oauthRefresher: MobileHostOAuthRefresher = createMobileHostOAuthRefresher();
+  readonly #enabledCopilotModels = new Set<string>();
 
   readonly #wsTickets = new Map<string, WsTicketEntry>();
   readonly #wsClients = new Map<string, WsClientConnection>();
+  readonly #virtualTerminals = new Map<string, VirtualTerminalSession>();
   readonly #activeTurns = new Map<ThreadId, ActiveTurnControl>();
   readonly #pendingMessages = new Map<ThreadId, Array<QueuedTurnMessage>>();
   readonly #pendingApprovals = new Map<RuntimeRequestId, PendingApprovalEntry>();
@@ -448,6 +518,7 @@ export class MobileHostEngine {
   constructor(options: MobileHostEngineOptions) {
     this.store = options.store;
     this.#automationBackend = options.automationBackend;
+    this.#systemMonitorProvider = options.systemMonitorProvider;
     this.#fetchFn = options.fetchFn;
     this.#maxAgentSteps = options.maxAgentSteps ?? DEFAULT_MAX_AGENT_STEPS;
     this.#now = options.now ?? (() => Date.now());
@@ -540,6 +611,12 @@ export class MobileHostEngine {
   dispose(): void {
     this.#disposed = true;
     this.#unsubConfigStore();
+    for (const session of this.#virtualTerminals.values()) {
+      session.closed = true;
+      this.#stopVirtualTerminalPolling(session);
+      session.observers.clear();
+    }
+    this.#virtualTerminals.clear();
     this.#pendingMessages.clear();
     for (const control of this.#activeTurns.values()) {
       control.suppressQueueDrain = true;
@@ -560,6 +637,62 @@ export class MobileHostEngine {
     }
     this.#wsClients.clear();
     this.#configPushSubscriptions.clear();
+  }
+
+  public async resolveProviderAuth(
+    providerId: MobileHostProviderId,
+    options?: {
+      readonly signal?: AbortSignal | undefined;
+      readonly forceRefresh?: boolean | undefined;
+    },
+  ): Promise<{
+    readonly authMode: MobileHostAuthMode;
+    readonly token: string;
+    readonly baseUrl: string | undefined;
+    readonly accountId?: string | undefined;
+  }> {
+    const providerCfg = this.store.config.providers[providerId];
+    const authMode = getMobileHostEffectiveAuthMode(providerCfg);
+    if (authMode === "oauth" && providerCfg.oauth) {
+      let cred = providerCfg.oauth;
+      if (
+        (options?.forceRefresh === true ||
+          !cred.accessToken ||
+          isMobileHostOAuthExpired(cred, this.#now())) &&
+        cred.refreshToken
+      ) {
+        cred = await this.#oauthRefresher.refresh(providerId, cred, {
+          fetchFn: this.#fetchFn,
+          signal: options?.signal,
+          now: this.#now,
+          onRefreshed: async (nextCred) => {
+            this.store.updateConfig((current) => ({
+              ...current,
+              providers: {
+                ...current.providers,
+                [providerId]: {
+                  ...current.providers[providerId],
+                  oauth: nextCred,
+                  ...(nextCred.apiBaseUrl ? { baseUrl: nextCred.apiBaseUrl } : {}),
+                },
+              },
+            }));
+            await this.store.save().catch(() => undefined);
+          },
+        });
+      }
+      return {
+        authMode: "oauth",
+        token: cred.accessToken,
+        baseUrl: cred.apiBaseUrl ?? providerCfg.baseUrl,
+        ...(cred.accountId !== undefined ? { accountId: cred.accountId } : {}),
+      };
+    }
+    return {
+      authMode: "apiKey",
+      token: providerCfg.apiKey,
+      baseUrl: providerCfg.baseUrl,
+    };
   }
 
   getConnectedClientCount(): number {
@@ -691,6 +824,10 @@ export class MobileHostEngine {
         capabilities: null,
       }));
 
+      const effectiveAuthMode = getMobileHostEffectiveAuthMode(providerCfg);
+      const oauthEmail = providerCfg.oauth?.email?.trim();
+      const trimmedBaseUrl = providerCfg.baseUrl?.trim();
+
       return {
         instanceId: mobileHostProviderInstanceId(id),
         driver: ProviderDriverKind.make(`mobile_${id}`),
@@ -708,20 +845,29 @@ export class MobileHostEngine {
         version: MOBILE_HOST_SERVER_VERSION,
         status: configured ? "ready" : "disabled",
         auth: configured
-          ? {
-              status: "authenticated",
-              type: id === "custom" ? "endpoint" : "api-key",
-              label: id === "custom" ? "Local / Custom Endpoint" : "API Key",
-              ...(providerCfg.baseUrl ? { endpoint: providerCfg.baseUrl } : {}),
-            }
+          ? effectiveAuthMode === "oauth"
+            ? {
+                status: "authenticated",
+                type: "oauth",
+                label: meta.subscriptionLabel ?? "Subscription",
+                ...(oauthEmail ? { email: oauthEmail } : {}),
+              }
+            : {
+                status: "authenticated",
+                type: id === "custom" ? "endpoint" : "api-key",
+                label: id === "custom" ? "Local / Custom Endpoint" : "API Key",
+                ...(trimmedBaseUrl ? { endpoint: trimmedBaseUrl } : {}),
+              }
           : {
               status: "unauthenticated",
-              type: id === "custom" ? "endpoint" : "api-key",
+              type: id === "custom" ? "endpoint" : meta.oauthOnly ? "oauth" : "api-key",
               label: "Not configured",
             },
         checkedAt,
         availability: configured ? "available" : "unavailable",
-        ...(!configured ? { unavailableReason: "Configure API key in Mobile Host settings." } : {}),
+        ...(!configured
+          ? { unavailableReason: "Connect a subscription or API key in This device settings." }
+          : {}),
         models,
         slashCommands: [],
         skills: [],
@@ -1686,6 +1832,30 @@ export class MobileHostEngine {
         return;
       }
 
+      case WS_METHODS.terminalObserve: {
+        const input = payload as TerminalObserveInput;
+        const session = this.#ensureVirtualTerminalSession({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+        });
+        this.#attachVirtualTerminalObserver(session, sender);
+        return;
+      }
+
+      case WS_METHODS.terminalAttach: {
+        const input = payload as TerminalAttachInput;
+        const session = this.#ensureVirtualTerminalSession({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cwd: input.cwd ?? MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+          cols: input.cols,
+          rows: input.rows,
+        });
+        this.#attachVirtualTerminalObserver(session, sender);
+        return;
+      }
+
       case WS_METHODS.subscribePreviewEvents:
       case WS_METHODS.subscribeTerminalMetadata:
       case WS_METHODS.subscribeResourceTelemetry:
@@ -1711,6 +1881,62 @@ export class MobileHostEngine {
     switch (tag) {
       case WS_METHODS.serverProbe:
         return Exit.succeed({ serverTime: new Date(this.#now()).toISOString() });
+
+      case WS_METHODS.serverGetHostResources:
+        return Exit.succeed(await this.#buildHostResourcesSnapshot());
+
+      case WS_METHODS.terminalOpen: {
+        const input = payload as TerminalOpenInput;
+        const session = this.#ensureVirtualTerminalSession({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cwd: input.cwd,
+          cols: input.cols,
+          rows: input.rows,
+        });
+        return Exit.succeed(this.#buildTerminalSnapshot(session));
+      }
+
+      case WS_METHODS.terminalWrite: {
+        const input = payload as TerminalWriteInput;
+        const session = this.#virtualTerminals.get(
+          virtualTerminalKey(input.threadId, input.terminalId),
+        );
+        if (
+          session &&
+          session.isSystemMonitor &&
+          input.data.includes(SYSTEM_MONITOR_PROBE_MARKER)
+        ) {
+          if (!this.#systemMonitorProvider) {
+            this.#emitVirtualTerminalOutput(session, SYSTEM_MONITOR_UNSUPPORTED_OUTPUT);
+          } else {
+            void this.#pushInitialSystemMonitorFrames(session);
+          }
+        }
+        return Exit.void;
+      }
+
+      case WS_METHODS.terminalResize: {
+        const input = payload as TerminalResizeInput;
+        const session = this.#virtualTerminals.get(
+          virtualTerminalKey(input.threadId, input.terminalId),
+        );
+        if (session && !session.closed) {
+          session.cols = input.cols;
+          session.rows = input.rows;
+          session.updatedAt = new Date(this.#now()).toISOString();
+        }
+        return Exit.void;
+      }
+
+      case WS_METHODS.terminalClear:
+        return Exit.void;
+
+      case WS_METHODS.terminalClose: {
+        const input = payload as TerminalCloseInput;
+        this.#closeVirtualTerminals(input.threadId, input.terminalId);
+        return Exit.void;
+      }
 
       case WS_METHODS.serverGetConfig:
         return Exit.succeed(this.buildServerConfig());
@@ -2071,6 +2297,287 @@ export class MobileHostEngine {
           }),
         );
     }
+  }
+
+  #ensureVirtualTerminalSession(input: {
+    readonly threadId: string;
+    readonly terminalId: string;
+    readonly cwd: string;
+    readonly cols?: number | undefined;
+    readonly rows?: number | undefined;
+  }): VirtualTerminalSession {
+    const key = virtualTerminalKey(input.threadId, input.terminalId);
+    const existing = this.#virtualTerminals.get(key);
+    const nowIso = new Date(this.#now()).toISOString();
+    if (existing && !existing.closed) {
+      if (input.cols !== undefined) existing.cols = input.cols;
+      if (input.rows !== undefined) existing.rows = input.rows;
+      existing.updatedAt = nowIso;
+      return existing;
+    }
+    const session: VirtualTerminalSession = {
+      key,
+      threadId: input.threadId,
+      terminalId: input.terminalId,
+      cwd: input.cwd.trim() || MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+      isSystemMonitor: isSystemMonitorTerminal(input.threadId, input.terminalId),
+      cols: input.cols ?? 80,
+      rows: input.rows ?? 24,
+      status: "running",
+      sessionGeneration: generateMobileHostUuid(),
+      sequence: 0,
+      updatedAt: nowIso,
+      observers: new Set(),
+      pollTimer: null,
+      pollInFlight: false,
+      backfillInFlight: false,
+      closed: false,
+    };
+    this.#virtualTerminals.set(key, session);
+    return session;
+  }
+
+  #buildTerminalSnapshot(session: VirtualTerminalSession): TerminalSessionSnapshot {
+    return {
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      cwd: session.cwd,
+      worktreePath: null,
+      status: session.status,
+      pid: null,
+      history: "",
+      exitCode: null,
+      exitSignal: null,
+      label: session.isSystemMonitor ? "System Monitor" : session.terminalId.slice(0, 128),
+      updatedAt: session.updatedAt,
+      sequence: session.sequence,
+      sessionGeneration: session.sessionGeneration,
+      cols: Math.min(1000, Math.max(1, Math.round(session.cols))),
+      rows: Math.min(500, Math.max(1, Math.round(session.rows))),
+    };
+  }
+
+  #stopVirtualTerminalPolling(session: VirtualTerminalSession): void {
+    if (session.pollTimer !== null) {
+      clearInterval(session.pollTimer);
+      session.pollTimer = null;
+    }
+  }
+
+  #startVirtualTerminalPolling(session: VirtualTerminalSession): void {
+    if (
+      this.#disposed ||
+      session.closed ||
+      session.pollTimer !== null ||
+      session.observers.size === 0 ||
+      !this.#systemMonitorProvider
+    ) {
+      return;
+    }
+    session.pollTimer = setInterval(() => {
+      void this.#pollSystemMonitorSample(session);
+    }, SYSTEM_MONITOR_POLL_INTERVAL_MS);
+  }
+
+  #emitVirtualTerminalOutput(session: VirtualTerminalSession, data: string): void {
+    if (this.#disposed || session.closed || session.observers.size === 0) return;
+    session.sequence += 1;
+    session.updatedAt = new Date(this.#now()).toISOString();
+    const event: TerminalAttachStreamEvent = {
+      type: "output",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      sequence: session.sequence,
+      data,
+    };
+    for (const observer of session.observers) {
+      observer.push(event);
+    }
+  }
+
+  async #pushInitialSystemMonitorFrames(session: VirtualTerminalSession): Promise<void> {
+    if (
+      this.#disposed ||
+      session.closed ||
+      session.observers.size === 0 ||
+      session.backfillInFlight ||
+      !this.#systemMonitorProvider
+    ) {
+      return;
+    }
+    session.backfillInFlight = true;
+    try {
+      const [history, snapshot] = await Promise.all([
+        this.#systemMonitorProvider.readHistory().catch(() => [] as const),
+        this.#systemMonitorProvider.readSample().catch(() => null),
+      ]);
+      if (this.#disposed || session.closed || session.observers.size === 0) {
+        return;
+      }
+      for (let offset = 0; offset < history.length; offset += SYSTEM_MONITOR_HISTORY_CHUNK_SIZE) {
+        const chunk = history.slice(offset, offset + SYSTEM_MONITOR_HISTORY_CHUNK_SIZE);
+        if (chunk.length > 0) {
+          this.#emitVirtualTerminalOutput(
+            session,
+            encodeSystemMonitorFrame({ k: "history", points: chunk }),
+          );
+        }
+      }
+      if (snapshot) {
+        this.#emitVirtualTerminalOutput(session, encodeSystemMonitorFrame(snapshot.sample));
+      }
+    } finally {
+      session.backfillInFlight = false;
+    }
+  }
+
+  async #pollSystemMonitorSample(session: VirtualTerminalSession): Promise<void> {
+    if (
+      this.#disposed ||
+      session.closed ||
+      session.observers.size === 0 ||
+      session.pollInFlight ||
+      !this.#systemMonitorProvider
+    ) {
+      return;
+    }
+    session.pollInFlight = true;
+    try {
+      const snapshot = await this.#systemMonitorProvider.readSample().catch(() => null);
+      if (this.#disposed || session.closed || session.observers.size === 0 || !snapshot) {
+        return;
+      }
+      this.#emitVirtualTerminalOutput(session, encodeSystemMonitorFrame(snapshot.sample));
+    } finally {
+      session.pollInFlight = false;
+    }
+  }
+
+  #attachVirtualTerminalObserver(session: VirtualTerminalSession, sender: WsStreamSender): void {
+    const initialSnapshot: TerminalAttachStreamEvent = {
+      type: "snapshot",
+      snapshot: this.#buildTerminalSnapshot(session),
+    };
+    sender.push(initialSnapshot);
+    const wasFirstObserver = session.observers.size === 0;
+    session.observers.add(sender);
+    sender.setCleanup(() => {
+      session.observers.delete(sender);
+      if (session.observers.size === 0) {
+        this.#stopVirtualTerminalPolling(session);
+      }
+    });
+
+    if (!session.isSystemMonitor) {
+      return;
+    }
+
+    if (!this.#systemMonitorProvider) {
+      this.#emitVirtualTerminalOutput(session, SYSTEM_MONITOR_UNSUPPORTED_OUTPUT);
+      return;
+    }
+
+    void this.#systemMonitorProvider.ensureHistoryRecording?.().catch(() => false);
+    if (wasFirstObserver || !session.backfillInFlight) {
+      void this.#pushInitialSystemMonitorFrames(session);
+    }
+    this.#startVirtualTerminalPolling(session);
+  }
+
+  #closeVirtualTerminals(threadId: string, terminalId?: string): void {
+    const targets: Array<VirtualTerminalSession> = [];
+    if (terminalId !== undefined) {
+      const session = this.#virtualTerminals.get(virtualTerminalKey(threadId, terminalId));
+      if (session) targets.push(session);
+    } else {
+      for (const session of this.#virtualTerminals.values()) {
+        if (session.threadId === threadId) {
+          targets.push(session);
+        }
+      }
+    }
+    for (const session of targets) {
+      session.closed = true;
+      this.#stopVirtualTerminalPolling(session);
+      session.sequence += 1;
+      const closedEvent: TerminalAttachStreamEvent = {
+        type: "closed",
+        threadId: session.threadId,
+        terminalId: session.terminalId,
+        sequence: session.sequence,
+      };
+      for (const observer of session.observers) {
+        observer.push(closedEvent);
+      }
+      session.observers.clear();
+      this.#virtualTerminals.delete(session.key);
+    }
+  }
+
+  async #buildHostResourcesSnapshot(): Promise<HostResourcesSnapshot> {
+    const snapshot = await this.#systemMonitorProvider?.readSample().catch(() => null);
+    if (!snapshot) {
+      return {
+        sampledAt: Math.max(0, Math.round(this.#now())),
+        cpuUtilization: null,
+        cpuCount: 1,
+        availableMemoryBytes: 0,
+        totalMemoryBytes: 0,
+      };
+    }
+
+    const sample = snapshot.sample;
+    const sampledAt = Number.isFinite(sample.t)
+      ? Math.max(0, Math.round(sample.t))
+      : Math.max(0, Math.round(this.#now()));
+    const cpuUtilization = Number.isFinite(sample.cpu.total)
+      ? Math.min(1, Math.max(0, sample.cpu.total / 100))
+      : null;
+    const rawCpuCount =
+      Number.isFinite(sample.static.threads) && sample.static.threads > 0
+        ? sample.static.threads
+        : Number.isFinite(sample.static.cores) && sample.static.cores > 0
+          ? sample.static.cores
+          : 1;
+    const cpuCount = Math.max(1, Math.round(rawCpuCount));
+    const totalMemoryBytes = Number.isFinite(sample.mem.total)
+      ? Math.max(0, Math.round(sample.mem.total))
+      : 0;
+    const usedMemoryBytes = Number.isFinite(sample.mem.used) ? sample.mem.used : 0;
+    const availableMemoryBytes = Math.max(
+      0,
+      Math.round(Math.max(0, totalMemoryBytes - usedMemoryBytes)),
+    );
+
+    const disks: Array<HostDiskSnapshot> = [];
+    for (const volume of sample.disk.volumes) {
+      const mount = volume.name.trim() || "/";
+      const label = volume.label.trim();
+      const freeBytes = Number.isFinite(volume.free) ? Math.max(0, Math.round(volume.free)) : 0;
+      const totalBytes = Number.isFinite(volume.size) ? Math.max(0, Math.round(volume.size)) : 0;
+      disks.push({
+        mount,
+        ...(label.length > 0 ? { label } : {}),
+        freeBytes,
+        totalBytes,
+      });
+    }
+
+    const primaryDisk = disks[0];
+    return {
+      sampledAt,
+      cpuUtilization,
+      cpuCount,
+      availableMemoryBytes,
+      totalMemoryBytes,
+      ...(primaryDisk
+        ? {
+            diskFreeBytes: primaryDisk.freeBytes,
+            diskTotalBytes: primaryDisk.totalBytes,
+            disks,
+          }
+        : {}),
+    };
   }
 
   #resolveAssetUrl(
@@ -3065,7 +3572,7 @@ export class MobileHostEngine {
 
       if (!isMobileHostProviderConfigured(providerConfig)) {
         throw new Error(
-          `${MOBILE_HOST_PROVIDER_META[providerId].displayName} is not configured. Add an API key in Mobile Host settings.`,
+          `${MOBILE_HOST_PROVIDER_META[providerId].displayName} is not configured. Connect a subscription or add an API key in This device settings.`,
         );
       }
 
@@ -3146,38 +3653,94 @@ export class MobileHostEngine {
           upsertTurnItem(assistantItem, false);
         };
 
-        const result = await streamMobileLlmCompletion({
-          provider: providerId,
-          apiKey: providerConfig.apiKey,
-          baseUrl: providerConfig.baseUrl,
-          model,
-          systemPrompt,
-          messages: record.llmMessages,
-          tools,
+        let resolvedAuth = await this.resolveProviderAuth(providerId, {
           signal: abortController.signal,
-          ...(this.#fetchFn !== undefined ? { fetchFn: this.#fetchFn } : {}),
-          onTextDelta: (delta) => {
-            if (!delta || abortController.signal.aborted) return;
-            const at = this.store.getNowUtc();
-            ensureAssistantBubble(at);
-            const offset = streamedText.length;
-            streamedText += delta;
-            assistantMessage = { ...assistantMessage!, text: streamedText, updatedAt: at };
-            assistantItem = { ...assistantItem!, text: streamedText, updatedAt: at };
-            const msgIdx = record.messages.findIndex((m) => m.id === assistantMessage!.id);
-            if (msgIdx >= 0) record.messages[msgIdx] = assistantMessage;
-            const itemIdx = record.turnItems.findIndex((i) => i.id === assistantItem!.id);
-            if (itemIdx >= 0) record.turnItems[itemIdx] = assistantItem;
-            this.store.emitTextDelta({
-              threadId: record.thread.id,
-              messageId: assistantMessage.id,
-              itemId: assistantItem.id,
-              offset,
-              chunk: delta,
-              occurredAt: at,
-            });
-          },
         });
+
+        const ensureCopilotModelEnabled = async (token: string, baseUrl: string | undefined) => {
+          if (providerId !== "copilot" || !token) return;
+          const resolvedBaseUrl = baseUrl || MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl;
+          const cacheKey = `${resolvedBaseUrl}\0${model}`;
+          if (this.#enabledCopilotModels.has(cacheKey)) return;
+          this.#enabledCopilotModels.add(cacheKey);
+          await enableGitHubCopilotModelPolicy(token, model, resolvedBaseUrl, {
+            fetchFn: this.#fetchFn,
+            signal: abortController.signal,
+          }).catch(() => false);
+        };
+
+        let emittedTextDelta = false;
+        const invokeCompletion = (auth: {
+          readonly authMode: MobileHostAuthMode;
+          readonly token: string;
+          readonly baseUrl: string | undefined;
+          readonly accountId?: string | undefined;
+        }) =>
+          streamMobileLlmCompletion({
+            provider: providerId,
+            authMode: auth.authMode,
+            apiKey: auth.token,
+            baseUrl: auth.baseUrl,
+            ...(auth.accountId !== undefined ? { oauthAccountId: auth.accountId } : {}),
+            model,
+            systemPrompt,
+            messages: record.llmMessages,
+            tools,
+            signal: abortController.signal,
+            ...(this.#fetchFn !== undefined ? { fetchFn: this.#fetchFn } : {}),
+            onTextDelta: (delta) => {
+              if (!delta || abortController.signal.aborted) return;
+              emittedTextDelta = true;
+              const at = this.store.getNowUtc();
+              ensureAssistantBubble(at);
+              const offset = streamedText.length;
+              streamedText += delta;
+              assistantMessage = { ...assistantMessage!, text: streamedText, updatedAt: at };
+              assistantItem = { ...assistantItem!, text: streamedText, updatedAt: at };
+              const msgIdx = record.messages.findIndex((m) => m.id === assistantMessage!.id);
+              if (msgIdx >= 0) record.messages[msgIdx] = assistantMessage;
+              const itemIdx = record.turnItems.findIndex((i) => i.id === assistantItem!.id);
+              if (itemIdx >= 0) record.turnItems[itemIdx] = assistantItem;
+              this.store.emitTextDelta({
+                threadId: record.thread.id,
+                messageId: assistantMessage.id,
+                itemId: assistantItem.id,
+                offset,
+                chunk: delta,
+                occurredAt: at,
+              });
+            },
+          });
+
+        await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
+
+        let result: Awaited<ReturnType<typeof streamMobileLlmCompletion>>;
+        try {
+          result = await invokeCompletion(resolvedAuth);
+        } catch (caught) {
+          const latestProviderCfg = this.store.config.providers[providerId];
+          if (
+            !abortController.signal.aborted &&
+            !emittedTextDelta &&
+            resolvedAuth.authMode === "oauth" &&
+            latestProviderCfg.oauth?.refreshToken &&
+            isUnauthorizedProviderError(caught)
+          ) {
+            resolvedAuth = await this.resolveProviderAuth(providerId, {
+              signal: abortController.signal,
+              forceRefresh: true,
+            });
+            if (providerId === "copilot") {
+              const resolvedBaseUrl =
+                resolvedAuth.baseUrl || MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl;
+              this.#enabledCopilotModels.delete(`${resolvedBaseUrl}\0${model}`);
+              await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
+            }
+            result = await invokeCompletion(resolvedAuth);
+          } else {
+            throw caught;
+          }
+        }
 
         if (result.usage) {
           this.#accumulateUsage(result.usage, (totals) => {

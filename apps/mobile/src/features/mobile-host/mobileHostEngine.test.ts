@@ -10,6 +10,7 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RpcSession from "../../../../../packages/client-runtime/src/rpc/session.ts";
+import { AuthTerminalOperateScope, sessionGrantsScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import {
@@ -18,6 +19,13 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+  detectSystemMonitorMarker,
+  extractSystemMonitorSamples,
+  type SystemMonitorHistoryPoint,
+  type SystemMonitorSample,
+} from "@t3tools/shared/systemMonitor";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -28,9 +36,15 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
-import { afterEach } from "vite-plus/test";
+import { afterEach, vi } from "vite-plus/test";
 
-import { MobileHostEngine, constantTimeEqual } from "./mobileHostEngine";
+import type { ClientDeviceSystemSnapshot } from "../../native/deviceMonitor";
+import {
+  MobileHostEngine,
+  constantTimeEqual,
+  type MobileHostSystemMonitorProvider,
+} from "./mobileHostEngine";
+import { encodeBase64Url } from "./mobileHostOAuth";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
   MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
@@ -1545,4 +1559,693 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
       }
     }
   });
+
+  it.effect(
+    "streams virtual system-monitor history & live samples over terminal RPCs, maps server.getHostResources, grants terminal:operate to remote clients, and stops polling on close",
+    () =>
+      Effect.gen(function* () {
+        let sampleSeq = 0;
+        let ensureRecordingCalls = 0;
+        const makeSample = (t: number, cpuTotal: number): SystemMonitorSample => ({
+          v: 7,
+          t,
+          static: {
+            host: "Pixel 9 Pro",
+            os: "Android 15",
+            cpuName: "Tensor G4",
+            cores: 8,
+            threads: 8,
+            memTotal: 16 * 1024 * 1024 * 1024,
+          },
+          uptime: 3600,
+          processes: 120,
+          cpu: {
+            total: cpuTotal,
+            cores: [cpuTotal, cpuTotal],
+            mhz: 2400,
+            temp: 39.5,
+          },
+          mem: {
+            used: 6 * 1024 * 1024 * 1024,
+            total: 16 * 1024 * 1024 * 1024,
+            available: 10 * 1024 * 1024 * 1024,
+          },
+          disk: {
+            read: 1024,
+            write: 2048,
+            active: 5,
+            volumes: [
+              {
+                name: "/data",
+                label: "Internal Storage",
+                size: 256 * 1024 * 1024 * 1024,
+                free: 120 * 1024 * 1024 * 1024,
+              },
+            ],
+          },
+          net: { down: 512, up: 256 },
+          gpu: null,
+          battery: { percent: 84, charging: false },
+          top: [{ name: "GlassCode", cpu: 12.5, mem: 256 * 1024 * 1024 }],
+          sampleMs: 12,
+        });
+
+        const historyPoints: ReadonlyArray<SystemMonitorHistoryPoint> = Array.from(
+          { length: 165 },
+          (_, index) => ({
+            t: 1_760_000_000_000 + index * 60_000,
+            cpu: 20 + (index % 10),
+            mem: 38.5,
+            gpu: null,
+            cpuTemp: 37.2,
+            gpuTemp: null,
+            read: 100,
+            write: 200,
+            down: 300,
+            up: 400,
+            top: [],
+          }),
+        );
+
+        const systemMonitorProvider: MobileHostSystemMonitorProvider = {
+          readSample: async (): Promise<ClientDeviceSystemSnapshot> => {
+            sampleSeq += 1;
+            return {
+              sample: makeSample(1_760_010_000_000 + sampleSeq * 2_000, 32.5 + sampleSeq),
+              extra: {
+                appMemoryBytes: 256 * 1024 * 1024,
+                appNativeHeapBytes: 64 * 1024 * 1024,
+                appManagedHeapBytes: 32 * 1024 * 1024,
+                thermalStatus: "nominal",
+                batteryTempC: 33.2,
+                lowMemory: false,
+                lowPowerMode: false,
+                cpuLoadSource: "system",
+              },
+            };
+          },
+          readHistory: async () => historyPoints,
+          ensureHistoryRecording: async () => {
+            ensureRecordingCalls += 1;
+            return true;
+          },
+        };
+
+        const originalSetInterval = globalThis.setInterval;
+        const originalClearInterval = globalThis.clearInterval;
+        const capturedMonitorIntervals: Array<{
+          readonly handle: ReturnType<typeof setInterval>;
+          readonly callback: () => void;
+          cleared: boolean;
+        }> = [];
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((
+          callback: () => void,
+          ms?: number,
+          ...rest: Array<unknown>
+        ) => {
+          if (ms === 2_000) {
+            const entry = {
+              handle: {
+                __fakeMonitorTimer: capturedMonitorIntervals.length + 1,
+              } as unknown as ReturnType<typeof setInterval>,
+              callback,
+              cleared: false,
+            };
+            capturedMonitorIntervals.push(entry);
+            return entry.handle;
+          }
+          return originalSetInterval(callback, ms, ...(rest as []));
+        }) as typeof setInterval);
+        const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((
+          handle?: ReturnType<typeof setInterval>,
+        ) => {
+          const match = capturedMonitorIntervals.find((entry) => entry.handle === handle);
+          if (match) {
+            match.cleared = true;
+            return;
+          }
+          originalClearInterval(handle);
+        }) as typeof clearInterval);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setIntervalSpy.mockRestore();
+            clearIntervalSpy.mockRestore();
+          }),
+        );
+
+        const config = createDefaultMobileHostConfig({
+          deviceName: "Pixel 9 Monitor Host",
+          platform: "android",
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+        });
+        const engine = new MobileHostEngine({
+          store,
+          systemMonitorProvider,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        // Verify remote paired client gets terminal:operate in both /oauth/token and /api/auth/session.
+        const remoteOAuthRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "POST",
+            url: "http://192.168.1.42:3774/oauth/token",
+            path: "/oauth/token",
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subject_token: config.pairingCode }),
+            remoteAddress: "192.168.1.90",
+            isLoopback: false,
+          }),
+        );
+        expect(remoteOAuthRes.status).toBe(200);
+        const remoteTokenPayload = JSON.parse(remoteOAuthRes.body) as {
+          readonly access_token: string;
+          readonly scope: string;
+        };
+        expect(remoteTokenPayload.scope).toContain(AuthTerminalOperateScope);
+
+        const remoteSessionRes = yield* Effect.promise(() =>
+          engine.handleHttpRequest({
+            method: "GET",
+            url: "http://192.168.1.42:3774/api/auth/session",
+            path: "/api/auth/session",
+            query: "",
+            headers: { authorization: `Bearer ${remoteTokenPayload.access_token}` },
+            body: "",
+            remoteAddress: "192.168.1.90",
+            isLoopback: false,
+          }),
+        );
+        expect(remoteSessionRes.status).toBe(200);
+        const remoteSession = JSON.parse(remoteSessionRes.body) as {
+          readonly authenticated: boolean;
+          readonly scopes?: ReadonlyArray<string>;
+          readonly permissions?: ReadonlyArray<string>;
+        };
+        expect(
+          sessionGrantsScope(
+            remoteSession as Parameters<typeof sessionGrantsScope>[0],
+            AuthTerminalOperateScope,
+          ),
+        ).toBe(true);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const sessionState = yield* fetchRemoteSessionState({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+          });
+          expect(sessionGrantsScope(sessionState, AuthTerminalOperateScope)).toBe(true);
+
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // 1. server.getHostResources returns mapped HostResourcesSnapshot.
+          const resources = yield* session.client[WS_METHODS.serverGetHostResources]({});
+          expect(resources.cpuCount).toBe(8);
+          expect(resources.cpuUtilization).toBeCloseTo(0.335, 3);
+          expect(resources.totalMemoryBytes).toBe(16 * 1024 * 1024 * 1024);
+          expect(resources.availableMemoryBytes).toBe(10 * 1024 * 1024 * 1024);
+          expect(resources.diskFreeBytes).toBe(120 * 1024 * 1024 * 1024);
+          expect(resources.diskTotalBytes).toBe(256 * 1024 * 1024 * 1024);
+          expect(resources.disks).toEqual([
+            {
+              mount: "/data",
+              label: "Internal Storage",
+              freeBytes: 120 * 1024 * 1024 * 1024,
+              totalBytes: 256 * 1024 * 1024 * 1024,
+            },
+          ]);
+
+          // 2. Open + observe virtual system-monitor terminal and decode chunked history + live sample frames.
+          const threadId = ThreadId.make("__glasscode_system_monitor__");
+          const terminalId = "system-monitor-1";
+          const opened = yield* session.client[WS_METHODS.terminalOpen]({
+            threadId,
+            terminalId,
+            cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+            cols: 500,
+            rows: 12,
+          });
+          expect(opened.status).toBe("running");
+          expect(opened.terminalId).toBe(terminalId);
+
+          const decodedSamples: Array<SystemMonitorSample> = [];
+          const decodedHistory: Array<SystemMonitorHistoryPoint> = [];
+          const outputSequences: Array<number> = [];
+          const gotInitialFrames = yield* Deferred.make<void>();
+          const gotProbeSample = yield* Deferred.make<void>();
+          const gotPolledSample = yield* Deferred.make<void>();
+          const gotClosedEvent = yield* Deferred.make<void>();
+          let rest = "";
+
+          const observeFiber = yield* session.client[WS_METHODS.terminalObserve]({
+            threadId,
+            terminalId,
+          }).pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                if (event.type === "output") {
+                  if (event.sequence !== undefined) {
+                    outputSequences.push(event.sequence);
+                  }
+                  const parsed = extractSystemMonitorSamples(rest + event.data);
+                  rest = parsed.rest;
+                  decodedHistory.push(...parsed.history);
+                  decodedSamples.push(...parsed.samples);
+                  if (decodedHistory.length >= 165 && decodedSamples.length >= 1) {
+                    Deferred.doneUnsafe(gotInitialFrames, Exit.void);
+                  }
+                  if (decodedSamples.length >= 2) {
+                    Deferred.doneUnsafe(gotProbeSample, Exit.void);
+                  }
+                  if (decodedSamples.length >= 3) {
+                    Deferred.doneUnsafe(gotPolledSample, Exit.void);
+                  }
+                } else if (event.type === "closed") {
+                  Deferred.doneUnsafe(gotClosedEvent, Exit.void);
+                }
+              }),
+            ),
+            Effect.forkScoped,
+          );
+
+          yield* Deferred.await(gotInitialFrames);
+          expect(ensureRecordingCalls).toBe(1);
+          expect(decodedHistory).toHaveLength(165);
+          expect(decodedSamples[0]?.static.host).toBe("Pixel 9 Pro");
+          expect(capturedMonitorIntervals).toHaveLength(1);
+          expect(capturedMonitorIntervals[0]?.cleared).toBe(false);
+
+          // Explicit probe write triggers fresh backfill + sample.
+          yield* session.client[WS_METHODS.terminalWrite]({
+            threadId,
+            terminalId,
+            data: MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+          });
+          yield* session.client[WS_METHODS.terminalResize]({
+            threadId,
+            terminalId,
+            cols: 200,
+            rows: 20,
+          });
+          yield* session.client[WS_METHODS.terminalClear]({ threadId, terminalId });
+          yield* Deferred.await(gotProbeSample);
+
+          // 2s periodic poll tick emits a fresh live sample frame.
+          capturedMonitorIntervals[0]!.callback();
+          yield* Deferred.await(gotPolledSample);
+
+          for (let index = 1; index < outputSequences.length; index += 1) {
+            expect(outputSequences[index]!).toBeGreaterThan(outputSequences[index - 1]!);
+          }
+
+          // Closing the terminal emits closed event and clears the 2s poll timer immediately.
+          yield* session.client[WS_METHODS.terminalClose]({
+            threadId,
+            terminalId,
+            deleteHistory: true,
+          });
+          yield* Deferred.await(gotClosedEvent);
+          yield* Fiber.interrupt(observeFiber);
+
+          expect(capturedMonitorIntervals[0]?.cleared).toBe(true);
+          const countAtClose = sampleSeq;
+          capturedMonitorIntervals[0]!.callback();
+          expect(sampleSeq).toBe(countAtClose);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "emits @@SM-UNSUPPORTED@@ and fallback host resources when systemMonitorProvider is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const config = createDefaultMobileHostConfig({ deviceName: "No Monitor Host" });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+        });
+        const engine = new MobileHostEngine({ store });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          const fallbackResources = yield* session.client[WS_METHODS.serverGetHostResources]({});
+          expect(fallbackResources.cpuUtilization).toBeNull();
+          expect(fallbackResources.cpuCount).toBe(1);
+          expect(fallbackResources.totalMemoryBytes).toBe(0);
+
+          const threadId = ThreadId.make("t3-system-monitor");
+          const terminalId = "system-monitor";
+          yield* session.client[WS_METHODS.terminalOpen]({
+            threadId,
+            terminalId,
+            cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+          });
+          const events = yield* session.client[WS_METHODS.terminalObserve]({
+            threadId,
+            terminalId,
+          }).pipe(Stream.take(2), Stream.runCollect);
+          const outputEvent = [...events].find((event) => event.type === "output");
+          expect(outputEvent?.type).toBe("output");
+          if (outputEvent?.type === "output") {
+            expect(detectSystemMonitorMarker(outputEvent.data)).toBe("unsupported");
+          }
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "auto-refreshes expired OAuth tokens, persists rotated refresh tokens, retries once on 401, and enables Copilot model policy",
+    () =>
+      Effect.gen(function* () {
+        const makeOpenAiJwt = (accountId: string, email: string): string => {
+          const header = encodeBase64Url(new TextEncoder().encode(JSON.stringify({ alg: "none" })));
+          const payload = encodeBase64Url(
+            new TextEncoder().encode(
+              JSON.stringify({
+                "https://api.openai.com/auth": { chatgpt_account_id: accountId },
+                email,
+              }),
+            ),
+          );
+          return `${header}.${payload}.sig`;
+        };
+
+        let clockMs = 1_760_000_000_000;
+        const jwtExpired = makeOpenAiJwt("acct_1", "dev@example.com");
+        const jwtRefreshed1 = makeOpenAiJwt("acct_1", "dev@example.com");
+        const jwtRefreshed2 = makeOpenAiJwt("acct_1", "dev@example.com");
+        let openAiRefreshCalls = 0;
+        let openAiCodexCalls = 0;
+        let copilotPolicyCalls = 0;
+        let copilotChatCalls = 0;
+        const seenAuthHeaders: Array<string> = [];
+
+        const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const headers = new Headers(init?.headers);
+
+          if (url === "https://auth.openai.com/oauth/token") {
+            openAiRefreshCalls += 1;
+            const bodyText = String(init?.body ?? "");
+            if (openAiRefreshCalls === 1) {
+              expect(bodyText).toContain("refresh_token=rt_initial");
+              return Response.json({
+                access_token: jwtRefreshed1,
+                refresh_token: "rt_rotated_1",
+                expires_in: 3600,
+              });
+            }
+            expect(bodyText).toContain("refresh_token=rt_rotated_1");
+            return Response.json({
+              access_token: jwtRefreshed2,
+              refresh_token: "rt_rotated_2",
+              expires_in: 3600,
+            });
+          }
+
+          if (url === "https://chatgpt.com/backend-api/codex/responses") {
+            openAiCodexCalls += 1;
+            seenAuthHeaders.push(headers.get("authorization") ?? "");
+            expect(headers.get("chatgpt-account-id")).toBe("acct_1");
+            // Second turn triggers a server-side 401 so engine must force-refresh once and retry.
+            if (openAiCodexCalls === 2) {
+              return new Response(JSON.stringify({ error: { message: "Token revoked" } }), {
+                status: 401,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({ type: "response.output_text.delta", delta: `Codex reply #${openAiCodexCalls}` })}\n\n`,
+              `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
+            ]);
+          }
+
+          if (url.endsWith("/models/claude-sonnet-4.6/policy")) {
+            copilotPolicyCalls += 1;
+            return new Response(null, { status: 200 });
+          }
+
+          if (url === "https://api.individual.githubcopilot.com/chat/completions") {
+            copilotChatCalls += 1;
+            expect(headers.get("authorization")).toBe("Bearer copilot_tok_live");
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: "Copilot ok" }, finish_reason: "stop" }],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          throw new Error(`Unexpected fetch URL: ${url}`);
+        }) as typeof fetch;
+
+        const persistence = createMemoryMobileHostPersistence();
+        const config = createDefaultMobileHostConfig({
+          providers: {
+            openai: {
+              enabled: true,
+              authMode: "oauth",
+              oauth: {
+                accessToken: jwtExpired,
+                refreshToken: "rt_initial",
+                expiresAt: clockMs - 1_000,
+                accountId: "acct_1",
+                email: "dev@example.com",
+                obtainedAt: clockMs - 3_600_000,
+              },
+            },
+            copilot: {
+              enabled: true,
+              authMode: "oauth",
+              oauth: {
+                accessToken: "copilot_tok_live",
+                refreshToken: "gho_refresh",
+                expiresAt: clockMs + 3_600_000,
+                apiBaseUrl: "https://api.individual.githubcopilot.com",
+                obtainedAt: clockMs,
+              },
+            },
+          },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence,
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({
+          store,
+          fetchFn: fakeFetch,
+          now: () => clockMs,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        // Verify ServerConfig reports OAuth auth metadata and updated unavailableReason.
+        const serverConfig = engine.buildServerConfig();
+        const openAiServerProvider = serverConfig.providers.find(
+          (p) => p.instanceId === mobileHostProviderInstanceId("openai"),
+        );
+        expect(openAiServerProvider?.auth).toEqual({
+          status: "authenticated",
+          type: "oauth",
+          label: "ChatGPT Plus / Pro",
+          email: "dev@example.com",
+        });
+        const geminiServerProvider = serverConfig.providers.find(
+          (p) => p.instanceId === mobileHostProviderInstanceId("gemini"),
+        );
+        expect(geminiServerProvider?.unavailableReason).toBe(
+          "Connect a subscription or API key in This device settings.",
+        );
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // Turn 1: Expired token auto-refreshes before calling Codex Responses API.
+          const openAiThreadId = ThreadId.make("thread:oauth-openai");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:oauth-1"),
+            threadId: openAiThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "OAuth test",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:oauth-1"),
+              text: "Hello Codex",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(openAiThreadId));
+          expect(openAiRefreshCalls).toBe(1);
+          expect(store.config.providers.openai.oauth?.refreshToken).toBe("rt_rotated_1");
+
+          // Turn 2: Token looks valid locally, server returns 401 -> force-refreshes once & retries cleanly.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:oauth-2"),
+            threadId: openAiThreadId,
+            messageId: MessageId.make("msg:oauth-2"),
+            text: "Follow up",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(openAiThreadId));
+
+          expect(openAiRefreshCalls).toBe(2);
+          expect(openAiCodexCalls).toBe(3);
+          expect(seenAuthHeaders).toEqual([
+            `Bearer ${jwtRefreshed1}`,
+            `Bearer ${jwtRefreshed1}`,
+            `Bearer ${jwtRefreshed2}`,
+          ]);
+          const proj = yield* session.client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+            threadId: openAiThreadId,
+          });
+          expect(proj.messages.filter((m) => m.role === "assistant").map((m) => m.text)).toEqual([
+            "Codex reply #1",
+            "Codex reply #3",
+          ]);
+
+          // Verify rotated token was persisted to SecureStore.
+          const reloadedStore = new MobileHostStore({ persistence });
+          yield* Effect.promise(() => reloadedStore.load());
+          expect(reloadedStore.config.providers.openai.oauth?.refreshToken).toBe("rt_rotated_2");
+          expect(reloadedStore.config.providers.openai.oauth?.accessToken).toBe(jwtRefreshed2);
+
+          // Copilot turn calls model policy enablement best-effort once.
+          const copilotThreadId = ThreadId.make("thread:oauth-copilot");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:copilot-1"),
+            threadId: copilotThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Copilot test",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("copilot"),
+              model: "claude-sonnet-4.6",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:copilot-1"),
+              text: "Hi Copilot",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(copilotThreadId));
+          expect(copilotPolicyCalls).toBe(1);
+          expect(copilotChatCalls).toBe(1);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
 });

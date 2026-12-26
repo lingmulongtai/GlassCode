@@ -6,7 +6,20 @@ import {
   testMobileProviderConnection,
   type TestMobileProviderConnectionResult,
 } from "./llmStreamClient";
-import { MobileHostEngine } from "./mobileHostEngine";
+import { MobileHostEngine, type MobileHostSystemMonitorProvider } from "./mobileHostEngine";
+import {
+  completeAnthropicPkceAuth,
+  completeOpenRouterPkceAuth,
+  createMobileHostOAuthRefresher,
+  isMobileHostOAuthExpired,
+  pollMobileHostDeviceAuth,
+  startAnthropicPkceAuth,
+  startMobileHostDeviceAuth,
+  startOpenRouterPkceAuth,
+  type AnthropicPkceAuthSession,
+  type MobileHostDeviceOAuthProviderId,
+  type OpenRouterPkceAuthSession,
+} from "./mobileHostOAuth";
 import {
   MobileHostStore,
   createExpoMobileHostPersistence,
@@ -25,12 +38,16 @@ import {
   buildMobileHostPairingUrl,
   createDefaultMobileHostConfig,
   generateMobileHostPairingCode,
+  getMobileHostEffectiveAuthMode,
   getMobileHostSelectedModelSlug,
+  hasMobileHostOAuthCredential,
   isMobileHostProviderConfigured,
   type MobileHostApprovalMode,
+  type MobileHostAuthMode,
   type MobileHostConfig,
   type MobileHostDeviceKind,
   type MobileHostNetworkInfo,
+  type MobileHostOAuthCredential,
   type MobileHostPlatform,
   type MobileHostProviderId,
   type MobileHostServerStatus,
@@ -46,12 +63,50 @@ export interface MobileHostLanPairingUrl {
   readonly url: string;
 }
 
+export type MobileHostActiveOAuthFlow =
+  | {
+      readonly kind: "device_code";
+      readonly providerId: MobileHostDeviceOAuthProviderId;
+      readonly status: "starting" | "waiting" | "completing";
+      readonly userCode: string;
+      readonly verificationUri: string;
+      readonly verificationUriComplete?: string | undefined;
+      readonly enterpriseDomain?: string | undefined;
+      readonly expiresAtMs: number;
+    }
+  | {
+      readonly kind: "pkce_copy_code";
+      readonly providerId: "anthropic";
+      readonly status: "waiting" | "completing";
+      readonly authorizeUrl: string;
+      readonly redirectUri: string;
+    }
+  | {
+      readonly kind: "pkce_redirect";
+      readonly providerId: "openrouter";
+      readonly status: "waiting" | "completing";
+      readonly authorizeUrl: string;
+      readonly callbackUrl: string;
+    };
+
+export interface MobileHostOAuthActionResult {
+  readonly ok: boolean;
+  readonly error?: string | undefined;
+  readonly flow?: MobileHostActiveOAuthFlow | undefined;
+}
+
 export interface MobileHostControllerState {
   readonly ready: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly config: MobileHostConfig;
   readonly apiKeyPresence: Readonly<Record<MobileHostProviderId, boolean>>;
+  readonly oauthPresence: Readonly<Record<MobileHostProviderId, boolean>>;
+  readonly activeOAuthFlow: MobileHostActiveOAuthFlow | null;
+  readonly oauthError: {
+    readonly providerId: MobileHostProviderId;
+    readonly message: string;
+  } | null;
   readonly configuredProviderCount: number;
   readonly accessibilityEnabled: boolean;
   readonly serverStatus: MobileHostServerStatus;
@@ -73,6 +128,9 @@ export interface SaveMobileHostProviderPatch {
   readonly enabled?: boolean | undefined;
   readonly apiKey?: string | undefined;
   readonly clearApiKey?: boolean | undefined;
+  readonly authMode?: MobileHostAuthMode | undefined;
+  readonly oauth?: MobileHostOAuthCredential | null | undefined;
+  readonly clearOAuth?: boolean | undefined;
   readonly baseUrl?: string | undefined;
   readonly defaultModel?: string | undefined;
   readonly customModelSlug?: string | undefined;
@@ -125,8 +183,10 @@ export interface MobileHostControllerDeps {
   ) => Promise<{ readonly ok: boolean; readonly error: string | null }>;
   readonly emitManualConnectionWakeup: () => Promise<void> | void;
   readonly requestAndroidNotificationPermission?: (() => Promise<void>) | undefined;
+  readonly systemMonitorProvider?: MobileHostSystemMonitorProvider | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly now?: (() => number) | undefined;
+  readonly sleepFn?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined;
   readonly resolveMessage?: ((message: string | Msg) => Promise<string>) | undefined;
 }
 
@@ -141,6 +201,19 @@ export interface MobileHostController {
     providerId: MobileHostProviderId,
     patch: SaveMobileHostProviderPatch,
   ) => Promise<void>;
+  readonly startProviderOAuth: (
+    providerId: MobileHostProviderId,
+    options?: {
+      readonly enterpriseDomain?: string | undefined;
+      readonly callbackUrl?: string | undefined;
+    },
+  ) => Promise<MobileHostOAuthActionResult>;
+  readonly completeProviderOAuthCode: (
+    providerId: "anthropic" | "openrouter",
+    rawInput: string,
+  ) => Promise<MobileHostOAuthActionResult>;
+  readonly cancelProviderOAuth: () => void;
+  readonly signOutProviderOAuth: (providerId: MobileHostProviderId) => Promise<void>;
   readonly testProvider: (
     providerId: MobileHostProviderId,
     override?: TestMobileHostProviderOverride,
@@ -166,6 +239,18 @@ const EMPTY_NETWORK_INFO: MobileHostNetworkInfo = {
 
 const MIN_LAN_PORT = 1024;
 const MAX_LAN_PORT = 65535;
+const DEFAULT_OPENROUTER_CALLBACK_URL = "glasscode://oauth/openrouter";
+
+function isDeviceOAuthProvider(
+  providerId: MobileHostProviderId,
+): providerId is MobileHostDeviceOAuthProviderId {
+  return (
+    providerId === "openai" ||
+    providerId === "copilot" ||
+    providerId === "xai" ||
+    providerId === "kimi"
+  );
+}
 
 async function defaultResolveMessage(message: string | Msg): Promise<string> {
   const m = await getMessages();
@@ -176,11 +261,29 @@ function buildApiKeyPresence(
   config: MobileHostConfig,
 ): Readonly<Record<MobileHostProviderId, boolean>> {
   return {
-    gemini: config.providers.gemini.apiKey.trim().length > 0,
     openai: config.providers.openai.apiKey.trim().length > 0,
     anthropic: config.providers.anthropic.apiKey.trim().length > 0,
+    copilot: config.providers.copilot.apiKey.trim().length > 0,
+    gemini: config.providers.gemini.apiKey.trim().length > 0,
+    xai: config.providers.xai.apiKey.trim().length > 0,
+    kimi: config.providers.kimi.apiKey.trim().length > 0,
     openrouter: config.providers.openrouter.apiKey.trim().length > 0,
     custom: config.providers.custom.apiKey.trim().length > 0,
+  };
+}
+
+function buildOAuthPresence(
+  config: MobileHostConfig,
+): Readonly<Record<MobileHostProviderId, boolean>> {
+  return {
+    openai: hasMobileHostOAuthCredential(config.providers.openai),
+    anthropic: hasMobileHostOAuthCredential(config.providers.anthropic),
+    copilot: hasMobileHostOAuthCredential(config.providers.copilot),
+    gemini: hasMobileHostOAuthCredential(config.providers.gemini),
+    xai: hasMobileHostOAuthCredential(config.providers.xai),
+    kimi: hasMobileHostOAuthCredential(config.providers.kimi),
+    openrouter: hasMobileHostOAuthCredential(config.providers.openrouter),
+    custom: hasMobileHostOAuthCredential(config.providers.custom),
   };
 }
 
@@ -275,6 +378,14 @@ function buildEngineDirectEndpoints(
 
 function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
   const loadNative = () => import("../../native/mobileHost");
+  const loadDeviceMonitor = () => import("../../native/deviceMonitor");
+
+  const systemMonitorProvider: MobileHostSystemMonitorProvider = {
+    readSample: async () => (await loadDeviceMonitor()).readClientDeviceSystemSample(),
+    readHistory: async () => (await loadDeviceMonitor()).readClientDeviceHistory(),
+    ensureHistoryRecording: async () =>
+      (await loadDeviceMonitor()).ensureClientDeviceHistoryRecording(),
+  };
 
   const native: MobileHostNativeAdapter = {
     isAvailable: () => true,
@@ -308,6 +419,7 @@ function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
   return {
     persistence: createExpoMobileHostPersistence(),
     native,
+    systemMonitorProvider,
     detectDeviceInfo: async () => {
       try {
         const rn = await import("react-native");
@@ -426,6 +538,14 @@ export function createMobileHostController(
   let accessibilityEnabled = false;
   let serverStatus: MobileHostServerStatus = EMPTY_SERVER_STATUS;
   let networkInfo: MobileHostNetworkInfo = EMPTY_NETWORK_INFO;
+  let activeOAuthFlow: MobileHostActiveOAuthFlow | null = null;
+  let oauthError: { readonly providerId: MobileHostProviderId; readonly message: string } | null =
+    null;
+  let oauthFlowGeneration = 0;
+  let activeOAuthAbortController: AbortController | null = null;
+  let activeAnthropicPkceSession: AnthropicPkceAuthSession | null = null;
+  let activeOpenRouterPkceSession: OpenRouterPkceAuthSession | null = null;
+  const oauthRefresher = createMobileHostOAuthRefresher();
 
   const listeners = new Set<() => void>();
 
@@ -438,6 +558,9 @@ export function createMobileHostController(
       error,
       config,
       apiKeyPresence: buildApiKeyPresence(config),
+      oauthPresence: buildOAuthPresence(config),
+      activeOAuthFlow,
+      oauthError,
       configuredProviderCount: countConfiguredProviders(config),
       accessibilityEnabled,
       serverStatus,
@@ -495,6 +618,7 @@ export function createMobileHostController(
     const nextEngine = new MobileHostEngine({
       store,
       automationBackend,
+      systemMonitorProvider: deps.systemMonitorProvider,
       fetchFn: deps.fetchFn,
       now: deps.now,
       getNetworkInfo: () => deps.native.getNetworkInfo(),
@@ -709,6 +833,12 @@ export function createMobileHostController(
       unsubShell = null;
       unsubConfig?.();
       unsubConfig = null;
+      oauthFlowGeneration += 1;
+      activeOAuthAbortController?.abort();
+      activeOAuthAbortController = null;
+      activeAnthropicPkceSession = null;
+      activeOpenRouterPkceSession = null;
+      activeOAuthFlow = null;
       detachNativeBridge();
       if (serverStatus.running) {
         void deps.native.stopServer().catch(() => undefined);
@@ -813,11 +943,15 @@ export function createMobileHostController(
           : patch.apiKey !== undefined
             ? patch.apiKey.trim()
             : existing.apiKey;
+      const nextOAuth =
+        patch.clearOAuth === true ? null : patch.oauth !== undefined ? patch.oauth : existing.oauth;
       const nextBaseUrl =
         patch.baseUrl !== undefined
           ? patch.baseUrl.trim() ||
             (providerId === "custom" ? "" : MOBILE_HOST_PROVIDER_META[providerId].defaultBaseUrl)
-          : existing.baseUrl;
+          : nextOAuth?.apiBaseUrl && (patch.oauth !== undefined || patch.authMode === "oauth")
+            ? nextOAuth.apiBaseUrl
+            : existing.baseUrl;
       const rawCustomModel =
         patch.customModelSlug !== undefined
           ? patch.customModelSlug
@@ -827,13 +961,45 @@ export function createMobileHostController(
       const nextCustomModel =
         rawCustomModel !== undefined ? rawCustomModel.trim() || undefined : existing.customModel;
 
+      let nextAuthMode = existing.authMode;
+      if (patch.authMode !== undefined) {
+        nextAuthMode = patch.authMode;
+      } else if (patch.oauth !== undefined && patch.oauth !== null) {
+        nextAuthMode = "oauth";
+      } else if (patch.apiKey !== undefined && nextApiKey.length > 0) {
+        nextAuthMode = "apiKey";
+      } else if (patch.clearOAuth === true || patch.oauth === null) {
+        nextAuthMode = nextApiKey.length > 0 ? "apiKey" : existing.authMode;
+      } else if (
+        patch.clearApiKey === true &&
+        nextOAuth &&
+        (nextOAuth.accessToken.trim().length > 0 || nextOAuth.refreshToken.trim().length > 0)
+      ) {
+        nextAuthMode = "oauth";
+      }
+
+      const candidateConfig = {
+        ...existing,
+        apiKey: nextApiKey,
+        oauth: nextOAuth,
+        authMode: nextAuthMode,
+        baseUrl: nextBaseUrl,
+        customModel: nextCustomModel,
+      };
+      const effectiveAuthMode = getMobileHostEffectiveAuthMode(candidateConfig);
+      const hasOAuth = hasMobileHostOAuthCredential(candidateConfig);
+
       let nextEnabled = existing.enabled;
       if (patch.enabled !== undefined) {
         nextEnabled = patch.enabled;
-      } else if (patch.clearApiKey === true && providerId !== "custom") {
-        nextEnabled = false;
       } else if (patch.apiKey !== undefined && nextApiKey.length > 0) {
         nextEnabled = true;
+      } else if (patch.oauth !== undefined && hasOAuth) {
+        nextEnabled = true;
+      } else if (patch.clearApiKey === true && providerId !== "custom") {
+        nextEnabled = effectiveAuthMode === "oauth" && hasOAuth;
+      } else if ((patch.clearOAuth === true || patch.oauth === null) && providerId !== "custom") {
+        nextEnabled = effectiveAuthMode === "apiKey" && nextApiKey.length > 0;
       } else if (
         providerId === "custom" &&
         patch.baseUrl !== undefined &&
@@ -847,11 +1013,448 @@ export function createMobileHostController(
         providers: {
           ...current.providers,
           [providerId]: {
-            ...existing,
+            ...candidateConfig,
             enabled: nextEnabled,
-            apiKey: nextApiKey,
-            baseUrl: nextBaseUrl,
-            customModel: nextCustomModel,
+          },
+        },
+      };
+    });
+
+    await store.save();
+    emit();
+  };
+
+  const abortActiveOAuthInternal = () => {
+    oauthFlowGeneration += 1;
+    activeOAuthAbortController?.abort();
+    activeOAuthAbortController = null;
+    activeAnthropicPkceSession = null;
+    activeOpenRouterPkceSession = null;
+  };
+
+  const cancelProviderOAuth = (): void => {
+    abortActiveOAuthInternal();
+    if (activeOAuthFlow !== null || oauthError !== null) {
+      activeOAuthFlow = null;
+      oauthError = null;
+      emit();
+    }
+  };
+
+  const startProviderOAuth = async (
+    providerId: MobileHostProviderId,
+    options?: {
+      readonly enterpriseDomain?: string | undefined;
+      readonly callbackUrl?: string | undefined;
+    },
+  ): Promise<MobileHostOAuthActionResult> => {
+    await ensureReady();
+    if (disposed) {
+      return {
+        ok: false,
+        error: await resolveMessage(msg("Sign-in cancelled.")),
+      };
+    }
+
+    abortActiveOAuthInternal();
+    const flowGen = oauthFlowGeneration;
+    oauthError = null;
+
+    if (isDeviceOAuthProvider(providerId)) {
+      const abortController = new AbortController();
+      activeOAuthAbortController = abortController;
+      const nowMs = deps.now ? deps.now() : Date.now();
+      const enterpriseDomain = options?.enterpriseDomain?.trim() || undefined;
+      activeOAuthFlow = {
+        kind: "device_code",
+        providerId,
+        status: "starting",
+        userCode: "",
+        verificationUri: "",
+        ...(enterpriseDomain !== undefined ? { enterpriseDomain } : {}),
+        expiresAtMs: nowMs,
+      };
+      emit();
+
+      try {
+        const deviceSession = await startMobileHostDeviceAuth(providerId, {
+          fetchFn: deps.fetchFn,
+          signal: abortController.signal,
+          now: deps.now,
+          enterpriseDomain,
+        });
+        if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+          return {
+            ok: false,
+            error: await resolveMessage(msg("Sign-in cancelled.")),
+          };
+        }
+        const currentNow = deps.now ? deps.now() : Date.now();
+        const flow: MobileHostActiveOAuthFlow = {
+          kind: "device_code",
+          providerId,
+          status: "waiting",
+          userCode: deviceSession.userCode,
+          verificationUri: deviceSession.verificationUri,
+          ...(deviceSession.verificationUriComplete !== undefined
+            ? { verificationUriComplete: deviceSession.verificationUriComplete }
+            : {}),
+          ...(deviceSession.enterpriseDomain !== undefined
+            ? { enterpriseDomain: deviceSession.enterpriseDomain }
+            : {}),
+          expiresAtMs: currentNow + deviceSession.expiresInSeconds * 1000,
+        };
+        activeOAuthFlow = flow;
+        emit();
+
+        void (async () => {
+          try {
+            const credential = await pollMobileHostDeviceAuth(deviceSession, {
+              fetchFn: deps.fetchFn,
+              signal: abortController.signal,
+              now: deps.now,
+              sleepFn: deps.sleepFn,
+            });
+            if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+              return;
+            }
+            if (activeOAuthFlow?.kind === "device_code") {
+              activeOAuthFlow = { ...activeOAuthFlow, status: "completing" };
+              emit();
+            }
+            store.updateConfig((current) => ({
+              ...current,
+              providers: {
+                ...current.providers,
+                [providerId]: {
+                  ...current.providers[providerId],
+                  enabled: true,
+                  authMode: "oauth",
+                  oauth: credential,
+                  ...(credential.apiBaseUrl ? { baseUrl: credential.apiBaseUrl } : {}),
+                },
+              },
+            }));
+            await store.save();
+            if (disposed || flowGen !== oauthFlowGeneration) {
+              return;
+            }
+            activeOAuthAbortController = null;
+            activeOAuthFlow = null;
+            oauthError = null;
+            if (store.config.enabled) {
+              await ensureEngineRunning();
+            }
+            emit();
+          } catch (caught) {
+            if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+              return;
+            }
+            const message =
+              caught instanceof Error && caught.message.length > 0
+                ? caught.message
+                : await resolveMessage(msg("Sign-in failed."));
+            activeOAuthAbortController = null;
+            activeOAuthFlow = null;
+            oauthError = { providerId, message };
+            emit();
+          }
+        })();
+
+        return { ok: true, flow };
+      } catch (caught) {
+        if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+          return {
+            ok: false,
+            error: await resolveMessage(msg("Sign-in cancelled.")),
+          };
+        }
+        const message =
+          caught instanceof Error && caught.message.length > 0
+            ? caught.message
+            : await resolveMessage(msg("Could not start sign-in."));
+        activeOAuthAbortController = null;
+        activeOAuthFlow = null;
+        oauthError = { providerId, message };
+        emit();
+        return { ok: false, error: message };
+      }
+    }
+
+    if (providerId === "anthropic") {
+      try {
+        const session = startAnthropicPkceAuth();
+        activeAnthropicPkceSession = session;
+        const flow: MobileHostActiveOAuthFlow = {
+          kind: "pkce_copy_code",
+          providerId: "anthropic",
+          status: "waiting",
+          authorizeUrl: session.authorizeUrl,
+          redirectUri: session.redirectUri,
+        };
+        activeOAuthFlow = flow;
+        emit();
+        return { ok: true, flow };
+      } catch (caught) {
+        const message =
+          caught instanceof Error && caught.message.length > 0
+            ? caught.message
+            : await resolveMessage(msg("Could not start sign-in."));
+        activeOAuthFlow = null;
+        oauthError = { providerId, message };
+        emit();
+        return { ok: false, error: message };
+      }
+    }
+
+    if (providerId === "openrouter") {
+      try {
+        const callbackUrl = options?.callbackUrl?.trim() || DEFAULT_OPENROUTER_CALLBACK_URL;
+        const session = startOpenRouterPkceAuth(callbackUrl);
+        activeOpenRouterPkceSession = session;
+        const flow: MobileHostActiveOAuthFlow = {
+          kind: "pkce_redirect",
+          providerId: "openrouter",
+          status: "waiting",
+          authorizeUrl: session.authorizeUrl,
+          callbackUrl: session.callbackUrl,
+        };
+        activeOAuthFlow = flow;
+        emit();
+        return { ok: true, flow };
+      } catch (caught) {
+        const message =
+          caught instanceof Error && caught.message.length > 0
+            ? caught.message
+            : await resolveMessage(msg("Could not start sign-in."));
+        activeOAuthFlow = null;
+        oauthError = { providerId, message };
+        emit();
+        return { ok: false, error: message };
+      }
+    }
+
+    const unsupportedMessage = await resolveMessage(
+      msg("Subscription sign-in is not supported for this provider."),
+    );
+    activeOAuthFlow = null;
+    oauthError = { providerId, message: unsupportedMessage };
+    emit();
+    return { ok: false, error: unsupportedMessage };
+  };
+
+  const completeProviderOAuthCode = async (
+    providerId: "anthropic" | "openrouter",
+    rawInput: string,
+  ): Promise<MobileHostOAuthActionResult> => {
+    await ensureReady();
+    if (disposed) {
+      return {
+        ok: false,
+        error: await resolveMessage(msg("Sign-in cancelled.")),
+      };
+    }
+
+    if (providerId === "anthropic") {
+      const session = activeAnthropicPkceSession;
+      if (
+        !session ||
+        activeOAuthFlow?.kind !== "pkce_copy_code" ||
+        activeOAuthFlow.providerId !== "anthropic"
+      ) {
+        const message = await resolveMessage(
+          msg("No active sign-in session. Start sign-in again."),
+        );
+        oauthError = { providerId, message };
+        emit();
+        return { ok: false, error: message };
+      }
+      const flowGen = oauthFlowGeneration;
+      const abortController = new AbortController();
+      activeOAuthAbortController = abortController;
+      activeOAuthFlow = { ...activeOAuthFlow, status: "completing" };
+      oauthError = null;
+      emit();
+
+      try {
+        const credential = await completeAnthropicPkceAuth(session, rawInput, {
+          fetchFn: deps.fetchFn,
+          signal: abortController.signal,
+          now: deps.now,
+        });
+        if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+          return {
+            ok: false,
+            error: await resolveMessage(msg("Sign-in cancelled.")),
+          };
+        }
+        store.updateConfig((current) => ({
+          ...current,
+          providers: {
+            ...current.providers,
+            anthropic: {
+              ...current.providers.anthropic,
+              enabled: true,
+              authMode: "oauth",
+              oauth: credential,
+            },
+          },
+        }));
+        await store.save();
+        if (disposed || flowGen !== oauthFlowGeneration) {
+          return {
+            ok: false,
+            error: await resolveMessage(msg("Sign-in cancelled.")),
+          };
+        }
+        activeAnthropicPkceSession = null;
+        activeOAuthAbortController = null;
+        activeOAuthFlow = null;
+        oauthError = null;
+        if (store.config.enabled) {
+          await ensureEngineRunning();
+        }
+        emit();
+        return { ok: true };
+      } catch (caught) {
+        if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+          return {
+            ok: false,
+            error: await resolveMessage(msg("Sign-in cancelled.")),
+          };
+        }
+        const message =
+          caught instanceof Error && caught.message.length > 0
+            ? caught.message
+            : await resolveMessage(msg("Could not complete sign-in."));
+        activeOAuthAbortController = null;
+        activeOAuthFlow = {
+          kind: "pkce_copy_code",
+          providerId: "anthropic",
+          status: "waiting",
+          authorizeUrl: session.authorizeUrl,
+          redirectUri: session.redirectUri,
+        };
+        oauthError = { providerId, message };
+        emit();
+        return { ok: false, error: message };
+      }
+    }
+
+    const session = activeOpenRouterPkceSession;
+    if (
+      !session ||
+      activeOAuthFlow?.kind !== "pkce_redirect" ||
+      activeOAuthFlow.providerId !== "openrouter"
+    ) {
+      const message = await resolveMessage(msg("No active sign-in session. Start sign-in again."));
+      oauthError = { providerId, message };
+      emit();
+      return { ok: false, error: message };
+    }
+    const flowGen = oauthFlowGeneration;
+    const abortController = new AbortController();
+    activeOAuthAbortController = abortController;
+    activeOAuthFlow = { ...activeOAuthFlow, status: "completing" };
+    oauthError = null;
+    emit();
+
+    try {
+      const { apiKey } = await completeOpenRouterPkceAuth(session, rawInput, {
+        fetchFn: deps.fetchFn,
+        signal: abortController.signal,
+        now: deps.now,
+      });
+      if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+        return {
+          ok: false,
+          error: await resolveMessage(msg("Sign-in cancelled.")),
+        };
+      }
+      store.updateConfig((current) => ({
+        ...current,
+        providers: {
+          ...current.providers,
+          openrouter: {
+            ...current.providers.openrouter,
+            enabled: true,
+            authMode: "apiKey",
+            apiKey,
+          },
+        },
+      }));
+      await store.save();
+      if (disposed || flowGen !== oauthFlowGeneration) {
+        return {
+          ok: false,
+          error: await resolveMessage(msg("Sign-in cancelled.")),
+        };
+      }
+      activeOpenRouterPkceSession = null;
+      activeOAuthAbortController = null;
+      activeOAuthFlow = null;
+      oauthError = null;
+      if (store.config.enabled) {
+        await ensureEngineRunning();
+      }
+      emit();
+      return { ok: true };
+    } catch (caught) {
+      if (disposed || flowGen !== oauthFlowGeneration || abortController.signal.aborted) {
+        return {
+          ok: false,
+          error: await resolveMessage(msg("Sign-in cancelled.")),
+        };
+      }
+      const message =
+        caught instanceof Error && caught.message.length > 0
+          ? caught.message
+          : await resolveMessage(msg("Could not complete sign-in."));
+      activeOAuthAbortController = null;
+      activeOAuthFlow = {
+        kind: "pkce_redirect",
+        providerId: "openrouter",
+        status: "waiting",
+        authorizeUrl: session.authorizeUrl,
+        callbackUrl: session.callbackUrl,
+      };
+      oauthError = { providerId, message };
+      emit();
+      return { ok: false, error: message };
+    }
+  };
+
+  const signOutProviderOAuth = async (providerId: MobileHostProviderId): Promise<void> => {
+    await ensureReady();
+    if (disposed) return;
+    if (activeOAuthFlow?.providerId === providerId) {
+      abortActiveOAuthInternal();
+      activeOAuthFlow = null;
+    }
+    if (oauthError?.providerId === providerId) {
+      oauthError = null;
+    }
+
+    store.updateConfig((current) => {
+      const existing = current.providers[providerId];
+      const hasApiKey = existing.apiKey.trim().length > 0;
+      const canFallbackToApiKey = !MOBILE_HOST_PROVIDER_META[providerId].oauthOnly && hasApiKey;
+      return {
+        ...current,
+        providers: {
+          ...current.providers,
+          [providerId]: {
+            ...existing,
+            oauth: null,
+            authMode: canFallbackToApiKey
+              ? "apiKey"
+              : existing.authMode === "oauth"
+                ? "apiKey"
+                : existing.authMode,
+            enabled: canFallbackToApiKey,
+            ...(providerId === "copilot"
+              ? { baseUrl: MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl }
+              : {}),
           },
         },
       };
@@ -868,16 +1471,105 @@ export function createMobileHostController(
     await ensureReady();
     const providerCfg = store.config.providers[providerId];
     const meta = MOBILE_HOST_PROVIDER_META[providerId];
+    const hasOverrideApiKey = override?.apiKey !== undefined;
+    const effectiveAuthMode = hasOverrideApiKey
+      ? "apiKey"
+      : getMobileHostEffectiveAuthMode(providerCfg);
+    const model =
+      override?.model !== undefined && override.model.trim().length > 0
+        ? override.model.trim()
+        : getMobileHostSelectedModelSlug(providerCfg);
+
+    if (effectiveAuthMode === "oauth") {
+      let cred = providerCfg.oauth;
+      if (!cred || !hasMobileHostOAuthCredential(providerCfg)) {
+        return {
+          ok: false,
+          latencyMs: 0,
+          error: await resolveMessage(msg("Sign in to your subscription first.")),
+        };
+      }
+      const nowMs = deps.now ? deps.now() : Date.now();
+      let token = cred.accessToken;
+      let resolvedBaseUrl = cred.apiBaseUrl ?? providerCfg.baseUrl;
+      let accountId = cred.accountId;
+
+      if (engine !== null) {
+        try {
+          const resolved = await engine.resolveProviderAuth(providerId);
+          token = resolved.token;
+          resolvedBaseUrl = resolved.baseUrl;
+          accountId = resolved.accountId;
+        } catch (caught) {
+          return {
+            ok: false,
+            latencyMs: 0,
+            error:
+              caught instanceof Error && caught.message.length > 0
+                ? caught.message
+                : await resolveMessage(msg("Could not refresh subscription token.")),
+          };
+        }
+      } else if (
+        (!cred.accessToken || isMobileHostOAuthExpired(cred, nowMs)) &&
+        cred.refreshToken
+      ) {
+        try {
+          cred = await oauthRefresher.refresh(providerId, cred, {
+            fetchFn: deps.fetchFn,
+            now: deps.now,
+            onRefreshed: async (nextCred) => {
+              store.updateConfig((current) => ({
+                ...current,
+                providers: {
+                  ...current.providers,
+                  [providerId]: {
+                    ...current.providers[providerId],
+                    oauth: nextCred,
+                    ...(nextCred.apiBaseUrl ? { baseUrl: nextCred.apiBaseUrl } : {}),
+                  },
+                },
+              }));
+              await store.save().catch(() => undefined);
+            },
+          });
+          token = cred.accessToken;
+          resolvedBaseUrl = cred.apiBaseUrl ?? providerCfg.baseUrl;
+          accountId = cred.accountId;
+        } catch (caught) {
+          return {
+            ok: false,
+            latencyMs: 0,
+            error:
+              caught instanceof Error && caught.message.length > 0
+                ? caught.message
+                : await resolveMessage(msg("Could not refresh subscription token.")),
+          };
+        }
+      }
+
+      const baseUrl =
+        override?.baseUrl !== undefined
+          ? override.baseUrl.trim() || resolvedBaseUrl || meta.defaultBaseUrl
+          : resolvedBaseUrl?.trim() || meta.defaultBaseUrl;
+
+      return await testMobileProviderConnection({
+        provider: providerId,
+        authMode: "oauth",
+        apiKey: token,
+        ...(accountId !== undefined ? { oauthAccountId: accountId } : {}),
+        baseUrl,
+        model,
+        fetchFn: deps.fetchFn,
+      });
+    }
+
     const apiKey =
       override?.apiKey !== undefined ? override.apiKey.trim() : providerCfg.apiKey.trim();
     const baseUrl =
       override?.baseUrl !== undefined
         ? override.baseUrl.trim() || meta.defaultBaseUrl
         : providerCfg.baseUrl?.trim() || meta.defaultBaseUrl;
-    const model =
-      override?.model !== undefined && override.model.trim().length > 0
-        ? override.model.trim()
-        : getMobileHostSelectedModelSlug(providerCfg);
 
     if (meta.requiresApiKey && apiKey.length === 0) {
       return {
@@ -897,6 +1589,7 @@ export function createMobileHostController(
 
     return await testMobileProviderConnection({
       provider: providerId,
+      authMode: "apiKey",
       apiKey,
       baseUrl,
       model,
@@ -1049,6 +1742,10 @@ export function createMobileHostController(
     setEnabled,
     updateDeviceMeta,
     saveProviderConfig,
+    startProviderOAuth,
+    completeProviderOAuthCode,
+    cancelProviderOAuth,
+    signOutProviderOAuth,
     testProvider,
     setPhoneAutomation,
     openAccessibilitySettings,
@@ -1096,6 +1793,31 @@ export function saveMobileHostProviderConfig(
   patch: SaveMobileHostProviderPatch,
 ): Promise<void> {
   return getDefaultController().saveProviderConfig(providerId, patch);
+}
+
+export function startMobileHostProviderOAuth(
+  providerId: MobileHostProviderId,
+  options?: {
+    readonly enterpriseDomain?: string | undefined;
+    readonly callbackUrl?: string | undefined;
+  },
+): Promise<MobileHostOAuthActionResult> {
+  return getDefaultController().startProviderOAuth(providerId, options);
+}
+
+export function completeMobileHostProviderOAuthCode(
+  providerId: "anthropic" | "openrouter",
+  rawInput: string,
+): Promise<MobileHostOAuthActionResult> {
+  return getDefaultController().completeProviderOAuthCode(providerId, rawInput);
+}
+
+export function cancelMobileHostProviderOAuth(): void {
+  getDefaultController().cancelProviderOAuth();
+}
+
+export function signOutMobileHostProviderOAuth(providerId: MobileHostProviderId): Promise<void> {
+  return getDefaultController().signOutProviderOAuth(providerId);
 }
 
 export function testMobileHostProvider(

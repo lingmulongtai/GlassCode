@@ -6,6 +6,7 @@ import {
   type MobileHostControllerDeps,
   type MobileHostNativeAdapter,
 } from "./mobileHostController";
+import { encodeBase64Url } from "./mobileHostOAuth";
 import {
   MobileHostStore,
   createMemoryMobileHostPersistence,
@@ -52,6 +53,8 @@ function createHarness(options?: {
   readonly platform?: MobileHostPlatform;
   readonly deviceKind?: MobileHostDeviceKind;
   readonly fetchFn?: typeof fetch;
+  readonly now?: () => number;
+  readonly sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }): FakeHarness {
   const persistence = options?.persistence ?? createMemoryMobileHostPersistence();
   const platform = options?.platform ?? "android";
@@ -173,6 +176,8 @@ function createHarness(options?: {
       }
     },
     fetchFn: options?.fetchFn,
+    now: options?.now,
+    sleepFn: options?.sleepFn,
   };
 
   harness.deps = deps;
@@ -519,6 +524,269 @@ describe("mobileHostController", () => {
       await controller.setLanServerEnabled(false);
       expect(harness.notificationPermissionRequestCount).toBe(1);
       expect(getActiveMobileHostEngine()?.buildServerConfig().directEndpoints ?? []).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("runs device-code OAuth polling, persists credentials, cancels cleanly, and signs out with API key fallback", async () => {
+    const makeJwt = (accountId: string, email: string) => {
+      const h = encodeBase64Url(new TextEncoder().encode(JSON.stringify({ alg: "none" })));
+      const p = encodeBase64Url(
+        new TextEncoder().encode(
+          JSON.stringify({
+            "https://api.openai.com/auth": { chatgpt_account_id: accountId },
+            email,
+          }),
+        ),
+      );
+      return `${h}.${p}.sig`;
+    };
+
+    let nowMs = 1_760_000_000_000;
+    let openAiPollCount = 0;
+    let releaseSecondPoll!: () => void;
+    const secondPollGate = new Promise<void>((resolve) => {
+      releaseSecondPoll = resolve;
+    });
+
+    const fakeFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://auth.openai.com/api/accounts/deviceauth/usercode") {
+        return Response.json({
+          device_auth_id: "dev_auth_1",
+          user_code: "ABCD-1234",
+          interval: 1,
+        });
+      }
+      if (url === "https://auth.openai.com/api/accounts/deviceauth/token") {
+        openAiPollCount += 1;
+        if (openAiPollCount === 1) {
+          return new Response(JSON.stringify({ error: "authorization_pending" }), { status: 403 });
+        }
+        await secondPollGate;
+        return Response.json({
+          authorization_code: "auth_code_99",
+          code_verifier: "verifier_99",
+        });
+      }
+      if (url === "https://auth.openai.com/oauth/token") {
+        return Response.json({
+          access_token: makeJwt("acct_codex_1", "pro@example.com"),
+          refresh_token: "rt_codex_1",
+          expires_in: 3600,
+        });
+      }
+      if (url === "https://github.com/login/device/code") {
+        return Response.json({
+          device_code: "gh_dev_1",
+          user_code: "GH-9999",
+          verification_uri: "https://github.com/login/device",
+          interval: 1,
+          expires_in: 900,
+        });
+      }
+      if (url === "https://github.com/login/oauth/access_token") {
+        return Response.json({ error: "authorization_pending" });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const harness = createHarness({
+      fetchFn: fakeFetch,
+      now: () => nowMs,
+      sleepFn: async (_ms, signal) => {
+        if (signal?.aborted) throw new Error("Login cancelled");
+        await Promise.resolve();
+      },
+    });
+    const controller = createMobileHostController(harness.deps);
+    const dispose = controller.install();
+
+    try {
+      await controller.setEnabled(true);
+      await controller.saveProviderConfig("openai", { apiKey: "sk-existing-fallback" });
+      expect(controller.getState().apiKeyPresence.openai).toBe(true);
+      expect(controller.getState().oauthPresence.openai).toBe(false);
+
+      const started = await controller.startProviderOAuth("openai");
+      expect(started.ok).toBe(true);
+      expect(started.flow?.kind).toBe("device_code");
+      if (started.flow?.kind === "device_code") {
+        expect(started.flow.userCode).toBe("ABCD-1234");
+        expect(started.flow.status).toBe("waiting");
+      }
+
+      const signedIn = new Promise<void>((resolve) => {
+        const unsub = controller.subscribe(() => {
+          if (
+            controller.getState().oauthPresence.openai &&
+            !controller.getState().activeOAuthFlow
+          ) {
+            unsub();
+            resolve();
+          }
+        });
+      });
+      releaseSecondPoll();
+      await signedIn;
+
+      const afterOAuth = controller.getState();
+      expect(afterOAuth.oauthPresence.openai).toBe(true);
+      expect(afterOAuth.config.providers.openai.authMode).toBe("oauth");
+      expect(afterOAuth.config.providers.openai.oauth?.email).toBe("pro@example.com");
+      expect(afterOAuth.oauthError).toBeNull();
+      expect(await harness.persistence.readSecret("provider-oauth.openai")).toContain("rt_codex_1");
+      expect(
+        getActiveMobileHostEngine()
+          ?.buildServerConfig()
+          .providers.find((p) => p.instanceId === "mobile_openai")?.auth.type,
+      ).toBe("oauth");
+
+      // Cancel active Copilot device-code flow cleanly without setting oauthError.
+      const copilotStart = await controller.startProviderOAuth("copilot");
+      expect(copilotStart.ok).toBe(true);
+      expect(controller.getState().activeOAuthFlow?.providerId).toBe("copilot");
+      controller.cancelProviderOAuth();
+      expect(controller.getState().activeOAuthFlow).toBeNull();
+      expect(controller.getState().oauthError).toBeNull();
+
+      // Signing out of OpenAI OAuth removes SecureStore OAuth token and falls back to saved API key.
+      await controller.signOutProviderOAuth("openai");
+      expect(controller.getState().oauthPresence.openai).toBe(false);
+      expect(controller.getState().config.providers.openai.authMode).toBe("apiKey");
+      expect(controller.getState().config.providers.openai.enabled).toBe(true);
+      expect(await harness.persistence.readSecret("provider-oauth.openai")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("supports Anthropic PKCE copy-code, OpenRouter PKCE redirect, and OAuth token refresh during testProvider", async () => {
+    let nowMs = 1_760_000_000_000;
+    let anthropicRefreshCalls = 0;
+    let anthropicMessageCalls = 0;
+
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+
+      if (url === "https://platform.claude.com/v1/oauth/token") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly grant_type?: string;
+          readonly refresh_token?: string;
+        };
+        if (body.grant_type === "authorization_code") {
+          return Response.json({
+            access_token: "sk-ant-oat-initial",
+            refresh_token: "rt_claude_1",
+            expires_in: 10,
+            account: { email_address: "claude@example.com" },
+          });
+        }
+        anthropicRefreshCalls += 1;
+        expect(body.refresh_token).toBe("rt_claude_1");
+        return Response.json({
+          access_token: "sk-ant-oat-refreshed",
+          refresh_token: "rt_claude_2",
+          expires_in: 3600,
+        });
+      }
+
+      if (url === "https://api.anthropic.com/v1/messages") {
+        anthropicMessageCalls += 1;
+        expect(headers.get("authorization")).toBe("Bearer sk-ant-oat-refreshed");
+        return new Response(
+          [
+            `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\n`,
+            `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } })}\n\n`,
+          ].join(""),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+
+      if (url === "https://openrouter.ai/api/v1/auth/keys") {
+        return Response.json({ key: "sk-or-v1-pkce-key" });
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const harness = createHarness({
+      fetchFn: fakeFetch,
+      now: () => nowMs,
+    });
+    const controller = createMobileHostController(harness.deps);
+    const dispose = controller.install();
+
+    try {
+      await controller.ensureReady();
+
+      // 1. Anthropic PKCE copy-code flow
+      const startAnthropic = await controller.startProviderOAuth("anthropic");
+      expect(startAnthropic.ok).toBe(true);
+      expect(startAnthropic.flow?.kind).toBe("pkce_copy_code");
+      const authorizeUrl =
+        startAnthropic.flow?.kind === "pkce_copy_code" ? startAnthropic.flow.authorizeUrl : "";
+      const stateParam = new URL(authorizeUrl).searchParams.get("state")!;
+
+      // Mismatched state reports error and keeps flow waiting so user can retry.
+      const badState = await controller.completeProviderOAuthCode(
+        "anthropic",
+        "code_1#wrong_state",
+      );
+      expect(badState.ok).toBe(false);
+      expect(controller.getState().oauthError?.providerId).toBe("anthropic");
+      expect(controller.getState().activeOAuthFlow?.status).toBe("waiting");
+
+      const okAnthropic = await controller.completeProviderOAuthCode(
+        "anthropic",
+        `code_1#${stateParam}`,
+      );
+      expect(okAnthropic.ok).toBe(true);
+      expect(controller.getState().activeOAuthFlow).toBeNull();
+      expect(controller.getState().oauthPresence.anthropic).toBe(true);
+      expect(controller.getState().config.providers.anthropic.oauth?.email).toBe(
+        "claude@example.com",
+      );
+
+      // Advance clock so Anthropic access token is expired -> testProvider refreshes & persists rotated token!
+      nowMs += 60_000;
+      const testRes = await controller.testProvider("anthropic");
+      expect(testRes.ok).toBe(true);
+      expect(anthropicRefreshCalls).toBe(1);
+      expect(anthropicMessageCalls).toBe(1);
+      expect(controller.getState().config.providers.anthropic.oauth?.refreshToken).toBe(
+        "rt_claude_2",
+      );
+      expect(await harness.persistence.readSecret("provider-oauth.anthropic")).toContain(
+        "rt_claude_2",
+      );
+
+      // Sign out of Anthropic (no API key saved) -> disables provider and clears secret.
+      await controller.signOutProviderOAuth("anthropic");
+      expect(controller.getState().oauthPresence.anthropic).toBe(false);
+      expect(controller.getState().config.providers.anthropic.enabled).toBe(false);
+      expect(await harness.persistence.readSecret("provider-oauth.anthropic")).toBeNull();
+
+      // 2. OpenRouter PKCE redirect flow exchanges for API key
+      const startOr = await controller.startProviderOAuth("openrouter", {
+        callbackUrl: "glasscode://oauth/openrouter",
+      });
+      expect(startOr.ok).toBe(true);
+      expect(startOr.flow?.kind).toBe("pkce_redirect");
+
+      const okOr = await controller.completeProviderOAuthCode(
+        "openrouter",
+        "glasscode://oauth/openrouter?code=or_code_77",
+      );
+      expect(okOr.ok).toBe(true);
+      expect(controller.getState().apiKeyPresence.openrouter).toBe(true);
+      expect(controller.getState().config.providers.openrouter.authMode).toBe("apiKey");
+      expect(controller.getState().config.providers.openrouter.enabled).toBe(true);
+      expect(await harness.persistence.readSecret("provider-key.openrouter")).toBe(
+        "sk-or-v1-pkce-key",
+      );
     } finally {
       dispose();
     }
