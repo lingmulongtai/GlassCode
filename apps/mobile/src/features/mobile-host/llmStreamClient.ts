@@ -1,5 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Server-side LLM client prompts and provider diagnostics stay English per docs/internals/14_i18n.md. */
-import { MOBILE_HOST_PROVIDER_META, type MobileHostProviderId } from "./types";
+import {
+  GITHUB_COPILOT_API_VERSION,
+  GITHUB_COPILOT_BASE_HEADERS,
+  decodeJwtPayload,
+} from "./mobileHostOAuth";
+import {
+  MOBILE_HOST_PROVIDER_META,
+  type MobileHostAuthMode,
+  type MobileHostProviderId,
+} from "./types";
 
 export type MobileLlmContentPart =
   | { readonly type: "text"; readonly text: string }
@@ -54,6 +63,8 @@ export interface MobileLlmStreamResult {
 export interface StreamMobileLlmCompletionInput {
   readonly provider: MobileHostProviderId;
   readonly apiKey: string;
+  readonly authMode?: MobileHostAuthMode | undefined;
+  readonly oauthAccountId?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model: string;
   readonly systemPrompt: string;
@@ -68,6 +79,8 @@ export interface StreamMobileLlmCompletionInput {
 export interface TestMobileProviderConnectionInput {
   readonly provider: MobileHostProviderId;
   readonly apiKey: string;
+  readonly authMode?: MobileHostAuthMode | undefined;
+  readonly oauthAccountId?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model: string;
   readonly signal?: AbortSignal | undefined;
@@ -550,6 +563,461 @@ function buildOpenAiMessages(
   return out;
 }
 
+function hasVisionInput(messages: ReadonlyArray<MobileLlmMessage>): boolean {
+  return messages.some((message) => {
+    if (message.role === "user") {
+      return message.content.some((part) => part.type === "image");
+    }
+    if (message.role === "tool") {
+      return message.image !== undefined;
+    }
+    return false;
+  });
+}
+
+function buildCopilotRequestHeaders(
+  messages: ReadonlyArray<MobileLlmMessage>,
+): Record<string, string> {
+  const hasAssistantOrTool = messages.some(
+    (message) => message.role === "assistant" || message.role === "tool",
+  );
+  return {
+    ...GITHUB_COPILOT_BASE_HEADERS,
+    "X-GitHub-Api-Version": GITHUB_COPILOT_API_VERSION,
+    "openai-intent": "conversation-panel",
+    "x-initiator": hasAssistantOrTool ? "agent" : "user",
+    ...(hasVisionInput(messages) ? { "copilot-vision-request": "true" } : {}),
+  };
+}
+
+function resolveCodexResponsesEndpoint(baseUrl?: string): string {
+  const candidate = baseUrl?.trim();
+  const defaultOpenAiBase = trimTrailingSlashes(MOBILE_HOST_PROVIDER_META.openai.defaultBaseUrl);
+  const normalized = candidate ? trimTrailingSlashes(candidate) : "";
+  if (!normalized || normalized === defaultOpenAiBase) {
+    return "https://chatgpt.com/backend-api/codex/responses";
+  }
+  if (normalized.endsWith("/codex/responses")) return normalized;
+  if (normalized.endsWith("/codex")) return `${normalized}/responses`;
+  return `${normalized}/codex/responses`;
+}
+
+function formatCodexUsageLimitMessage(
+  err: Record<string, unknown>,
+  status?: number,
+): string | null {
+  const code =
+    typeof err.code === "string" ? err.code : typeof err.type === "string" ? err.type : "";
+  if (!/usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(code) && status !== 429) {
+    return null;
+  }
+  const plan =
+    typeof err.plan_type === "string" && err.plan_type
+      ? ` (${err.plan_type.toLowerCase()} plan)`
+      : "";
+  const mins =
+    typeof err.resets_at === "number" && Number.isFinite(err.resets_at)
+      ? Math.max(0, Math.round((err.resets_at * 1000 - Date.now()) / 60_000))
+      : undefined;
+  const when = mins !== undefined ? ` Try again in ~${mins} min.` : "";
+  return `You have hit your ChatGPT usage limit${plan}.${when}`.trim();
+}
+
+async function readCodexErrorSummary(response: Response): Promise<string> {
+  try {
+    const text = (await response.text()).trim();
+    if (text.length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (isRecord(parsed) && isRecord(parsed.error)) {
+          const friendly = formatCodexUsageLimitMessage(parsed.error, response.status);
+          if (friendly) return friendly;
+          if (typeof parsed.error.message === "string" && parsed.error.message.trim()) {
+            return `HTTP ${response.status}: ${parsed.error.message.trim()}`;
+          }
+        }
+        if (isRecord(parsed) && typeof parsed.detail === "string" && parsed.detail.trim()) {
+          return `HTTP ${response.status}: ${parsed.detail.trim()}`;
+        }
+      } catch {
+        return `HTTP ${response.status}: ${text.slice(0, 300)}`;
+      }
+    }
+  } catch {
+    // Ignore body read error when building status summary.
+  }
+  return `HTTP ${response.status} ${response.statusText || "Request failed"}`.trim();
+}
+
+function buildResponsesInputItems(
+  messages: ReadonlyArray<MobileLlmMessage>,
+): ReadonlyArray<Record<string, unknown>> {
+  const items: Array<Record<string, unknown>> = [];
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      const content = message.content.map((part) =>
+        part.type === "text"
+          ? { type: "input_text", text: part.text }
+          : {
+              type: "input_image",
+              detail: "auto",
+              image_url: `data:${part.mimeType};base64,${part.base64Data}`,
+            },
+      );
+      items.push({
+        role: "user",
+        content: content.length > 0 ? content : [{ type: "input_text", text: "" }],
+      });
+      continue;
+    }
+
+    if (message.role === "assistant") {
+      if (message.text.length > 0) {
+        items.push({
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: message.text, annotations: [] }],
+        });
+      }
+      for (const toolCall of message.toolCalls ?? []) {
+        items.push({
+          type: "function_call",
+          call_id: toolCall.id,
+          name: toolCall.name,
+          arguments: toolCall.rawArguments || JSON.stringify(toolCall.arguments),
+          status: "completed",
+        });
+      }
+      continue;
+    }
+
+    if (message.image) {
+      const outputParts: Array<Record<string, unknown>> = [];
+      if (message.content.trim().length > 0) {
+        outputParts.push({ type: "input_text", text: message.content });
+      }
+      outputParts.push({
+        type: "input_image",
+        detail: "auto",
+        image_url: `data:${message.image.mimeType};base64,${message.image.base64Data}`,
+      });
+      items.push({
+        type: "function_call_output",
+        call_id: message.toolCallId,
+        output: outputParts,
+      });
+    } else {
+      items.push({
+        type: "function_call_output",
+        call_id: message.toolCallId,
+        output: message.content,
+      });
+    }
+  }
+
+  return items;
+}
+
+async function streamResponsesApiCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+  endpoint: string,
+  headers: Record<string, string>,
+  providerLabel: string,
+  codexErrors: boolean,
+): Promise<MobileLlmStreamResult> {
+  const body: Record<string, unknown> = {
+    model: input.model,
+    store: false,
+    stream: true,
+    instructions: input.systemPrompt.trim() || "You are a helpful assistant.",
+    input: buildResponsesInputItems(input.messages),
+    ...(input.tools && input.tools.length > 0
+      ? {
+          tools: input.tools.map((tool) => ({
+            type: "function",
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            strict: false,
+          })),
+          tool_choice: "auto",
+          parallel_tool_calls: true,
+        }
+      : {}),
+  };
+
+  const response = await fetchFn(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+
+  if (!response.ok) {
+    const summary = codexErrors
+      ? await readCodexErrorSummary(response)
+      : await readErrorSummary(response);
+    throw new Error(`${providerLabel} request failed (${summary})`);
+  }
+
+  let fullText = "";
+  let usage: MobileLlmUsage | undefined;
+  let stopReason: string | undefined;
+
+  interface ToolCallBuffer {
+    order: number;
+    callId: string;
+    name: string;
+    rawArguments: string;
+  }
+
+  const toolBuffersByIndex = new Map<number, ToolCallBuffer>();
+  const toolBuffersByItemId = new Map<string, ToolCallBuffer>();
+  let nextOrder = 0;
+
+  const findToolBuffer = (itemId?: string, outputIndex?: number): ToolCallBuffer | undefined => {
+    if (itemId !== undefined) {
+      const byId = toolBuffersByItemId.get(itemId);
+      if (byId) return byId;
+    }
+    if (outputIndex !== undefined) {
+      return toolBuffersByIndex.get(outputIndex);
+    }
+    return undefined;
+  };
+
+  await consumeSseResponse(response, (sse) => {
+    const trimmed = sse.data.trim();
+    if (!trimmed || trimmed === "[DONE]") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!isRecord(parsed)) return;
+
+    const eventType = typeof parsed.type === "string" ? parsed.type : sse.event;
+
+    if (eventType === "error") {
+      const nested = isRecord(parsed.error) ? parsed.error : undefined;
+      const friendly = nested ? formatCodexUsageLimitMessage(nested) : null;
+      const message =
+        friendly ||
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof nested?.message === "string" && nested.message) ||
+        (typeof parsed.code === "string" && parsed.code) ||
+        `${providerLabel} stream error`;
+      throw new Error(message);
+    }
+
+    if (eventType === "response.failed") {
+      const resp = isRecord(parsed.response) ? parsed.response : undefined;
+      const err = isRecord(resp?.error) ? resp.error : undefined;
+      const friendly = err ? formatCodexUsageLimitMessage(err) : null;
+      const message =
+        friendly ||
+        (typeof err?.message === "string" && err.message) ||
+        `${providerLabel} response failed`;
+      throw new Error(message);
+    }
+
+    if (eventType === "response.output_text.delta" || eventType === "response.refusal.delta") {
+      if (typeof parsed.delta === "string" && parsed.delta.length > 0) {
+        fullText += parsed.delta;
+        input.onTextDelta?.(parsed.delta);
+      }
+      return;
+    }
+
+    if (eventType === "response.output_item.added" && isRecord(parsed.item)) {
+      const item = parsed.item;
+      if (item.type === "function_call") {
+        const outputIndex =
+          typeof parsed.output_index === "number" ? parsed.output_index : nextOrder;
+        const itemId = typeof item.id === "string" && item.id.length > 0 ? item.id : undefined;
+        const callId =
+          typeof item.call_id === "string" && item.call_id.length > 0
+            ? item.call_id
+            : (itemId ?? `call_responses_${outputIndex + 1}`);
+        const name = typeof item.name === "string" ? item.name : "";
+        const rawArguments = typeof item.arguments === "string" ? item.arguments : "";
+        const buf: ToolCallBuffer = {
+          order: outputIndex,
+          callId,
+          name,
+          rawArguments,
+        };
+        nextOrder += 1;
+        toolBuffersByIndex.set(outputIndex, buf);
+        if (itemId !== undefined) {
+          toolBuffersByItemId.set(itemId, buf);
+        }
+      }
+      return;
+    }
+
+    if (eventType === "response.function_call_arguments.delta") {
+      const itemId = typeof parsed.item_id === "string" ? parsed.item_id : undefined;
+      const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : undefined;
+      const buf = findToolBuffer(itemId, outputIndex);
+      if (buf && typeof parsed.delta === "string") {
+        buf.rawArguments += parsed.delta;
+      }
+      return;
+    }
+
+    if (eventType === "response.function_call_arguments.done") {
+      const itemId = typeof parsed.item_id === "string" ? parsed.item_id : undefined;
+      const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : undefined;
+      const buf = findToolBuffer(itemId, outputIndex);
+      if (buf && typeof parsed.arguments === "string") {
+        buf.rawArguments = parsed.arguments;
+      }
+      return;
+    }
+
+    if (eventType === "response.output_item.done" && isRecord(parsed.item)) {
+      const item = parsed.item;
+      if (item.type === "function_call") {
+        const itemId = typeof item.id === "string" && item.id.length > 0 ? item.id : undefined;
+        const outputIndex =
+          typeof parsed.output_index === "number" ? parsed.output_index : undefined;
+        let buf = findToolBuffer(itemId, outputIndex);
+        if (!buf) {
+          const fallbackOrder = outputIndex ?? nextOrder;
+          nextOrder += 1;
+          buf = {
+            order: fallbackOrder,
+            callId:
+              typeof item.call_id === "string" && item.call_id.length > 0
+                ? item.call_id
+                : (itemId ?? `call_responses_${fallbackOrder + 1}`),
+            name: typeof item.name === "string" ? item.name : "",
+            rawArguments: "",
+          };
+          toolBuffersByIndex.set(fallbackOrder, buf);
+          if (itemId !== undefined) {
+            toolBuffersByItemId.set(itemId, buf);
+          }
+        }
+        if (typeof item.call_id === "string" && item.call_id.length > 0) {
+          buf.callId = item.call_id;
+        }
+        if (typeof item.name === "string" && item.name.length > 0) {
+          buf.name = item.name;
+        }
+        if (typeof item.arguments === "string" && item.arguments.length > 0) {
+          buf.rawArguments = item.arguments;
+        }
+      }
+      return;
+    }
+
+    if (
+      eventType === "response.completed" ||
+      eventType === "response.done" ||
+      eventType === "response.incomplete"
+    ) {
+      const resp = isRecord(parsed.response) ? parsed.response : undefined;
+      if (resp && typeof resp.status === "string" && resp.status.length > 0) {
+        stopReason = resp.status;
+      }
+      if (resp && isRecord(resp.usage)) {
+        const u = resp.usage;
+        const inputTokens = typeof u.input_tokens === "number" ? u.input_tokens : 0;
+        const outputTokens = typeof u.output_tokens === "number" ? u.output_tokens : 0;
+        const totalTokens =
+          typeof u.total_tokens === "number" ? u.total_tokens : inputTokens + outputTokens;
+        const inputDetails = isRecord(u.input_tokens_details) ? u.input_tokens_details : undefined;
+        const cachedInputTokens =
+          inputDetails && typeof inputDetails.cached_tokens === "number"
+            ? inputDetails.cached_tokens
+            : undefined;
+        usage = {
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        };
+      }
+    }
+  });
+
+  const uniqueBuffers = new Set<ToolCallBuffer>(toolBuffersByIndex.values());
+  const toolCalls: Array<MobileLlmToolCall> = [...uniqueBuffers]
+    .sort((left, right) => left.order - right.order)
+    .filter((buf) => buf.name.length > 0)
+    .map((buf) => ({
+      id: buf.callId,
+      name: buf.name,
+      arguments: parseJsonObjectSafe(buf.rawArguments),
+      rawArguments: buf.rawArguments,
+    }));
+
+  if (toolCalls.length > 0 && stopReason === "completed") {
+    stopReason = "tool_calls";
+  }
+
+  return {
+    text: fullText,
+    toolCalls,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
+}
+
+async function streamOpenAiCodexResponsesCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+): Promise<MobileLlmStreamResult> {
+  const token = input.apiKey.trim();
+  const payload = decodeJwtPayload(token);
+  const authClaim = payload ? payload["https://api.openai.com/auth"] : undefined;
+  const jwtAccountId =
+    isRecord(authClaim) &&
+    typeof authClaim.chatgpt_account_id === "string" &&
+    authClaim.chatgpt_account_id.trim().length > 0
+      ? authClaim.chatgpt_account_id.trim()
+      : undefined;
+  const accountId = input.oauthAccountId?.trim() || jwtAccountId;
+  if (!accountId) {
+    throw new Error(
+      "OpenAI Codex OAuth token is missing chatgpt_account_id. Please sign in again.",
+    );
+  }
+
+  const endpoint = resolveCodexResponsesEndpoint(input.baseUrl);
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    "chatgpt-account-id": accountId,
+    "OpenAI-Beta": "responses=experimental",
+    originator: "codex_cli_rs",
+    accept: "text/event-stream",
+    "content-type": "application/json",
+  };
+
+  return streamResponsesApiCompletion(input, fetchFn, endpoint, headers, "OpenAI Codex", true);
+}
+
+async function streamCopilotResponsesCompletion(
+  input: StreamMobileLlmCompletionInput,
+  fetchFn: typeof fetch,
+): Promise<MobileLlmStreamResult> {
+  const baseUrl = resolveProviderBaseUrl("copilot", input.baseUrl);
+  const endpoint = baseUrl.endsWith("/responses") ? baseUrl : `${baseUrl}/responses`;
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${input.apiKey.trim()}`,
+    accept: "text/event-stream",
+    "content-type": "application/json",
+    ...buildCopilotRequestHeaders(input.messages),
+  };
+  return streamResponsesApiCompletion(input, fetchFn, endpoint, headers, "GitHub Copilot", false);
+}
+
 async function streamOpenAiCompatibleCompletion(
   input: StreamMobileLlmCompletionInput,
   fetchFn: typeof fetch,
@@ -567,6 +1035,9 @@ async function streamOpenAiCompatibleCompletion(
   if (input.provider === "openrouter") {
     headers["HTTP-Referer"] = "https://t3.codes";
     headers["X-Title"] = "GlassCode Mobile Host";
+  }
+  if (input.provider === "copilot") {
+    Object.assign(headers, buildCopilotRequestHeaders(input.messages));
   }
 
   const includeUsage = input.provider === "openai" || input.provider === "openrouter";
@@ -792,12 +1263,26 @@ async function streamAnthropicCompletion(
 ): Promise<MobileLlmStreamResult> {
   const baseUrl = resolveProviderBaseUrl("anthropic", input.baseUrl);
   const endpoint = baseUrl.endsWith("/v1/messages") ? baseUrl : `${baseUrl}/v1/messages`;
+  const isOAuth = input.authMode === "oauth" || input.apiKey.includes("sk-ant-oat");
+
+  const systemField = isOAuth
+    ? {
+        system: [
+          { type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." },
+          ...(input.systemPrompt.trim().length > 0
+            ? [{ type: "text", text: input.systemPrompt }]
+            : []),
+        ],
+      }
+    : input.systemPrompt.trim().length > 0
+      ? { system: input.systemPrompt }
+      : {};
 
   const body: Record<string, unknown> = {
     model: input.model,
     max_tokens: input.maxTokens ?? 4096,
     stream: true,
-    ...(input.systemPrompt.trim().length > 0 ? { system: input.systemPrompt } : {}),
+    ...systemField,
     messages: buildAnthropicMessages(input.messages),
     ...(input.tools && input.tools.length > 0
       ? {
@@ -810,13 +1295,25 @@ async function streamAnthropicCompletion(
       : {}),
   };
 
+  const headers: Record<string, string> = isOAuth
+    ? {
+        "content-type": "application/json",
+        authorization: `Bearer ${input.apiKey.trim()}`,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+        "anthropic-dangerous-direct-browser-access": "true",
+        "user-agent": "claude-cli/2.1.75",
+        "x-app": "cli",
+      }
+    : {
+        "content-type": "application/json",
+        "x-api-key": input.apiKey,
+        "anthropic-version": "2023-06-01",
+      };
+
   const response = await fetchFn(endpoint, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": input.apiKey,
-      "anthropic-version": "2023-06-01",
-    },
+    headers,
     body: JSON.stringify(body),
     ...(input.signal ? { signal: input.signal } : {}),
   });
@@ -943,6 +1440,17 @@ export async function streamMobileLlmCompletion(
     case "anthropic":
       return streamAnthropicCompletion(input, fetchFn);
     case "openai":
+      if (input.authMode === "oauth") {
+        return streamOpenAiCodexResponsesCompletion(input, fetchFn);
+      }
+      return streamOpenAiCompatibleCompletion(input, fetchFn);
+    case "copilot":
+      if (input.model.trim().toLowerCase().includes("codex")) {
+        return streamCopilotResponsesCompletion(input, fetchFn);
+      }
+      return streamOpenAiCompatibleCompletion(input, fetchFn);
+    case "xai":
+    case "kimi":
     case "openrouter":
     case "custom":
       return streamOpenAiCompatibleCompletion(input, fetchFn);
@@ -957,6 +1465,8 @@ export async function testMobileProviderConnection(
     await streamMobileLlmCompletion({
       provider: input.provider,
       apiKey: input.apiKey,
+      authMode: input.authMode,
+      oauthAccountId: input.oauthAccountId,
       baseUrl: input.baseUrl,
       model: input.model,
       systemPrompt: "Reply with a single word: ok",

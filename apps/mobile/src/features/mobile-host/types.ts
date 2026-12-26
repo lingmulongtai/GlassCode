@@ -8,14 +8,21 @@ export const MOBILE_HOST_DEFAULT_PORT = 3774;
 export const MOBILE_HOST_SERVER_VERSION = "2.4.78-mobile-host";
 
 export const MOBILE_HOST_PROVIDER_IDS = [
-  "gemini",
   "openai",
   "anthropic",
+  "copilot",
+  "gemini",
+  "xai",
+  "kimi",
   "openrouter",
   "custom",
 ] as const;
 
 export type MobileHostProviderId = (typeof MOBILE_HOST_PROVIDER_IDS)[number];
+
+export type MobileHostAuthMode = "apiKey" | "oauth";
+
+export type MobileHostOAuthFlowKind = "device_code" | "pkce_copy_code" | "pkce_redirect";
 
 export type MobileHostApprovalMode = "smart" | "always" | "auto";
 
@@ -31,31 +38,23 @@ export interface MobileHostModelPreset {
   readonly supportsVision?: boolean | undefined;
 }
 
+export interface MobileHostOAuthCredential {
+  readonly accessToken: string;
+  readonly refreshToken: string;
+  readonly expiresAt: number;
+  readonly accountId?: string | undefined;
+  readonly email?: string | undefined;
+  readonly accountLabel?: string | undefined;
+  readonly enterpriseDomain?: string | undefined;
+  readonly apiBaseUrl?: string | undefined;
+  readonly discoveredModels?: ReadonlyArray<MobileHostModelPreset> | undefined;
+  readonly obtainedAt: number;
+}
+
 export const MOBILE_HOST_MODEL_PRESETS: Record<
   MobileHostProviderId,
   ReadonlyArray<MobileHostModelPreset>
 > = {
-  gemini: [
-    {
-      slug: "gemini-2.5-pro",
-      name: "Gemini 2.5 Pro",
-      shortName: "2.5 Pro",
-      isDefault: true,
-      supportsVision: true,
-    },
-    {
-      slug: "gemini-2.5-flash",
-      name: "Gemini 2.5 Flash",
-      shortName: "2.5 Flash",
-      supportsVision: true,
-    },
-    {
-      slug: "gemini-2.5-flash-lite",
-      name: "Gemini 2.5 Flash Lite",
-      shortName: "2.5 Lite",
-      supportsVision: true,
-    },
-  ],
   openai: [
     {
       slug: "gpt-5.4",
@@ -104,6 +103,108 @@ export const MOBILE_HOST_MODEL_PRESETS: Record<
       supportsVision: true,
     },
   ],
+  copilot: [
+    {
+      slug: "claude-sonnet-4.6",
+      name: "Claude Sonnet 4.6",
+      shortName: "Sonnet 4.6",
+      isDefault: true,
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-5.4",
+      name: "GPT-5.4",
+      shortName: "GPT-5.4",
+      supportsVision: true,
+    },
+    {
+      slug: "gemini-2.5-pro",
+      name: "Gemini 2.5 Pro",
+      shortName: "2.5 Pro",
+      supportsVision: true,
+    },
+    {
+      slug: "claude-opus-4.6",
+      name: "Claude Opus 4.6",
+      shortName: "Opus 4.6",
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-4.1",
+      name: "GPT-4.1",
+      shortName: "GPT-4.1",
+      supportsVision: true,
+    },
+    {
+      slug: "grok-4.5",
+      name: "Grok 4.5",
+      shortName: "Grok 4.5",
+      supportsVision: true,
+    },
+  ],
+  gemini: [
+    {
+      slug: "gemini-2.5-pro",
+      name: "Gemini 2.5 Pro",
+      shortName: "2.5 Pro",
+      isDefault: true,
+      supportsVision: true,
+    },
+    {
+      slug: "gemini-2.5-flash",
+      name: "Gemini 2.5 Flash",
+      shortName: "2.5 Flash",
+      supportsVision: true,
+    },
+    {
+      slug: "gemini-2.5-flash-lite",
+      name: "Gemini 2.5 Flash Lite",
+      shortName: "2.5 Lite",
+      supportsVision: true,
+    },
+  ],
+  xai: [
+    {
+      slug: "grok-4",
+      name: "Grok 4",
+      shortName: "Grok 4",
+      isDefault: true,
+      supportsVision: true,
+    },
+    {
+      slug: "grok-4-fast",
+      name: "Grok 4 Fast",
+      shortName: "Grok 4 Fast",
+      supportsVision: true,
+    },
+    {
+      slug: "grok-3",
+      name: "Grok 3",
+      shortName: "Grok 3",
+      supportsVision: false,
+    },
+    {
+      slug: "grok-3-mini",
+      name: "Grok 3 Mini",
+      shortName: "Grok 3 Mini",
+      supportsVision: false,
+    },
+  ],
+  kimi: [
+    {
+      slug: "kimi-for-coding",
+      name: "Kimi for Coding",
+      shortName: "Kimi Coding",
+      isDefault: true,
+      supportsVision: true,
+    },
+    {
+      slug: "kimi-k2.5",
+      name: "Kimi K2.5",
+      shortName: "K2.5",
+      supportsVision: true,
+    },
+  ],
   openrouter: [
     {
       slug: "google/gemini-2.5-pro",
@@ -142,28 +243,67 @@ export const MOBILE_HOST_MODEL_PRESETS: Record<
   ],
 };
 
+export const MOBILE_HOST_SUBSCRIPTION_MODEL_PRESETS: Partial<
+  Record<MobileHostProviderId, ReadonlyArray<MobileHostModelPreset>>
+> = {
+  openai: [
+    {
+      slug: "gpt-5.4",
+      name: "GPT-5.4",
+      shortName: "GPT-5.4",
+      isDefault: true,
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-5.3-codex",
+      name: "GPT-5.3 Codex",
+      shortName: "5.3 Codex",
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-5.4-mini",
+      name: "GPT-5.4 Mini",
+      shortName: "5.4 Mini",
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      shortName: "6.2 Sol",
+      supportsVision: true,
+    },
+    {
+      slug: "gpt-6.3-astra",
+      name: "GPT-6.3 Astra",
+      shortName: "6.3 Astra",
+      supportsVision: true,
+    },
+  ],
+};
+
 export interface MobileHostProviderMeta {
   readonly id: MobileHostProviderId;
   readonly displayName: string;
   readonly accentColor: string;
   readonly defaultBaseUrl: string;
   readonly requiresApiKey: boolean;
+  readonly supportsOAuth: boolean;
+  readonly oauthOnly?: boolean | undefined;
+  readonly oauthFlowKind?: MobileHostOAuthFlowKind | undefined;
+  readonly subscriptionLabel?: string | undefined;
 }
 
+/* oxlint-disable t3code/no-untranslated-copy -- Provider display and subscription names are proper nouns. */
 export const MOBILE_HOST_PROVIDER_META: Record<MobileHostProviderId, MobileHostProviderMeta> = {
-  gemini: {
-    id: "gemini",
-    displayName: "Google Gemini",
-    accentColor: "#4285F4",
-    defaultBaseUrl: "https://generativelanguage.googleapis.com",
-    requiresApiKey: true,
-  },
   openai: {
     id: "openai",
-    displayName: "OpenAI",
+    displayName: "OpenAI / ChatGPT",
     accentColor: "#10A37F",
     defaultBaseUrl: "https://api.openai.com/v1",
     requiresApiKey: true,
+    supportsOAuth: true,
+    oauthFlowKind: "device_code",
+    subscriptionLabel: "ChatGPT Plus / Pro",
   },
   anthropic: {
     id: "anthropic",
@@ -171,6 +311,48 @@ export const MOBILE_HOST_PROVIDER_META: Record<MobileHostProviderId, MobileHostP
     accentColor: "#D97757",
     defaultBaseUrl: "https://api.anthropic.com",
     requiresApiKey: true,
+    supportsOAuth: true,
+    oauthFlowKind: "pkce_copy_code",
+    subscriptionLabel: "Claude Pro / Max",
+  },
+  copilot: {
+    id: "copilot",
+    displayName: "GitHub Copilot",
+    accentColor: "#6E7681",
+    defaultBaseUrl: "https://api.individual.githubcopilot.com",
+    requiresApiKey: false,
+    supportsOAuth: true,
+    oauthOnly: true,
+    oauthFlowKind: "device_code",
+    subscriptionLabel: "GitHub Copilot",
+  },
+  gemini: {
+    id: "gemini",
+    displayName: "Google Gemini",
+    accentColor: "#4285F4",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com",
+    requiresApiKey: true,
+    supportsOAuth: false,
+  },
+  xai: {
+    id: "xai",
+    displayName: "xAI Grok",
+    accentColor: "#A1A1AA",
+    defaultBaseUrl: "https://api.x.ai/v1",
+    requiresApiKey: true,
+    supportsOAuth: true,
+    oauthFlowKind: "device_code",
+    subscriptionLabel: "SuperGrok / X Premium",
+  },
+  kimi: {
+    id: "kimi",
+    displayName: "Kimi Code",
+    accentColor: "#0EA5E9",
+    defaultBaseUrl: "https://api.kimi.com/coding/v1",
+    requiresApiKey: true,
+    supportsOAuth: true,
+    oauthFlowKind: "device_code",
+    subscriptionLabel: "Kimi Code",
   },
   openrouter: {
     id: "openrouter",
@@ -178,6 +360,9 @@ export const MOBILE_HOST_PROVIDER_META: Record<MobileHostProviderId, MobileHostP
     accentColor: "#6366F1",
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     requiresApiKey: true,
+    supportsOAuth: true,
+    oauthFlowKind: "pkce_redirect",
+    subscriptionLabel: "OpenRouter OAuth",
   },
   custom: {
     id: "custom",
@@ -185,13 +370,17 @@ export const MOBILE_HOST_PROVIDER_META: Record<MobileHostProviderId, MobileHostP
     accentColor: "#8B5CF6",
     defaultBaseUrl: "http://127.0.0.1:8080/v1",
     requiresApiKey: false,
+    supportsOAuth: false,
   },
 };
+/* oxlint-enable t3code/no-untranslated-copy */
 
 export interface MobileHostProviderConfig {
   readonly id: MobileHostProviderId;
   readonly enabled: boolean;
   readonly apiKey: string;
+  readonly authMode?: MobileHostAuthMode | undefined;
+  readonly oauth?: MobileHostOAuthCredential | null | undefined;
   readonly baseUrl?: string | undefined;
   readonly customModel?: string | undefined;
   readonly models?: ReadonlyArray<MobileHostModelPreset> | undefined;
@@ -472,10 +661,30 @@ export function parseMobileHostProviderInstanceId(instanceId: string): MobileHos
     : null;
 }
 
+export function hasMobileHostOAuthCredential(config: MobileHostProviderConfig): boolean {
+  const oauth = config.oauth;
+  if (!oauth) return false;
+  return oauth.accessToken.trim().length > 0 || oauth.refreshToken.trim().length > 0;
+}
+
+export function getMobileHostEffectiveAuthMode(
+  config: MobileHostProviderConfig,
+): MobileHostAuthMode {
+  const meta = MOBILE_HOST_PROVIDER_META[config.id];
+  if (meta.oauthOnly) return "oauth";
+  if (!meta.supportsOAuth) return "apiKey";
+  if (config.authMode === "oauth") return "oauth";
+  if (config.authMode === "apiKey") return "apiKey";
+  return hasMobileHostOAuthCredential(config) ? "oauth" : "apiKey";
+}
+
 export function isMobileHostProviderConfigured(config: MobileHostProviderConfig): boolean {
   if (!config.enabled) return false;
   if (config.id === "custom") {
     return (config.baseUrl ?? "").trim().length > 0;
+  }
+  if (getMobileHostEffectiveAuthMode(config) === "oauth") {
+    return hasMobileHostOAuthCredential(config);
   }
   return config.apiKey.trim().length > 0;
 }
@@ -501,7 +710,14 @@ export function resolveMobileHostProviderModels(
     }
     return MOBILE_HOST_MODEL_PRESETS.custom;
   }
-  const presets = MOBILE_HOST_MODEL_PRESETS[config.id];
+  const authMode = getMobileHostEffectiveAuthMode(config);
+  const discovered = authMode === "oauth" ? config.oauth?.discoveredModels : undefined;
+  const presets =
+    discovered !== undefined && discovered.length > 0
+      ? discovered
+      : authMode === "oauth" && MOBILE_HOST_SUBSCRIPTION_MODEL_PRESETS[config.id]
+        ? MOBILE_HOST_SUBSCRIPTION_MODEL_PRESETS[config.id]!
+        : MOBILE_HOST_MODEL_PRESETS[config.id];
   if (!trimmedCustom) {
     return presets;
   }
@@ -532,7 +748,7 @@ export function getMobileHostSelectedModelSlug(config: MobileHostProviderConfig)
   return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? "";
 }
 
-function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+export function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
   if (typeof globalThis.crypto?.getRandomValues === "function") {
     globalThis.crypto.getRandomValues(bytes);
     return bytes;
@@ -631,13 +847,6 @@ export function createDefaultMobileHostConfig(
         : "This Android Phone";
 
   const providers: Record<MobileHostProviderId, MobileHostProviderConfig> = {
-    gemini: {
-      id: "gemini",
-      enabled: false,
-      apiKey: "",
-      baseUrl: MOBILE_HOST_PROVIDER_META.gemini.defaultBaseUrl,
-      ...options.providers?.gemini,
-    },
     openai: {
       id: "openai",
       enabled: false,
@@ -651,6 +860,35 @@ export function createDefaultMobileHostConfig(
       apiKey: "",
       baseUrl: MOBILE_HOST_PROVIDER_META.anthropic.defaultBaseUrl,
       ...options.providers?.anthropic,
+    },
+    copilot: {
+      id: "copilot",
+      enabled: false,
+      apiKey: "",
+      authMode: "oauth",
+      baseUrl: MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl,
+      ...options.providers?.copilot,
+    },
+    gemini: {
+      id: "gemini",
+      enabled: false,
+      apiKey: "",
+      baseUrl: MOBILE_HOST_PROVIDER_META.gemini.defaultBaseUrl,
+      ...options.providers?.gemini,
+    },
+    xai: {
+      id: "xai",
+      enabled: false,
+      apiKey: "",
+      baseUrl: MOBILE_HOST_PROVIDER_META.xai.defaultBaseUrl,
+      ...options.providers?.xai,
+    },
+    kimi: {
+      id: "kimi",
+      enabled: false,
+      apiKey: "",
+      baseUrl: MOBILE_HOST_PROVIDER_META.kimi.defaultBaseUrl,
+      ...options.providers?.kimi,
     },
     openrouter: {
       id: "openrouter",

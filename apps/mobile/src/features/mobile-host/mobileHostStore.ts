@@ -49,10 +49,14 @@ import {
   MOBILE_HOST_PROVIDER_META,
   createDefaultMobileHostConfig,
   generateMobileHostUuid,
+  hasMobileHostOAuthCredential,
   isMobileHostProviderConfigured,
   mobileHostProviderInstanceId,
   resolveMobileHostProviderModels,
+  type MobileHostAuthMode,
   type MobileHostConfig,
+  type MobileHostModelPreset,
+  type MobileHostOAuthCredential,
   type MobileHostProviderConfig,
   type MobileHostProviderId,
 } from "./types";
@@ -212,14 +216,68 @@ interface PersistedPublicConfigFile {
   readonly remoteAccessEnabled: boolean;
   readonly phoneAutomationEnabled: boolean;
   readonly approvalMode: MobileHostConfig["approvalMode"];
-  readonly providers: Record<
-    MobileHostProviderId,
-    {
-      readonly enabled: boolean;
-      readonly baseUrl?: string | undefined;
-      readonly customModel?: string | undefined;
-    }
+  readonly providers: Partial<
+    Record<
+      MobileHostProviderId,
+      {
+        readonly enabled: boolean;
+        readonly authMode?: MobileHostAuthMode | undefined;
+        readonly baseUrl?: string | undefined;
+        readonly customModel?: string | undefined;
+      }
+    >
   >;
+}
+
+function parseStoredOAuthCredential(raw: string | null): MobileHostOAuthCredential | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    if (
+      typeof obj.accessToken !== "string" ||
+      typeof obj.refreshToken !== "string" ||
+      typeof obj.expiresAt !== "number"
+    ) {
+      return null;
+    }
+    let discoveredModels: ReadonlyArray<MobileHostModelPreset> | undefined;
+    if (Array.isArray(obj.discoveredModels)) {
+      const valid: Array<MobileHostModelPreset> = [];
+      for (const entry of obj.discoveredModels) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+        const m = entry as Record<string, unknown>;
+        if (typeof m.slug !== "string" || typeof m.name !== "string") continue;
+        valid.push({
+          slug: m.slug,
+          name: m.name,
+          ...(typeof m.shortName === "string" ? { shortName: m.shortName } : {}),
+          ...(typeof m.isDefault === "boolean" ? { isDefault: m.isDefault } : {}),
+          ...(typeof m.supportsVision === "boolean" ? { supportsVision: m.supportsVision } : {}),
+        });
+      }
+      if (valid.length > 0) {
+        discoveredModels = valid;
+      }
+    }
+    return {
+      accessToken: obj.accessToken,
+      refreshToken: obj.refreshToken,
+      expiresAt: obj.expiresAt,
+      ...(typeof obj.accountId === "string" ? { accountId: obj.accountId } : {}),
+      ...(typeof obj.email === "string" ? { email: obj.email } : {}),
+      ...(typeof obj.accountLabel === "string" ? { accountLabel: obj.accountLabel } : {}),
+      ...(typeof obj.enterpriseDomain === "string"
+        ? { enterpriseDomain: obj.enterpriseDomain }
+        : {}),
+      ...(typeof obj.apiBaseUrl === "string" ? { apiBaseUrl: obj.apiBaseUrl } : {}),
+      ...(discoveredModels !== undefined ? { discoveredModels } : {}),
+      obtainedAt: typeof obj.obtainedAt === "number" ? obj.obtainedAt : 0,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const threadCodec = Schema.toCodecJson(OrchestrationV2AppThread);
@@ -391,12 +449,13 @@ export class MobileHostStore {
     if (rawConfig) {
       try {
         const parsed = JSON.parse(rawConfig) as Partial<PersistedPublicConfigFile>;
+        const providerCount = MOBILE_HOST_PROVIDER_IDS.length;
         const [
           savedPairingCode,
           savedLoopbackToken,
           savedAccessToken,
           rawRemoteTokens,
-          ...savedProviderKeys
+          ...savedProviderSecrets
         ] = await Promise.all([
           this.#persistence.readSecret("pairing-code"),
           this.#persistence.readSecret("loopback-token"),
@@ -405,7 +464,12 @@ export class MobileHostStore {
           ...MOBILE_HOST_PROVIDER_IDS.map((id) =>
             this.#persistence.readSecret(`provider-key.${id}`),
           ),
+          ...MOBILE_HOST_PROVIDER_IDS.map((id) =>
+            this.#persistence.readSecret(`provider-oauth.${id}`),
+          ),
         ]);
+        const savedProviderKeys = savedProviderSecrets.slice(0, providerCount);
+        const savedProviderOAuthRaw = savedProviderSecrets.slice(providerCount);
 
         const pairingCode = savedPairingCode ?? this.#config.pairingCode;
         const loopbackToken = savedLoopbackToken ?? this.#config.loopbackToken;
@@ -434,9 +498,16 @@ export class MobileHostStore {
           const id = MOBILE_HOST_PROVIDER_IDS[index]!;
           const savedProvider = parsed.providers?.[id];
           const savedKey = savedProviderKeys[index] ?? "";
+          const savedOAuth = parseStoredOAuthCredential(savedProviderOAuthRaw[index] ?? null);
+          const savedAuthMode =
+            savedProvider?.authMode === "oauth" || savedProvider?.authMode === "apiKey"
+              ? savedProvider.authMode
+              : providers[id].authMode;
           providers[id] = {
             ...providers[id],
             enabled: savedProvider?.enabled ?? providers[id].enabled,
+            ...(savedAuthMode !== undefined ? { authMode: savedAuthMode } : {}),
+            ...(savedOAuth !== null ? { oauth: savedOAuth } : {}),
             baseUrl: savedProvider?.baseUrl ?? providers[id].baseUrl,
             customModel: savedProvider?.customModel ?? providers[id].customModel,
             apiKey: savedKey || providers[id].apiKey,
@@ -584,6 +655,7 @@ export class MobileHostStore {
       const cfg = this.#config.providers[id];
       publicProviders[id] = {
         enabled: cfg.enabled,
+        ...(cfg.authMode !== undefined ? { authMode: cfg.authMode } : {}),
         baseUrl: cfg.baseUrl,
         customModel: cfg.customModel,
       };
@@ -591,6 +663,15 @@ export class MobileHostStore {
         secretOps.push(this.#persistence.writeSecret(`provider-key.${id}`, cfg.apiKey));
       } else {
         secretOps.push(this.#persistence.deleteSecret(`provider-key.${id}`).catch(() => undefined));
+      }
+      if (cfg.oauth && hasMobileHostOAuthCredential(cfg)) {
+        secretOps.push(
+          this.#persistence.writeSecret(`provider-oauth.${id}`, JSON.stringify(cfg.oauth)),
+        );
+      } else {
+        secretOps.push(
+          this.#persistence.deleteSecret(`provider-oauth.${id}`).catch(() => undefined),
+        );
       }
     }
 
