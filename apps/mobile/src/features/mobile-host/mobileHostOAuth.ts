@@ -39,6 +39,7 @@ export const GITHUB_COPILOT_BASE_HEADERS: Readonly<Record<string, string>> = {
   "Copilot-Integration-Id": "vscode-chat",
 };
 const COPILOT_DEFAULT_BASE_URL = "https://api.individual.githubcopilot.com";
+const COPILOT_POLICY_ENABLE_CONCURRENCY = 4;
 const COPILOT_PREFERRED_DEFAULTS = [
   "claude-sonnet-4.6",
   "gpt-5.4",
@@ -606,10 +607,32 @@ function getCopilotUrls(domain: string) {
   };
 }
 
-export function parseGitHubCopilotModelsResponse(
+export interface GitHubCopilotModelsCatalog {
+  readonly models: ReadonlyArray<MobileHostModelPreset>;
+  readonly unconfiguredModelIds: ReadonlyArray<string>;
+}
+
+function normalizeCopilotSupportedEndpoints(raw: unknown): ReadonlyArray<string> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const endpoints: Array<string> = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      endpoints.push(normalized);
+    }
+  }
+  return endpoints.length > 0 ? endpoints : undefined;
+}
+
+export function parseGitHubCopilotModelsCatalog(
   raw: unknown,
-  allowPolicyFallback: boolean,
-): ReadonlyArray<MobileHostModelPreset> {
+  allowPolicyFallback = false,
+): GitHubCopilotModelsCatalog {
   if (!isRecord(raw) || !Array.isArray(raw.data)) {
     throw new Error("Invalid GitHub Copilot models response");
   }
@@ -620,6 +643,7 @@ export function parseGitHubCopilotModelsResponse(
     readonly pickerEnabled: boolean;
     readonly policyState: string | undefined;
     readonly supportsVision: boolean | undefined;
+    readonly supportedEndpoints: ReadonlyArray<string> | undefined;
   }> = [];
 
   for (const rawItem of raw.data) {
@@ -632,10 +656,14 @@ export function parseGitHubCopilotModelsResponse(
     if (supports?.tool_calls === false) continue;
 
     const policy = isRecord(rawItem.policy) ? rawItem.policy : undefined;
-    const policyState = typeof policy?.state === "string" ? policy.state : undefined;
+    const policyState =
+      typeof policy?.state === "string" ? policy.state.trim().toLowerCase() : undefined;
     const name =
       typeof rawItem.name === "string" && rawItem.name.trim().length > 0 ? rawItem.name.trim() : id;
     const supportsVision = typeof supports?.vision === "boolean" ? supports.vision : undefined;
+    const supportedEndpoints = normalizeCopilotSupportedEndpoints(
+      rawItem.supported_endpoints ?? capabilities?.supported_endpoints,
+    );
 
     candidates.push({
       id,
@@ -643,6 +671,7 @@ export function parseGitHubCopilotModelsResponse(
       pickerEnabled: rawItem.model_picker_enabled === true,
       policyState,
       supportsVision,
+      supportedEndpoints,
     });
   }
 
@@ -655,7 +684,7 @@ export function parseGitHubCopilotModelsResponse(
       : candidates.filter((item) => item.policyState === "enabled");
 
   if (selected.length === 0) {
-    return [];
+    return { models: [], unconfiguredModelIds: [] };
   }
 
   const seen = new Set<string>();
@@ -669,20 +698,36 @@ export function parseGitHubCopilotModelsResponse(
     COPILOT_PREFERRED_DEFAULTS.find((slug) => deduped.some((item) => item.id === slug)) ??
     deduped[0]!.id;
 
-  return deduped.map((item) => ({
+  const models: ReadonlyArray<MobileHostModelPreset> = deduped.map((item) => ({
     slug: item.id,
     name: item.name,
     shortName: item.name,
     isDefault: item.id === preferredDefaultSlug,
     ...(item.supportsVision !== undefined ? { supportsVision: item.supportsVision } : {}),
+    ...(item.supportedEndpoints !== undefined
+      ? { supportedEndpoints: item.supportedEndpoints }
+      : {}),
   }));
+
+  const unconfiguredModelIds = deduped
+    .filter((item) => item.policyState === "unconfigured")
+    .map((item) => item.id);
+
+  return { models, unconfiguredModelIds };
+}
+
+export function parseGitHubCopilotModelsResponse(
+  raw: unknown,
+  allowPolicyFallback = false,
+): ReadonlyArray<MobileHostModelPreset> {
+  return parseGitHubCopilotModelsCatalog(raw, allowPolicyFallback).models;
 }
 
 async function fetchGitHubCopilotDiscoveredModels(
   copilotToken: string,
   apiBaseUrl: string,
   options?: MobileHostOAuthRequestOptions,
-): Promise<ReadonlyArray<MobileHostModelPreset>> {
+): Promise<GitHubCopilotModelsCatalog> {
   const fetchFn = options?.fetchFn ?? globalThis.fetch;
   const allowPolicyFallback = apiBaseUrl === COPILOT_DEFAULT_BASE_URL;
   const response = await fetchWithTimeout(
@@ -706,7 +751,29 @@ async function fetchGitHubCopilotDiscoveredModels(
     );
   }
   const json: unknown = await response.json();
-  return parseGitHubCopilotModelsResponse(json, allowPolicyFallback);
+  return parseGitHubCopilotModelsCatalog(json, allowPolicyFallback);
+}
+
+async function autoEnableGitHubCopilotModelPolicies(
+  copilotToken: string,
+  apiBaseUrl: string,
+  modelIds: ReadonlyArray<string>,
+  options?: MobileHostOAuthRequestOptions,
+): Promise<void> {
+  if (modelIds.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(COPILOT_POLICY_ENABLE_CONCURRENCY, modelIds.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < modelIds.length) {
+      if (options?.signal?.aborted) {
+        throw new Error("Login cancelled");
+      }
+      const modelId = modelIds[nextIndex]!;
+      nextIndex += 1;
+      await enableGitHubCopilotModelPolicy(copilotToken, modelId, apiBaseUrl, options);
+    }
+  });
+  await Promise.all(workers);
 }
 
 async function exchangeGitHubTokenForCopilotCredential(
@@ -749,9 +816,17 @@ async function exchangeGitHubTokenForCopilotCredential(
   const apiBaseUrl = getGitHubCopilotBaseUrl(token, enterpriseDomain);
   let discoveredModels = previousModels;
   try {
-    const fetchedModels = await fetchGitHubCopilotDiscoveredModels(token, apiBaseUrl, options);
-    if (fetchedModels.length > 0) {
-      discoveredModels = fetchedModels;
+    const catalog = await fetchGitHubCopilotDiscoveredModels(token, apiBaseUrl, options);
+    if (catalog.models.length > 0) {
+      discoveredModels = catalog.models;
+    }
+    if (catalog.unconfiguredModelIds.length > 0) {
+      await autoEnableGitHubCopilotModelPolicies(
+        token,
+        apiBaseUrl,
+        catalog.unconfiguredModelIds,
+        options,
+      );
     }
   } catch (error) {
     if (options?.signal?.aborted) {

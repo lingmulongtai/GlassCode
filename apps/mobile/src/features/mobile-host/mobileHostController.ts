@@ -11,6 +11,7 @@ import {
   completeAnthropicPkceAuth,
   completeOpenRouterPkceAuth,
   createMobileHostOAuthRefresher,
+  enableGitHubCopilotModelPolicy,
   isMobileHostOAuthExpired,
   pollMobileHostDeviceAuth,
   startAnthropicPkceAuth,
@@ -42,6 +43,7 @@ import {
   getMobileHostSelectedModelSlug,
   hasMobileHostOAuthCredential,
   isMobileHostProviderConfigured,
+  resolveMobileHostProviderModels,
   type MobileHostApprovalMode,
   type MobileHostAuthMode,
   type MobileHostConfig,
@@ -239,7 +241,7 @@ const EMPTY_NETWORK_INFO: MobileHostNetworkInfo = {
 
 const MIN_LAN_PORT = 1024;
 const MAX_LAN_PORT = 65535;
-const DEFAULT_OPENROUTER_CALLBACK_URL = "glasscode://oauth/openrouter";
+const DEFAULT_OPENROUTER_CALLBACK_URL = "http://127.0.0.1:37799/oauth/openrouter";
 
 function isDeviceOAuthProvider(
   providerId: MobileHostProviderId,
@@ -1491,7 +1493,7 @@ export function createMobileHostController(
       }
       const nowMs = deps.now ? deps.now() : Date.now();
       let token = cred.accessToken;
-      let resolvedBaseUrl = cred.apiBaseUrl ?? providerCfg.baseUrl;
+      let resolvedBaseUrl = cred.apiBaseUrl;
       let accountId = cred.accountId;
 
       if (engine !== null) {
@@ -1534,7 +1536,7 @@ export function createMobileHostController(
             },
           });
           token = cred.accessToken;
-          resolvedBaseUrl = cred.apiBaseUrl ?? providerCfg.baseUrl;
+          resolvedBaseUrl = cred.apiBaseUrl;
           accountId = cred.accountId;
         } catch (caught) {
           return {
@@ -1548,18 +1550,31 @@ export function createMobileHostController(
         }
       }
 
-      const baseUrl =
-        override?.baseUrl !== undefined
-          ? override.baseUrl.trim() || resolvedBaseUrl || meta.defaultBaseUrl
-          : resolvedBaseUrl?.trim() || meta.defaultBaseUrl;
+      const baseUrl = override?.baseUrl?.trim() || resolvedBaseUrl?.trim() || undefined;
+      if (providerId === "copilot" && token) {
+        await enableGitHubCopilotModelPolicy(
+          token,
+          model,
+          baseUrl ?? MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl,
+          { fetchFn: deps.fetchFn },
+        ).catch(() => false);
+      }
+
+      const latestProviderCfg = store.config.providers[providerId];
+      const matchedPreset = resolveMobileHostProviderModels(latestProviderCfg).find(
+        (preset) => preset.slug === model,
+      );
 
       return await testMobileProviderConnection({
         provider: providerId,
         authMode: "oauth",
         apiKey: token,
         ...(accountId !== undefined ? { oauthAccountId: accountId } : {}),
-        baseUrl,
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
         model,
+        ...(matchedPreset?.supportedEndpoints !== undefined
+          ? { supportedEndpoints: matchedPreset.supportedEndpoints }
+          : {}),
         fetchFn: deps.fetchFn,
       });
     }
@@ -1587,12 +1602,19 @@ export function createMobileHostController(
       };
     }
 
+    const matchedPreset = resolveMobileHostProviderModels(providerCfg).find(
+      (preset) => preset.slug === model,
+    );
+
     return await testMobileProviderConnection({
       provider: providerId,
       authMode: "apiKey",
       apiKey,
       baseUrl,
       model,
+      ...(matchedPreset?.supportedEndpoints !== undefined
+        ? { supportedEndpoints: matchedPreset.supportedEndpoints }
+        : {}),
       fetchFn: deps.fetchFn,
     });
   };

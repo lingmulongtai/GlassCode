@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createLazyExpoFetchResolver,
+  resolveCopilotApiKind,
   streamMobileLlmCompletion,
   testMobileProviderConnection,
   usesMaxCompletionTokens,
@@ -761,23 +762,60 @@ describe("llmStreamClient", () => {
     expect(result.text).toBe("Claude OAuth works.");
   });
 
-  it("streams GitHub Copilot chat/completions and codex /responses with full Copilot headers", async () => {
-    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+  it("routes GitHub Copilot models across /v1/messages, /responses, and /chat/completions with supportedEndpoints override", async () => {
+    expect(resolveCopilotApiKind("claude-sonnet-4.6")).toBe("anthropic-messages");
+    expect(resolveCopilotApiKind("claude-opus-4.6", ["/v1/messages", "/chat/completions"])).toBe(
+      "anthropic-messages",
+    );
+    expect(resolveCopilotApiKind("claude-sonnet-4.6", ["/chat/completions"])).toBe(
+      "openai-completions",
+    );
+    expect(resolveCopilotApiKind("grok-4.5")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("gpt-6.2-sol")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("gpt-5.3-codex")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("gpt-5.4-nano")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("gpt-5.6")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("mai-code-1")).toBe("openai-responses");
+    expect(resolveCopilotApiKind("gemini-2.5-pro")).toBe("openai-completions");
+    expect(resolveCopilotApiKind("gpt-5.4", ["/chat/completions", "/responses"])).toBe(
+      "openai-completions",
+    );
+    expect(resolveCopilotApiKind("gemini-2.5-pro", ["/responses"])).toBe("openai-responses");
+    expect(resolveCopilotApiKind("custom-anthropic", ["messages"])).toBe("anthropic-messages");
+
+    const calls: Array<{
+      url: string;
+      headers: Record<string, string>;
+      body: Record<string, unknown>;
+    }> = [];
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
+      calls.push({
+        url,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      if (url.endsWith("/v1/messages")) {
+        return makeSseStreamResponse([
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "Claude via Copilot" },
+          })}\n\n`,
+        ]);
+      }
       if (url.endsWith("/responses")) {
         return makeSseStreamResponse([
-          `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Codex via Copilot" })}\n\n`,
+          `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Responses via Copilot" })}\n\n`,
           `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
         ]);
       }
       return makeSseStreamResponse([
-        `data: ${JSON.stringify({ choices: [{ delta: { content: "Claude via Copilot" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Chat via Copilot" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
       ]);
     }) as typeof fetch;
 
-    const chatRes = await streamMobileLlmCompletion({
+    const claudeRes = await streamMobileLlmCompletion({
       provider: "copilot",
       authMode: "oauth",
       apiKey: "tid=1;proxy-ep=proxy.individual.githubcopilot.com",
@@ -796,32 +834,139 @@ describe("llmStreamClient", () => {
       ],
       fetchFn,
     });
-    expect(chatRes.text).toBe("Claude via Copilot");
-    expect(calls[0]?.url).toBe("https://api.individual.githubcopilot.com/chat/completions");
+    expect(claudeRes.text).toBe("Claude via Copilot");
+    expect(calls[0]?.url).toBe("https://api.individual.githubcopilot.com/v1/messages");
+    expect(calls[0]?.headers.authorization).toBe(
+      "Bearer tid=1;proxy-ep=proxy.individual.githubcopilot.com",
+    );
+    expect(calls[0]?.headers["x-api-key"]).toBeUndefined();
+    expect(calls[0]?.headers["anthropic-version"]).toBe("2023-06-01");
+    expect(calls[0]?.headers["anthropic-dangerous-direct-browser-access"]).toBe("true");
+    expect(calls[0]?.headers["anthropic-beta"]).toBeUndefined();
+    expect(calls[0]?.headers["x-app"]).toBeUndefined();
     expect(calls[0]?.headers["Copilot-Integration-Id"]).toBe("vscode-chat");
     expect(calls[0]?.headers["X-GitHub-Api-Version"]).toBe("2026-06-01");
     expect(calls[0]?.headers["openai-intent"]).toBe("conversation-panel");
     expect(calls[0]?.headers["x-initiator"]).toBe("agent");
     expect(calls[0]?.headers["copilot-vision-request"]).toBe("true");
+    expect(calls[0]?.body.system).toBe("Help");
 
-    const codexRes = await streamMobileLlmCompletion({
+    const grokRes = await streamMobileLlmCompletion({
       provider: "copilot",
       authMode: "oauth",
       apiKey: "tid=2;proxy-ep=proxy.enterprise.githubcopilot.com",
       baseUrl: "https://api.enterprise.githubcopilot.com",
-      model: "gpt-5.3-codex",
+      model: "grok-4.5",
       systemPrompt: "Code",
       messages: [{ role: "user", content: [{ type: "text", text: "Write fn" }] }],
       fetchFn,
     });
-    expect(codexRes.text).toBe("Codex via Copilot");
+    expect(grokRes.text).toBe("Responses via Copilot");
     expect(calls[1]?.url).toBe("https://api.enterprise.githubcopilot.com/responses");
     expect(calls[1]?.headers["x-initiator"]).toBe("user");
+    expect(calls[1]?.headers["chatgpt-account-id"]).toBeUndefined();
+    expect(calls[1]?.headers["OpenAI-Beta"]).toBeUndefined();
     expect(calls[1]?.headers["copilot-vision-request"]).toBeUndefined();
     expect(calls[1]?.headers["Copilot-Integration-Id"]).toBe("vscode-chat");
+
+    const gpt6Res = await streamMobileLlmCompletion({
+      provider: "copilot",
+      authMode: "oauth",
+      apiKey: "tid=3",
+      model: "gpt-6.2-sol",
+      systemPrompt: "Code",
+      messages: [{ role: "user", content: [{ type: "text", text: "Solve" }] }],
+      fetchFn,
+    });
+    expect(gpt6Res.text).toBe("Responses via Copilot");
+    expect(calls[2]?.url).toBe("https://api.individual.githubcopilot.com/responses");
+    expect(calls[2]?.headers["chatgpt-account-id"]).toBeUndefined();
+
+    const geminiRes = await streamMobileLlmCompletion({
+      provider: "copilot",
+      authMode: "oauth",
+      apiKey: "tid=4",
+      model: "gemini-2.5-pro",
+      systemPrompt: "Help",
+      messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
+      fetchFn,
+    });
+    expect(geminiRes.text).toBe("Chat via Copilot");
+    expect(calls[3]?.url).toBe("https://api.individual.githubcopilot.com/chat/completions");
+
+    // supportedEndpoints override routes Claude to /chat/completions and forwards via testMobileProviderConnection
+    const overrideRes = await testMobileProviderConnection({
+      provider: "copilot",
+      authMode: "oauth",
+      apiKey: "tid=5",
+      model: "claude-sonnet-4.6",
+      supportedEndpoints: ["/chat/completions"],
+      fetchFn,
+    });
+    expect(overrideRes.ok).toBe(true);
+    expect(calls[4]?.url).toBe("https://api.individual.githubcopilot.com/chat/completions");
   });
 
-  it("streams xAI Grok and Kimi Code completions with standard max_tokens behavior", async () => {
+  it("sets GitHub Copilot x-initiator from the last message role (user on multi-turn user prompts, agent on tool continuations)", async () => {
+    const initiators: Array<string | undefined> = [];
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      initiators.push(headers["x-initiator"]);
+      return makeSseStreamResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+      ]);
+    }) as typeof fetch;
+
+    // Turn 2 user message after assistant reply -> "user"
+    await streamMobileLlmCompletion({
+      provider: "copilot",
+      authMode: "oauth",
+      apiKey: "tid=turn2",
+      model: "gemini-2.5-pro",
+      systemPrompt: "Help",
+      messages: [
+        { role: "user", content: [{ type: "text", text: "First question" }] },
+        { role: "assistant", text: "First answer" },
+        { role: "user", content: [{ type: "text", text: "Follow-up question" }] },
+      ],
+      fetchFn,
+    });
+
+    // Tool continuation after assistant tool call -> "agent"
+    await streamMobileLlmCompletion({
+      provider: "copilot",
+      authMode: "oauth",
+      apiKey: "tid=tool",
+      model: "gemini-2.5-pro",
+      systemPrompt: "Help",
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Check screen" }] },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [
+            {
+              id: "call_1",
+              name: "phone_tap",
+              arguments: { x: 1, y: 2 },
+              rawArguments: '{"x":1,"y":2}',
+            },
+          ],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "phone_tap",
+          content: '{"ok":true}',
+        },
+      ],
+      fetchFn,
+    });
+
+    expect(initiators).toEqual(["user", "agent"]);
+  });
+
+  it("streams xAI Grok and Kimi Code completions, capturing Kimi reasoning_content, sending KimiCLI User-Agent, and replaying reasoning_content on multi-turn & tool-call assistant messages", async () => {
     expect(usesMaxCompletionTokens("xai", "grok-4")).toBe(false);
     expect(usesMaxCompletionTokens("kimi", "kimi-for-coding")).toBe(false);
 
@@ -831,11 +976,19 @@ describe("llmStreamClient", () => {
       body: Record<string, unknown>;
     }> = [];
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
       calls.push({
-        url: String(input),
+        url,
         headers: (init?.headers ?? {}) as Record<string, string>,
         body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
       });
+      if (url.includes("api.kimi.com")) {
+        return makeSseStreamResponse([
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "Step 1. " } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning: "Step 2." } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "Final answer" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+        ]);
+      }
       return makeSseStreamResponse([
         `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
       ]);
@@ -847,30 +1000,84 @@ describe("llmStreamClient", () => {
       apiKey: "xai-oauth-token",
       model: "grok-4",
       systemPrompt: "Be crisp",
-      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "hi" }] },
+        { role: "assistant", text: "hello" },
+        { role: "user", content: [{ type: "text", text: "again" }] },
+      ],
       maxTokens: 128,
       fetchFn,
     });
     expect(xaiResult.text).toBe("ok");
+    expect(xaiResult.reasoningContent).toBeUndefined();
     expect(calls[0]?.url).toBe("https://api.x.ai/v1/chat/completions");
     expect(calls[0]?.headers.authorization).toBe("Bearer xai-oauth-token");
+    expect(calls[0]?.headers["User-Agent"]).toBeUndefined();
     expect(calls[0]?.body.max_tokens).toBe(128);
     expect(calls[0]?.body.max_completion_tokens).toBeUndefined();
+    const xaiMessages = calls[0]?.body.messages as Array<Record<string, unknown>>;
+    expect(xaiMessages[2]).not.toHaveProperty("reasoning_content");
 
+    const kimiDeltas: Array<string> = [];
     const kimiResult = await streamMobileLlmCompletion({
       provider: "kimi",
       authMode: "oauth",
       apiKey: "kimi-oauth-token",
       model: "kimi-for-coding",
       systemPrompt: "Be crisp",
-      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Turn 1" }] },
+        { role: "assistant", text: "Reply 1", reasoningContent: "Thought 1" },
+        { role: "user", content: [{ type: "text", text: "Use tool" }] },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [
+            {
+              id: "call_kimi_1",
+              name: "phone_tap",
+              arguments: { x: 10, y: 20 },
+              rawArguments: '{"x":10,"y":20}',
+            },
+          ],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_kimi_1",
+          toolName: "phone_tap",
+          content: '{"ok":true}',
+        },
+      ],
       maxTokens: 256,
       fetchFn,
+      onTextDelta: (d) => kimiDeltas.push(d),
     });
-    expect(kimiResult.text).toBe("ok");
+    expect(kimiDeltas).toEqual(["Final answer"]);
+    expect(kimiResult.text).toBe("Final answer");
+    expect(kimiResult.reasoningContent).toBe("Step 1. Step 2.");
     expect(calls[1]?.url).toBe("https://api.kimi.com/coding/v1/chat/completions");
     expect(calls[1]?.headers.authorization).toBe("Bearer kimi-oauth-token");
+    expect(calls[1]?.headers["User-Agent"]).toBe("KimiCLI/1.0");
     expect(calls[1]?.body.max_tokens).toBe(256);
     expect(calls[1]?.body.max_completion_tokens).toBeUndefined();
+
+    const kimiMessages = calls[1]?.body.messages as Array<Record<string, unknown>>;
+    expect(kimiMessages[2]).toEqual({
+      role: "assistant",
+      content: "Reply 1",
+      reasoning_content: "Thought 1",
+    });
+    expect(kimiMessages[4]).toMatchObject({
+      role: "assistant",
+      content: null,
+      reasoning_content: "",
+      tool_calls: [
+        {
+          id: "call_kimi_1",
+          type: "function",
+          function: { name: "phone_tap", arguments: '{"x":10,"y":20}' },
+        },
+      ],
+    });
   });
 });

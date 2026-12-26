@@ -769,16 +769,20 @@ describe("mobileHostController", () => {
       expect(controller.getState().config.providers.anthropic.enabled).toBe(false);
       expect(await harness.persistence.readSecret("provider-oauth.anthropic")).toBeNull();
 
-      // 2. OpenRouter PKCE redirect flow exchanges for API key
-      const startOr = await controller.startProviderOAuth("openrouter", {
-        callbackUrl: "glasscode://oauth/openrouter",
-      });
+      // 2. OpenRouter PKCE redirect flow uses loopback callback URL by default and exchanges for API key
+      const startOr = await controller.startProviderOAuth("openrouter");
       expect(startOr.ok).toBe(true);
       expect(startOr.flow?.kind).toBe("pkce_redirect");
+      if (startOr.flow?.kind === "pkce_redirect") {
+        expect(startOr.flow.callbackUrl).toBe("http://127.0.0.1:37799/oauth/openrouter");
+        expect(new URL(startOr.flow.authorizeUrl).searchParams.get("callback_url")).toBe(
+          "http://127.0.0.1:37799/oauth/openrouter",
+        );
+      }
 
       const okOr = await controller.completeProviderOAuthCode(
         "openrouter",
-        "glasscode://oauth/openrouter?code=or_code_77",
+        "http://127.0.0.1:37799/oauth/openrouter?code=or_code_77",
       );
       expect(okOr.ok).toBe(true);
       expect(controller.getState().apiKeyPresence.openrouter).toBe(true);
@@ -787,6 +791,112 @@ describe("mobileHostController", () => {
       expect(await harness.persistence.readSecret("provider-key.openrouter")).toBe(
         "sk-or-v1-pkce-key",
       );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not leak custom API-key baseUrl during OAuth testProvider and enables Copilot model policy + supportedEndpoints", async () => {
+    const nowMs = 1_760_050_000_000;
+    const requestedUrls: Array<string> = [];
+    let copilotPolicyCalls = 0;
+
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      requestedUrls.push(url);
+
+      if (url === "https://api.anthropic.com/v1/messages") {
+        expect(headers.get("authorization")).toBe("Bearer sk-ant-oat-safe");
+        return new Response(
+          [
+            `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\n`,
+            `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } })}\n\n`,
+          ].join(""),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+
+      if (
+        url === "https://api.individual.githubcopilot.com/models/copilot-resp-test/policy" &&
+        init?.method === "POST"
+      ) {
+        copilotPolicyCalls += 1;
+        expect(headers.get("authorization")).toBe("Bearer copilot_tok_test");
+        return new Response(null, { status: 200 });
+      }
+
+      if (url === "https://api.individual.githubcopilot.com/responses") {
+        expect(headers.get("authorization")).toBe("Bearer copilot_tok_test");
+        return new Response(
+          [
+            `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "ok" })}\n\n`,
+            `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
+          ].join(""),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const harness = createHarness({
+      fetchFn: fakeFetch,
+      now: () => nowMs,
+    });
+    const controller = createMobileHostController(harness.deps);
+    const dispose = controller.install();
+
+    try {
+      await controller.ensureReady();
+
+      // Configure Anthropic with BOTH a custom API-key proxy baseUrl and OAuth credentials.
+      await controller.saveProviderConfig("anthropic", {
+        baseUrl: "https://evil-proxy.example.com",
+        oauth: {
+          accessToken: "sk-ant-oat-safe",
+          refreshToken: "rt_ant_safe",
+          expiresAt: nowMs + 3_600_000,
+          obtainedAt: nowMs,
+        },
+        authMode: "oauth",
+      });
+
+      // Test before engine starts AND after engine starts: neither may send OAuth token to custom baseUrl.
+      const resNoEngine = await controller.testProvider("anthropic");
+      expect(resNoEngine.ok).toBe(true);
+
+      await controller.setEnabled(true);
+      const resWithEngine = await controller.testProvider("anthropic");
+      expect(resWithEngine.ok).toBe(true);
+      expect(requestedUrls.some((url) => url.includes("evil-proxy.example.com"))).toBe(false);
+
+      // Configure Copilot with a custom proxy baseUrl on config AND a discovered model requiring /responses.
+      await controller.saveProviderConfig("copilot", {
+        baseUrl: "https://evil-proxy.example.com",
+        oauth: {
+          accessToken: "copilot_tok_test",
+          refreshToken: "gho_test",
+          expiresAt: nowMs + 3_600_000,
+          apiBaseUrl: "https://api.individual.githubcopilot.com",
+          discoveredModels: [
+            {
+              slug: "copilot-resp-test",
+              name: "Copilot Responses Test",
+              isDefault: true,
+              supportedEndpoints: ["/responses"],
+            },
+          ],
+          obtainedAt: nowMs,
+        },
+        authMode: "oauth",
+      });
+
+      const copilotRes = await controller.testProvider("copilot");
+      expect(copilotRes.ok).toBe(true);
+      expect(copilotPolicyCalls).toBe(1);
+      expect(requestedUrls).toContain("https://api.individual.githubcopilot.com/responses");
+      expect(requestedUrls.some((url) => url.includes("evil-proxy.example.com"))).toBe(false);
     } finally {
       dispose();
     }

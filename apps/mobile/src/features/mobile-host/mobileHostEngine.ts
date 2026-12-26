@@ -345,6 +345,7 @@ interface WsStreamSender {
   readonly requestId: string | number;
   readonly tag: string;
   readonly codec: CachedRpcCodec;
+  readonly isClosed: () => boolean;
   readonly push: (value: unknown) => void;
   readonly pushBatch: (values: ReadonlyArray<unknown>) => void;
   readonly endSuccess: () => void;
@@ -414,6 +415,7 @@ interface VirtualTerminalSession {
   pollTimer: ReturnType<typeof setInterval> | null;
   pollInFlight: boolean;
   backfillInFlight: boolean;
+  lastBackfillAtMs: number;
   closed: boolean;
 }
 
@@ -684,7 +686,7 @@ export class MobileHostEngine {
       return {
         authMode: "oauth",
         token: cred.accessToken,
-        baseUrl: cred.apiBaseUrl ?? providerCfg.baseUrl,
+        baseUrl: cred.apiBaseUrl,
         ...(cred.accountId !== undefined ? { accountId: cred.accountId } : {}),
       };
     }
@@ -1542,6 +1544,7 @@ export class MobileHostEngine {
       requestId,
       tag,
       codec,
+      isClosed: () => ended || client.closed,
       push,
       pushBatch,
       endSuccess,
@@ -1550,6 +1553,10 @@ export class MobileHostEngine {
       interrupt,
       dispose: () => interrupt(false),
       setCleanup: (fn) => {
+        if (ended || client.closed) {
+          fn();
+          return;
+        }
         cleanupFn = fn;
       },
     };
@@ -1910,7 +1917,7 @@ export class MobileHostEngine {
           if (!this.#systemMonitorProvider) {
             this.#emitVirtualTerminalOutput(session, SYSTEM_MONITOR_UNSUPPORTED_OUTPUT);
           } else {
-            void this.#pushInitialSystemMonitorFrames(session);
+            void this.#pushInitialSystemMonitorFrames(session, { fromProbe: true });
           }
         }
         return Exit.void;
@@ -2331,6 +2338,7 @@ export class MobileHostEngine {
       pollTimer: null,
       pollInFlight: false,
       backfillInFlight: false,
+      lastBackfillAtMs: 0,
       closed: false,
     };
     this.#virtualTerminals.set(key, session);
@@ -2395,13 +2403,23 @@ export class MobileHostEngine {
     }
   }
 
-  async #pushInitialSystemMonitorFrames(session: VirtualTerminalSession): Promise<void> {
+  async #pushInitialSystemMonitorFrames(
+    session: VirtualTerminalSession,
+    options?: { readonly fromProbe?: boolean | undefined },
+  ): Promise<void> {
     if (
       this.#disposed ||
       session.closed ||
       session.observers.size === 0 ||
       session.backfillInFlight ||
       !this.#systemMonitorProvider
+    ) {
+      return;
+    }
+    if (
+      options?.fromProbe &&
+      session.lastBackfillAtMs > 0 &&
+      this.#now() - session.lastBackfillAtMs < SYSTEM_MONITOR_POLL_INTERVAL_MS
     ) {
       return;
     }
@@ -2414,6 +2432,7 @@ export class MobileHostEngine {
       if (this.#disposed || session.closed || session.observers.size === 0) {
         return;
       }
+      session.lastBackfillAtMs = this.#now();
       for (let offset = 0; offset < history.length; offset += SYSTEM_MONITOR_HISTORY_CHUNK_SIZE) {
         const chunk = history.slice(offset, offset + SYSTEM_MONITOR_HISTORY_CHUNK_SIZE);
         if (chunk.length > 0) {
@@ -2458,15 +2477,24 @@ export class MobileHostEngine {
       type: "snapshot",
       snapshot: this.#buildTerminalSnapshot(session),
     };
-    sender.push(initialSnapshot);
     const wasFirstObserver = session.observers.size === 0;
     session.observers.add(sender);
     sender.setCleanup(() => {
       session.observers.delete(sender);
       if (session.observers.size === 0) {
         this.#stopVirtualTerminalPolling(session);
+        if (session.isSystemMonitor) {
+          session.closed = true;
+          if (this.#virtualTerminals.get(session.key) === session) {
+            this.#virtualTerminals.delete(session.key);
+          }
+        }
       }
     });
+    sender.push(initialSnapshot);
+    if (sender.isClosed() || !session.observers.has(sender)) {
+      return;
+    }
 
     if (!session.isSystemMonitor) {
       return;
@@ -3675,14 +3703,21 @@ export class MobileHostEngine {
           readonly token: string;
           readonly baseUrl: string | undefined;
           readonly accountId?: string | undefined;
-        }) =>
-          streamMobileLlmCompletion({
+        }) => {
+          const latestProviderCfg = this.store.config.providers[providerId];
+          const matchedPreset = resolveMobileHostProviderModels(latestProviderCfg).find(
+            (preset) => preset.slug === model,
+          );
+          return streamMobileLlmCompletion({
             provider: providerId,
             authMode: auth.authMode,
             apiKey: auth.token,
             baseUrl: auth.baseUrl,
             ...(auth.accountId !== undefined ? { oauthAccountId: auth.accountId } : {}),
             model,
+            ...(matchedPreset?.supportedEndpoints !== undefined
+              ? { supportedEndpoints: matchedPreset.supportedEndpoints }
+              : {}),
             systemPrompt,
             messages: record.llmMessages,
             tools,
@@ -3711,6 +3746,7 @@ export class MobileHostEngine {
               });
             },
           });
+        };
 
         await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
 
@@ -3785,6 +3821,9 @@ export class MobileHostEngine {
         record.llmMessages.push({
           role: "assistant",
           text: finalStepText,
+          ...(result.reasoningContent !== undefined
+            ? { reasoningContent: result.reasoningContent }
+            : {}),
           ...(result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
         });
 

@@ -139,6 +139,10 @@ export function formatPlatformFallbackLabel(
       return "macOS";
     case "linux":
       return "Linux";
+    case "android":
+      return "Android";
+    case "ios":
+      return "iOS";
     default:
       return null;
   }

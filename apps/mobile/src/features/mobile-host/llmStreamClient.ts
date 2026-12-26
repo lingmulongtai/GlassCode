@@ -30,6 +30,7 @@ export type MobileLlmMessage =
   | {
       readonly role: "assistant";
       readonly text: string;
+      readonly reasoningContent?: string | undefined;
       readonly toolCalls?: ReadonlyArray<MobileLlmToolCall> | undefined;
     }
   | {
@@ -55,6 +56,7 @@ export interface MobileLlmUsage {
 
 export interface MobileLlmStreamResult {
   readonly text: string;
+  readonly reasoningContent?: string | undefined;
   readonly toolCalls: ReadonlyArray<MobileLlmToolCall>;
   readonly usage?: MobileLlmUsage | undefined;
   readonly stopReason?: string | undefined;
@@ -67,6 +69,7 @@ export interface StreamMobileLlmCompletionInput {
   readonly oauthAccountId?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model: string;
+  readonly supportedEndpoints?: ReadonlyArray<string> | undefined;
   readonly systemPrompt: string;
   readonly messages: ReadonlyArray<MobileLlmMessage>;
   readonly tools?: ReadonlyArray<MobileLlmToolDefinition> | undefined;
@@ -83,6 +86,7 @@ export interface TestMobileProviderConnectionInput {
   readonly oauthAccountId?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model: string;
+  readonly supportedEndpoints?: ReadonlyArray<string> | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchFn?: typeof fetch | undefined;
 }
@@ -119,6 +123,60 @@ function resolveProviderBaseUrl(provider: MobileHostProviderId, baseUrl?: string
     return trimTrailingSlashes(resolved.replace(/\/v1beta$/i, ""));
   }
   return resolved;
+}
+
+export type CopilotApiKind = "anthropic-messages" | "openai-responses" | "openai-completions";
+
+export function resolveCopilotApiKind(
+  model: string,
+  supportedEndpoints?: ReadonlyArray<string>,
+): CopilotApiKind {
+  const lower = model.trim().toLowerCase();
+  const normalizedEndpoints = (supportedEndpoints ?? [])
+    .map((entry) => {
+      const trimmed = entry.trim().toLowerCase();
+      if (!trimmed) return "";
+      return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    })
+    .filter((entry) => entry.length > 0);
+
+  if (normalizedEndpoints.length > 0) {
+    const hasMessages =
+      normalizedEndpoints.includes("/v1/messages") || normalizedEndpoints.includes("/messages");
+    const hasResponses = normalizedEndpoints.includes("/responses");
+    const hasChatCompletions = normalizedEndpoints.includes("/chat/completions");
+
+    if (lower.startsWith("claude-") && hasMessages) {
+      return "anthropic-messages";
+    }
+    if (hasResponses && !hasChatCompletions) {
+      return "openai-responses";
+    }
+    if (hasChatCompletions) {
+      return "openai-completions";
+    }
+    if (hasMessages) {
+      return "anthropic-messages";
+    }
+    if (hasResponses) {
+      return "openai-responses";
+    }
+  }
+
+  if (lower.startsWith("claude-")) {
+    return "anthropic-messages";
+  }
+  if (
+    lower.includes("codex") ||
+    lower.startsWith("grok-4.") ||
+    lower.startsWith("gpt-5.4-nano") ||
+    lower.startsWith("gpt-5.6") ||
+    lower.startsWith("gpt-6") ||
+    lower.startsWith("mai-code")
+  ) {
+    return "openai-responses";
+  }
+  return "openai-completions";
 }
 
 export function usesMaxCompletionTokens(provider: MobileHostProviderId, model: string): boolean {
@@ -482,6 +540,7 @@ async function streamGeminiCompletion(
 function buildOpenAiMessages(
   systemPrompt: string,
   messages: ReadonlyArray<MobileLlmMessage>,
+  options?: { readonly includeReasoningContent?: boolean | undefined },
 ): ReadonlyArray<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   if (systemPrompt.trim().length > 0) {
@@ -517,6 +576,9 @@ function buildOpenAiMessages(
         role: "assistant",
         content: message.text.length > 0 ? message.text : null,
       };
+      if (options?.includeReasoningContent) {
+        entry.reasoning_content = message.reasoningContent ?? "";
+      }
       if (message.toolCalls && message.toolCalls.length > 0) {
         entry.tool_calls = message.toolCalls.map((call) => ({
           id: call.id,
@@ -578,14 +640,13 @@ function hasVisionInput(messages: ReadonlyArray<MobileLlmMessage>): boolean {
 function buildCopilotRequestHeaders(
   messages: ReadonlyArray<MobileLlmMessage>,
 ): Record<string, string> {
-  const hasAssistantOrTool = messages.some(
-    (message) => message.role === "assistant" || message.role === "tool",
-  );
+  const lastMessage = messages[messages.length - 1];
+  const initiator = lastMessage !== undefined && lastMessage.role !== "user" ? "agent" : "user";
   return {
     ...GITHUB_COPILOT_BASE_HEADERS,
     "X-GitHub-Api-Version": GITHUB_COPILOT_API_VERSION,
     "openai-intent": "conversation-panel",
-    "x-initiator": hasAssistantOrTool ? "agent" : "user",
+    "x-initiator": initiator,
     ...(hasVisionInput(messages) ? { "copilot-vision-request": "true" } : {}),
   };
 }
@@ -1039,6 +1100,9 @@ async function streamOpenAiCompatibleCompletion(
   if (input.provider === "copilot") {
     Object.assign(headers, buildCopilotRequestHeaders(input.messages));
   }
+  if (input.provider === "kimi") {
+    headers["User-Agent"] = "KimiCLI/1.0";
+  }
 
   const includeUsage = input.provider === "openai" || input.provider === "openrouter";
   const maxTokensField =
@@ -1050,7 +1114,9 @@ async function streamOpenAiCompatibleCompletion(
 
   const body: Record<string, unknown> = {
     model: input.model,
-    messages: buildOpenAiMessages(input.systemPrompt, input.messages),
+    messages: buildOpenAiMessages(input.systemPrompt, input.messages, {
+      includeReasoningContent: input.provider === "kimi",
+    }),
     stream: true,
     ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
     ...maxTokensField,
@@ -1080,6 +1146,7 @@ async function streamOpenAiCompatibleCompletion(
   }
 
   let fullText = "";
+  let fullReasoning = "";
   let usage: MobileLlmUsage | undefined;
   let stopReason: string | undefined;
   const toolBuffers = new Map<number, { id: string; name: string; rawArguments: string }>();
@@ -1109,6 +1176,11 @@ async function streamOpenAiCompatibleCompletion(
         }
         const delta = choice.delta;
         if (isRecord(delta)) {
+          if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
+            fullReasoning += delta.reasoning_content;
+          } else if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
+            fullReasoning += delta.reasoning;
+          }
           if (typeof delta.content === "string" && delta.content.length > 0) {
             fullText += delta.content;
             input.onTextDelta?.(delta.content);
@@ -1173,6 +1245,7 @@ async function streamOpenAiCompatibleCompletion(
 
   return {
     text: fullText,
+    ...(fullReasoning.length > 0 ? { reasoningContent: fullReasoning } : {}),
     toolCalls,
     ...(usage !== undefined ? { usage } : {}),
     ...(stopReason !== undefined ? { stopReason } : {}),
@@ -1261,11 +1334,14 @@ async function streamAnthropicCompletion(
   input: StreamMobileLlmCompletionInput,
   fetchFn: typeof fetch,
 ): Promise<MobileLlmStreamResult> {
-  const baseUrl = resolveProviderBaseUrl("anthropic", input.baseUrl);
+  const isCopilot = input.provider === "copilot";
+  const providerLabel = isCopilot ? "GitHub Copilot" : "Anthropic";
+  const baseUrl = resolveProviderBaseUrl(isCopilot ? "copilot" : "anthropic", input.baseUrl);
   const endpoint = baseUrl.endsWith("/v1/messages") ? baseUrl : `${baseUrl}/v1/messages`;
-  const isOAuth = input.authMode === "oauth" || input.apiKey.includes("sk-ant-oat");
+  const isAnthropicOAuth =
+    !isCopilot && (input.authMode === "oauth" || input.apiKey.includes("sk-ant-oat"));
 
-  const systemField = isOAuth
+  const systemField = isAnthropicOAuth
     ? {
         system: [
           { type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." },
@@ -1295,21 +1371,29 @@ async function streamAnthropicCompletion(
       : {}),
   };
 
-  const headers: Record<string, string> = isOAuth
+  const headers: Record<string, string> = isCopilot
     ? {
         "content-type": "application/json",
         authorization: `Bearer ${input.apiKey.trim()}`,
         "anthropic-version": "2023-06-01",
-        "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
         "anthropic-dangerous-direct-browser-access": "true",
-        "user-agent": "claude-cli/2.1.75",
-        "x-app": "cli",
+        ...buildCopilotRequestHeaders(input.messages),
       }
-    : {
-        "content-type": "application/json",
-        "x-api-key": input.apiKey,
-        "anthropic-version": "2023-06-01",
-      };
+    : isAnthropicOAuth
+      ? {
+          "content-type": "application/json",
+          authorization: `Bearer ${input.apiKey.trim()}`,
+          "anthropic-version": "2023-06-01",
+          "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+          "anthropic-dangerous-direct-browser-access": "true",
+          "user-agent": "claude-cli/2.1.75",
+          "x-app": "cli",
+        }
+      : {
+          "content-type": "application/json",
+          "x-api-key": input.apiKey,
+          "anthropic-version": "2023-06-01",
+        };
 
   const response = await fetchFn(endpoint, {
     method: "POST",
@@ -1319,7 +1403,7 @@ async function streamAnthropicCompletion(
   });
 
   if (!response.ok) {
-    throw new Error(`Anthropic request failed (${await readErrorSummary(response)})`);
+    throw new Error(`${providerLabel} request failed (${await readErrorSummary(response)})`);
   }
 
   let fullText = "";
@@ -1347,7 +1431,9 @@ async function streamAnthropicCompletion(
     if (eventType === "error") {
       const err = parsed.error;
       const msg =
-        isRecord(err) && typeof err.message === "string" ? err.message : "Anthropic stream error";
+        isRecord(err) && typeof err.message === "string"
+          ? err.message
+          : `${providerLabel} stream error`;
       throw new Error(msg);
     }
 
@@ -1444,11 +1530,16 @@ export async function streamMobileLlmCompletion(
         return streamOpenAiCodexResponsesCompletion(input, fetchFn);
       }
       return streamOpenAiCompatibleCompletion(input, fetchFn);
-    case "copilot":
-      if (input.model.trim().toLowerCase().includes("codex")) {
+    case "copilot": {
+      const apiKind = resolveCopilotApiKind(input.model, input.supportedEndpoints);
+      if (apiKind === "anthropic-messages") {
+        return streamAnthropicCompletion(input, fetchFn);
+      }
+      if (apiKind === "openai-responses") {
         return streamCopilotResponsesCompletion(input, fetchFn);
       }
       return streamOpenAiCompatibleCompletion(input, fetchFn);
+    }
     case "xai":
     case "kimi":
     case "openrouter":
@@ -1469,6 +1560,7 @@ export async function testMobileProviderConnection(
       oauthAccountId: input.oauthAccountId,
       baseUrl: input.baseUrl,
       model: input.model,
+      supportedEndpoints: input.supportedEndpoints,
       systemPrompt: "Reply with a single word: ok",
       messages: [{ role: "user", content: [{ type: "text", text: "ok" }] }],
       maxTokens: usesMaxCompletionTokens(input.provider, input.model) ? 64 : 16,

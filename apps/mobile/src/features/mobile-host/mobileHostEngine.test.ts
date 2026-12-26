@@ -1564,7 +1564,9 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
     "streams virtual system-monitor history & live samples over terminal RPCs, maps server.getHostResources, grants terminal:operate to remote clients, and stops polling on close",
     () =>
       Effect.gen(function* () {
+        let clockMs = 1_760_010_000_000;
         let sampleSeq = 0;
+        let readHistoryCalls = 0;
         let ensureRecordingCalls = 0;
         const makeSample = (t: number, cpuTotal: number): SystemMonitorSample => ({
           v: 7,
@@ -1644,7 +1646,10 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
               },
             };
           },
-          readHistory: async () => historyPoints,
+          readHistory: async () => {
+            readHistoryCalls += 1;
+            return historyPoints;
+          },
           ensureHistoryRecording: async () => {
             ensureRecordingCalls += 1;
             return true;
@@ -1700,10 +1705,12 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
         const store = new MobileHostStore({
           initialConfig: config,
           persistence: createMemoryMobileHostPersistence(),
+          now: () => clockMs,
         });
         const engine = new MobileHostEngine({
           store,
           systemMonitorProvider,
+          now: () => clockMs,
         });
         yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
         setActiveMobileHostEngine(engine);
@@ -1866,12 +1873,24 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
 
           yield* Deferred.await(gotInitialFrames);
           expect(ensureRecordingCalls).toBe(1);
+          expect(readHistoryCalls).toBe(1);
           expect(decodedHistory).toHaveLength(165);
           expect(decodedSamples[0]?.static.host).toBe("Pixel 9 Pro");
           expect(capturedMonitorIntervals).toHaveLength(1);
           expect(capturedMonitorIntervals[0]?.cleared).toBe(false);
 
-          // Explicit probe write triggers fresh backfill + sample.
+          // Probe write right after attach (< 2s) skips duplicate history backfill.
+          yield* session.client[WS_METHODS.terminalWrite]({
+            threadId,
+            terminalId,
+            data: MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+          });
+          yield* Effect.promise(() => Promise.resolve());
+          expect(readHistoryCalls).toBe(1);
+          expect(decodedHistory).toHaveLength(165);
+
+          // Explicit probe write after >= 2s triggers fresh backfill + sample.
+          clockMs += 2_500;
           yield* session.client[WS_METHODS.terminalWrite]({
             threadId,
             terminalId,
@@ -1885,6 +1904,7 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
           });
           yield* session.client[WS_METHODS.terminalClear]({ threadId, terminalId });
           yield* Deferred.await(gotProbeSample);
+          expect(readHistoryCalls).toBe(2);
 
           // 2s periodic poll tick emits a fresh live sample frame.
           capturedMonitorIntervals[0]!.callback();
@@ -2056,13 +2076,12 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
             return new Response(null, { status: 200 });
           }
 
-          if (url === "https://api.individual.githubcopilot.com/chat/completions") {
+          if (url === "https://api.individual.githubcopilot.com/v1/messages") {
             copilotChatCalls += 1;
             expect(headers.get("authorization")).toBe("Bearer copilot_tok_live");
             return makeSseStreamResponse([
-              `data: ${JSON.stringify({
-                choices: [{ delta: { content: "Copilot ok" }, finish_reason: "stop" }],
-              })}\n\ndata: [DONE]\n\n`,
+              `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Copilot ok" } })}\n\n`,
+              `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } })}\n\n`,
             ]);
           }
 
@@ -2245,6 +2264,523 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
           yield* Effect.promise(() => engine.waitForActiveTurn(copilotThreadId));
           expect(copilotPolicyCalls).toBe(1);
           expect(copilotChatCalls).toBe(1);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "cleans up virtual system-monitor observers on synchronous send throw, skips duplicate probe backfill, and deletes orphaned sessions on abrupt WS close",
+    () =>
+      Effect.gen(function* () {
+        let clockMs = 1_760_020_000_000;
+        let readHistoryCalls = 0;
+        let readSampleCalls = 0;
+
+        const sample: SystemMonitorSample = {
+          v: 7,
+          t: clockMs,
+          static: {
+            host: "Pixel 9 Orphan Test",
+            os: "Android 15",
+            cpuName: "Tensor G4",
+            cores: 8,
+            threads: 8,
+            memTotal: 16 * 1024 * 1024 * 1024,
+          },
+          uptime: 1200,
+          processes: 80,
+          cpu: { total: 25, cores: [25], mhz: 2000, temp: 36 },
+          mem: {
+            used: 4 * 1024 * 1024 * 1024,
+            total: 16 * 1024 * 1024 * 1024,
+            available: 12 * 1024 * 1024 * 1024,
+          },
+          disk: { read: 0, write: 0, active: 0, volumes: [] },
+          net: { down: 0, up: 0 },
+          gpu: null,
+          battery: { percent: 90, charging: false },
+          top: [],
+          sampleMs: 5,
+        };
+        const historyPoints: ReadonlyArray<SystemMonitorHistoryPoint> = [
+          {
+            t: clockMs - 60_000,
+            cpu: 20,
+            mem: 25,
+            gpu: null,
+            cpuTemp: 35,
+            gpuTemp: null,
+            read: 0,
+            write: 0,
+            down: 0,
+            up: 0,
+            top: [],
+          },
+        ];
+
+        const systemMonitorProvider: MobileHostSystemMonitorProvider = {
+          readSample: async (): Promise<ClientDeviceSystemSnapshot> => {
+            readSampleCalls += 1;
+            return {
+              sample: { ...sample, t: clockMs },
+              extra: {
+                appMemoryBytes: 128 * 1024 * 1024,
+                appNativeHeapBytes: 32 * 1024 * 1024,
+                appManagedHeapBytes: 16 * 1024 * 1024,
+                thermalStatus: "nominal",
+                batteryTempC: 32,
+                lowMemory: false,
+                lowPowerMode: false,
+                cpuLoadSource: "system",
+              },
+            };
+          },
+          readHistory: async () => {
+            readHistoryCalls += 1;
+            return historyPoints;
+          },
+        };
+
+        const originalSetInterval = globalThis.setInterval;
+        const originalClearInterval = globalThis.clearInterval;
+        const capturedIntervals: Array<{
+          readonly handle: ReturnType<typeof setInterval>;
+          cleared: boolean;
+        }> = [];
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((
+          callback: () => void,
+          ms?: number,
+          ...rest: Array<unknown>
+        ) => {
+          if (ms === 2_000) {
+            const entry = {
+              handle: {
+                __fakeOrphanTimer: capturedIntervals.length + 1,
+              } as unknown as ReturnType<typeof setInterval>,
+              cleared: false,
+            };
+            capturedIntervals.push(entry);
+            return entry.handle;
+          }
+          return originalSetInterval(callback, ms, ...(rest as []));
+        }) as typeof setInterval);
+        const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((
+          handle?: ReturnType<typeof setInterval>,
+        ) => {
+          const match = capturedIntervals.find((entry) => entry.handle === handle);
+          if (match) {
+            match.cleared = true;
+            return;
+          }
+          originalClearInterval(handle);
+        }) as typeof clearInterval);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setIntervalSpy.mockRestore();
+            clearIntervalSpy.mockRestore();
+          }),
+        );
+
+        const config = createDefaultMobileHostConfig({ deviceName: "Orphan Host" });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({
+          store,
+          systemMonitorProvider,
+          now: () => clockMs,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+
+        // 1. Synchronous send() throw during terminal.observe initial snapshot must NOT leave
+        //    a dangling observer or polling timer, and must remove the orphaned session.
+        expect(
+          engine.handleWsOpen("ws-throw", {
+            url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: () => {
+              throw new Error("socket write failed synchronously");
+            },
+            close: () => undefined,
+          }),
+        ).toBe(true);
+        engine.handleWsMessage(
+          "ws-throw",
+          JSON.stringify({
+            _tag: "Request",
+            id: 1,
+            tag: WS_METHODS.terminalObserve,
+            payload: {
+              threadId: "__glasscode_system_monitor__",
+              terminalId: "system-monitor-throw",
+            },
+          }),
+        );
+        yield* Effect.promise(() => Promise.resolve());
+        expect(capturedIntervals).toHaveLength(0);
+        expect(readHistoryCalls).toBe(0);
+        expect(readSampleCalls).toBe(0);
+
+        // 2. Normal observe -> immediate probe write (< 2s) does NOT duplicate history backfill;
+        //    abrupt handleWsClose stops polling AND deletes the orphaned virtual terminal session.
+        const sentFrames: Array<string> = [];
+        expect(
+          engine.handleWsOpen("ws-live", {
+            url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: (frame) => {
+              sentFrames.push(frame);
+            },
+            close: () => undefined,
+          }),
+        ).toBe(true);
+
+        const sendRpc = (clientId: string, id: number, tag: string, payload: unknown) => {
+          engine.handleWsMessage(clientId, JSON.stringify({ _tag: "Request", id, tag, payload }));
+        };
+
+        sendRpc("ws-live", 10, WS_METHODS.terminalOpen, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-orphan",
+          cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        const firstOpenFrame = JSON.parse(sentFrames.at(-1)!) as {
+          exit?: { value?: { sessionGeneration?: string } };
+        };
+        const firstGeneration = firstOpenFrame.exit?.value?.sessionGeneration;
+        expect(typeof firstGeneration).toBe("string");
+
+        sendRpc("ws-live", 11, WS_METHODS.terminalObserve, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-orphan",
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readHistoryCalls).toBe(1);
+        expect(readSampleCalls).toBe(1);
+        expect(capturedIntervals).toHaveLength(1);
+        expect(capturedIntervals[0]?.cleared).toBe(false);
+
+        // Probe write 500ms later skips duplicate backfill.
+        clockMs += 500;
+        sendRpc("ws-live", 12, WS_METHODS.terminalWrite, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-orphan",
+          data: MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readHistoryCalls).toBe(1);
+        expect(readSampleCalls).toBe(1);
+
+        // Abrupt disconnect removes observer, stops polling, and deletes orphaned session.
+        engine.handleWsClose("ws-live");
+        expect(capturedIntervals[0]?.cleared).toBe(true);
+
+        // Reconnect another client and verify session was deleted (probe no-ops and terminalOpen creates a new generation).
+        const secondFrames: Array<string> = [];
+        expect(
+          engine.handleWsOpen("ws-live-2", {
+            url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+            headers: { authorization: `Bearer ${config.loopbackToken}` },
+            isLoopback: true,
+            send: (frame) => {
+              secondFrames.push(frame);
+            },
+            close: () => undefined,
+          }),
+        ).toBe(true);
+        clockMs += 5_000;
+        sendRpc("ws-live-2", 20, WS_METHODS.terminalWrite, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-orphan",
+          data: MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        expect(readHistoryCalls).toBe(1);
+        expect(readSampleCalls).toBe(1);
+
+        sendRpc("ws-live-2", 21, WS_METHODS.terminalOpen, {
+          threadId: "__glasscode_system_monitor__",
+          terminalId: "system-monitor-orphan",
+          cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        const secondOpenFrame = JSON.parse(secondFrames.at(-1)!) as {
+          exit?: { value?: { sessionGeneration?: string } };
+        };
+        const secondGeneration = secondOpenFrame.exit?.value?.sessionGeneration;
+        expect(typeof secondGeneration).toBe("string");
+        expect(secondGeneration).not.toBe(firstGeneration);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "isolates OAuth baseUrl from custom API-key proxies, forwards supportedEndpoints, and preserves reasoningContent across tool-call replays",
+    () =>
+      Effect.gen(function* () {
+        const clockMs = 1_760_030_000_000;
+        const requestedUrls: Array<string> = [];
+        let kimiCalls = 0;
+        let secondKimiRequestMessages: Array<Record<string, unknown>> = [];
+
+        const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          requestedUrls.push(url);
+
+          if (url === "https://api.individual.githubcopilot.com/models/custom-resp-model/policy") {
+            return new Response(null, { status: 200 });
+          }
+
+          if (url === "https://api.individual.githubcopilot.com/responses") {
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Responses endpoint used!" })}\n\n`,
+              `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
+            ]);
+          }
+
+          if (url === "https://api.kimi.com/coding/v1/chat/completions") {
+            kimiCalls += 1;
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              messages: Array<Record<string, unknown>>;
+            };
+            if (kimiCalls === 1) {
+              return makeSseStreamResponse([
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        reasoning_content: "First I should inspect the device state.",
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: "call_kimi_1",
+                            type: "function",
+                            function: { name: "phone_get_device_state", arguments: "{}" },
+                          },
+                        ],
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                })}\n\ndata: [DONE]\n\n`,
+              ]);
+            }
+            secondKimiRequestMessages = body.messages;
+            return makeSseStreamResponse([
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      reasoning_content: "Now summarize the battery.",
+                      content: "Battery is 90%.",
+                    },
+                    finish_reason: "stop",
+                  },
+                ],
+              })}\n\ndata: [DONE]\n\n`,
+            ]);
+          }
+
+          throw new Error(`Unexpected fetch URL: ${url}`);
+        }) as typeof fetch;
+
+        const customProxyUrl = "https://custom-proxy.example.com/v1";
+        const config = createDefaultMobileHostConfig({
+          platform: "android",
+          phoneAutomationEnabled: true,
+          approvalMode: "auto",
+          providers: {
+            openai: {
+              enabled: true,
+              authMode: "oauth",
+              baseUrl: customProxyUrl,
+              oauth: {
+                accessToken: "oa_tok",
+                refreshToken: "oa_rt",
+                expiresAt: clockMs + 3_600_000,
+                accountId: "acct_oa",
+                obtainedAt: clockMs,
+              },
+            },
+            anthropic: {
+              enabled: true,
+              authMode: "oauth",
+              baseUrl: customProxyUrl,
+              oauth: {
+                accessToken: "ant_tok",
+                refreshToken: "ant_rt",
+                expiresAt: clockMs + 3_600_000,
+                obtainedAt: clockMs,
+              },
+            },
+            xai: {
+              enabled: true,
+              authMode: "oauth",
+              baseUrl: customProxyUrl,
+              oauth: {
+                accessToken: "xai_tok",
+                refreshToken: "xai_rt",
+                expiresAt: clockMs + 3_600_000,
+                obtainedAt: clockMs,
+              },
+            },
+            kimi: {
+              enabled: true,
+              authMode: "oauth",
+              baseUrl: customProxyUrl,
+              oauth: {
+                accessToken: "kimi_tok",
+                refreshToken: "kimi_rt",
+                expiresAt: clockMs + 3_600_000,
+                obtainedAt: clockMs,
+              },
+            },
+            copilot: {
+              enabled: true,
+              authMode: "oauth",
+              baseUrl: customProxyUrl,
+              oauth: {
+                accessToken: "cop_tok",
+                refreshToken: "cop_rt",
+                expiresAt: clockMs + 3_600_000,
+                apiBaseUrl: "https://api.individual.githubcopilot.com",
+                discoveredModels: [
+                  {
+                    slug: "custom-resp-model",
+                    name: "Custom Responses Model",
+                    isDefault: true,
+                    supportedEndpoints: ["/responses"],
+                  },
+                ],
+                obtainedAt: clockMs,
+              },
+            },
+          },
+        });
+        const store = new MobileHostStore({
+          initialConfig: config,
+          persistence: createMemoryMobileHostPersistence(),
+          now: () => clockMs,
+        });
+        const engine = new MobileHostEngine({
+          store,
+          automationBackend: createFakePhoneBackend([]),
+          fetchFn: fakeFetch,
+          now: () => clockMs,
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        // 1. OAuth resolveProviderAuth must NEVER leak custom API-key baseUrl.
+        for (const providerId of ["openai", "anthropic", "xai", "kimi"] as const) {
+          const auth = yield* Effect.promise(() => engine.resolveProviderAuth(providerId));
+          expect(auth.authMode).toBe("oauth");
+          expect(auth.baseUrl).toBeUndefined();
+        }
+        const copilotAuth = yield* Effect.promise(() => engine.resolveProviderAuth("copilot"));
+        expect(copilotAuth.baseUrl).toBe("https://api.individual.githubcopilot.com");
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // 2. Copilot forwards supportedEndpoints (["/responses"]) to streamMobileLlmCompletion.
+          const copilotThreadId = ThreadId.make("thread:copilot-supported-endpoints");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:cop-ep"),
+            threadId: copilotThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Copilot endpoints",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("copilot"),
+              model: "custom-resp-model",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:cop-ep"),
+              text: "Hello",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(copilotThreadId));
+          expect(requestedUrls).toContain("https://api.individual.githubcopilot.com/responses");
+          expect(requestedUrls.some((url) => url.includes("custom-proxy.example.com"))).toBe(false);
+
+          // 3. Kimi multi-turn tool call hits official Kimi endpoint (not custom proxy) and preserves reasoningContent.
+          const kimiThreadId = ThreadId.make("thread:kimi-reasoning");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:kimi-r"),
+            threadId: kimiThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Kimi reasoning",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("kimi"),
+              model: "kimi-for-coding",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:kimi-r"),
+              text: "Check battery",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(kimiThreadId));
+
+          expect(kimiCalls).toBe(2);
+          const kimiRecord = store.getThreadRecord(kimiThreadId);
+          const assistantLlmMessages = (kimiRecord?.llmMessages ?? []).filter(
+            (msg) => msg.role === "assistant",
+          );
+          expect(assistantLlmMessages[0]?.reasoningContent).toBe(
+            "First I should inspect the device state.",
+          );
+          expect(assistantLlmMessages[1]?.reasoningContent).toBe("Now summarize the battery.");
+          const replayedAssistant = secondKimiRequestMessages.find(
+            (msg) => msg.role === "assistant",
+          );
+          expect(replayedAssistant?.reasoning_content).toBe(
+            "First I should inspect the device state.",
+          );
         }).pipe(Effect.provide(runtimeLayer));
       }).pipe(Effect.scoped),
   );

@@ -2,7 +2,6 @@ import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -777,13 +776,14 @@ function ProviderConfigRow(props: {
     meta.supportsOAuth && !props.hasSavedKey && props.config.authMode === undefined
       ? "oauth"
       : effectiveAuthMode;
+  const effectiveAuthModeOverride = props.expanded ? authModeOverride : null;
   const activeAuthMode: MobileHostAuthMode = meta.oauthOnly
     ? "oauth"
     : !meta.supportsOAuth
       ? "apiKey"
       : props.activeOAuthFlow !== null
         ? "oauth"
-        : (authModeOverride ?? defaultUnconfiguredMode);
+        : (effectiveAuthModeOverride ?? defaultUnconfiguredMode);
 
   const previewConfig: MobileHostProviderConfig =
     activeAuthMode === props.config.authMode
@@ -820,10 +820,7 @@ function ProviderConfigRow(props: {
   const statusBadge = props.activeOAuthFlow
     ? { label: gt`Signing in…`, tone: "warning" as const }
     : configuredViaOAuth
-      ? {
-          label: props.providerId === "openrouter" ? gt`Signed in` : gt`Subscription`,
-          tone: "success" as const,
-        }
+      ? { label: gt`Subscription`, tone: "success" as const }
       : configured
         ? {
             label: props.providerId === "custom" ? gt`Ready` : gt`API key`,
@@ -899,6 +896,11 @@ function ProviderConfigRow(props: {
 
   const combinedOAuthError = props.oauthError ?? localOAuthError;
 
+  const handleToggleExpand = () => {
+    setAuthModeOverride(null);
+    props.onToggleExpand();
+  };
+
   const handleSelectAuthMode = (nextMode: MobileHostAuthMode) => {
     if (nextMode === "apiKey" && props.activeOAuthFlow !== null) {
       cancelMobileHostProviderOAuth();
@@ -906,9 +908,12 @@ function ProviderConfigRow(props: {
     setAuthModeOverride(nextMode);
     setTestResult(null);
     setLocalOAuthError(null);
-    void saveMobileHostProviderConfig(props.providerId, { authMode: nextMode }).finally(() => {
-      setAuthModeOverride(null);
-    });
+    const targetHasCredentials = nextMode === "oauth" ? hasOAuth : props.hasSavedKey;
+    if (targetHasCredentials) {
+      void saveMobileHostProviderConfig(props.providerId, { authMode: nextMode }).finally(() => {
+        setAuthModeOverride(null);
+      });
+    }
   };
 
   const handleSave = () => {
@@ -918,12 +923,13 @@ function ProviderConfigRow(props: {
     const trimmedKey = apiKeyDraft.trim();
     const trimmedUrl = baseUrlValue.trim();
     const trimmedModel = customModelValue.trim();
+    const shouldSwitchToApiKey = trimmedKey.length > 0 || props.hasSavedKey || !hasOAuth;
     void saveMobileHostProviderConfig(
       props.providerId,
       activeAuthMode === "oauth"
         ? { customModelSlug: trimmedModel }
         : {
-            authMode: "apiKey",
+            ...(shouldSwitchToApiKey ? { authMode: "apiKey" } : {}),
             ...(trimmedKey.length > 0 ? { apiKey: trimmedKey } : {}),
             baseUrl: trimmedUrl,
             customModelSlug: trimmedModel,
@@ -932,6 +938,7 @@ function ProviderConfigRow(props: {
       setApiKeyDraft("");
       setBaseUrlDraft(null);
       setCustomModelDraft(null);
+      setAuthModeOverride(null);
       setSaving(false);
     });
   };
@@ -959,8 +966,10 @@ function ProviderConfigRow(props: {
     const trimmedKey = activeAuthMode === "apiKey" ? apiKeyDraft.trim() : "";
     const trimmedUrl = activeAuthMode === "apiKey" ? baseUrlValue.trim() : "";
     const trimmedModel = customModelValue.trim();
+    const includeExplicitApiKey =
+      activeAuthMode === "apiKey" && (trimmedKey.length > 0 || !props.hasSavedKey);
     void testMobileHostProvider(props.providerId, {
-      ...(trimmedKey.length > 0 ? { apiKey: trimmedKey } : {}),
+      ...(includeExplicitApiKey ? { apiKey: trimmedKey } : {}),
       ...(trimmedUrl.length > 0 ? { baseUrl: trimmedUrl } : {}),
       ...(trimmedModel.length > 0 ? { model: trimmedModel } : {}),
     })
@@ -969,34 +978,6 @@ function ProviderConfigRow(props: {
       })
       .finally(() => {
         setTesting(false);
-      });
-  };
-
-  const openOpenRouterAuthSession = (authorizeUrl: string, callbackUrl: string) => {
-    void WebBrowser.openAuthSessionAsync(authorizeUrl, callbackUrl)
-      .then((sessionResult) => {
-        if (sessionResult.type !== "success" || !sessionResult.url) return;
-        setOauthSubmitting(true);
-        setLocalOAuthError(null);
-        return completeMobileHostProviderOAuthCode("openrouter", sessionResult.url)
-          .then((completed) => {
-            if (!completed.ok) {
-              setLocalOAuthError(
-                completed.error ?? gt`Could not complete OpenRouter sign-in. Try pasting the code.`,
-              );
-              return;
-            }
-            setPkceCodeDraft("");
-            return Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-              () => undefined,
-            );
-          })
-          .finally(() => {
-            setOauthSubmitting(false);
-          });
-      })
-      .catch(() => {
-        // Keep the manual paste fallback card open if the browser session fails to redirect back.
       });
   };
 
@@ -1010,18 +991,14 @@ function ProviderConfigRow(props: {
     const options =
       providerId === "copilot" && enterpriseDomainDraft.trim().length > 0
         ? { enterpriseDomain: enterpriseDomainDraft.trim() }
-        : providerId === "openrouter"
-          ? { callbackUrl: Linking.createURL("oauth/openrouter") }
-          : undefined;
+        : undefined;
     void startMobileHostProviderOAuth(providerId, options)
       .then((result) => {
         if (!result.ok || !result.flow) {
           setLocalOAuthError(result.error ?? gt`Could not start sign-in. Try again.`);
           return;
         }
-        if (result.flow.kind === "pkce_redirect") {
-          openOpenRouterAuthSession(result.flow.authorizeUrl, result.flow.callbackUrl);
-        } else if (result.flow.kind === "pkce_copy_code") {
+        if (result.flow.kind === "pkce_redirect" || result.flow.kind === "pkce_copy_code") {
           return WebBrowser.openBrowserAsync(result.flow.authorizeUrl)
             .then(() => undefined)
             .catch(() => {
@@ -1054,21 +1031,18 @@ function ProviderConfigRow(props: {
   };
 
   const handleReopenPkceBrowser = () => {
-    if (!props.activeOAuthFlow) return;
-    setLocalOAuthError(null);
-    if (props.activeOAuthFlow.kind === "pkce_redirect") {
-      openOpenRouterAuthSession(
-        props.activeOAuthFlow.authorizeUrl,
-        props.activeOAuthFlow.callbackUrl,
-      );
+    if (
+      !props.activeOAuthFlow ||
+      (props.activeOAuthFlow.kind !== "pkce_redirect" &&
+        props.activeOAuthFlow.kind !== "pkce_copy_code")
+    ) {
       return;
     }
-    if (props.activeOAuthFlow.kind === "pkce_copy_code") {
-      const url = props.activeOAuthFlow.authorizeUrl;
-      void WebBrowser.openBrowserAsync(url).catch(() => {
-        setLocalOAuthError(gt`Could not open the sign-in page.`);
-      });
-    }
+    setLocalOAuthError(null);
+    const url = props.activeOAuthFlow.authorizeUrl;
+    void WebBrowser.openBrowserAsync(url).catch(() => {
+      setLocalOAuthError(gt`Could not open the sign-in page.`);
+    });
   };
 
   const handleSubmitPkceCode = () => {
@@ -1107,6 +1081,7 @@ function ProviderConfigRow(props: {
             );
             return;
           }
+          setAuthModeOverride(null);
           setPkceCodeDraft("");
           return Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
             () => undefined,
@@ -1133,6 +1108,7 @@ function ProviderConfigRow(props: {
       destructive: true,
       onConfirm: () => {
         setOauthSigningOut(true);
+        setAuthModeOverride(null);
         setTestResult(null);
         setLocalOAuthError(null);
         void signOutMobileHostProviderOAuth(props.providerId).finally(() => {
@@ -1158,7 +1134,7 @@ function ProviderConfigRow(props: {
             : gt`Configure ${{ provider: displayName }}`
         }
         accessibilityState={{ expanded: props.expanded }}
-        onPress={props.onToggleExpand}
+        onPress={handleToggleExpand}
         className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
       >
         <View
@@ -1278,6 +1254,23 @@ function ProviderConfigRow(props: {
                     />
                   </View>
                 </>
+              ) : props.activeOAuthFlow?.kind === "device_code" &&
+                (props.activeOAuthFlow.status === "starting" || !props.activeOAuthFlow.userCode) ? (
+                <View className="gap-3 rounded-2xl border border-border-subtle bg-subtle p-3.5">
+                  <View className="flex-row items-center gap-2.5">
+                    <AppActivityIndicator size="small" animating />
+                    <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
+                      {gt`Starting sign-in…`}
+                    </Text>
+                  </View>
+
+                  <Button
+                    size="compact"
+                    tone="secondary"
+                    label={gt`Cancel`}
+                    onPress={handleCancelOAuth}
+                  />
+                </View>
               ) : props.activeOAuthFlow?.kind === "device_code" ? (
                 <View className="gap-3 rounded-2xl border border-border-subtle bg-subtle p-3.5">
                   <View className="gap-1">
@@ -1341,7 +1334,7 @@ function ProviderConfigRow(props: {
                   <Text textRole="footnote" className="leading-relaxed text-foreground-muted">
                     {pkceFlow.kind === "pkce_copy_code"
                       ? gt`Finish signing in on claude.ai, copy the code shown, then paste it below.`
-                      : gt`Finish signing in on OpenRouter. If the app does not open automatically, paste the callback URL or code below.`}
+                      : gt`Finish signing in on OpenRouter, copy the redirect URL from your browser's address bar, then paste it below.`}
                   </Text>
 
                   <AppTextInput

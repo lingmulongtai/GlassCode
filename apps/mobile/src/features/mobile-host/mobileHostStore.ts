@@ -249,12 +249,19 @@ function parseStoredOAuthCredential(raw: string | null): MobileHostOAuthCredenti
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
         const m = entry as Record<string, unknown>;
         if (typeof m.slug !== "string" || typeof m.name !== "string") continue;
+        const supportedEndpoints = Array.isArray(m.supportedEndpoints)
+          ? m.supportedEndpoints.filter(
+              (endpoint): endpoint is string =>
+                typeof endpoint === "string" && endpoint.trim().length > 0,
+            )
+          : undefined;
         valid.push({
           slug: m.slug,
           name: m.name,
           ...(typeof m.shortName === "string" ? { shortName: m.shortName } : {}),
           ...(typeof m.isDefault === "boolean" ? { isDefault: m.isDefault } : {}),
           ...(typeof m.supportsVision === "boolean" ? { supportsVision: m.supportsVision } : {}),
+          ...(supportedEndpoints && supportedEndpoints.length > 0 ? { supportedEndpoints } : {}),
         });
       }
       if (valid.length > 0) {

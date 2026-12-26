@@ -11,6 +11,7 @@ import {
   generateMobilePkce,
   getGitHubCopilotBaseUrl,
   isMobileHostOAuthExpired,
+  parseGitHubCopilotModelsCatalog,
   parseGitHubCopilotModelsResponse,
   parseOAuthCodeAndState,
   pollMobileHostDeviceAuth,
@@ -388,6 +389,183 @@ describe("mobileHostOAuth provider flows", () => {
       true,
     );
     expect(fallbackModels.map((m) => m.slug)).toEqual(["gpt-4.1"]);
+  });
+
+  it("parses supported_endpoints and auto-enables unconfigured Copilot model policies on login (non-fatal, bounded concurrency)", async () => {
+    const parsedCatalog = parseGitHubCopilotModelsCatalog({
+      data: [
+        {
+          id: "claude-sonnet-4.6",
+          name: "Claude Sonnet 4.6",
+          model_picker_enabled: true,
+          policy: { state: "unconfigured" },
+          supported_endpoints: [
+            "messages",
+            "/v1/messages",
+            " /chat/completions ",
+            "",
+            "/v1/messages",
+          ],
+          capabilities: { type: "chat", supports: { tool_calls: true, vision: true } },
+        },
+        {
+          id: "grok-4.5",
+          name: "Grok 4.5",
+          model_picker_enabled: true,
+          policy: { state: "unconfigured" },
+          supported_endpoints: ["/responses"],
+          capabilities: { type: "chat", supports: { tool_calls: true, vision: true } },
+        },
+        {
+          id: "gemini-2.5-pro",
+          name: "Gemini 2.5 Pro",
+          model_picker_enabled: true,
+          policy: { state: "enabled" },
+          supported_endpoints: ["/chat/completions"],
+          capabilities: { type: "chat", supports: { tool_calls: true, vision: true } },
+        },
+        {
+          id: "admin-disabled-model",
+          name: "Admin Disabled",
+          model_picker_enabled: true,
+          policy: { state: "disabled" },
+          supported_endpoints: ["/chat/completions"],
+          capabilities: { type: "chat", supports: { tool_calls: true } },
+        },
+        {
+          id: "hidden-unconfigured-model",
+          name: "Hidden Unconfigured",
+          model_picker_enabled: false,
+          policy: { state: "unconfigured" },
+          supported_endpoints: ["/chat/completions"],
+          capabilities: { type: "chat", supports: { tool_calls: true } },
+        },
+      ],
+    });
+
+    expect(parsedCatalog.models).toEqual([
+      {
+        slug: "claude-sonnet-4.6",
+        name: "Claude Sonnet 4.6",
+        shortName: "Claude Sonnet 4.6",
+        isDefault: true,
+        supportsVision: true,
+        supportedEndpoints: ["/messages", "/v1/messages", "/chat/completions"],
+      },
+      {
+        slug: "grok-4.5",
+        name: "Grok 4.5",
+        shortName: "Grok 4.5",
+        isDefault: false,
+        supportsVision: true,
+        supportedEndpoints: ["/responses"],
+      },
+      {
+        slug: "gemini-2.5-pro",
+        name: "Gemini 2.5 Pro",
+        shortName: "Gemini 2.5 Pro",
+        isDefault: false,
+        supportsVision: true,
+        supportedEndpoints: ["/chat/completions"],
+      },
+    ]);
+    expect(parsedCatalog.unconfiguredModelIds).toEqual(["claude-sonnet-4.6", "grok-4.5"]);
+
+    const enabledModelIds: Array<string> = [];
+    let inFlightPolicyRequests = 0;
+    let peakPolicyConcurrency = 0;
+
+    const unconfiguredIds = [
+      "claude-sonnet-4.6",
+      "claude-opus-4.6",
+      "grok-4.5",
+      "gpt-5.4",
+      "gpt-6.2-sol",
+      "failing-model",
+    ];
+
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://github.com/login/device/code") {
+        return makeJsonResponse({
+          device_code: "gh_dev_auto",
+          user_code: "AUTO-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 1,
+          expires_in: 300,
+        });
+      }
+      if (url === "https://github.com/login/oauth/access_token") {
+        return makeJsonResponse({ access_token: "ghu_auto_token" });
+      }
+      if (url === "https://api.github.com/copilot_internal/v2/token") {
+        return makeJsonResponse({
+          token: "tid=auto;proxy-ep=proxy.individual.githubcopilot.com",
+          expires_at: 1_900_000_000,
+        });
+      }
+      if (url === "https://api.individual.githubcopilot.com/models") {
+        return makeJsonResponse({
+          data: [
+            ...unconfiguredIds.map((id) => ({
+              id,
+              name: id,
+              model_picker_enabled: true,
+              policy: { state: "unconfigured" },
+              supported_endpoints: id.startsWith("claude-")
+                ? ["/v1/messages", "/chat/completions"]
+                : id.startsWith("grok-") || id.startsWith("gpt-6")
+                  ? ["/responses"]
+                  : ["/chat/completions"],
+              capabilities: { type: "chat", supports: { tool_calls: true, vision: true } },
+            })),
+            {
+              id: "already-enabled",
+              name: "Already Enabled",
+              model_picker_enabled: true,
+              policy: { state: "enabled" },
+              supported_endpoints: ["/chat/completions"],
+              capabilities: { type: "chat", supports: { tool_calls: true } },
+            },
+          ],
+        });
+      }
+      const policyMatch =
+        /^https:\/\/api\.individual\.githubcopilot\.com\/models\/([^/]+)\/policy$/.exec(url);
+      if (policyMatch) {
+        const modelId = decodeURIComponent(policyMatch[1]!);
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body ?? "{}"))).toEqual({ state: "enabled" });
+        inFlightPolicyRequests += 1;
+        peakPolicyConcurrency = Math.max(peakPolicyConcurrency, inFlightPolicyRequests);
+        await Promise.resolve();
+        await Promise.resolve();
+        inFlightPolicyRequests -= 1;
+        enabledModelIds.push(modelId);
+        if (modelId === "failing-model") {
+          return new Response("forbidden", { status: 403 });
+        }
+        return makeJsonResponse({ state: "enabled" });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const start = await startMobileHostDeviceAuth("copilot", { fetchFn });
+    const credential = await pollMobileHostDeviceAuth(start, {
+      fetchFn,
+      sleepFn: async () => undefined,
+    });
+
+    expect(enabledModelIds.sort()).toEqual([...unconfiguredIds].sort());
+    expect(enabledModelIds).not.toContain("already-enabled");
+    expect(peakPolicyConcurrency).toBeGreaterThan(1);
+    expect(peakPolicyConcurrency).toBeLessThanOrEqual(4);
+    expect(
+      credential.discoveredModels?.find((m) => m.slug === "claude-sonnet-4.6")?.supportedEndpoints,
+    ).toEqual(["/v1/messages", "/chat/completions"]);
+    expect(
+      credential.discoveredModels?.find((m) => m.slug === "grok-4.5")?.supportedEndpoints,
+    ).toEqual(["/responses"]);
   });
 
   it("runs Anthropic PKCE copy-code flow, rejects state mismatch, exchanges code, and refreshes", async () => {

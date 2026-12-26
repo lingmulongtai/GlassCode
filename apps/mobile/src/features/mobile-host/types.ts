@@ -36,6 +36,7 @@ export interface MobileHostModelPreset {
   readonly shortName?: string | undefined;
   readonly isDefault?: boolean | undefined;
   readonly supportsVision?: boolean | undefined;
+  readonly supportedEndpoints?: ReadonlyArray<string> | undefined;
 }
 
 export interface MobileHostOAuthCredential {
@@ -110,36 +111,42 @@ export const MOBILE_HOST_MODEL_PRESETS: Record<
       shortName: "Sonnet 4.6",
       isDefault: true,
       supportsVision: true,
+      supportedEndpoints: ["/v1/messages", "/chat/completions"],
     },
     {
       slug: "gpt-5.4",
       name: "GPT-5.4",
       shortName: "GPT-5.4",
       supportsVision: true,
+      supportedEndpoints: ["/chat/completions", "/responses"],
     },
     {
       slug: "gemini-2.5-pro",
       name: "Gemini 2.5 Pro",
       shortName: "2.5 Pro",
       supportsVision: true,
+      supportedEndpoints: ["/chat/completions"],
     },
     {
       slug: "claude-opus-4.6",
       name: "Claude Opus 4.6",
       shortName: "Opus 4.6",
       supportsVision: true,
+      supportedEndpoints: ["/v1/messages", "/chat/completions"],
     },
     {
       slug: "gpt-4.1",
       name: "GPT-4.1",
       shortName: "GPT-4.1",
       supportsVision: true,
+      supportedEndpoints: ["/chat/completions", "/responses"],
     },
     {
       slug: "grok-4.5",
       name: "Grok 4.5",
       shortName: "Grok 4.5",
       supportsVision: true,
+      supportedEndpoints: ["/responses"],
     },
   ],
   gemini: [
