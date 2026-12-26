@@ -12,6 +12,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { AppText, type AppTextProps } from "./AppText";
 import {
   DEFAULT_ROLLING_SLIDE_DISTANCE,
@@ -231,6 +233,7 @@ function RollingNumberTransition(props: {
 }) {
   const { onComplete, version } = props;
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
   const progress = useSharedValue(0);
   const distance = props.slideDistance;
   const sign = props.direction === "up" ? 1 : -1;
@@ -242,7 +245,7 @@ function RollingNumberTransition(props: {
         ? withTiming(
             1,
             {
-              duration: ROLLING_REDUCED_MOTION_MS,
+              duration: scaleAnimationDuration(ROLLING_REDUCED_MOTION_MS, animationSpeed),
               easing: Easing.out(Easing.cubic),
               reduceMotion: ReduceMotion.Never,
             },
@@ -250,14 +253,14 @@ function RollingNumberTransition(props: {
               if (finished) runOnJS(onComplete)(version);
             },
           )
-        : withSpring(1, ROLLING_SPRING, (finished) => {
+        : withSpring(1, scaleSpringConfig(ROLLING_SPRING, animationSpeed), (finished) => {
             if (finished) runOnJS(onComplete)(version);
           }),
     );
     return () => {
       cancelAnimation(progress);
     };
-  }, [onComplete, progress, reducedMotion, version]);
+  }, [animationSpeed, onComplete, progress, reducedMotion, version]);
 
   const outgoingStyle = useAnimatedStyle(() => {
     const p = progress.value < 0 ? 0 : progress.value > 1 ? 1 : progress.value;

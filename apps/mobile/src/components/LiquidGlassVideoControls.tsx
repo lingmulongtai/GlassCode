@@ -27,6 +27,8 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
+import { useAppAnimationSpeed } from "../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../lib/liquidGlass";
 import { triggerGlassSegmentTick } from "../native/T3LiquidGlass";
 import {
   formatPlaybackRateLabel,
@@ -185,6 +187,7 @@ function createCanvasGesture(input: {
 function createScrubberGesture(input: {
   readonly trackWidthSv: SharedValue<number>;
   readonly durationSv: SharedValue<number>;
+  readonly animationSpeedSv: SharedValue<number>;
   readonly scrubActiveSv: SharedValue<number>;
   readonly thumbScaleSv: SharedValue<number>;
   readonly scrubPillProgressSv: SharedValue<number>;
@@ -199,6 +202,7 @@ function createScrubberGesture(input: {
   const {
     trackWidthSv,
     durationSv,
+    animationSpeedSv,
     scrubActiveSv,
     thumbScaleSv,
     scrubPillProgressSv,
@@ -216,7 +220,9 @@ function createScrubberGesture(input: {
     .failOffsetY([-36, 36])
     .onBegin((event) => {
       "worklet";
-      thumbScaleSv.set(withSpring(1.4, THUMB_SCALE_SPRING));
+      thumbScaleSv.set(
+        withSpring(1.4, scaleSpringConfig(THUMB_SCALE_SPRING, animationSpeedSv.get())),
+      );
       const width = trackWidthSv.get();
       if (width > 0) {
         const ratio = Math.min(1, Math.max(0, event.x / width));
@@ -228,14 +234,15 @@ function createScrubberGesture(input: {
       const width = trackWidthSv.get();
       const duration = durationSv.get();
       if (width <= 0 || duration <= 0) return;
+      const currentSpeed = animationSpeedSv.get();
       const target = resolveScrubTimeSeconds(event.x, width, duration);
       const ratio = Math.min(1, Math.max(0, event.x / width));
       scrubRatioSv.set(ratio);
       scrubActiveSv.set(1);
-      thumbScaleSv.set(withSpring(1.4, THUMB_SCALE_SPRING));
+      thumbScaleSv.set(withSpring(1.4, scaleSpringConfig(THUMB_SCALE_SPRING, currentSpeed)));
       scrubPillProgressSv.set(
         withTiming(1, {
-          duration: 110,
+          duration: scaleAnimationDuration(110, currentSpeed),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         }),
@@ -265,11 +272,12 @@ function createScrubberGesture(input: {
     })
     .onFinalize(() => {
       "worklet";
+      const currentSpeed = animationSpeedSv.get();
       scrubActiveSv.set(0);
-      thumbScaleSv.set(withSpring(1, THUMB_SCALE_SPRING));
+      thumbScaleSv.set(withSpring(1, scaleSpringConfig(THUMB_SCALE_SPRING, currentSpeed)));
       scrubPillProgressSv.set(
         withTiming(0, {
-          duration: 150,
+          duration: scaleAnimationDuration(150, currentSpeed),
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         }),
@@ -328,6 +336,8 @@ function LiquidGlassOrbButton(props: {
   readonly hero?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(ORB_PRESS_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the orb press spring on unmount
   useLayoutEffect(
@@ -349,11 +359,11 @@ function LiquidGlassOrbButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={8}
       onPressIn={() => {
-        if (!reduceMotion) pressScale.set(withSpring(0.92, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(0.92, pressSpring));
         fireAndroidGlassTick();
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       style={{
@@ -409,6 +419,8 @@ function LiquidGlassUtilityButton(props: {
   readonly onPress: () => void;
 }) {
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(ORB_PRESS_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels utility button press spring on unmount
   useLayoutEffect(
@@ -428,11 +440,11 @@ function LiquidGlassUtilityButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={6}
       onPressIn={() => {
-        if (!reduceMotion) pressScale.set(withSpring(0.9, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(0.9, pressSpring));
         fireAndroidGlassTick();
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       style={{
@@ -457,6 +469,8 @@ function LiquidGlassCompactPlayButton(props: {
   readonly onPress: () => void;
 }) {
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const pressSpring = scaleSpringConfig(ORB_PRESS_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels compact play button press spring on unmount
   useLayoutEffect(
@@ -476,11 +490,11 @@ function LiquidGlassCompactPlayButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={8}
       onPressIn={() => {
-        if (!reduceMotion) pressScale.set(withSpring(0.92, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(0.92, pressSpring));
         fireAndroidGlassTick();
       }}
       onPressOut={() => {
-        if (!reduceMotion) pressScale.set(withSpring(1, ORB_PRESS_SPRING));
+        if (!reduceMotion) pressScale.set(withSpring(1, pressSpring));
       }}
       onPress={props.onPress}
       style={{
@@ -523,6 +537,7 @@ function LiquidGlassCompactPlayButton(props: {
 export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
   const gt = useGT();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const scrimId = `video-hud-scrim-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const { player } = props;
   const compact = props.compact === true;
@@ -563,6 +578,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
   const containerWidthSv = useSharedValue(0);
   const trackWidthSv = useSharedValue(0);
   const durationSv = useSharedValue(readFiniteNumber(player.duration, 0));
+  const animationSpeedSv = useSharedValue(animationSpeed);
   const scrubPillWidthSv = useSharedValue(
     readFiniteNumber(player.duration, 0) >= 3600 ? SCRUB_PILL_WIDTH_LONG : SCRUB_PILL_WIDTH_SHORT,
   );
@@ -586,12 +602,22 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
   const skipBadgeOpacitySv = useSharedValue(0);
   const skipBadgeScaleSv = useSharedValue(0.86);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors layout dimensions and duration into worklet shared values
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors layout dimensions, duration, and animation speed into worklet shared values
   useLayoutEffect(() => {
     containerWidthSv.set(containerWidth);
     durationSv.set(duration);
     scrubPillWidthSv.set(scrubPillWidth);
-  }, [containerWidth, containerWidthSv, duration, durationSv, scrubPillWidth, scrubPillWidthSv]);
+    animationSpeedSv.set(animationSpeed);
+  }, [
+    animationSpeed,
+    animationSpeedSv,
+    containerWidth,
+    containerWidthSv,
+    duration,
+    durationSv,
+    scrubPillWidth,
+    scrubPillWidthSv,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active HUD animations and pending timers on unmount
   useLayoutEffect(
@@ -614,12 +640,15 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
   useEffect(() => {
     hudProgressSv.set(
       withTiming(controlsVisible ? 1 : 0, {
-        duration: controlsVisible ? HUD_SHOW_DURATION_MS : HUD_HIDE_DURATION_MS,
+        duration: scaleAnimationDuration(
+          controlsVisible ? HUD_SHOW_DURATION_MS : HUD_HIDE_DURATION_MS,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [controlsVisible, hudProgressSv]);
+  }, [animationSpeed, controlsVisible, hudProgressSv]);
 
   const notifyControlsVisibility = useEffectEvent((visible: boolean) => {
     props.onControlsVisibilityChange?.(visible);
@@ -753,17 +782,25 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
     }
     cancelAnimation(skipBadgeOpacitySv);
     cancelAnimation(skipBadgeScaleSv);
+    const skipInMs = scaleAnimationDuration(120, animationSpeed);
+    const skipHoldMs = scaleAnimationDuration(330, animationSpeed);
+    const skipOutMs = scaleAnimationDuration(200, animationSpeed);
+    const skipBadgeTimeoutMs = Math.max(
+      SKIP_BADGE_DURATION_MS,
+      scaleAnimationDuration(SKIP_BADGE_DURATION_MS, animationSpeed),
+      skipInMs + skipHoldMs + skipOutMs,
+    );
     if (reduceMotion) {
       skipBadgeOpacitySv.set(1);
       skipBadgeScaleSv.set(1);
     } else {
       skipBadgeScaleSv.set(0.84);
-      skipBadgeScaleSv.set(withSpring(1, SKIP_BADGE_SPRING));
+      skipBadgeScaleSv.set(withSpring(1, scaleSpringConfig(SKIP_BADGE_SPRING, animationSpeed)));
       skipBadgeOpacitySv.set(
         withSequence(
-          withTiming(1, { duration: 120, easing: Easing.out(Easing.cubic) }),
-          withTiming(1, { duration: 330 }),
-          withTiming(0, { duration: 200, easing: Easing.out(Easing.cubic) }),
+          withTiming(1, { duration: skipInMs, easing: Easing.out(Easing.cubic) }),
+          withTiming(1, { duration: skipHoldMs }),
+          withTiming(0, { duration: skipOutMs, easing: Easing.out(Easing.cubic) }),
         ),
       );
     }
@@ -771,7 +808,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
       skipBadgeTimerRef.current = null;
       skipBadgeOpacitySv.set(0);
       setSkipBadge(null);
-    }, SKIP_BADGE_DURATION_MS);
+    }, skipBadgeTimeoutMs);
   });
 
   const seekByDelta = useEffectEvent((deltaSeconds: number, showBadge: boolean) => {
@@ -888,6 +925,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
     createScrubberGesture({
       trackWidthSv,
       durationSv,
+      animationSpeedSv,
       scrubActiveSv,
       thumbScaleSv,
       scrubPillProgressSv,
@@ -1461,6 +1499,7 @@ export function AndroidFullscreenVideoModal(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const animationSpeed = useAppAnimationSpeed();
   const showCloseButton = props.closeButtonVisible ?? true;
   const closeProgressSv = useSharedValue(showCloseButton ? 1 : 0);
 
@@ -1476,12 +1515,15 @@ export function AndroidFullscreenVideoModal(props: {
   useEffect(() => {
     closeProgressSv.set(
       withTiming(showCloseButton ? 1 : 0, {
-        duration: showCloseButton ? HUD_SHOW_DURATION_MS : HUD_HIDE_DURATION_MS,
+        duration: scaleAnimationDuration(
+          showCloseButton ? HUD_SHOW_DURATION_MS : HUD_HIDE_DURATION_MS,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [closeProgressSv, showCloseButton]);
+  }, [animationSpeed, closeProgressSv, showCloseButton]);
 
   const closeAnimatedStyle = useAnimatedStyle(() => ({
     opacity: closeProgressSv.value,

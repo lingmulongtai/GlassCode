@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isVoiceInputCapturing, resolveVoiceInputState } from "@t3tools/client-runtime/voice-input";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import {
@@ -50,11 +50,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
 import {
   FLOATING_OVERLAY_BREATHING_GAP,
   useFloatingOverlayChrome,
 } from "../../lib/floatingOverlayChrome";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { currentNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -306,7 +308,7 @@ const REDUCED_TIMING = {
   reduceMotion: ReduceMotion.Never,
 } as const;
 
-const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const ENTERING_DURATION_MS = 180;
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
 const INITIAL_DRAG_STATE: VoiceFloatDragState = {
@@ -343,6 +345,7 @@ function createVerticalBodyPanGesture() {
 
 function useSpringBottom(targetBottom: number) {
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
   const animatedBottom = useSharedValue(targetBottom);
   const lastTargetRef = useRef(targetBottom);
 
@@ -362,8 +365,10 @@ function useSpringBottom(targetBottom: number) {
       animatedBottom.set(targetBottom);
       return;
     }
-    animatedBottom.set(withSpring(targetBottom, VOICE_BOUNDS_PUSHBACK_SPRING));
-  }, [animatedBottom, reducedMotion, targetBottom]);
+    animatedBottom.set(
+      withSpring(targetBottom, scaleSpringConfig(VOICE_BOUNDS_PUSHBACK_SPRING, animationSpeed)),
+    );
+  }, [animatedBottom, animationSpeed, reducedMotion, targetBottom]);
 
   return useAnimatedStyle(() => ({
     bottom: animatedBottom.value,
@@ -390,6 +395,7 @@ function AndroidEdgeGlassSurface(props: {
   readonly minHeight?: number;
 }) {
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const emergence = useSharedValue(0);
   const heightSv = useSharedValue(0);
@@ -397,17 +403,18 @@ function AndroidEdgeGlassSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs glass emergence from zero edge height once natural height is measured
   useEffect(() => {
     if (measuredHeight <= 0) return;
+    const reducedTiming = {
+      ...REDUCED_TIMING,
+      duration: scaleAnimationDuration(REDUCED_TIMING.duration, animationSpeed),
+    };
+    const spring = scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed);
     if (heightSv.get() <= 0) {
       heightSv.set(measuredHeight);
-      emergence.set(
-        reducedMotion ? withTiming(1, REDUCED_TIMING) : withSpring(1, COMPOSER_SPRING_CONFIG),
-      );
+      emergence.set(reducedMotion ? withTiming(1, reducedTiming) : withSpring(1, spring));
       return;
     }
-    heightSv.set(
-      reducedMotion ? measuredHeight : withSpring(measuredHeight, COMPOSER_SPRING_CONFIG),
-    );
-  }, [emergence, heightSv, measuredHeight, reducedMotion]);
+    heightSv.set(reducedMotion ? measuredHeight : withSpring(measuredHeight, spring));
+  }, [animationSpeed, emergence, heightSv, measuredHeight, reducedMotion]);
 
   const clipStyle = useAnimatedStyle(() => {
     const h = heightSv.value;
@@ -898,6 +905,10 @@ function AutoStopWarningPrompt(props: {
   readonly onExtend: () => void;
 }) {
   const gt = useGT();
+  const animationSpeed = useAppAnimationSpeed();
+  const entering = FadeIn.duration(
+    scaleAnimationDuration(ENTERING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
@@ -934,7 +945,7 @@ function AutoStopWarningPrompt(props: {
 
   return (
     <Animated.View
-      entering={isAndroid ? undefined : ENTERING}
+      entering={isAndroid ? undefined : entering}
       style={[
         bottomStyle,
         props.side === "left"
@@ -984,6 +995,10 @@ function AutoStopNoticeBanner(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const animationSpeed = useAppAnimationSpeed();
+  const entering = FadeIn.duration(
+    scaleAnimationDuration(ENTERING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
@@ -1028,7 +1043,7 @@ function AutoStopNoticeBanner(props: {
 
   return (
     <Animated.View
-      entering={isAndroid ? undefined : ENTERING}
+      entering={isAndroid ? undefined : entering}
       pointerEvents="box-none"
       style={[
         bottomStyle,
@@ -1088,6 +1103,10 @@ function BackgroundVoiceJobChip(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const animationSpeed = useAppAnimationSpeed();
+  const entering = FadeIn.duration(
+    scaleAnimationDuration(ENTERING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
@@ -1221,7 +1240,7 @@ function BackgroundVoiceJobChip(props: {
 
   return (
     <Animated.View
-      entering={isAndroid ? undefined : ENTERING}
+      entering={isAndroid ? undefined : entering}
       pointerEvents="box-none"
       style={[
         bottomStyle,
@@ -1287,6 +1306,10 @@ function VoiceResultPill(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const animationSpeed = useAppAnimationSpeed();
+  const entering = FadeIn.duration(
+    scaleAnimationDuration(ENTERING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const bottomStyle = useSpringBottom(props.bottom);
   const isAndroid = Platform.OS === "android";
   const isIos = Platform.OS === "ios";
@@ -1390,7 +1413,7 @@ function VoiceResultPill(props: {
 
   return (
     <Animated.View
-      entering={isAndroid ? undefined : ENTERING}
+      entering={isAndroid ? undefined : entering}
       pointerEvents="box-none"
       style={[
         bottomStyle,
@@ -1452,6 +1475,7 @@ function SendConfirmationBody(props: {
 }) {
   const gt = useGT();
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
   const checkScale = useSharedValue(props.status.phase === "sent" ? 1 : 0.5);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the green checkmark icon and fires a light success haptic when delivery confirms
@@ -1465,9 +1489,9 @@ function SendConfirmationBody(props: {
       checkScale.set(1);
     } else {
       checkScale.set(0.5);
-      checkScale.set(withSpring(1, CHECK_POP_SPRING));
+      checkScale.set(withSpring(1, scaleSpringConfig(CHECK_POP_SPRING, animationSpeed)));
     }
-  }, [checkScale, props.status.phase, reducedMotion]);
+  }, [animationSpeed, checkScale, props.status.phase, reducedMotion]);
 
   const checkStyle = useAnimatedStyle(() => ({
     transform: [{ scale: checkScale.value }],
@@ -1730,6 +1754,8 @@ function EdgeDictationPill(props: {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
   const isAndroid = Platform.OS === "android";
   const { expanded, isDark, onExpandedChange: setExpanded, side } = props;
 
@@ -1828,6 +1854,11 @@ function EdgeDictationPill(props: {
     });
   });
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread drag and morph worklets
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated springs when the floating pill unmounts
   useLayoutEffect(
     () => () => {
@@ -1861,25 +1892,43 @@ function EdgeDictationPill(props: {
     };
     if (reducedMotion) {
       edgeEmergence.set(
-        withTiming(target, REDUCED_TIMING, (finished) => {
-          "worklet";
-          runOnJS(onDone)(finished);
-        }),
+        withTiming(
+          target,
+          {
+            ...REDUCED_TIMING,
+            duration: scaleAnimationDuration(REDUCED_TIMING.duration, animationSpeed),
+          },
+          (finished) => {
+            "worklet";
+            runOnJS(onDone)(finished);
+          },
+        ),
       );
       return;
     }
     edgeEmergence.set(
       isAndroid
-        ? withSpring(target, COMPOSER_SPRING_CONFIG, (finished) => {
-            "worklet";
-            runOnJS(onDone)(finished);
-          })
-        : withTiming(target, MORPH_TIMING, (finished) => {
-            "worklet";
-            runOnJS(onDone)(finished);
-          }),
+        ? withSpring(
+            target,
+            scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed),
+            (finished) => {
+              "worklet";
+              runOnJS(onDone)(finished);
+            },
+          )
+        : withTiming(
+            target,
+            {
+              ...MORPH_TIMING,
+              duration: scaleAnimationDuration(MORPH_TIMING.duration, animationSpeed),
+            },
+            (finished) => {
+              "worklet";
+              runOnJS(onDone)(finished);
+            },
+          ),
     );
-  }, [edgeEmergence, isAndroid, isExiting, reducedMotion]);
+  }, [animationSpeed, edgeEmergence, isAndroid, isExiting, reducedMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- glides the pill smoothly across the screen when the dock side switches
   useEffect(() => {
@@ -1892,11 +1941,16 @@ function EdgeDictationPill(props: {
     if (reducedMotion) {
       dockProgress.set(dockTarget);
       reducedFade.set(0);
-      reducedFade.set(withTiming(1, REDUCED_TIMING));
+      reducedFade.set(
+        withTiming(1, {
+          ...REDUCED_TIMING,
+          duration: scaleAnimationDuration(REDUCED_TIMING.duration, animationSpeed),
+        }),
+      );
       return;
     }
-    dockProgress.set(withSpring(dockTarget, SIDE_GLIDE_SPRING));
-  }, [dockProgress, dockTarget, reducedFade, reducedMotion, side]);
+    dockProgress.set(withSpring(dockTarget, scaleSpringConfig(SIDE_GLIDE_SPRING, animationSpeed)));
+  }, [animationSpeed, dockProgress, dockTarget, reducedFade, reducedMotion, side]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs width toward targetWidth whenever not actively dragging
   useEffect(() => {
@@ -1907,10 +1961,13 @@ function EdgeDictationPill(props: {
     }
     animatedWidth.set(
       isAndroid
-        ? withSpring(targetWidth, COMPOSER_SPRING_CONFIG)
-        : withTiming(targetWidth, MORPH_TIMING),
+        ? withSpring(targetWidth, scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed))
+        : withTiming(targetWidth, {
+            ...MORPH_TIMING,
+            duration: scaleAnimationDuration(MORPH_TIMING.duration, animationSpeed),
+          }),
     );
-  }, [animatedWidth, isAndroid, reducedMotion, targetWidth]);
+  }, [animatedWidth, animationSpeed, isAndroid, reducedMotion, targetWidth]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs vertical position on chrome change, keyboard open/close, pill growth, or rotation without mutating stored bottom
   useEffect(() => {
@@ -1921,8 +1978,13 @@ function EdgeDictationPill(props: {
       animatedBottom.set(props.absoluteBottom);
       return;
     }
-    animatedBottom.set(withSpring(props.absoluteBottom, VOICE_BOUNDS_PUSHBACK_SPRING));
-  }, [animatedBottom, props.absoluteBottom, reducedMotion]);
+    animatedBottom.set(
+      withSpring(
+        props.absoluteBottom,
+        scaleSpringConfig(VOICE_BOUNDS_PUSHBACK_SPRING, animationSpeed),
+      ),
+    );
+  }, [animatedBottom, animationSpeed, props.absoluteBottom, reducedMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses ticker height back to PILL_HEIGHT when live transcript closes
   useEffect(() => {
@@ -1932,20 +1994,30 @@ function EdgeDictationPill(props: {
       reducedMotion
         ? PILL_HEIGHT
         : isAndroid
-          ? withSpring(PILL_HEIGHT, COMPOSER_SPRING_CONFIG)
-          : withTiming(PILL_HEIGHT, MORPH_TIMING),
+          ? withSpring(PILL_HEIGHT, scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed))
+          : withTiming(PILL_HEIGHT, {
+              ...MORPH_TIMING,
+              duration: scaleAnimationDuration(MORPH_TIMING.duration, animationSpeed),
+            }),
     );
     notifyHeightChange(PILL_HEIGHT);
-  }, [animatedHeight, hasTicker, isAndroid, reducedMotion]);
+  }, [animatedHeight, animationSpeed, hasTicker, isAndroid, reducedMotion]);
 
   const progress = useDerivedValue(() => {
     const target = isWide ? 1 : 0;
+    const currentSpeed = animationSpeedSv.get();
     if (reducedMotion) {
-      return withTiming(target, REDUCED_TIMING);
+      return withTiming(target, {
+        ...REDUCED_TIMING,
+        duration: scaleAnimationDuration(REDUCED_TIMING.duration, currentSpeed),
+      });
     }
     return isAndroid
-      ? withSpring(target, COMPOSER_SPRING_CONFIG)
-      : withTiming(target, MORPH_TIMING);
+      ? withSpring(target, scaleSpringConfig(COMPOSER_SPRING_CONFIG, currentSpeed))
+      : withTiming(target, {
+          ...MORPH_TIMING,
+          duration: scaleAnimationDuration(MORPH_TIMING.duration, currentSpeed),
+        });
   });
 
   const activeDragSourceSv = useSharedValue(DRAG_SOURCE_NONE);
@@ -2064,7 +2136,9 @@ function EdgeDictationPill(props: {
         let nextVisualBottomOffset = step.visualBottomOffset;
         if (step.justStarted) {
           activeDragSourceSv.set(DRAG_SOURCE_GRIP);
-          gripActive.set(withTiming(1, { duration: 100 }));
+          gripActive.set(
+            withTiming(1, { duration: scaleAnimationDuration(100, animationSpeedSv.get()) }),
+          );
           runOnJS(handleDragStart)(step.state.openedFromCollapsed, step.width);
           syncedWidth = step.width;
         } else if (!start.state.openedFromCollapsed && step.state.openedFromCollapsed) {
@@ -2122,7 +2196,8 @@ function EdgeDictationPill(props: {
         if (ownsDrag) {
           activeDragSourceSv.set(DRAG_SOURCE_NONE);
         }
-        gripActive.set(withTiming(0, { duration: 120 }));
+        const currentSpeed = animationSpeedSv.get();
+        gripActive.set(withTiming(0, { duration: scaleAnimationDuration(120, currentSpeed) }));
         const final = dragStartRef.value;
         const layout = layoutSv.value;
         const minAbs = layout.insetBottom + layout.minBottomOffset;
@@ -2139,7 +2214,9 @@ function EdgeDictationPill(props: {
         const targetAbs = layout.insetBottom + finalBottomOffset;
         if (animatedBottom.value < minAbs - 0.5 || animatedBottom.value > maxAbs + 0.5) {
           animatedBottom.set(
-            layout.reducedMotion ? targetAbs : withSpring(targetAbs, VOICE_PIP_PUSHBACK_SPRING),
+            layout.reducedMotion
+              ? targetAbs
+              : withSpring(targetAbs, scaleSpringConfig(VOICE_PIP_PUSHBACK_SPRING, currentSpeed)),
           );
         }
         runOnJS(handleCommitDrag)({
@@ -2198,7 +2275,9 @@ function EdgeDictationPill(props: {
         let nextVisualBottomOffset = step.visualBottomOffset;
         if (step.justStarted) {
           activeDragSourceSv.set(DRAG_SOURCE_BODY);
-          gripActive.set(withTiming(1, { duration: 100 }));
+          gripActive.set(
+            withTiming(1, { duration: scaleAnimationDuration(100, animationSpeedSv.get()) }),
+          );
           runOnJS(handleDragStart)(false, animatedWidth.value);
         }
         if (!start.state.yUnlocked && step.state.yUnlocked) {
@@ -2230,7 +2309,8 @@ function EdgeDictationPill(props: {
       .onFinalize(() => {
         if (activeDragSourceSv.value !== DRAG_SOURCE_BODY) return;
         activeDragSourceSv.set(DRAG_SOURCE_NONE);
-        gripActive.set(withTiming(0, { duration: 120 }));
+        const currentSpeed = animationSpeedSv.get();
+        gripActive.set(withTiming(0, { duration: scaleAnimationDuration(120, currentSpeed) }));
         const final = bodyDragStartRef.value;
         const layout = layoutSv.value;
         const minAbs = layout.insetBottom + layout.minBottomOffset;
@@ -2242,7 +2322,9 @@ function EdgeDictationPill(props: {
         const targetAbs = layout.insetBottom + finalBottomOffset;
         if (animatedBottom.value < minAbs - 0.5 || animatedBottom.value > maxAbs + 0.5) {
           animatedBottom.set(
-            layout.reducedMotion ? targetAbs : withSpring(targetAbs, VOICE_PIP_PUSHBACK_SPRING),
+            layout.reducedMotion
+              ? targetAbs
+              : withSpring(targetAbs, scaleSpringConfig(VOICE_PIP_PUSHBACK_SPRING, currentSpeed)),
           );
         }
         runOnJS(handleCommitDrag)({
@@ -2530,8 +2612,11 @@ function EdgeDictationPill(props: {
             reducedMotion || draggingRef.current
               ? nextHeight
               : isAndroid
-                ? withSpring(nextHeight, COMPOSER_SPRING_CONFIG)
-                : withTiming(nextHeight, MORPH_TIMING),
+                ? withSpring(nextHeight, scaleSpringConfig(COMPOSER_SPRING_CONFIG, animationSpeed))
+                : withTiming(nextHeight, {
+                    ...MORPH_TIMING,
+                    duration: scaleAnimationDuration(MORPH_TIMING.duration, animationSpeed),
+                  }),
           );
           if (!draggingRef.current) {
             props.onHeightChange?.(nextHeight);

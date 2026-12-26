@@ -26,7 +26,9 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
@@ -405,6 +407,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   const insets = useSafeAreaInsets();
   const headerBottom = Math.max(insets.top, 12) + 64;
   const reduceMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
 
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [isSwiping, setIsSwiping] = useState(false);
@@ -427,6 +430,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   const hasThumbnailMorph = useSharedValue(false);
   const isMorphing = useSharedValue(false);
   const reduceMotionSv = useSharedValue(reduceMotion);
+  const animationSpeedSv = useSharedValue(animationSpeed);
 
   const viewportWidthSv = useSharedValue(viewportWidth);
   const viewportHeightSv = useSharedValue(viewportHeight);
@@ -481,11 +485,14 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps UI-thread geometry shared values synced with latest viewport and page state
   useLayoutEffect(() => {
     reduceMotionSv.set(reduceMotion);
+    animationSpeedSv.set(animationSpeed);
     viewportWidthSv.set(viewportWidth);
     viewportHeightSv.set(viewportHeight);
     currentIndexSv.set(currentIndex);
     pageCountSv.set(pageCount);
   }, [
+    animationSpeed,
+    animationSpeedSv,
     currentIndex,
     currentIndexSv,
     pageCount,
@@ -558,12 +565,15 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     if (closing) return;
     chromeProgress.set(
       withTiming(chromeVisible ? 1 : 0, {
-        duration: reduceMotion ? VIEWER_REDUCED_MOTION_MS : VIEWER_CHROME_DURATION_MS,
+        duration: scaleAnimationDuration(
+          reduceMotion ? VIEWER_REDUCED_MOTION_MS : VIEWER_CHROME_DURATION_MS,
+          animationSpeed,
+        ),
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [chromeProgress, chromeVisible, closing, reduceMotion]);
+  }, [animationSpeed, chromeProgress, chromeVisible, closing, reduceMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated drivers on unmount
   useLayoutEffect(
@@ -617,7 +627,8 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   useLayoutEffect(() => {
     if (!readyToOpen || openedRef.current || closing) return;
     openedRef.current = true;
-    pulseNativeGlassBackdrop(360);
+    const currentSpeed = animationSpeedSv.get();
+    pulseNativeGlassBackdrop(scaleAnimationDuration(360, currentSpeed));
 
     const usable =
       Boolean(initialImage?.uri && naturalSizes[initialImage.uri]) &&
@@ -634,7 +645,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
 
     if (reduceMotion) {
       const timing = {
-        duration: VIEWER_REDUCED_MOTION_MS,
+        duration: scaleAnimationDuration(VIEWER_REDUCED_MOTION_MS, currentSpeed),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       };
@@ -645,7 +656,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
 
     backdropProgress.set(
       withTiming(1, {
-        duration: 240,
+        duration: scaleAnimationDuration(240, currentSpeed),
         easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
@@ -653,10 +664,13 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     openProgress.set(
       withSpring(
         1,
-        {
-          ...VIEWER_SPRING_CONFIG,
-          reduceMotion: ReduceMotion.Never,
-        },
+        scaleSpringConfig(
+          {
+            ...VIEWER_SPRING_CONFIG,
+            reduceMotion: ReduceMotion.Never,
+          },
+          currentSpeed,
+        ),
         (finished) => {
           "worklet";
           if (finished) isMorphing.set(false);
@@ -664,6 +678,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       ),
     );
   }, [
+    animationSpeedSv,
     backdropProgress,
     closing,
     hasThumbnailMorph,
@@ -691,9 +706,15 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- safety net ensures close completes if a closing spring is interrupted
   useEffect(() => {
     if (!closing) return;
-    const timer = setTimeout(() => notifyClose(), CLOSE_SAFETY_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => notifyClose(),
+      Math.max(
+        CLOSE_SAFETY_TIMEOUT_MS,
+        scaleAnimationDuration(CLOSE_SAFETY_TIMEOUT_MS, animationSpeed),
+      ),
+    );
     return () => clearTimeout(timer);
-  }, [closing]);
+  }, [animationSpeed, closing]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs thumbnail fly-back or centred fade-out when closing starts
   useLayoutEffect(() => {
@@ -706,6 +727,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     const sourceId = canCheckThumb ? images[currentIndex]?.sourceIdentifier : undefined;
 
     const runCloseAnimation = (rect: ViewerRect | null) => {
+      const currentSpeed = animationSpeedSv.get();
       const usable =
         !reduceMotion &&
         canCheckThumb &&
@@ -722,7 +744,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
 
       chromeProgress.set(
         withTiming(0, {
-          duration: VIEWER_REDUCED_MOTION_MS,
+          duration: scaleAnimationDuration(VIEWER_REDUCED_MOTION_MS, currentSpeed),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -737,7 +759,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         hasThumbnailMorph.set(false);
         isMorphing.set(false);
         const timing = {
-          duration: VIEWER_REDUCED_MOTION_MS,
+          duration: scaleAnimationDuration(VIEWER_REDUCED_MOTION_MS, currentSpeed),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         };
@@ -779,7 +801,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         isMorphing.set(true);
         backdropProgress.set(
           withTiming(0, {
-            duration: 210,
+            duration: scaleAnimationDuration(210, currentSpeed),
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -787,10 +809,13 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         openProgress.set(
           withSpring(
             0,
-            {
-              ...VIEWER_SPRING_CONFIG,
-              reduceMotion: ReduceMotion.Never,
-            },
+            scaleSpringConfig(
+              {
+                ...VIEWER_SPRING_CONFIG,
+                reduceMotion: ReduceMotion.Never,
+              },
+              currentSpeed,
+            ),
             onComplete,
           ),
         );
@@ -801,7 +826,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       isMorphing.set(false);
       backdropProgress.set(
         withTiming(0, {
-          duration: 180,
+          duration: scaleAnimationDuration(180, currentSpeed),
           easing: Easing.out(Easing.quad),
           reduceMotion: ReduceMotion.Never,
         }),
@@ -810,7 +835,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         withTiming(
           0,
           {
-            duration: 190,
+            duration: scaleAnimationDuration(190, currentSpeed),
             easing: Easing.out(Easing.cubic),
             reduceMotion: ReduceMotion.Never,
           },
@@ -829,6 +854,7 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     activeContainRect.width,
     activeContainRect.x,
     activeContainRect.y,
+    animationSpeedSv,
     backdropProgress,
     chromeProgress,
     closeRequest,
@@ -933,7 +959,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
         targetScale <= VIEWER_MIN_SCALE
           ? { x: 0, y: 0 }
           : clampPanOffset(tx.get(), ty.get(), bounds);
-      const spring = { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never };
+      const spring = scaleSpringConfig(
+        { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never },
+        animationSpeedSv.get(),
+      );
       scale.set(withSpring(targetScale, spring));
       tx.set(withSpring(targetPan.x, spring));
       ty.set(withSpring(targetPan.y, spring));
@@ -1012,7 +1041,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
       "worklet";
       const mode = panMode.get();
       panMode.set(PAN_NONE);
-      const spring = { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never };
+      const spring = scaleSpringConfig(
+        { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never },
+        animationSpeedSv.get(),
+      );
 
       if (mode === PAN_DISMISS) {
         if (swipingSv.get()) {
@@ -1104,7 +1136,10 @@ export function AndroidImageViewer(props: AndroidImageViewerProps) {
     .onEnd((event, success) => {
       "worklet";
       if (!success) return;
-      const spring = { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never };
+      const spring = scaleSpringConfig(
+        { ...VIEWER_SPRING_CONFIG, reduceMotion: ReduceMotion.Never },
+        animationSpeedSv.get(),
+      );
       if (scale.get() > 1.05) {
         scale.set(withSpring(VIEWER_MIN_SCALE, spring));
         tx.set(withSpring(0, spring));

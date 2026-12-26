@@ -45,6 +45,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
@@ -63,8 +65,8 @@ const CONTROL_HEIGHT = 44;
 const CONTROL_GAP = 10;
 const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
-const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
-const CONTROL_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+const CONTROL_ENTERING_DURATION_MS = 180;
+const CONTROL_EXITING_DURATION_MS = 120;
 const CONTROL_TIMING = {
   duration: 240,
   easing: Easing.out(Easing.cubic),
@@ -150,6 +152,13 @@ export function FloatingWorkingControl(props: {
   const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const controlEntering = FadeIn.duration(
+    scaleAnimationDuration(CONTROL_ENTERING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
+  const controlExiting = FadeOut.duration(
+    scaleAnimationDuration(CONTROL_EXITING_DURATION_MS, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const isAndroid = Platform.OS === "android";
   const isDark = props.colorScheme === "dark";
   const [overlayWidth, setOverlayWidth] = useState(windowWidth);
@@ -224,11 +233,16 @@ export function FloatingWorkingControl(props: {
     separationProgress.set(
       isAndroid
         ? reducedMotion
-          ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-          : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
-        : withTiming(target, CONTROL_TIMING),
+          ? withTiming(target, {
+              duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed),
+            })
+          : withSpring(target, scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed))
+        : withTiming(target, {
+            ...CONTROL_TIMING,
+            duration: scaleAnimationDuration(CONTROL_TIMING.duration, animationSpeed),
+          }),
     );
-  }, [isAndroid, props.showScrollToEnd, reducedMotion, separationProgress]);
+  }, [animationSpeed, isAndroid, props.showScrollToEnd, reducedMotion, separationProgress]);
 
   const lift = props.lift;
   const liftStyle = useAnimatedStyle(() => ({
@@ -263,9 +277,13 @@ export function FloatingWorkingControl(props: {
       }
       const first = measuredWidthRef.current === null;
       measuredWidthRef.current = rounded;
-      capsuleWidth.set(first || reducedMotion ? rounded : withSpring(rounded, PILL_RESIZE_SPRING));
+      capsuleWidth.set(
+        first || reducedMotion
+          ? rounded
+          : withSpring(rounded, scaleSpringConfig(PILL_RESIZE_SPRING, animationSpeed)),
+      );
     },
-    [androidCapsuleMeasuredWidth, capsuleWidth, hasTrailingSegments, reducedMotion],
+    [androidCapsuleMeasuredWidth, animationSpeed, capsuleWidth, hasTrailingSegments, reducedMotion],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Liquid Glass width spring synchronously on frame 0 from cached or estimated label width before native onLayout returns
   useLayoutEffect(() => {
@@ -338,14 +356,22 @@ export function FloatingWorkingControl(props: {
     };
     androidCapsulePresence.set(
       reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
-            runOnJS(onDone)(finished);
-          })
-        : withSpring(target, hasCapsule ? PILL_OPEN_SPRING : PILL_CLOSE_SPRING, (finished) => {
-            runOnJS(onDone)(finished);
-          }),
+        ? withTiming(
+            target,
+            { duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed) },
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          )
+        : withSpring(
+            target,
+            scaleSpringConfig(hasCapsule ? PILL_OPEN_SPRING : PILL_CLOSE_SPRING, animationSpeed),
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          ),
     );
-  }, [androidCapsulePresence, hasCapsule, isAndroid, reducedMotion]);
+  }, [androidCapsulePresence, animationSpeed, hasCapsule, isAndroid, reducedMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs Android scroll-to-bottom glass bubble emergence/collapse from its own edge
   useEffect(() => {
@@ -356,14 +382,22 @@ export function FloatingWorkingControl(props: {
     };
     androidScrollPresence.set(
       reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
-            runOnJS(onDone)(finished);
-          })
-        : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
-            runOnJS(onDone)(finished);
-          }),
+        ? withTiming(
+            target,
+            { duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed) },
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          )
+        : withSpring(
+            target,
+            scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed),
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          ),
     );
-  }, [androidScrollPresence, isAndroid, props.showScrollToEnd, reducedMotion]);
+  }, [androidScrollPresence, animationSpeed, isAndroid, props.showScrollToEnd, reducedMotion]);
 
   const androidCapsuleClipStyle = useAnimatedStyle(() => {
     const p = androidCapsulePresence.value;
@@ -825,8 +859,8 @@ export function FloatingWorkingControl(props: {
       className="absolute left-0 right-0 z-20 items-center"
       style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
-      entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
-      exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
+      entering={useGlass || extensionOnly || reducedMotion ? undefined : controlEntering}
+      exiting={useGlass || extensionOnly || reducedMotion ? undefined : controlExiting}
     >
       {hasCapsule && useGlass ? (
         <View pointerEvents="box-none">
@@ -1040,6 +1074,7 @@ function VerticalSlideTransition(props: {
   readonly onComplete: (version: number) => void;
 }) {
   const { onComplete, reducedMotion, version } = props;
+  const animationSpeed = useAppAnimationSpeed();
   // Start at 0 on first paint so outgoing stays planted and incoming waits below until the spring begins.
   const progress = useSharedValue(0);
 
@@ -1050,7 +1085,7 @@ function VerticalSlideTransition(props: {
         ? withTiming(
             1,
             {
-              duration: REDUCED_MOTION_FADE_MS,
+              duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed),
               easing: Easing.out(Easing.cubic),
               reduceMotion: ReduceMotion.System,
             },
@@ -1058,14 +1093,14 @@ function VerticalSlideTransition(props: {
               if (finished) runOnJS(onComplete)(version);
             },
           )
-        : withSpring(1, SLIDE_LABEL_SPRING, (finished) => {
+        : withSpring(1, scaleSpringConfig(SLIDE_LABEL_SPRING, animationSpeed), (finished) => {
             if (finished) runOnJS(onComplete)(version);
           }),
     );
     return () => {
       cancelAnimation(progress);
     };
-  }, [onComplete, progress, reducedMotion, version]);
+  }, [animationSpeed, onComplete, progress, reducedMotion, version]);
 
   const outgoingStyle = useAnimatedStyle(() => {
     const p = Math.max(0, Math.min(1, progress.value));

@@ -35,7 +35,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope } from "../../state/session";
 
@@ -79,6 +81,12 @@ function ApprovalActionButton(props: {
   readonly onPress: () => void;
 }) {
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const pressInTiming = {
+    ...APPROVAL_PRESS_IN_TIMING,
+    duration: scaleAnimationDuration(APPROVAL_PRESS_IN_TIMING.duration, animationSpeed),
+  };
+  const releaseSpring = scaleSpringConfig(APPROVAL_RELEASE_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press animation on unmount
@@ -130,13 +138,13 @@ function ApprovalActionButton(props: {
       onPressIn={() => {
         if (props.disabled) return;
         if (!reducedMotion) {
-          pressScale.set(withTiming(APPROVAL_PRESS_SCALE, APPROVAL_PRESS_IN_TIMING));
+          pressScale.set(withTiming(APPROVAL_PRESS_SCALE, pressInTiming));
         }
         void Haptics.selectionAsync();
       }}
       onPressOut={() => {
         if (!reducedMotion) {
-          pressScale.set(withSpring(1, APPROVAL_RELEASE_SPRING));
+          pressScale.set(withSpring(1, releaseSpring));
         }
       }}
       onPress={() => {
@@ -180,6 +188,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const m = useMessages();
   const isDark = useControlTheme().colorScheme === "dark";
   const reducedMotion = Boolean(useReducedMotion());
+  const animationSpeed = useAppAnimationSpeed();
+  const respondingEntering = FadeIn.duration(
+    scaleAnimationDuration(140, animationSpeed),
+  ).reduceMotion(ReduceMotion.System);
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
@@ -240,7 +252,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
 
   const content = isResponding ? (
     <Animated.View
-      entering={reducedMotion ? undefined : FadeIn.duration(140).reduceMotion(ReduceMotion.System)}
+      entering={reducedMotion ? undefined : respondingEntering}
       accessibilityLiveRegion="polite"
       className="flex-row items-center gap-2.5"
     >

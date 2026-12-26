@@ -6,7 +6,7 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Linking,
@@ -44,7 +44,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
+import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { ComposerCommandPopoverHostedGlassContext } from "../threads/ComposerCommandPopover";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
@@ -66,9 +68,17 @@ const TOOLBAR_FLIP_TIMING = {
 const TOOLBAR_HALF_HEIGHT = 22;
 const TOOLBAR_PERSPECTIVE = 600;
 
-function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimationFunction {
+function toolbarFlip(
+  fromDegrees: number,
+  toDegrees: number,
+  animationSpeedSv: SharedValue<number>,
+): EntryExitAnimationFunction {
   return () => {
     "worklet";
+    const timing = {
+      ...TOOLBAR_FLIP_TIMING,
+      duration: scaleAnimationDuration(TOOLBAR_FLIP_TIMING.duration, animationSpeedSv.get()),
+    };
     const fromRadians = (fromDegrees * Math.PI) / 180;
     const toRadians = (toDegrees * Math.PI) / 180;
     const fromSine = Math.sin(fromRadians);
@@ -83,12 +93,12 @@ function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimation
         ],
       },
       animations: {
-        opacity: withTiming(toDegrees === 0 ? 1 : 0, TOOLBAR_FLIP_TIMING),
+        opacity: withTiming(toDegrees === 0 ? 1 : 0, timing),
         transform: [
           { perspective: TOOLBAR_PERSPECTIVE },
           {
             translateY: withTiming(-TOOLBAR_HALF_HEIGHT * toSine, {
-              ...TOOLBAR_FLIP_TIMING,
+              ...timing,
               easing: (time) => {
                 const angle =
                   fromRadians + (toRadians - fromRadians) * TOOLBAR_FLIP_TIMING.easing(time);
@@ -96,17 +106,13 @@ function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimation
               },
             }),
           },
-          { rotateX: withTiming(`${toDegrees}deg`, TOOLBAR_FLIP_TIMING) },
+          { rotateX: withTiming(`${toDegrees}deg`, timing) },
         ],
       },
     };
   };
 }
 
-const DRAFT_TOOLBAR_ENTERING = toolbarFlip(90, 0);
-const DRAFT_TOOLBAR_EXITING = toolbarFlip(0, 90);
-const DICTATION_TOOLBAR_ENTERING = toolbarFlip(-90, 0);
-const DICTATION_TOOLBAR_EXITING = toolbarFlip(0, -90);
 const WAVEFORM_BAR_HEIGHT = 38;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
 const WAVEFORM_BAR_SPACING = 5;
@@ -124,15 +130,27 @@ export function ComposerDictationDraftContent(props: {
 }) {
   const hidden = props.hidden;
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread draft flip worklet
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const isAndroid = Platform.OS === "android";
   const rotation = useDerivedValue(() => {
     const target = hidden ? 1 : 0;
+    const currentSpeed = animationSpeedSv.get();
     if (isAndroid) {
       return reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-        : withSpring(target, DICTATION_SPRING_CONFIG);
+        ? withTiming(target, {
+            duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, currentSpeed),
+          })
+        : withSpring(target, scaleSpringConfig(DICTATION_SPRING_CONFIG, currentSpeed));
     }
-    return withTiming(target, TOOLBAR_FLIP_TIMING);
+    return withTiming(target, {
+      ...TOOLBAR_FLIP_TIMING,
+      duration: scaleAnimationDuration(TOOLBAR_FLIP_TIMING.duration, currentSpeed),
+    });
   });
   const compact = props.compact;
   const animatedStyle = useAnimatedStyle(() => {
@@ -176,6 +194,12 @@ export function ComposerDictationToolbar(props: {
 }) {
   // Android can drop the reduced-motion flip's final frame, leaving the toolbar invisible.
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread toolbar flip worklets
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const isAndroid = Platform.OS === "android";
   const isVisible = props.visible !== false;
   const [androidMounted, setAndroidMounted] = useState(isVisible);
@@ -193,14 +217,22 @@ export function ComposerDictationToolbar(props: {
     };
     androidReveal.set(
       reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
-            runOnJS(onComplete)(finished);
-          })
-        : withSpring(target, DICTATION_SPRING_CONFIG, (finished) => {
-            runOnJS(onComplete)(finished);
-          }),
+        ? withTiming(
+            target,
+            { duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed) },
+            (finished) => {
+              runOnJS(onComplete)(finished);
+            },
+          )
+        : withSpring(
+            target,
+            scaleSpringConfig(DICTATION_SPRING_CONFIG, animationSpeed),
+            (finished) => {
+              runOnJS(onComplete)(finished);
+            },
+          ),
     );
-  }, [androidReveal, isAndroid, isVisible, reducedMotion]);
+  }, [androidReveal, animationSpeed, isAndroid, isVisible, reducedMotion]);
 
   const androidToolbarStyle = useAnimatedStyle(() => {
     const p = clamp01(androidReveal.value);
@@ -234,8 +266,8 @@ export function ComposerDictationToolbar(props: {
     );
   }
 
-  const entering = props.showsDictation ? DICTATION_TOOLBAR_ENTERING : DRAFT_TOOLBAR_ENTERING;
-  const exiting = props.showsDictation ? DICTATION_TOOLBAR_EXITING : DRAFT_TOOLBAR_EXITING;
+  const entering = toolbarFlip(props.showsDictation ? -90 : 90, 0, animationSpeedSv);
+  const exiting = toolbarFlip(0, props.showsDictation ? -90 : 90, animationSpeedSv);
 
   return (
     <View className="relative h-[44px] overflow-hidden">
@@ -255,6 +287,12 @@ export function ComposerDictationToolbar(props: {
 }
 
 function useSmoothedWaveformProgress(audioLevels: SharedValue<ReadonlyArray<number>>) {
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread waveform smoothing worklet
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const previousLevels = useSharedValue<ReadonlyArray<number>>(
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
@@ -265,7 +303,10 @@ function useSmoothedWaveformProgress(audioLevels: SharedValue<ReadonlyArray<numb
       if (prev && prev !== next) {
         previousLevels.value = prev;
         progress.value = 0;
-        progress.value = withTiming(1, WAVEFORM_TIMING);
+        progress.value = withTiming(1, {
+          ...WAVEFORM_TIMING,
+          duration: scaleAnimationDuration(WAVEFORM_TIMING.duration, animationSpeedSv.get()),
+        });
       }
     },
   );
@@ -441,6 +482,13 @@ function VoiceActionButton(props: {
 }) {
   const { scale } = useAndroidControlSizing();
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread voice button opacity worklet
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
+  const pressSpring = scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed);
   const gt = useGT();
   const isAndroid = Platform.OS === "android";
   const variant = props.variant ?? "plain";
@@ -467,19 +515,30 @@ function VoiceActionButton(props: {
     };
     loadingProgress.set(
       reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
-            runOnJS(onDone)(finished);
-          })
-        : withSpring(target, DICTATION_SPRING_CONFIG, (finished) => {
-            runOnJS(onDone)(finished);
-          }),
+        ? withTiming(
+            target,
+            { duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed) },
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          )
+        : withSpring(
+            target,
+            scaleSpringConfig(DICTATION_SPRING_CONFIG, animationSpeed),
+            (finished) => {
+              runOnJS(onDone)(finished);
+            },
+          ),
     );
-  }, [isAndroid, loading, loadingProgress, reducedMotion]);
+  }, [animationSpeed, isAndroid, loading, loadingProgress, reducedMotion]);
 
   const primaryStyle = useAnimatedStyle(() => ({
     opacity: isAndroid
       ? 1 - clamp01(loadingProgress.value)
-      : withTiming(loading ? 0 : 1, DICTATION_TIMING),
+      : withTiming(loading ? 0 : 1, {
+          ...DICTATION_TIMING,
+          duration: scaleAnimationDuration(DICTATION_TIMING.duration, animationSpeedSv.get()),
+        }),
   }));
   const pressStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pressScale.value }],
@@ -525,12 +584,12 @@ function VoiceActionButton(props: {
       }}
       onPressIn={() => {
         if (isAndroid && !reducedMotion && !props.disabled) {
-          pressScale.set(withSpring(0.93, GLASS_BUBBLE_SPRING_CONFIG));
+          pressScale.set(withSpring(0.93, pressSpring));
         }
       }}
       onPressOut={() => {
         if (isAndroid && !reducedMotion) {
-          pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+          pressScale.set(withSpring(1, pressSpring));
         }
       }}
       style={{
@@ -869,17 +928,29 @@ export function ComposerDictationStatus(props: {
 }) {
   const gt = useGT();
   const reducedMotion = useReducedMotion();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread dictation status transition worklet
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const isAndroid = Platform.OS === "android";
   const recording = props.phase === "recording";
   const showSkipCleanup = props.phase === "post-processing" && props.onSkipCleanup !== undefined;
   const recordingProgress = useDerivedValue(() => {
     const target = recording ? 1 : 0;
+    const currentSpeed = animationSpeedSv.get();
     if (isAndroid) {
       return reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-        : withSpring(target, DICTATION_SPRING_CONFIG);
+        ? withTiming(target, {
+            duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, currentSpeed),
+          })
+        : withSpring(target, scaleSpringConfig(DICTATION_SPRING_CONFIG, currentSpeed));
     }
-    return withTiming(target, DICTATION_TIMING);
+    return withTiming(target, {
+      ...DICTATION_TIMING,
+      duration: scaleAnimationDuration(DICTATION_TIMING.duration, currentSpeed),
+    });
   });
   const waveformStyle = useAnimatedStyle(() => ({
     opacity: clamp01(recordingProgress.value),

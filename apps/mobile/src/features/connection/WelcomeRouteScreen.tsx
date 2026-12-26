@@ -14,7 +14,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { preloadWelcomeArt, WelcomeIntro } from "../../components/ui/WelcomeIntro";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { environmentCatalog } from "../../connection/catalog";
@@ -185,6 +187,12 @@ export function WelcomeAfterSignOut() {
   );
   const { colorScheme } = useControlTheme();
   const colors = palettes[colorScheme];
+  const animationSpeed = useAppAnimationSpeed();
+  const signOutFadeMs = scaleAnimationDuration(SIGN_OUT_FADE_MS, animationSpeed);
+  const signOutCoverMs = Math.max(
+    SIGN_OUT_COVER_MS,
+    scaleAnimationDuration(SIGN_OUT_COVER_MS, animationSpeed),
+  );
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const wasSignedIn = useRef(false);
   const [cover, setCover] = useState<"hidden" | "fading" | "ready">("hidden");
@@ -207,17 +215,17 @@ export function WelcomeAfterSignOut() {
     // Welcome's first frame must already hold the decoded artwork, as at launch.
     void Promise.all([
       Promise.race([preloadWelcomeArt(colorScheme).catch(() => {}), wait(SIGN_OUT_PRELOAD_MS)]),
-      wait(SIGN_OUT_FADE_MS),
+      wait(signOutFadeMs),
     ]).then(() => {
       if (!cancelled) setCover("ready");
     });
-    const limit = setTimeout(uncover, SIGN_OUT_COVER_MS);
+    const limit = setTimeout(uncover, signOutCoverMs);
     return () => {
       cancelled = true;
       clearTimeout(limit);
       if (uncoverSignOut === uncover) uncoverSignOut = null;
     };
-  }, [colorScheme, covering]);
+  }, [colorScheme, covering, signOutCoverMs, signOutFadeMs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit cannot present Welcome until the account sheet has finished dismissing.
   useEffect(() => {
@@ -233,7 +241,7 @@ export function WelcomeAfterSignOut() {
   if (!covering) return null;
   return (
     <Animated.View
-      entering={FadeIn.duration(SIGN_OUT_FADE_MS)}
+      entering={FadeIn.duration(signOutFadeMs)}
       style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}
     />
   );

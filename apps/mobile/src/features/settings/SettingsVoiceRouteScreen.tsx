@@ -6,7 +6,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useNavigation } from "@react-navigation/native";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import {
   Linking,
   Platform,
@@ -14,12 +14,19 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Reanimated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
@@ -802,12 +809,21 @@ function MicrophoneRow(props: {
   const kind = KINDS[entry.kind];
   const title = isMicrophoneDevice(entry) ? entry.name : m(kind.row);
   const { width: windowWidth } = useWindowDimensions();
+  const animationSpeed = useAppAnimationSpeed();
+  const animationSpeedSv = useSharedValue(animationSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps animation speed synced for UI-thread row reorder worklet
+  useLayoutEffect(() => {
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv]);
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: lifted
           ? offset
-          : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System }),
+          : withTiming(offset, {
+              duration: scaleAnimationDuration(160, animationSpeedSv.get()),
+              reduceMotion: ReduceMotion.System,
+            }),
       },
     ],
     zIndex: lifted ? 1 : 0,
