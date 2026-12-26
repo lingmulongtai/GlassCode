@@ -207,10 +207,13 @@ export function ThreadHtmlRender(props: {
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
+  /** Detaching off-screen Android WebViews restores live Liquid Glass backdrop sampling on the rest of the thread. */
+  readonly webViewMounted?: boolean;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
+  const webViewMounted = props.webViewMounted ?? true;
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
   const resource = {
@@ -273,13 +276,17 @@ export function ThreadHtmlRender(props: {
       </View>
       <View style={{ height }}>
         {uri !== null && !failed ? (
-          <HtmlRenderWebView
-            key={`${uri}:${attempt}`}
-            uri={uri}
-            title={title}
-            nested
-            onLoadError={handleLoadError}
-          />
+          webViewMounted ? (
+            <HtmlRenderWebView
+              key={`${uri}:${attempt}`}
+              uri={uri}
+              title={title}
+              nested
+              onLoadError={handleLoadError}
+            />
+          ) : (
+            <View className="flex-1" />
+          )
         ) : failed || asset._tag === "Failure" ? (
           <Pressable
             accessibilityRole="button"

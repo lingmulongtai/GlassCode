@@ -145,11 +145,16 @@ export function GlassSurface({
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
     const defaultTint = isDarkMode ? "rgba(18, 24, 38, 0.36)" : "rgba(255, 255, 255, 0.62)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
+    const samplesContent = backdropChannel === "content" || backdropChannel === "beneath";
     const asciiFallback = headerScrim
       ? "rgba(10, 12, 17, 0.22)"
-      : isDarkMode
-        ? "rgba(14, 18, 28, 0.56)"
-        : "rgba(244, 247, 252, 0.78)";
+      : samplesContent
+        ? isDarkMode
+          ? "rgba(12, 16, 26, 0.90)"
+          : "rgba(244, 247, 252, 0.94)"
+        : isDarkMode
+          ? "rgba(14, 18, 28, 0.56)"
+          : "rgba(244, 247, 252, 0.78)";
     const resolvedTint =
       tintColor === null
         ? "rgba(0, 0, 0, 0)"

@@ -11,6 +11,7 @@ const testState = vi.hoisted(() => ({
   os: "android" as "android" | "ios",
   glassApiAvailable: false,
   themeAppearance: "dark" as "dark" | "light",
+  asciiAnimalsEnabled: false,
 }));
 
 vi.mock("expo-glass-effect", () => ({
@@ -49,7 +50,7 @@ vi.mock("react-native", () => ({
 
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
-    asciiAnimalsEnabled: false,
+    asciiAnimalsEnabled: testState.asciiAnimalsEnabled,
     themeAppearance: testState.themeAppearance,
     themeVariables: { "--color-glass-fallback": "#181d2a" },
   }),
@@ -60,7 +61,7 @@ vi.mock("./GlassBackdrop", () => ({
 }));
 
 vi.mock("../../native/T3LiquidGlass", () => ({
-  nativeArgbColor: (value: string | undefined) => (value ? 1 : 0),
+  nativeArgbColor: (value: string | undefined) => value ?? "",
   T3GlassSurfaceView: (props: Record<string, unknown> & { readonly children?: ReactNode }) => {
     nativeViewSpy(props);
     return <div data-native-glass-surface="true">{props.children}</div>;
@@ -78,6 +79,7 @@ afterEach(() => {
   testState.os = "android";
   testState.glassApiAvailable = false;
   testState.themeAppearance = "dark";
+  testState.asciiAnimalsEnabled = false;
 });
 
 it("renders T3GlassSurfaceView directly as the Android host and forwards ref, cornerRadius, and children", () => {
@@ -285,4 +287,41 @@ it("shades PickerGlassCard via GlassSurface in dark mode and omits the shade in 
     </PickerGlassCard>,
   );
   expect(outerViewSpy).not.toHaveBeenCalled();
+});
+
+it("uses opaque-frosted ASCII fallback for content/beneath overlays and translucent fallback for wallpaper cards", () => {
+  testState.asciiAnimalsEnabled = true;
+  testState.themeAppearance = "dark";
+  renderToStaticMarkup(
+    <>
+      <GlassSurface backdropChannel="wallpaper">
+        <span>home card</span>
+      </GlassSurface>
+      <GlassSurface backdropChannel="beneath">
+        <span>actions popover</span>
+      </GlassSurface>
+      <GlassSurface backdropChannel="content">
+        <span>overlay card</span>
+      </GlassSurface>
+    </>,
+  );
+  expect(nativeViewSpy).toHaveBeenCalledTimes(3);
+  expect(nativeViewSpy.mock.calls[0]?.[0]?.fallbackColor).toBe("rgba(14, 18, 28, 0.56)");
+  expect(nativeViewSpy.mock.calls[1]?.[0]?.fallbackColor).toBe("rgba(12, 16, 26, 0.90)");
+  expect(nativeViewSpy.mock.calls[2]?.[0]?.fallbackColor).toBe("rgba(12, 16, 26, 0.90)");
+
+  nativeViewSpy.mockClear();
+  testState.themeAppearance = "light";
+  renderToStaticMarkup(
+    <>
+      <GlassSurface backdropChannel="wallpaper">
+        <span>home card light</span>
+      </GlassSurface>
+      <GlassSurface backdropChannel="beneath">
+        <span>actions popover light</span>
+      </GlassSurface>
+    </>,
+  );
+  expect(nativeViewSpy.mock.calls[0]?.[0]?.fallbackColor).toBe("rgba(244, 247, 252, 0.78)");
+  expect(nativeViewSpy.mock.calls[1]?.[0]?.fallbackColor).toBe("rgba(244, 247, 252, 0.94)");
 });

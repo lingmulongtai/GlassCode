@@ -184,6 +184,7 @@ import {
   useState,
   useSyncExternalStore,
   useId,
+  type ComponentProps,
   type ComponentPropsWithRef,
   type Dispatch,
   type ReactNode,
@@ -1936,6 +1937,34 @@ function ThreadMediaVisibilityObserver(props: {
   return null;
 }
 
+const ANDROID_HTML_RENDER_OFFSCREEN_DETACH_MS = 1_000;
+
+function AndroidViewableHtmlRender(props: ComponentProps<typeof ThreadHtmlRender>) {
+  const [visible, setVisible] = useState(false);
+  const [retained, setRetained] = useState(false);
+
+  useViewability<ThreadFeedEntry>(
+    useCallback((token) => {
+      if (token.isViewable) {
+        setVisible(true);
+        setRetained(true);
+      } else {
+        setVisible(false);
+      }
+    }, []),
+    THREAD_MEDIA_VIEWABILITY_CONFIG.id,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- detaches off-screen Android WebViews after a short grace period so T3GlassBackdropScopeView resumes live blur
+  useEffect(() => {
+    if (visible || !retained) return;
+    const timer = setTimeout(() => setRetained(false), ANDROID_HTML_RENDER_OFFSCREEN_DETACH_MS);
+    return () => clearTimeout(timer);
+  }, [visible, retained]);
+
+  return <ThreadHtmlRender {...props} webViewMounted={visible || retained} />;
+}
+
 function ThreadMediaVisibility(props: {
   readonly enabled: boolean;
   readonly rowId: string;
@@ -3036,14 +3065,17 @@ function renderFeedEntry(
   }
 
   if (entry.type === "html-render") {
-    return (
-      <ThreadHtmlRender
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        render={entry.render}
-        frameWidth={props.contentWidth}
-        iconColor={iconSubtleColor}
-      />
+    const htmlRenderProps = {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      render: entry.render,
+      frameWidth: props.contentWidth,
+      iconColor: iconSubtleColor,
+    };
+    return Platform.OS === "android" ? (
+      <AndroidViewableHtmlRender {...htmlRenderProps} />
+    ) : (
+      <ThreadHtmlRender {...htmlRenderProps} />
     );
   }
 
@@ -7135,7 +7167,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               data={groupedFeed}
               extraData={listExtraData}
               renderItem={renderItem}
-              viewabilityConfig={hasPlayableMediaRows ? THREAD_MEDIA_VIEWABILITY_CONFIG : undefined}
+              viewabilityConfig={
+                hasPlayableMediaRows || (Platform.OS === "android" && hasHtmlRenders)
+                  ? THREAD_MEDIA_VIEWABILITY_CONFIG
+                  : undefined
+              }
               keyExtractor={(entry) => entry.id}
               getItemType={(entry) => {
                 // Same container as the live fold that replaces it.

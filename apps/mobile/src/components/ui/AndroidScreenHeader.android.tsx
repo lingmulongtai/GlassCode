@@ -139,8 +139,8 @@ export function AndroidHeaderIconButton(props: {
             props.selected
               ? themeColorWithAlpha(selectedAction, 0.9)
               : isDark
-                ? "rgba(28, 28, 32, 0.62)"
-                : "rgba(255, 255, 255, 0.84)"
+                ? "rgba(20, 24, 34, 0.88)"
+                : "rgba(255, 255, 255, 0.92)"
           }
           rimColor={
             props.selected
@@ -281,8 +281,8 @@ export function AndroidHeaderPillButton(props: {
               props.selected
                 ? themeColorWithAlpha(selectedAction, 0.9)
                 : isDark
-                  ? "rgba(28, 28, 32, 0.62)"
-                  : "rgba(255, 255, 255, 0.84)"
+                  ? "rgba(20, 24, 34, 0.88)"
+                  : "rgba(255, 255, 255, 0.92)"
             }
             rimColor={
               props.selected
