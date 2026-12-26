@@ -39,6 +39,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { RollingNumber } from "../../components/ui/RollingNumber";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -143,7 +144,6 @@ function WindowRow(props: {
   const formattingLocale = useFormattingLocale();
   const reduceMotion = useReducedMotion();
   const resetsIn = resetLabels(window, now, m)?.full;
-  const tokenEstimate = estimate ? remainingTokensLabel(estimate, formattingLocale, m) : null;
   const [barWidth, setBarWidth] = useState(0);
   const targetFraction = Math.max(0, Math.min(1, displayed / 100));
   const fillFraction = useSharedValue(reduceMotion ? targetFraction : 0);
@@ -244,16 +244,23 @@ function WindowRow(props: {
           />
         ) : null}
       </View>
-      {pace || resetsIn || tokenEstimate ? (
-        <View className="flex-row justify-between gap-3">
-          <Text className="text-xs text-foreground-tertiary">
-            {pace && tokenEstimate
-              ? `${m(PACE_LABEL[pace])} · ${tokenEstimate}`
-              : pace
-                ? m(PACE_LABEL[pace])
-                : (tokenEstimate ?? "")}
-          </Text>
-          <Text className="text-xs tabular-nums text-foreground-tertiary">{resetsIn ?? ""}</Text>
+      {pace || resetsIn || estimate ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          {estimate ? (
+            <TokenEstimatePill estimate={estimate} locale={formattingLocale} />
+          ) : pace ? (
+            <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pace])}</Text>
+          ) : null}
+          <View className="ms-auto shrink-0 flex-row items-center gap-2">
+            {estimate && pace ? (
+              <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pace])}</Text>
+            ) : null}
+            {resetsIn ? (
+              <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
+                {resetsIn}
+              </Text>
+            ) : null}
+          </View>
         </View>
       ) : null}
     </View>
@@ -545,21 +552,118 @@ export function remainingTokensLabel(
   locale: string,
   resolve: MessageResolver,
 ): string {
-  if (estimate.estimatedRemainingTokens === 0) {
-    return resolve(msg({ context: "estimated remaining usage tokens" })`0 tok left`);
+  if (estimate.blockedByWeekly) {
+    return resolve(
+      msg({ context: "estimated remaining usage tokens" })`0 tok left (Blocked by weekly)`,
+    );
   }
-  return resolve(
+  const basisModels = estimate.basisModels ?? [];
+  const primaryModel = basisModels[0];
+  const extraCount = Math.max(0, basisModels.length - 1);
+  const modelSuffix = primaryModel
+    ? extraCount > 0
+      ? ` (${primaryModel.displayName} +${extraCount})`
+      : ` (${primaryModel.displayName})`
+    : "";
+  if (estimate.estimatedRemainingTokens === 0) {
+    return `${resolve(msg({ context: "estimated remaining usage tokens" })`0 tok left`)}${modelSuffix}`;
+  }
+  return `${resolve(
     msg({
       context: "estimated remaining usage tokens",
     })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok left`,
+  )}${modelSuffix}`;
+}
+
+export function TokenEstimatePill({
+  estimate,
+  locale,
+}: {
+  readonly estimate: LimitWindowTokenEstimate;
+  readonly locale: string;
+}) {
+  const gt = useGT();
+  const isBlocked = Boolean(estimate.blockedByWeekly);
+  const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const countText =
+    estimate.estimatedRemainingTokens === 0
+      ? "0"
+      : `~${formatTokens(estimate.estimatedRemainingTokens, locale)}`;
+  const basisModels = estimate.basisModels ?? [];
+  const primaryModel = basisModels[0];
+  const extraCount = Math.max(0, basisModels.length - 1);
+  const tagText = isBlocked
+    ? gt({ context: "session limit blocked by weekly quota" })`(Blocked by weekly)`
+    : primaryModel
+      ? extraCount > 0
+        ? `(${primaryModel.displayName} +${extraCount})`
+        : `(${primaryModel.displayName})`
+      : null;
+
+  return (
+    <View
+      className={
+        isZero
+          ? "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-danger-border bg-danger px-2 py-1"
+          : "min-w-0 shrink flex-row items-center gap-1 rounded-lg border border-adaptive-blue-300-a50-blue-400-a28 bg-adaptive-blue-50-blue-400-a14 px-2 py-1"
+      }
+    >
+      <SymbolView
+        name={isBlocked ? "slash.circle" : { ios: "bolt.fill", android: "bolt" }}
+        size={12}
+        tintColorClassName={isZero ? "accent-danger-foreground" : "accent-adaptive-blue-600-400"}
+      />
+      <Text numberOfLines={1} className="min-w-0 shrink text-xs tabular-nums">
+        <Text
+          className={
+            isZero
+              ? "text-xs font-t3-bold tabular-nums text-danger-foreground"
+              : "text-xs font-t3-bold tabular-nums text-foreground"
+          }
+        >
+          {countText}
+        </Text>
+        <Text
+          className={
+            isZero
+              ? "text-xs font-t3-medium text-danger-foreground/85"
+              : "text-xs font-t3-medium text-foreground-muted"
+          }
+        >
+          {" "}
+          {gt({ context: "abbreviated token unit" })`tok`}
+        </Text>
+        {tagText ? (
+          <Text
+            className={
+              isZero ? "text-xs text-danger-foreground/80" : "text-xs text-foreground-muted"
+            }
+          >
+            {" "}
+            {tagText}
+          </Text>
+        ) : null}
+      </Text>
+    </View>
   );
 }
 
-function EstimateDetailRow({ label, value }: { readonly label: string; readonly value: string }) {
+function EstimateStatTile({
+  label,
+  value,
+  sublabel,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly sublabel: string | null;
+}) {
   return (
-    <View className="flex-row items-baseline justify-between gap-3">
-      <Text className="text-sm text-foreground-muted">{label}</Text>
-      <Text className="text-sm font-t3-medium tabular-nums text-foreground">{value}</Text>
+    <View className="flex-1 gap-0.5 rounded-xl border border-border-subtle bg-subtle-strong px-3 py-2.5">
+      <Text className="text-2xs font-t3-medium text-foreground-muted">{label}</Text>
+      <Text className="text-sm font-t3-bold tabular-nums text-foreground">{value}</Text>
+      {sublabel ? (
+        <Text className="text-2xs tabular-nums text-foreground-tertiary">{sublabel}</Text>
+      ) : null}
     </View>
   );
 }
@@ -571,45 +675,143 @@ export function LimitTokenEstimateBreakdown({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const remainingTokens =
+  const isBlocked = Boolean(estimate.blockedByWeekly);
+  const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const remainingCount =
     estimate.estimatedRemainingTokens === 0
-      ? gt({ context: "estimated token count" })`0 tok`
-      : gt({
-          context: "estimated token count",
-        })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok`;
-  const usedTokens = gt({
-    context: "usage window token count",
-  })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`;
-  const capacityTokens = gt({
-    context: "estimated token count",
-  })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`;
-  const apiValue =
+      ? "0"
+      : `~${formatTokens(estimate.estimatedRemainingTokens, locale)}`;
+  const sourceLabel = isBlocked
+    ? gt({ context: "token estimate source" })`Weekly limit`
+    : estimate.source === "live"
+      ? gt({ context: "token estimate source" })`Live`
+      : estimate.source === "blended"
+        ? gt({ context: "token estimate source" })`Blended`
+        : gt({ context: "token estimate source" })`Past windows`;
+  const sourcePillClass = isBlocked
+    ? "rounded-full border border-danger-border bg-danger px-2 py-0.5"
+    : estimate.source === "live"
+      ? "rounded-full border border-adaptive-blue-300-a50-blue-400-a28 bg-adaptive-blue-50-blue-400-a14 px-2 py-0.5"
+      : "rounded-full border border-border-subtle bg-subtle-strong px-2 py-0.5";
+  const sourceTextClass = isBlocked
+    ? "text-2xs font-t3-semibold text-danger-foreground"
+    : estimate.source === "live"
+      ? "text-2xs font-t3-semibold text-adaptive-blue-600-400"
+      : "text-2xs font-t3-semibold text-foreground-muted";
+  const remainingApiValue =
     estimate.estimatedRemainingCostUsd !== null && estimate.estimatedRemainingCostUsd > 0
       ? gt({
           context: "estimated API cost value remaining",
-        })`~${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
-      : estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
-        ? gt({
-            context: "estimated API cost value total",
-          })`~${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
-        : estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
-          ? gt({
-              context: "recorded API cost value used",
-            })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
-          : null;
+        })`≈ ${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
+      : null;
+  const usedTokens = gt({
+    context: "usage window token count",
+  })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`;
+  const usedCostSublabel =
+    estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
+      ? gt({
+          context: "recorded API cost value used",
+        })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
+      : null;
+  const capacityTokens = gt({
+    context: "estimated token count",
+  })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`;
+  const totalCostSublabel =
+    estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
+      ? gt({
+          context: "estimated API cost value total",
+        })`≈ ${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
+      : null;
+  const showStatGrid = estimate.windowUsedTokens > 0 || estimate.estimatedTotalTokens > 0;
 
   return (
-    <View className="gap-2">
-      <EstimateDetailRow label={gt`Estimated remaining`} value={remainingTokens} />
-      {estimate.windowUsedTokens > 0 ? (
-        <EstimateDetailRow label={gt`Window used`} value={usedTokens} />
-      ) : null}
-      <EstimateDetailRow label={gt`Est. capacity`} value={capacityTokens} />
-      {apiValue ? <EstimateDetailRow label={gt`Est. API value`} value={apiValue} /> : null}
-      {estimate.source === "calibrated" ? (
-        <Text className="text-xs text-foreground-tertiary">
-          <T>Estimated from past windows</T>
+    <View className="gap-3">
+      <View className="gap-1.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView
+              name={isBlocked ? "slash.circle" : { ios: "bolt.fill", android: "bolt" }}
+              size={14}
+              tintColorClassName={
+                isZero ? "accent-danger-foreground" : "accent-adaptive-blue-600-400"
+              }
+            />
+            <Text className="text-xs font-t3-semibold text-foreground-muted">
+              {gt`Estimated remaining`}
+            </Text>
+          </View>
+          <View className={sourcePillClass}>
+            <Text className={sourceTextClass}>{sourceLabel}</Text>
+          </View>
+        </View>
+        <View className="flex-row flex-wrap items-baseline justify-between gap-2">
+          <View className="flex-row items-baseline gap-1">
+            <Text
+              className={
+                isZero
+                  ? "text-3xl font-t3-bold tabular-nums text-danger-foreground"
+                  : "text-3xl font-t3-bold tabular-nums text-foreground"
+              }
+            >
+              {remainingCount}
+            </Text>
+            <Text className="text-sm font-t3-medium text-foreground-muted">
+              {gt({ context: "abbreviated token unit" })`tok`}
+            </Text>
+          </View>
+          {remainingApiValue ? (
+            <View className="rounded-full bg-adaptive-emerald-500-a12-a16 px-2.5 py-1">
+              <Text className="text-xs font-t3-semibold tabular-nums text-adaptive-emerald-700-300">
+                {remainingApiValue}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+      {showStatGrid ? (
+        <View className="flex-row gap-2">
+          <EstimateStatTile
+            label={gt`Window used`}
+            value={usedTokens}
+            sublabel={usedCostSublabel}
+          />
+          {estimate.estimatedTotalTokens > 0 ? (
+            <EstimateStatTile
+              label={gt`Est. capacity`}
+              value={capacityTokens}
+              sublabel={totalCostSublabel}
+            />
+          ) : null}
+        </View>
+      ) : isBlocked ? (
+        <Text className="text-xs text-foreground-muted">
+          <T>Blocked until the weekly limit resets.</T>
         </Text>
+      ) : null}
+      {(estimate.basisModels?.length ?? 0) > 0 ? (
+        <View className="gap-2 border-t border-border-subtle pt-3">
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView name="cpu" size={13} tintColorClassName="accent-foreground-muted" />
+            <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Basis models`}</Text>
+          </View>
+          <View className="flex-row flex-wrap gap-1.5">
+            {(estimate.basisModels ?? []).map((basis) => (
+              <View
+                key={basis.model}
+                className="flex-row items-center gap-1.5 rounded-lg border border-border-subtle bg-subtle-strong px-2 py-1"
+              >
+                <Text className="text-xs font-t3-semibold text-foreground">
+                  {basis.displayName}
+                </Text>
+                {basis.tokens > 0 ? (
+                  <Text className="text-2xs font-t3-medium tabular-nums text-foreground-muted">
+                    {Math.round(basis.share * 100)}%
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        </View>
       ) : null}
     </View>
   );

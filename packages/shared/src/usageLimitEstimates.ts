@@ -13,8 +13,14 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
+import { formatModelSlugName } from "./model.ts";
 import { makeWindow } from "./usageFormat.ts";
-import { windowLimitsModel, type LimitAccount, type LimitPool } from "./usageLimits.ts";
+import {
+  windowLimitsModel,
+  type LimitAccount,
+  type LimitPool,
+  type LimitPoolWindow,
+} from "./usageLimits.ts";
 import {
   isCompatibleUsageContractVersion,
   sourceIdentity,
@@ -26,14 +32,25 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 const MIN_LIVE_USED_PERCENT = 5;
+const MIN_LIVE_HIGH_VOLUME_USED_PERCENT = 2;
+const MIN_LIVE_HIGH_VOLUME_TOKENS = 50_000;
 const MIN_LIVE_WINDOW_TOKENS = 10_000;
 const MIN_CALIBRATION_USED_PERCENT = 15;
 const MIN_CALIBRATION_WINDOW_TOKENS = 50_000;
-const BLEND_SPAN_PERCENT = MIN_CALIBRATION_USED_PERCENT - MIN_LIVE_USED_PERCENT;
+
+const MIN_FRACTIONAL_LIVE_HIGH_VOLUME_PERCENT = 0.5;
+const MIN_FRACTIONAL_LIVE_HIGH_VOLUME_TOKENS = 100_000;
+const MIN_FRACTIONAL_LIVE_USED_PERCENT = 2;
+const MIN_FRACTIONAL_CALIBRATION_HIGH_VOLUME_PERCENT = 3;
+const MIN_FRACTIONAL_CALIBRATION_HIGH_VOLUME_TOKENS = 500_000;
+const MIN_FRACTIONAL_CALIBRATION_USED_PERCENT = 10;
+
 const MAX_CALIBRATION_SAMPLES_PER_KEY = 8;
 const MAX_CALIBRATION_KEYS = 64;
+const MAX_BASIS_MODELS = 3;
 const RESET_MATCH_TOLERANCE_MS = 2 * MINUTE_MS;
 const CALIBRATION_CHANGE_RATIO = 0.01;
+const MODEL_VARIANT_SUFFIX_RE = /(?:-(?:extra-low|xhigh|high|medium|low)|\([^)]*\)|\[1m\])$/i;
 
 const DRIVER_TO_USAGE_PROVIDER: Readonly<Record<string, UsageProviderKind>> = {
   codex: "codex",
@@ -60,6 +77,13 @@ const CLAUDE_SESSION_CAPACITY: Readonly<Record<string, number>> = {
 
 export type LimitTokenEstimateSource = "live" | "blended" | "calibrated";
 
+export interface LimitEstimateBasisModel {
+  readonly model: string;
+  readonly displayName: string;
+  readonly tokens: number;
+  readonly share: number;
+}
+
 export interface LimitWindowTokenEstimate {
   readonly estimatedRemainingTokens: number;
   readonly estimatedTotalTokens: number;
@@ -70,6 +94,8 @@ export interface LimitWindowTokenEstimate {
   readonly estimatedTotalCostUsd: number | null;
   readonly windowUsedCostUsd: number | null;
   readonly source: LimitTokenEstimateSource;
+  readonly basisModels?: readonly LimitEstimateBasisModel[];
+  readonly blockedByWeekly?: boolean;
 }
 
 export interface LimitCalibrationObservation {
@@ -78,6 +104,8 @@ export interface LimitCalibrationObservation {
   readonly impliedTotalTokens: number;
   readonly impliedTotalCostUsd: number | null;
   readonly recordedAt: number;
+  readonly basisModel?: string;
+  readonly basisModelName?: string;
 }
 
 export type LimitCalibrationStore = Readonly<
@@ -140,11 +168,18 @@ export function windowMatchesUsageModel(
   }
   switch (driver) {
     case "antigravity": {
+      const lower = model.toLowerCase();
       if (window.id.startsWith("gemini-")) {
-        return model.toLowerCase().startsWith("gemini-");
+        return lower.startsWith("gemini-");
       }
       if (window.id.startsWith("3p-")) {
-        return !model.toLowerCase().startsWith("gemini-");
+        return (
+          !lower.startsWith("gemini-") &&
+          !lower.startsWith("model-") &&
+          !lower.startsWith("antigravity-model-") &&
+          lower !== "unknown" &&
+          lower !== "antigravity-unknown"
+        );
       }
       return true;
     }
@@ -427,6 +462,42 @@ function bucketTotals(bucket: UsageBucket): WindowUsageTotals {
   };
 }
 
+interface WindowUsageWithModels extends WindowUsageTotals {
+  readonly basisModels: readonly LimitEstimateBasisModel[];
+}
+
+function normalizeBasisModelSlug(model: string): string {
+  let slug = model.trim();
+  while (MODEL_VARIANT_SUFFIX_RE.test(slug)) {
+    const stripped = slug.replace(MODEL_VARIANT_SUFFIX_RE, "");
+    if (!stripped || stripped === slug) break;
+    slug = stripped;
+  }
+  return slug;
+}
+
+function buildBasisModels(
+  tokensByModel: ReadonlyMap<string, number>,
+): readonly LimitEstimateBasisModel[] {
+  let total = 0;
+  const entries: Array<{ readonly model: string; readonly tokens: number }> = [];
+  for (const [model, tokens] of tokensByModel) {
+    if (!model || !Number.isFinite(tokens) || tokens <= 0) continue;
+    total += tokens;
+    entries.push({ model, tokens });
+  }
+  if (total <= 0 || entries.length === 0) return [];
+  entries.sort(
+    (left, right) => right.tokens - left.tokens || left.model.localeCompare(right.model),
+  );
+  return entries.slice(0, MAX_BASIS_MODELS).map((entry) => ({
+    model: entry.model,
+    displayName: formatModelSlugName(entry.model),
+    tokens: Math.round(entry.tokens),
+    share: entry.tokens / total,
+  }));
+}
+
 function sumHourlyBuckets(
   buckets: readonly DeduplicatedBucket[],
   driver: ProviderDriverKind | string,
@@ -434,11 +505,12 @@ function sumHourlyBuckets(
   window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
   windowStartMs: number,
   nowMs: number,
-): WindowUsageTotals {
+): WindowUsageWithModels {
   let totalTokens = 0;
   let nonCachedTokens = 0;
   let outputTokens = 0;
   let costUsd = 0;
+  const tokensByModel = new Map<string, number>();
 
   for (const { bucket } of buckets) {
     if (bucket.provider !== provider || bucket.hourStart === undefined) continue;
@@ -459,13 +531,26 @@ function sumHourlyBuckets(
 
     const weight = overlapMs / elapsedInHourMs;
     const totals = bucketTotals(bucket);
-    totalTokens += totals.totalTokens * weight;
+    const weightedTokens = totals.totalTokens * weight;
+    totalTokens += weightedTokens;
     nonCachedTokens += totals.nonCachedTokens * weight;
     outputTokens += totals.outputTokens * weight;
     costUsd += totals.costUsd * weight;
+    if (weightedTokens > 0) {
+      const baseModel = normalizeBasisModelSlug(bucket.model);
+      if (baseModel) {
+        tokensByModel.set(baseModel, (tokensByModel.get(baseModel) ?? 0) + weightedTokens);
+      }
+    }
   }
 
-  return { totalTokens, nonCachedTokens, outputTokens, costUsd };
+  return {
+    totalTokens,
+    nonCachedTokens,
+    outputTokens,
+    costUsd,
+    basisModels: buildBasisModels(tokensByModel),
+  };
 }
 
 function sumDailyBuckets(
@@ -475,11 +560,12 @@ function sumDailyBuckets(
   window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
   windowStartMs: number,
   nowMs: number,
-): WindowUsageTotals {
+): WindowUsageWithModels {
   let totalTokens = 0;
   let nonCachedTokens = 0;
   let outputTokens = 0;
   let costUsd = 0;
+  const tokensByModel = new Map<string, number>();
 
   for (const { bucket, timeZone } of buckets) {
     if (bucket.provider !== provider) continue;
@@ -500,13 +586,26 @@ function sumDailyBuckets(
     if (weight <= 0) continue;
 
     const totals = bucketTotals(bucket);
-    totalTokens += totals.totalTokens * weight;
+    const weightedTokens = totals.totalTokens * weight;
+    totalTokens += weightedTokens;
     nonCachedTokens += totals.nonCachedTokens * weight;
     outputTokens += totals.outputTokens * weight;
     costUsd += totals.costUsd * weight;
+    if (weightedTokens > 0) {
+      const baseModel = normalizeBasisModelSlug(bucket.model);
+      if (baseModel) {
+        tokensByModel.set(baseModel, (tokensByModel.get(baseModel) ?? 0) + weightedTokens);
+      }
+    }
   }
 
-  return { totalTokens, nonCachedTokens, outputTokens, costUsd };
+  return {
+    totalTokens,
+    nonCachedTokens,
+    outputTokens,
+    costUsd,
+    basisModels: buildBasisModels(tokensByModel),
+  };
 }
 
 function median(values: readonly number[]): number | null {
@@ -516,12 +615,32 @@ function median(values: readonly number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+function calibratedBasisModelsFromSamples(
+  samples: readonly LimitCalibrationObservation[],
+): readonly LimitEstimateBasisModel[] {
+  const sampleWithModel = samples.find(
+    (sample) => typeof sample.basisModel === "string" && sample.basisModel.trim().length > 0,
+  );
+  if (!sampleWithModel?.basisModel) return [];
+  const model = sampleWithModel.basisModel;
+  return [
+    {
+      model,
+      displayName: sampleWithModel.basisModelName ?? formatModelSlugName(model),
+      tokens: 0,
+      share: 1,
+    },
+  ];
+}
+
 export function estimateLimitWindowTokens(input: {
+  readonly driver?: ProviderDriverKind | string;
   readonly usedPercent: number;
   readonly windowTokens: number;
   readonly windowCostUsd: number;
   readonly windowNonCachedTokens?: number;
   readonly windowOutputTokens?: number;
+  readonly basisModels?: readonly LimitEstimateBasisModel[];
   readonly calibrationKey: string;
   readonly resetAt: string | null;
   readonly nowMs: number;
@@ -545,6 +664,18 @@ export function estimateLimitWindowTokens(input: {
     .map((sample) => sample.impliedTotalCostUsd)
     .filter((cost): cost is number => cost !== null && Number.isFinite(cost) && cost > 0);
   const calibratedTotalCostUsd = median(validCosts);
+  const basisModels =
+    input.basisModels && input.basisModels.length > 0
+      ? input.basisModels
+      : calibratedBasisModelsFromSamples(validSamples);
+  const primaryBasis = input.basisModels?.[0];
+  const basisObservationFields = primaryBasis
+    ? { basisModel: primaryBasis.model, basisModelName: primaryBasis.displayName }
+    : {};
+
+  // Providers like Antigravity expose floating-point remaining fractions rather than rounded integers.
+  const isFractionalPercent =
+    input.driver === "antigravity" || Math.abs(clampedUsed - Math.round(clampedUsed)) > 1e-4;
 
   if (remainingPct <= 0) {
     if (windowTokens <= 0 && calibratedTotalTokens === null) {
@@ -563,6 +694,7 @@ export function estimateLimitWindowTokens(input: {
             impliedTotalTokens: Math.round(windowTokens),
             impliedTotalCostUsd: windowCostUsd > 0 ? windowCostUsd : null,
             recordedAt: input.nowMs,
+            ...basisObservationFields,
           }
         : null;
     return {
@@ -576,26 +708,42 @@ export function estimateLimitWindowTokens(input: {
         estimatedTotalCostUsd,
         windowUsedCostUsd: windowCostUsd > 0 ? windowCostUsd : null,
         source: useLive ? "live" : "calibrated",
+        basisModels,
       },
       observation,
     };
   }
 
-  if (clampedUsed >= MIN_LIVE_USED_PERCENT && windowTokens >= MIN_LIVE_WINDOW_TOKENS) {
+  const meetsLiveThreshold = isFractionalPercent
+    ? (clampedUsed >= MIN_FRACTIONAL_LIVE_HIGH_VOLUME_PERCENT &&
+        windowTokens >= MIN_FRACTIONAL_LIVE_HIGH_VOLUME_TOKENS) ||
+      (clampedUsed >= MIN_FRACTIONAL_LIVE_USED_PERCENT && windowTokens >= MIN_LIVE_WINDOW_TOKENS)
+    : (clampedUsed >= MIN_LIVE_HIGH_VOLUME_USED_PERCENT &&
+        windowTokens >= MIN_LIVE_HIGH_VOLUME_TOKENS) ||
+      (clampedUsed >= MIN_LIVE_USED_PERCENT && windowTokens >= MIN_LIVE_WINDOW_TOKENS);
+
+  if (meetsLiveThreshold) {
     const usedFraction = clampedUsed / 100;
     const liveTotalTokens = windowTokens / usedFraction;
     const liveTotalCostUsd = windowCostUsd > 0 ? windowCostUsd / usedFraction : null;
 
+    const meetsCalibrationThreshold = isFractionalPercent
+      ? (clampedUsed >= MIN_FRACTIONAL_CALIBRATION_HIGH_VOLUME_PERCENT &&
+          windowTokens >= MIN_FRACTIONAL_CALIBRATION_HIGH_VOLUME_TOKENS) ||
+        (clampedUsed >= MIN_FRACTIONAL_CALIBRATION_USED_PERCENT &&
+          windowTokens >= MIN_CALIBRATION_WINDOW_TOKENS)
+      : clampedUsed >= MIN_CALIBRATION_USED_PERCENT &&
+        windowTokens >= MIN_CALIBRATION_WINDOW_TOKENS;
+
     const observation: LimitCalibrationObservation | null =
-      clampedUsed >= MIN_CALIBRATION_USED_PERCENT &&
-      windowTokens >= MIN_CALIBRATION_WINDOW_TOKENS &&
-      input.resetAt !== null
+      meetsCalibrationThreshold && input.resetAt !== null
         ? {
             key: input.calibrationKey,
             resetAt: input.resetAt,
             impliedTotalTokens: Math.round(liveTotalTokens),
             impliedTotalCostUsd: liveTotalCostUsd,
             recordedAt: input.nowMs,
+            ...basisObservationFields,
           }
         : null;
 
@@ -603,8 +751,18 @@ export function estimateLimitWindowTokens(input: {
     let totalCostUsd = liveTotalCostUsd;
     let source: LimitTokenEstimateSource = "live";
 
-    if (clampedUsed < MIN_CALIBRATION_USED_PERCENT && calibratedTotalTokens !== null) {
-      const weight = (clampedUsed - MIN_LIVE_USED_PERCENT) / BLEND_SPAN_PERCENT;
+    const blendMinPercent = isFractionalPercent
+      ? MIN_FRACTIONAL_LIVE_HIGH_VOLUME_PERCENT
+      : windowTokens >= MIN_LIVE_HIGH_VOLUME_TOKENS
+        ? MIN_LIVE_HIGH_VOLUME_USED_PERCENT
+        : MIN_LIVE_USED_PERCENT;
+    const blendMaxPercent = isFractionalPercent
+      ? MIN_FRACTIONAL_CALIBRATION_HIGH_VOLUME_PERCENT
+      : MIN_CALIBRATION_USED_PERCENT;
+
+    if (clampedUsed < blendMaxPercent && calibratedTotalTokens !== null) {
+      const span = Math.max(1e-6, blendMaxPercent - blendMinPercent);
+      const weight = Math.max(0, Math.min(1, (clampedUsed - blendMinPercent) / span));
       totalTokens = calibratedTotalTokens * (1 - weight) + liveTotalTokens * weight;
       if (calibratedTotalCostUsd !== null && liveTotalCostUsd !== null) {
         totalCostUsd = calibratedTotalCostUsd * (1 - weight) + liveTotalCostUsd * weight;
@@ -628,6 +786,7 @@ export function estimateLimitWindowTokens(input: {
         estimatedTotalCostUsd: totalCostUsd,
         windowUsedCostUsd: windowCostUsd > 0 ? windowCostUsd : null,
         source,
+        basisModels,
       },
       observation,
     };
@@ -652,6 +811,7 @@ export function estimateLimitWindowTokens(input: {
         estimatedTotalCostUsd: calibratedTotalCostUsd,
         windowUsedCostUsd: windowCostUsd > 0 ? windowCostUsd : null,
         source: "calibrated",
+        basisModels,
       },
       observation: null,
     };
@@ -675,6 +835,7 @@ function isMeaningfulSampleChange(
   previous: LimitCalibrationObservation,
   next: LimitCalibrationObservation,
 ): boolean {
+  if (next.basisModel !== undefined && previous.basisModel !== next.basisModel) return true;
   const tokenDelta =
     Math.abs(next.impliedTotalTokens - previous.impliedTotalTokens) /
     Math.max(1, previous.impliedTotalTokens);
@@ -775,6 +936,14 @@ export function parseCalibrationStore(raw: string | null): LimitCalibrationStore
           typeof record.recordedAt === "number" && Number.isFinite(record.recordedAt)
             ? record.recordedAt
             : 0;
+        const basisModel =
+          typeof record.basisModel === "string" && record.basisModel.trim().length > 0
+            ? record.basisModel.trim()
+            : undefined;
+        const basisModelName =
+          typeof record.basisModelName === "string" && record.basisModelName.trim().length > 0
+            ? record.basisModelName.trim()
+            : undefined;
         if (!resetAt || !Number.isFinite(impliedTotalTokens) || impliedTotalTokens <= 0) continue;
         samples.push({
           key,
@@ -782,6 +951,8 @@ export function parseCalibrationStore(raw: string | null): LimitCalibrationStore
           impliedTotalTokens,
           impliedTotalCostUsd,
           recordedAt,
+          ...(basisModel !== undefined ? { basisModel } : {}),
+          ...(basisModelName !== undefined ? { basisModelName } : {}),
         });
       }
       if (samples.length > 0) {
@@ -813,6 +984,78 @@ function memberPlanCapacity(
   return undefined;
 }
 
+function antigravityFamilyKey(window: Pick<ServerProviderUsageWindow, "id" | "label">): string {
+  const idLower = window.id.toLowerCase();
+  const labelLower = window.label.trim().toLowerCase();
+  if (
+    idLower.startsWith("gemini-") ||
+    labelLower === "session" ||
+    labelLower === "weekly" ||
+    labelLower.startsWith("gemini ")
+  ) {
+    return "gemini";
+  }
+  if (
+    idLower.startsWith("3p-") ||
+    labelLower.startsWith("claude and gpt ") ||
+    labelLower.includes("claude") ||
+    labelLower.includes("gpt")
+  ) {
+    return "3p";
+  }
+  return idLower.match(/^(.+)-[^-]+$/)?.[1] ?? idLower;
+}
+
+function findMatchingWeeklyPoolWindow(
+  driver: ProviderDriverKind | string,
+  sessionWindow: LimitPoolWindow,
+  poolWindows: readonly LimitPoolWindow[],
+): LimitPoolWindow | undefined {
+  if (sessionWindow.kind !== "session") return undefined;
+  if (driver === "claudeAgent") {
+    return poolWindows.find(
+      (candidate) => candidate.kind === "weekly" && candidate.id === "seven_day",
+    );
+  }
+  if (driver === "codex") {
+    return poolWindows.find((candidate) => candidate.kind === "weekly");
+  }
+  if (driver === "antigravity") {
+    const family = antigravityFamilyKey(sessionWindow);
+    return poolWindows.find(
+      (candidate) => candidate.kind === "weekly" && antigravityFamilyKey(candidate) === family,
+    );
+  }
+  return undefined;
+}
+
+function capSessionEstimateByWeekly(
+  sessionEstimate: LimitWindowTokenEstimate,
+  weeklyEstimate: LimitWindowTokenEstimate,
+): LimitWindowTokenEstimate {
+  const weeklyRemainingTokens = Math.max(0, weeklyEstimate.estimatedRemainingTokens);
+  if (sessionEstimate.estimatedRemainingTokens <= weeklyRemainingTokens) {
+    return sessionEstimate;
+  }
+  const cappedRemainingCostUsd =
+    sessionEstimate.estimatedRemainingCostUsd !== null
+      ? weeklyEstimate.estimatedRemainingCostUsd !== null
+        ? Math.min(
+            sessionEstimate.estimatedRemainingCostUsd,
+            weeklyEstimate.estimatedRemainingCostUsd,
+          )
+        : sessionEstimate.estimatedRemainingTokens > 0
+          ? sessionEstimate.estimatedRemainingCostUsd *
+            (weeklyRemainingTokens / sessionEstimate.estimatedRemainingTokens)
+          : 0
+      : null;
+  return {
+    ...sessionEstimate,
+    estimatedRemainingTokens: weeklyRemainingTokens,
+    estimatedRemainingCostUsd: cappedRemainingCostUsd,
+  };
+}
+
 export function estimateLimitPools(input: {
   readonly pools: readonly LimitPool[];
   readonly hourlyEnvironments: readonly EnvironmentUsage[];
@@ -840,7 +1083,21 @@ export function estimateLimitPools(input: {
     const provider = driverToUsageProvider(pool.driver);
     if (provider === null) continue;
 
-    for (const poolWindow of pool.windows) {
+    // Evaluate non-session windows first so session windows can inherit weekly blocks and caps.
+    const orderedPoolWindows = [
+      ...pool.windows.filter((window) => window.kind !== "session"),
+      ...pool.windows.filter((window) => window.kind === "session"),
+    ];
+    const windowSummaryByPoolWindow = new Map<
+      LimitPoolWindow,
+      {
+        readonly usedPercent: number;
+        readonly estimate: LimitWindowTokenEstimate | null;
+        readonly basisModels: readonly LimitEstimateBasisModel[];
+      }
+    >();
+
+    for (const poolWindow of orderedPoolWindows) {
       const members = poolWindow.members;
       if (members.length === 0) continue;
 
@@ -871,9 +1128,9 @@ export function estimateLimitPools(input: {
       }
 
       const filterWindow = members[0]!.window;
-      const usageTotals: WindowUsageTotals =
+      const usageTotals: WindowUsageWithModels =
         earliestStartMs === null
-          ? { totalTokens: 0, nonCachedTokens: 0, outputTokens: 0, costUsd: 0 }
+          ? { totalTokens: 0, nonCachedTokens: 0, outputTokens: 0, costUsd: 0, basisModels: [] }
           : earliestStartMs >= input.nowMs - DAY_MS
             ? sumHourlyBuckets(
                 hourlyBuckets,
@@ -898,21 +1155,76 @@ export function estimateLimitPools(input: {
           ? (members[0]!.window.resetsAt ?? null)
           : (poolWindow.resets[0]?.member.window.resetsAt ?? null);
 
-      const { estimate, observation } = estimateLimitWindowTokens({
+      const matchingWeekly = findMatchingWeeklyPoolWindow(pool.driver, poolWindow, pool.windows);
+      const weeklySummary = matchingWeekly
+        ? windowSummaryByPoolWindow.get(matchingWeekly)
+        : undefined;
+      const weeklyExhausted =
+        matchingWeekly !== undefined &&
+        (matchingWeekly.usedPercent >= 100 || (weeklySummary?.usedPercent ?? 0) >= 100);
+      const sessionBlockedByWeekly =
+        matchingWeekly !== undefined &&
+        usedPercent >= 100 &&
+        (weeklyExhausted ||
+          (usageTotals.totalTokens === 0 &&
+            members.every((member) => member.window.windowDurationMins === undefined)));
+
+      const computed = estimateLimitWindowTokens({
+        driver: pool.driver,
         usedPercent,
         windowTokens: usageTotals.totalTokens,
         windowCostUsd: usageTotals.costUsd,
         windowNonCachedTokens: usageTotals.nonCachedTokens,
         windowOutputTokens: usageTotals.outputTokens,
+        basisModels: usageTotals.basisModels,
         calibrationKey: poolKey,
         resetAt,
         nowMs: input.nowMs,
         calibrationSamples: calibration[poolKey],
       });
 
-      if (observation !== null) {
-        observations.push(observation);
+      if (!sessionBlockedByWeekly && computed.observation !== null) {
+        observations.push(computed.observation);
       }
+
+      let estimate = computed.estimate;
+      if (sessionBlockedByWeekly) {
+        const inheritedBasisModels =
+          estimate && (estimate.basisModels?.length ?? 0) > 0
+            ? (estimate.basisModels ?? [])
+            : usageTotals.basisModels.length > 0
+              ? usageTotals.basisModels
+              : (weeklySummary?.estimate?.basisModels ?? weeklySummary?.basisModels ?? []);
+        estimate = estimate
+          ? {
+              ...estimate,
+              estimatedRemainingTokens: 0,
+              estimatedRemainingCostUsd: estimate.estimatedTotalCostUsd !== null ? 0 : null,
+              basisModels: inheritedBasisModels,
+              blockedByWeekly: true,
+            }
+          : {
+              estimatedRemainingTokens: 0,
+              estimatedTotalTokens: 0,
+              windowUsedTokens: Math.round(usageTotals.totalTokens),
+              windowNonCachedTokens: Math.round(usageTotals.nonCachedTokens),
+              windowOutputTokens: Math.round(usageTotals.outputTokens),
+              estimatedRemainingCostUsd: null,
+              estimatedTotalCostUsd: null,
+              windowUsedCostUsd: usageTotals.costUsd > 0 ? usageTotals.costUsd : null,
+              source: "live",
+              basisModels: inheritedBasisModels,
+              blockedByWeekly: true,
+            };
+      } else if (estimate !== null && weeklySummary?.estimate != null) {
+        estimate = capSessionEstimateByWeekly(estimate, weeklySummary.estimate);
+      }
+
+      windowSummaryByPoolWindow.set(poolWindow, {
+        usedPercent,
+        estimate,
+        basisModels: estimate?.basisModels ?? usageTotals.basisModels,
+      });
 
       if (estimate === null) continue;
       poolWindowEstimates.set(poolKey, estimate);
@@ -932,28 +1244,56 @@ export function estimateLimitPools(input: {
           const memberTotalTokens = estimate.estimatedTotalTokens * share;
           const memberTotalCostUsd =
             estimate.estimatedTotalCostUsd !== null ? estimate.estimatedTotalCostUsd * share : null;
+          const memberWeekly = matchingWeekly?.members.find(
+            (candidate) => candidate.account.key === member.account.key,
+          );
+          const memberWeeklyEstimate = memberWeekly
+            ? accountWindowEstimates.get(
+                accountWindowEstimateKey(
+                  memberWeekly.account.key,
+                  memberWeekly.window.kind,
+                  memberWeekly.window.id,
+                ),
+              )
+            : undefined;
+          const memberBlockedByWeekly =
+            sessionBlockedByWeekly ||
+            (memberUsed >= 100 &&
+              memberWeekly !== undefined &&
+              memberWeekly.window.usedPercent >= 100);
+
+          let memberEstimate: LimitWindowTokenEstimate = {
+            estimatedRemainingTokens: memberBlockedByWeekly
+              ? 0
+              : Math.max(0, Math.round(memberTotalTokens * (memberRemaining / 100))),
+            estimatedTotalTokens: Math.round(memberTotalTokens),
+            windowUsedTokens: Math.max(0, Math.round(memberTotalTokens * (memberUsed / 100))),
+            windowNonCachedTokens: Math.round(estimate.windowNonCachedTokens * share),
+            windowOutputTokens: Math.round(estimate.windowOutputTokens * share),
+            estimatedRemainingCostUsd: memberBlockedByWeekly
+              ? memberTotalCostUsd !== null
+                ? 0
+                : null
+              : memberTotalCostUsd !== null
+                ? Math.max(0, memberTotalCostUsd * (memberRemaining / 100))
+                : null,
+            estimatedTotalCostUsd: memberTotalCostUsd,
+            windowUsedCostUsd:
+              memberTotalCostUsd !== null
+                ? Math.max(0, memberTotalCostUsd * (memberUsed / 100))
+                : null,
+            source: estimate.source,
+            basisModels: estimate.basisModels ?? [],
+            ...(memberBlockedByWeekly ? { blockedByWeekly: true } : {}),
+          };
+
+          if (!memberBlockedByWeekly && memberWeeklyEstimate !== undefined) {
+            memberEstimate = capSessionEstimateByWeekly(memberEstimate, memberWeeklyEstimate);
+          }
+
           accountWindowEstimates.set(
             accountWindowEstimateKey(member.account.key, member.window.kind, member.window.id),
-            {
-              estimatedRemainingTokens: Math.max(
-                0,
-                Math.round(memberTotalTokens * (memberRemaining / 100)),
-              ),
-              estimatedTotalTokens: Math.round(memberTotalTokens),
-              windowUsedTokens: Math.max(0, Math.round(memberTotalTokens * (memberUsed / 100))),
-              windowNonCachedTokens: Math.round(estimate.windowNonCachedTokens * share),
-              windowOutputTokens: Math.round(estimate.windowOutputTokens * share),
-              estimatedRemainingCostUsd:
-                memberTotalCostUsd !== null
-                  ? Math.max(0, memberTotalCostUsd * (memberRemaining / 100))
-                  : null,
-              estimatedTotalCostUsd: memberTotalCostUsd,
-              windowUsedCostUsd:
-                memberTotalCostUsd !== null
-                  ? Math.max(0, memberTotalCostUsd * (memberUsed / 100))
-                  : null,
-              source: estimate.source,
-            },
+            memberEstimate,
           );
         }
       }

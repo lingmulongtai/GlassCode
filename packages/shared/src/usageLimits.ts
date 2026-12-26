@@ -779,6 +779,15 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
     : `${window.kind}:${window.id}`;
 }
 
+function sameAntigravityFamily(
+  left: Pick<ServerProviderUsageWindow, "id" | "label">,
+  right: Pick<ServerProviderUsageWindow, "id" | "label">,
+): boolean {
+  const leftGroup = antigravityWindowGroup(left);
+  const rightGroup = antigravityWindowGroup(right);
+  return leftGroup.rank === rightGroup.rank && leftGroup.key === rightGroup.key;
+}
+
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
   const spentWeekly =
     reported.kind === "session"
@@ -787,7 +796,11 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
             window.usedPercent >= 100 &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
-              : account.driver === "codex" && window.kind === "weekly"),
+              : account.driver === "codex"
+                ? window.kind === "weekly"
+                : account.driver === "antigravity" &&
+                  window.kind === "weekly" &&
+                  sameAntigravityFamily(reported, window)),
         )
       : undefined;
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
@@ -797,22 +810,22 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   let resetsAt: string | undefined;
   let refillPercent = 0;
-  // A stale or missing clock cannot tell us when blocked quota becomes usable.
-  if (
-    weeklyReset !== null &&
-    sessionReset !== null &&
-    weeklyReset > cutoff &&
-    sessionReset > cutoff
-  ) {
-    if (sessionReset <= weeklyReset) {
-      resetsAt = spentWeekly.resetsAt;
-      refillPercent = 100;
-    } else if (reported.usedPercent >= 100) {
-      resetsAt = reported.resetsAt;
-      refillPercent = 100;
-    } else {
+  // A stale or missing weekly clock cannot tell us when blocked quota becomes usable.
+  if (weeklyReset !== null && weeklyReset > cutoff) {
+    if (sessionReset === null) {
       resetsAt = spentWeekly.resetsAt;
       refillPercent = 100 - Math.max(0, Math.min(100, reported.usedPercent));
+    } else if (sessionReset > cutoff) {
+      if (sessionReset <= weeklyReset) {
+        resetsAt = spentWeekly.resetsAt;
+        refillPercent = 100;
+      } else if (reported.usedPercent >= 100) {
+        resetsAt = reported.resetsAt;
+        refillPercent = 100;
+      } else {
+        resetsAt = spentWeekly.resetsAt;
+        refillPercent = 100 - Math.max(0, Math.min(100, reported.usedPercent));
+      }
     }
   }
   return {

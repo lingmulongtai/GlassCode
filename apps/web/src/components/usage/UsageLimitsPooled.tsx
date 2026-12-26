@@ -23,7 +23,18 @@ import {
 import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  BanIcon,
+  CalendarIcon,
+  ClockIcon,
+  CpuIcon,
+  ExternalLinkIcon,
+  GaugeIcon,
+  InfoIcon,
+  TicketIcon,
+  ZapIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -143,6 +154,222 @@ function Row({ label, children }: { readonly label: string; readonly children: R
   );
 }
 
+function WindowKindIcon({ kind }: { readonly kind: LimitPoolWindow["kind"] }) {
+  switch (kind) {
+    case "session":
+      return <ClockIcon className="size-3" aria-hidden />;
+    case "weekly":
+    case "monthly":
+      return <CalendarIcon className="size-3" aria-hidden />;
+    default:
+      return <GaugeIcon className="size-3" aria-hidden />;
+  }
+}
+
+function WebTokenEstimatePill({
+  estimate,
+  locale,
+}: {
+  readonly estimate: LimitWindowTokenEstimate;
+  readonly locale: string;
+}) {
+  const gt = useGT();
+  const isBlocked = Boolean(estimate.blockedByWeekly);
+  const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const countText =
+    estimate.estimatedRemainingTokens === 0
+      ? "0"
+      : `~${formatTokens(estimate.estimatedRemainingTokens, locale)}`;
+  const basisModels = estimate.basisModels ?? [];
+  const primaryModel = basisModels[0];
+  const extraCount = Math.max(0, basisModels.length - 1);
+  const tagText = isBlocked
+    ? gt({ context: "session limit blocked by weekly quota" })`(Blocked by weekly)`
+    : primaryModel
+      ? extraCount > 0
+        ? `(${primaryModel.displayName} +${extraCount})`
+        : `(${primaryModel.displayName})`
+      : null;
+
+  return (
+    <span
+      className={cn(
+        "inline-flex w-fit max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs tabular-nums",
+        isZero
+          ? "border-destructive/25 bg-destructive/10 text-error-foreground"
+          : "border-info/25 bg-info/10 text-muted-foreground",
+      )}
+    >
+      {isBlocked ? (
+        <BanIcon className="size-3 shrink-0" aria-hidden />
+      ) : (
+        <ZapIcon
+          className={cn(
+            "size-3 shrink-0",
+            isZero ? "text-error-foreground" : "text-info-foreground",
+          )}
+          aria-hidden
+        />
+      )}
+      <span className="min-w-0 truncate">
+        <span className={cn("font-semibold", isZero ? "text-error-foreground" : "text-foreground")}>
+          {countText}
+        </span>{" "}
+        <span>{gt({ context: "abbreviated token unit" })`tok`}</span>
+        {tagText ? <span className="opacity-85"> {tagText}</span> : null}
+      </span>
+    </span>
+  );
+}
+
+function SegmentEstimateSection({
+  estimate,
+  locale,
+}: {
+  readonly estimate: LimitWindowTokenEstimate;
+  readonly locale: string;
+}) {
+  const gt = useGT();
+  const isBlocked = Boolean(estimate.blockedByWeekly);
+  const isZero = isBlocked || estimate.estimatedRemainingTokens === 0;
+  const remainingCount =
+    estimate.estimatedRemainingTokens === 0
+      ? "0"
+      : `~${formatTokens(estimate.estimatedRemainingTokens, locale)}`;
+  const sourceLabel = isBlocked
+    ? gt({ context: "token estimate source" })`Weekly limit`
+    : estimate.source === "live"
+      ? gt({ context: "token estimate source" })`Live`
+      : estimate.source === "blended"
+        ? gt({ context: "token estimate source" })`Blended`
+        : gt({ context: "token estimate source" })`Past windows`;
+  const remainingApiValue =
+    estimate.estimatedRemainingCostUsd !== null && estimate.estimatedRemainingCostUsd > 0
+      ? gt({
+          context: "estimated API cost value remaining",
+        })`≈ ${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
+      : null;
+  const usedCost =
+    estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
+      ? gt({
+          context: "recorded API cost value used",
+        })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
+      : null;
+  const totalCost =
+    estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
+      ? gt({
+          context: "estimated API cost value total",
+        })`≈ ${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
+      : null;
+  const showStatGrid = estimate.windowUsedTokens > 0 || estimate.estimatedTotalTokens > 0;
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+          {isBlocked ? (
+            <BanIcon className="size-3 shrink-0 text-error-foreground" aria-hidden />
+          ) : (
+            <ZapIcon
+              className={cn(
+                "size-3 shrink-0",
+                isZero ? "text-error-foreground" : "text-info-foreground",
+              )}
+              aria-hidden
+            />
+          )}
+          {gt`Estimated remaining`}
+        </span>
+        <span
+          className={cn(
+            "rounded-full border px-1.5 py-0.5 text-3xs font-medium",
+            isBlocked
+              ? "border-destructive/25 bg-destructive/10 text-error-foreground"
+              : estimate.source === "live"
+                ? "border-info/25 bg-info/10 text-info-foreground"
+                : "border-border/60 bg-muted text-muted-foreground",
+          )}
+        >
+          {sourceLabel}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="inline-flex items-baseline gap-1 tabular-nums">
+          <span
+            className={cn(
+              "text-lg font-semibold",
+              isZero ? "text-error-foreground" : "text-foreground",
+            )}
+          >
+            {remainingCount}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {gt({ context: "abbreviated token unit" })`tok`}
+          </span>
+        </span>
+        {remainingApiValue ? (
+          <span className="rounded-full bg-success/15 px-2 py-0.5 text-2xs font-medium text-success-foreground tabular-nums">
+            {remainingApiValue}
+          </span>
+        ) : null}
+      </div>
+      {showStatGrid ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          <div className="flex flex-col gap-0.5 rounded-md border border-border/60 bg-muted/60 px-2 py-1.5">
+            <span className="text-3xs text-muted-foreground">{gt`Window used`}</span>
+            <span className="text-xs font-semibold text-foreground tabular-nums">
+              {gt({
+                context: "usage window token count",
+              })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`}
+            </span>
+            {usedCost ? (
+              <span className="text-3xs text-muted-foreground tabular-nums">{usedCost}</span>
+            ) : null}
+          </div>
+          {estimate.estimatedTotalTokens > 0 ? (
+            <div className="flex flex-col gap-0.5 rounded-md border border-border/60 bg-muted/60 px-2 py-1.5">
+              <span className="text-3xs text-muted-foreground">{gt`Est. capacity`}</span>
+              <span className="text-xs font-semibold text-foreground tabular-nums">
+                {gt({
+                  context: "estimated token count",
+                })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`}
+              </span>
+              {totalCost ? (
+                <span className="text-3xs text-muted-foreground tabular-nums">{totalCost}</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : isBlocked ? (
+        <p className="text-2xs text-muted-foreground">
+          <T>Blocked until the weekly limit resets.</T>
+        </p>
+      ) : null}
+      {(estimate.basisModels?.length ?? 0) > 0 ? (
+        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+          <span className="inline-flex items-center gap-1 text-3xs font-medium text-muted-foreground">
+            <CpuIcon className="size-3 shrink-0" aria-hidden />
+            {gt`Basis models`}
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {(estimate.basisModels ?? []).map((basis) => (
+              <span
+                key={basis.model}
+                className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/60 px-1.5 py-0.5 text-2xs tabular-nums"
+              >
+                <span className="font-medium text-foreground">{basis.displayName}</span>
+                {basis.tokens > 0 ? (
+                  <span className="text-muted-foreground">{Math.round(basis.share * 100)}%</span>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SegmentPopover({
   account,
   window,
@@ -169,22 +396,6 @@ function SegmentPopover({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
-  const apiValue =
-    estimate === null
-      ? null
-      : estimate.estimatedRemainingCostUsd !== null && estimate.estimatedRemainingCostUsd > 0
-        ? gt({
-            context: "estimated API cost value remaining",
-          })`~${{ cost: formatUsd(estimate.estimatedRemainingCostUsd, locale) }} left`
-        : estimate.estimatedTotalCostUsd !== null && estimate.estimatedTotalCostUsd > 0
-          ? gt({
-              context: "estimated API cost value total",
-            })`~${{ cost: formatUsd(estimate.estimatedTotalCostUsd, locale) }} total`
-          : estimate.windowUsedCostUsd !== null && estimate.windowUsedCostUsd > 0
-            ? gt({
-                context: "recorded API cost value used",
-              })`${{ cost: formatUsd(estimate.windowUsedCostUsd, locale) }} used`
-            : null;
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -257,35 +468,7 @@ function SegmentPopover({
           </Row>
         ) : null}
       </dl>
-      {estimate ? (
-        <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-          <Row label={gt`Est. left`}>
-            {estimate.estimatedRemainingTokens === 0
-              ? gt({ context: "estimated token count" })`0 tok`
-              : gt({
-                  context: "estimated token count",
-                })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok`}
-          </Row>
-          {estimate.windowUsedTokens > 0 ? (
-            <Row label={gt`Window used`}>
-              {gt({
-                context: "usage window token count",
-              })`${{ tokens: formatTokens(estimate.windowUsedTokens, locale) }} tok`}
-            </Row>
-          ) : null}
-          <Row label={gt`Est. capacity`}>
-            {gt({
-              context: "estimated token count",
-            })`~${{ tokens: formatTokens(estimate.estimatedTotalTokens, locale) }} tok`}
-          </Row>
-          {apiValue ? <Row label={gt`Est. API value`}>{apiValue}</Row> : null}
-          {estimate.source === "calibrated" ? (
-            <p className="pt-0.5 text-2xs text-muted-foreground">
-              <T>Estimated from past windows</T>
-            </p>
-          ) : null}
-        </dl>
-      ) : null}
+      {estimate ? <SegmentEstimateSection estimate={estimate} locale={locale} /> : null}
       {choices.length > 0 && redeem ? (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
           {choices.map((choice) => (
@@ -734,25 +917,28 @@ function PoolWindowCard({
   readonly accountWindowEstimates: ReadonlyMap<string, LimitWindowTokenEstimate>;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
-  const tokenEstimate = estimate
-    ? estimate.estimatedRemainingTokens === 0
-      ? gt({ context: "estimated remaining usage tokens" })`0 tok left`
-      : gt({
-          context: "estimated remaining usage tokens",
-        })`~${{ tokens: formatTokens(estimate.estimatedRemainingTokens, locale) }} tok left`
-    : null;
+  const isDangerQuota = pool.remainingPercent <= 10;
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1.5">
         {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
+          <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+            <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+              <WindowKindIcon kind={pool.kind} />
+            </span>
+            <span className="min-w-0 truncate">{label ?? pool.label}</span>
+          </span>
         ) : null}
         <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
+          <span
+            className={cn(
+              "text-3xl font-semibold tabular-nums",
+              isDangerQuota ? "text-error-foreground" : "text-foreground",
+            )}
+          >
             {usageLimitDisplayPercent(pool.remainingPercent, showUsed)}%
           </span>
           <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
@@ -776,9 +962,7 @@ function PoolWindowCard({
             </T>
           </span>
         ) : null}
-        {tokenEstimate ? (
-          <span className="text-xs text-muted-foreground tabular-nums">{tokenEstimate}</span>
-        ) : null}
+        {estimate ? <WebTokenEstimatePill estimate={estimate} locale={locale} /> : null}
       </div>
       <PoolBar
         pool={pool}

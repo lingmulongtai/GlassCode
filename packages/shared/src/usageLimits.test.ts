@@ -1061,6 +1061,78 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
+  it("suppresses Antigravity session windows only within an exhausted family, including disabled windows without a reset clock", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const weeklyReset = "2026-09-08T12:00:00.000Z";
+    const sessionReset = "2026-09-03T16:30:00.000Z";
+    const agyAccount: LimitAccount = {
+      key: "antigravity:a@example.com",
+      driver: antigravity,
+      displayName: "Antigravity",
+      email: "a@example.com",
+      plan: undefined,
+      accentColor: undefined,
+      environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
+      sourceLabel: null,
+      redeem: null,
+      limits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            usedPercent: 4.96,
+            resetsAt: sessionReset,
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 22,
+            resetsAt: weeklyReset,
+            windowDurationMins: 10_080,
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT session",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+            windowDurationMins: 10_080,
+          },
+        ],
+      },
+    };
+    const [pool] = collectLimitPools([agyAccount], now);
+    const byId = new Map(pool?.windows.map((row) => [row.id, row]));
+    expect(byId.get("gemini-5h")).toMatchObject({
+      remainingPercent: 95,
+      usedPercent: 5,
+    });
+    expect(byId.get("gemini-5h")?.members[0]?.window.windowDurationMins).toBe(300);
+    expect(byId.get("3p-5h")).toMatchObject({
+      remainingPercent: 0,
+      usedPercent: 100,
+      pace: null,
+    });
+    expect(byId.get("3p-5h")?.resets).toHaveLength(1);
+    expect(byId.get("3p-5h")?.resets[0]).toMatchObject({
+      at: Date.parse(weeklyReset),
+      restoresPercent: 100,
+    });
+    expect(byId.get("3p-5h")?.members[0]?.window.resetsAt).toBe(weeklyReset);
+    expect(byId.get("3p-5h")?.members[0]?.window.windowDurationMins).toBeUndefined();
+  });
+
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
     const firstId = unnamed ? "alpha" : "zeta";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
