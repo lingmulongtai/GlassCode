@@ -29,6 +29,9 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { resetRootStack, rootStackState } from "../../lib/root-stack-reset";
+import { uuidv4 } from "../../lib/uuid";
+import { waitForProject } from "../../state/entities";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -113,6 +116,7 @@ function parsePortNumber(raw: string, fallback: number): number {
 export function SettingsMobileHostRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
+  const selectDetail = useSelectWorkspaceDetail();
   const insets = useSafeAreaInsets();
   const isDark = useAppearancePreferences().themeAppearance === "dark";
   const host = useMobileHostState();
@@ -120,6 +124,7 @@ export function SettingsMobileHostRouteScreen() {
   const [deviceNameDraft, setDeviceNameDraft] = useState<string | null>(null);
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<MobileHostProviderId | null>(null);
+  const [startingChat, setStartingChat] = useState(false);
   const [instructionsDraft, setInstructionsDraft] = useState<string | null>(null);
   const [savingInstructions, setSavingInstructions] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState("");
@@ -222,17 +227,64 @@ export function SettingsMobileHostRouteScreen() {
   };
 
   const handleStartChatting = () => {
-    const state = rootStackState(navigation);
-    const hasWelcome = state?.routes.some((route) => route.name === "Welcome") ?? false;
-    if (hasWelcome) {
-      resetRootStack(navigation, (current) => {
-        const home = current.routes.find((route) => route.name === "Home") ?? { name: "Home" };
-        const routes = [home, { name: "NewTaskProject" as const }];
-        return { ...current, index: routes.length - 1, routes };
+    if (startingChat) return;
+    setStartingChat(true);
+    const environmentId = host.config.environmentId;
+    const deviceTitle = host.config.deviceName;
+    const navigateToFallbackPicker = () => {
+      const state = rootStackState(navigation);
+      const hasWelcome = state?.routes.some((route) => route.name === "Welcome") ?? false;
+      if (hasWelcome) {
+        resetRootStack(navigation, (current) => {
+          const home = current.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+          const routes = [home, { name: "NewTaskProject" as const }];
+          return { ...current, index: routes.length - 1, routes };
+        });
+        return;
+      }
+      navigation.navigate("NewTaskProject");
+    };
+
+    void refreshMobileHostRuntimeStatus()
+      .then(() =>
+        waitForProject({ environmentId, projectId: MOBILE_HOST_DEFAULT_PROJECT_ID }, 4_000),
+      )
+      .then((project) => {
+        if (!mountedRef.current) return;
+        if (project === null) {
+          navigateToFallbackPicker();
+          return;
+        }
+        const draftParams = {
+          draft: {
+            requestId: uuidv4(),
+            environmentId: String(environmentId),
+            projectId: String(MOBILE_HOST_DEFAULT_PROJECT_ID),
+            title: deviceTitle,
+          },
+        };
+        const state = rootStackState(navigation);
+        const hasWelcome = state?.routes.some((route) => route.name === "Welcome") ?? false;
+        if (hasWelcome) {
+          resetRootStack(navigation, (current) => {
+            const home = current.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+            const routes = [home, { name: "Thread" as const, params: draftParams }];
+            return { ...current, index: routes.length - 1, routes };
+          });
+          return;
+        }
+        selectDetail({ name: "Thread", params: draftParams });
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          navigateToFallbackPicker();
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setStartingChat(false);
+        }
       });
-      return;
-    }
-    navigation.navigate("NewTaskProject");
   };
 
   const handleRegenerateCodePress = () => {
@@ -459,9 +511,23 @@ export function SettingsMobileHostRouteScreen() {
       </View>
 
       {host.error ? (
-        <Text textRole="footnote" className="text-danger-foreground">
-          {host.error}
-        </Text>
+        <View className="flex-row items-start gap-2">
+          <View className="mt-0.5">
+            <SymbolView
+              name="exclamationmark.circle"
+              size={16}
+              tintColorClassName="accent-danger-foreground"
+              type="monochrome"
+            />
+          </View>
+          <Text
+            accessibilityRole="alert"
+            textRole="footnote"
+            className="min-w-0 flex-1 text-danger-foreground"
+          >
+            {host.error}
+          </Text>
+        </View>
       ) : null}
 
       {enabled && host.configuredProviderCount > 0 ? (
@@ -470,6 +536,7 @@ export function SettingsMobileHostRouteScreen() {
             size="compact"
             tone="primary"
             icon="plus.bubble"
+            loading={startingChat}
             label={gt`Start chatting`}
             onPress={handleStartChatting}
           />
@@ -1985,9 +2052,14 @@ function ProviderConfigRow(props: {
                   onSubmitEditing={handleSave}
                 />
                 {props.providerId === "gemini" ? (
-                  <Text textRole="caption" className="leading-relaxed text-foreground-muted">
-                    {gt`Google Gemini models can also be used via a GitHub Copilot subscription without a separate Gemini API key.`}
-                  </Text>
+                  <View className="gap-1">
+                    <Text textRole="caption" className="leading-relaxed text-foreground-muted">
+                      {gt`Antigravity requires its desktop CLI on a connected computer. For on-device Gemini without a PC, use a Google AI Studio API key (free tier available).`}
+                    </Text>
+                    <Text textRole="caption" className="leading-relaxed text-foreground-muted">
+                      {gt`Google Gemini models can also be used via a GitHub Copilot subscription without a separate Gemini API key.`}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
 

@@ -34,6 +34,15 @@ import {
   EnvironmentAuthInvalidError,
   EnvironmentResourceNotFoundError,
 } from "@t3tools/contracts/environmentHttp";
+import {
+  FilesystemBrowseError,
+  type FilesystemBrowseEntry,
+  type FilesystemBrowseInput,
+  type FilesystemBrowseResult,
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  type FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
 import type {
   VcsBranchStatus,
   VcsListRefsResult,
@@ -42,6 +51,7 @@ import type {
   VcsStatusStreamEvent,
 } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
@@ -65,10 +75,13 @@ import {
   ProjectMutationError,
   ProjectReadFileError,
   ProjectSnapshot,
+  ProjectWriteFileError,
   type Project,
+  type ProjectCreateNewInput,
   type ProjectMutation,
   type ProjectReadFileInput,
   type ProjectReadFileResult,
+  type ProjectWriteFileInput,
 } from "@t3tools/contracts/project";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -94,6 +107,7 @@ import {
   type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
 import { USAGE_CONTRACT_VERSION } from "@t3tools/contracts/usage";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
   MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
   encodeSystemMonitorFrame,
@@ -115,8 +129,10 @@ import {
   type MobileLlmToolCall,
   type MobileLlmUsage,
 } from "./llmStreamClient";
+import { isTemporaryChatWorkspaceRoot } from "../threads/temporaryChat";
 import {
   createMobileHostOAuthRefresher,
+  decodeBase64UrlBytes,
   decodeBase64UrlToString,
   enableGitHubCopilotModelPolicy,
   isMobileHostOAuthExpired,
@@ -125,6 +141,9 @@ import {
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
   MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+  MOBILE_HOST_NEW_PROJECTS_ROOT,
+  MOBILE_HOST_SCRATCH_PROJECT_ID,
+  MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
   MobileHostStore,
   makeEntityIds,
   nowDateTimeUtc,
@@ -177,8 +196,122 @@ const SYSTEM_MONITOR_POLL_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_HISTORY_CHUNK_SIZE = 150;
 const SYSTEM_MONITOR_PROBE_MARKER = MOBILE_SYSTEM_MONITOR_PROBE_COMMAND.trim();
 const SYSTEM_MONITOR_UNSUPPORTED_OUTPUT = "@@SM-UNSUPPORTED@@\n";
+const MAX_VIRTUAL_WORKSPACE_FILES = 256;
+const MAX_VIRTUAL_WORKSPACE_FILE_BYTES = 2 * 1024 * 1024;
+const STANDARD_BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const GRANTED_SCOPES = AuthStandardClientScopes;
 const GRANTED_SCOPE_STRING = GRANTED_SCOPES.join(" ");
+
+interface VirtualWorkspaceFile {
+  readonly cwd: string;
+  readonly relativePath: string;
+  readonly encoding: "utf8" | "base64";
+  readonly contents: string;
+  readonly byteLength: number;
+}
+
+function encodeStandardBase64(bytes: Uint8Array): string {
+  let out = "";
+  const length = bytes.length;
+  let index = 0;
+
+  while (index + 2 < length) {
+    const chunk = (bytes[index]! << 16) | (bytes[index + 1]! << 8) | bytes[index + 2]!;
+    out +=
+      STANDARD_BASE64_ALPHABET[(chunk >>> 18) & 0x3f]! +
+      STANDARD_BASE64_ALPHABET[(chunk >>> 12) & 0x3f]! +
+      STANDARD_BASE64_ALPHABET[(chunk >>> 6) & 0x3f]! +
+      STANDARD_BASE64_ALPHABET[chunk & 0x3f]!;
+    index += 3;
+  }
+
+  const remaining = length - index;
+  if (remaining === 1) {
+    const chunk = bytes[index]!;
+    out += `${STANDARD_BASE64_ALPHABET[(chunk >>> 2) & 0x3f]!}${STANDARD_BASE64_ALPHABET[(chunk & 0x03) << 4]!}==`;
+  } else if (remaining === 2) {
+    const chunk = (bytes[index]! << 8) | bytes[index + 1]!;
+    out += `${STANDARD_BASE64_ALPHABET[(chunk >>> 10) & 0x3f]!}${STANDARD_BASE64_ALPHABET[(chunk >>> 4) & 0x3f]!}${STANDARD_BASE64_ALPHABET[(chunk & 0x0f) << 2]!}=`;
+  }
+
+  return out;
+}
+
+function expandVirtualHomePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === "~") return MOBILE_HOST_DEFAULT_WORKSPACE_ROOT;
+  if (trimmed.startsWith("~/")) {
+    return `${MOBILE_HOST_DEFAULT_WORKSPACE_ROOT}/${trimmed.slice(2)}`;
+  }
+  return trimmed;
+}
+
+function normalizeVirtualPosixPath(rawPath: string): string {
+  const expanded = expandVirtualHomePath(rawPath);
+  const rawSegments = expanded.split("/");
+  const resolved: Array<string> = [];
+  for (const segment of rawSegments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      resolved.pop();
+      continue;
+    }
+    resolved.push(segment);
+  }
+  return resolved.length === 0 ? "/" : `/${resolved.join("/")}`;
+}
+
+function posixDirname(normalizedPath: string): string {
+  if (normalizedPath === "/") return "/";
+  const idx = normalizedPath.lastIndexOf("/");
+  if (idx <= 0) return "/";
+  return normalizedPath.slice(0, idx);
+}
+
+function posixBasename(normalizedPath: string): string {
+  if (normalizedPath === "/") return "";
+  const idx = normalizedPath.lastIndexOf("/");
+  return idx >= 0 ? normalizedPath.slice(idx + 1) : normalizedPath;
+}
+
+function addVirtualDirectoryWithAncestors(dirs: Set<string>, rawPath: string): void {
+  const trimmed = rawPath.trim();
+  if (!trimmed || isWindowsAbsolutePath(trimmed)) return;
+  let current = normalizeVirtualPosixPath(trimmed);
+  for (;;) {
+    dirs.add(current);
+    if (current === "/") break;
+    current = posixDirname(current);
+  }
+}
+
+function normalizeVirtualRelativePath(rawPath: string): string | null {
+  if (rawPath.includes("\0")) return null;
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\") ||
+    trimmed === "~" ||
+    trimmed.startsWith("~/") ||
+    trimmed.startsWith("~\\") ||
+    isWindowsAbsolutePath(trimmed)
+  ) {
+    return null;
+  }
+  const segments = trimmed.split(/[/\\]+/);
+  const normalized: Array<string> = [];
+  for (const segment of segments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") return null;
+    normalized.push(segment);
+  }
+  return normalized.length > 0 ? normalized.join("/") : null;
+}
+
+function virtualWorkspaceFileKey(normalizedCwd: string, normalizedRelativePath: string): string {
+  return `${normalizedCwd}\0${normalizedRelativePath}`;
+}
 
 export function constantTimeEqual(a: string, b: string): boolean {
   const lenA = a.length;
@@ -527,6 +660,7 @@ export class MobileHostEngine {
   readonly #wsTickets = new Map<string, WsTicketEntry>();
   readonly #wsClients = new Map<string, WsClientConnection>();
   readonly #virtualTerminals = new Map<string, VirtualTerminalSession>();
+  readonly #virtualFiles = new Map<string, VirtualWorkspaceFile>();
   readonly #activeTurns = new Map<ThreadId, ActiveTurnControl>();
   readonly #pendingMessages = new Map<ThreadId, Array<QueuedTurnMessage>>();
   readonly #pendingApprovals = new Map<RuntimeRequestId, PendingApprovalEntry>();
@@ -692,6 +826,7 @@ export class MobileHostEngine {
       session.observers.clear();
     }
     this.#virtualTerminals.clear();
+    this.#virtualFiles.clear();
     this.#pendingMessages.clear();
     for (const control of this.#activeTurns.values()) {
       control.suppressQueueDrain = true;
@@ -957,6 +1092,8 @@ export class MobileHostEngine {
       cwd: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
       hostname: this.store.config.deviceName,
       homeDirectory: MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+      scratchWorkspaceRoot: MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
+      newProjectsRoot: MOBILE_HOST_NEW_PROJECTS_ROOT,
       keybindingsConfigPath: "/device/keybindings.json",
       keybindings: [],
       issues: [],
@@ -2136,30 +2273,17 @@ export class MobileHostEngine {
       case WS_METHODS.projectsListEntries:
         return Exit.succeed({ entries: [], truncated: false });
 
-      case WS_METHODS.projectsReadFile: {
-        const input = payload as ProjectReadFileInput;
-        if (input.allowMissing === true) {
-          const missingResult: ProjectReadFileResult = {
-            relativePath: input.relativePath,
-            contents: "",
-            byteLength: 0,
-            truncated: false,
-            exists: false,
-          };
-          return Exit.succeed(missingResult);
-        }
-        return Exit.fail(
-          new ProjectReadFileError({
-            cwd: input.cwd,
-            relativePath: input.relativePath,
-            failure: "operation_failed",
-            operation: "open",
-            cause: Object.assign(new Error(`ENOENT: file not found: ${input.relativePath}`), {
-              code: "ENOENT",
-            }),
-          }),
-        );
-      }
+      case WS_METHODS.projectsReadFile:
+        return this.#handleProjectsReadFile(payload as ProjectReadFileInput);
+
+      case WS_METHODS.projectsWriteFile:
+        return this.#handleProjectsWriteFile(payload as ProjectWriteFileInput);
+
+      case WS_METHODS.filesystemBrowse:
+        return this.#handleFilesystemBrowse(payload as FilesystemBrowseInput);
+
+      case WS_METHODS.filesystemGetMetadata:
+        return this.#handleFilesystemGetMetadata(payload as FilesystemGetMetadataInput);
 
       case WS_METHODS.vcsListRefs: {
         const result: VcsListRefsResult = {
@@ -2187,12 +2311,30 @@ export class MobileHostEngine {
       case WS_METHODS.vcsRefreshBranch:
         return Exit.void;
 
-      case WS_METHODS.projectsEnsureScratch:
-        return Exit.succeed({ projectId: MOBILE_HOST_DEFAULT_PROJECT_ID });
+      case WS_METHODS.projectsEnsureScratch: {
+        const scratchProject = this.store.ensureScratchProject();
+        await this.store.save().catch(() => undefined);
+        return Exit.succeed({ projectId: scratchProject.id });
+      }
 
       case WS_METHODS.projectsCreateNew: {
-        const input = payload as { readonly name: string };
-        const project = this.store.createLocalProject(input.name.trim() || "Workspace")!;
+        const input = payload as ProjectCreateNewInput;
+        const trimmedName = input.name.trim();
+        if (trimmedName.length === 0) {
+          return Exit.fail(
+            new OrchestrationDispatchCommandError({
+              message: "Project name cannot be empty.",
+            }),
+          );
+        }
+        const project = this.store.createLocalProject(trimmedName);
+        if (!project) {
+          return Exit.fail(
+            new OrchestrationDispatchCommandError({
+              message: "Could not create local project.",
+            }),
+          );
+        }
         await this.store.save().catch(() => undefined);
         return Exit.succeed({ projectId: project.id, workspaceRoot: project.workspaceRoot });
       }
@@ -2746,6 +2888,308 @@ export class MobileHostEngine {
     );
   }
 
+  #collectVirtualDirectories(): Set<string> {
+    const dirs = new Set<string>();
+    addVirtualDirectoryWithAncestors(dirs, MOBILE_HOST_DEFAULT_WORKSPACE_ROOT);
+    addVirtualDirectoryWithAncestors(dirs, MOBILE_HOST_NEW_PROJECTS_ROOT);
+    addVirtualDirectoryWithAncestors(dirs, MOBILE_HOST_SCRATCH_WORKSPACE_ROOT);
+    for (const project of this.store.listProjects()) {
+      addVirtualDirectoryWithAncestors(dirs, project.workspaceRoot);
+    }
+    for (const file of this.#virtualFiles.values()) {
+      const fullPath =
+        file.cwd === "/" ? `/${file.relativePath}` : `${file.cwd}/${file.relativePath}`;
+      addVirtualDirectoryWithAncestors(dirs, posixDirname(normalizeVirtualPosixPath(fullPath)));
+    }
+    return dirs;
+  }
+
+  #findVirtualFileByAbsolutePath(normalizedAbsolutePath: string): VirtualWorkspaceFile | undefined {
+    for (const file of this.#virtualFiles.values()) {
+      const candidate =
+        file.cwd === "/" ? `/${file.relativePath}` : `${file.cwd}/${file.relativePath}`;
+      if (normalizeVirtualPosixPath(candidate) === normalizedAbsolutePath) {
+        return file;
+      }
+    }
+    return undefined;
+  }
+
+  #handleProjectsWriteFile(input: ProjectWriteFileInput): Exit.Exit<unknown, unknown> {
+    if (isWindowsAbsolutePath(input.cwd)) {
+      return Exit.fail(
+        new ProjectWriteFileError({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          failure: "workspace_path_outside_root",
+        }),
+      );
+    }
+    const normalizedRelPath = normalizeVirtualRelativePath(input.relativePath);
+    if (normalizedRelPath === null) {
+      return Exit.fail(
+        new ProjectWriteFileError({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          failure: "workspace_path_outside_root",
+        }),
+      );
+    }
+
+    const encoding = input.encoding === "base64" ? "base64" : "utf8";
+    let byteLength: number;
+    if (encoding === "base64") {
+      try {
+        byteLength = decodeBase64UrlBytes(input.contents).byteLength;
+      } catch (cause) {
+        return Exit.fail(
+          new ProjectWriteFileError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            failure: "operation_failed",
+            operation: "write-file",
+            cause,
+          }),
+        );
+      }
+    } else {
+      byteLength = new TextEncoder().encode(input.contents).byteLength;
+    }
+
+    if (byteLength > MAX_VIRTUAL_WORKSPACE_FILE_BYTES) {
+      return Exit.fail(
+        new ProjectWriteFileError({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          failure: "operation_failed",
+          operation: "write-file",
+          cause: new Error(
+            `File exceeds mobile host limit of ${MAX_VIRTUAL_WORKSPACE_FILE_BYTES} bytes.`,
+          ),
+        }),
+      );
+    }
+
+    const normalizedCwd = normalizeVirtualPosixPath(input.cwd);
+    const key = virtualWorkspaceFileKey(normalizedCwd, normalizedRelPath);
+    this.#virtualFiles.delete(key);
+    this.#virtualFiles.set(key, {
+      cwd: normalizedCwd,
+      relativePath: normalizedRelPath,
+      encoding,
+      contents: input.contents,
+      byteLength,
+    });
+    while (this.#virtualFiles.size > MAX_VIRTUAL_WORKSPACE_FILES) {
+      const oldestKey = this.#virtualFiles.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.#virtualFiles.delete(oldestKey);
+    }
+    return Exit.succeed({ relativePath: input.relativePath });
+  }
+
+  #handleProjectsReadFile(input: ProjectReadFileInput): Exit.Exit<unknown, unknown> {
+    if (input.relativePath.includes("\0")) {
+      return Exit.fail(
+        new ProjectReadFileError({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          failure: "workspace_path_outside_root",
+        }),
+      );
+    }
+    const rawRel = input.relativePath.trim();
+    if (rawRel.split(/[/\\]+/).some((segment) => segment === "..")) {
+      return Exit.fail(
+        new ProjectReadFileError({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          failure: "workspace_path_outside_root",
+        }),
+      );
+    }
+
+    const normalizedCwd = normalizeVirtualPosixPath(input.cwd);
+    let stored: VirtualWorkspaceFile | undefined;
+    if (rawRel.startsWith("/") || rawRel === "~" || rawRel.startsWith("~/")) {
+      stored = this.#findVirtualFileByAbsolutePath(normalizeVirtualPosixPath(rawRel));
+    } else {
+      const normalizedRelPath = normalizeVirtualRelativePath(input.relativePath);
+      if (normalizedRelPath === null) {
+        return Exit.fail(
+          new ProjectReadFileError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            failure: "workspace_path_outside_root",
+          }),
+        );
+      }
+      stored = this.#virtualFiles.get(virtualWorkspaceFileKey(normalizedCwd, normalizedRelPath));
+    }
+
+    if (stored) {
+      if (input.encoding === "base64") {
+        const base64Contents =
+          stored.encoding === "base64"
+            ? stored.contents
+            : encodeStandardBase64(new TextEncoder().encode(stored.contents));
+        const result: ProjectReadFileResult = {
+          relativePath: input.relativePath,
+          contents: base64Contents,
+          byteLength: stored.byteLength,
+          truncated: false,
+          exists: true,
+        };
+        return Exit.succeed(result);
+      }
+
+      if (stored.encoding === "base64") {
+        const decodedBytes = decodeBase64UrlBytes(stored.contents);
+        if (decodedBytes.includes(0)) {
+          return Exit.fail(
+            new ProjectReadFileError({
+              cwd: input.cwd,
+              relativePath: input.relativePath,
+              failure: "binary_file",
+            }),
+          );
+        }
+        const result: ProjectReadFileResult = {
+          relativePath: input.relativePath,
+          contents: new TextDecoder().decode(decodedBytes),
+          byteLength: stored.byteLength,
+          truncated: false,
+          exists: true,
+        };
+        return Exit.succeed(result);
+      }
+
+      const result: ProjectReadFileResult = {
+        relativePath: input.relativePath,
+        contents: stored.contents,
+        byteLength: stored.byteLength,
+        truncated: false,
+        exists: true,
+      };
+      return Exit.succeed(result);
+    }
+
+    if (input.allowMissing === true) {
+      const missingResult: ProjectReadFileResult = {
+        relativePath: input.relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      };
+      return Exit.succeed(missingResult);
+    }
+
+    return Exit.fail(
+      new ProjectReadFileError({
+        cwd: input.cwd,
+        relativePath: input.relativePath,
+        failure: "operation_failed",
+        operation: "open",
+        cause: Object.assign(new Error(`ENOENT: file not found: ${input.relativePath}`), {
+          code: "ENOENT",
+        }),
+      }),
+    );
+  }
+
+  #handleFilesystemBrowse(input: FilesystemBrowseInput): Exit.Exit<unknown, unknown> {
+    const rawPartial = input.partialPath.trim();
+    if (isWindowsAbsolutePath(rawPartial)) {
+      return Exit.fail(
+        new FilesystemBrowseError({
+          partialPath: input.partialPath,
+          cwd: input.cwd,
+          failure: "windows_path_unsupported",
+          platform: this.store.config.platform,
+        }),
+      );
+    }
+
+    const expanded = expandVirtualHomePath(rawPartial);
+    let targetPath: string;
+    if (expanded.startsWith("/")) {
+      targetPath = normalizeVirtualPosixPath(expanded);
+    } else if (input.cwd && input.cwd.trim().length > 0) {
+      const baseCwd = normalizeVirtualPosixPath(input.cwd);
+      targetPath = normalizeVirtualPosixPath(
+        baseCwd === "/" ? `/${expanded}` : `${baseCwd}/${expanded}`,
+      );
+    } else {
+      return Exit.fail(
+        new FilesystemBrowseError({
+          partialPath: input.partialPath,
+          cwd: input.cwd,
+          failure: "current_project_required",
+        }),
+      );
+    }
+
+    const endsWithSeparator = rawPartial.endsWith("/") || rawPartial === "~";
+    const parentPath = endsWithSeparator ? targetPath : posixDirname(targetPath);
+    const prefix = endsWithSeparator ? "" : posixBasename(targetPath);
+    const virtualDirs = this.#collectVirtualDirectories();
+
+    if (!virtualDirs.has(parentPath)) {
+      return Exit.fail(
+        new FilesystemBrowseError({
+          partialPath: input.partialPath,
+          cwd: input.cwd,
+          failure: "read_directory_failed",
+          parentPath,
+          pathMissing: true,
+        }),
+      );
+    }
+
+    const showHidden = endsWithSeparator || prefix.startsWith(".");
+    const lowerPrefix = prefix.toLowerCase();
+    const entries: Array<FilesystemBrowseEntry> = [];
+    for (const dir of virtualDirs) {
+      if (dir === parentPath || posixDirname(dir) !== parentPath) continue;
+      const name = posixBasename(dir);
+      if (!name) continue;
+      if (!name.toLowerCase().startsWith(lowerPrefix)) continue;
+      if (!showHidden && name.startsWith(".")) continue;
+      entries.push({ name, fullPath: dir });
+    }
+    entries.sort((left, right) =>
+      left.name.localeCompare(right.name, undefined, { numeric: true }),
+    );
+
+    const result: FilesystemBrowseResult = {
+      parentPath,
+      entries,
+    };
+    return Exit.succeed(result);
+  }
+
+  #handleFilesystemGetMetadata(input: FilesystemGetMetadataInput): Exit.Exit<unknown, unknown> {
+    const virtualDirs = this.#collectVirtualDirectories();
+    const entries: Array<FilesystemEntryMetadata | null> = input.paths.map((rawPath) => {
+      const trimmed = rawPath.trim();
+      if (!trimmed || isWindowsAbsolutePath(trimmed)) return null;
+      const expanded = expandVirtualHomePath(trimmed);
+      if (!expanded.startsWith("/") || expanded.startsWith("//")) return null;
+      const normalized = normalizeVirtualPosixPath(expanded);
+      if (virtualDirs.has(normalized)) {
+        return { kind: "directory" as const };
+      }
+      const file = this.#findVirtualFileByAbsolutePath(normalized);
+      if (file) {
+        return { kind: "file" as const, byteLength: file.byteLength };
+      }
+      return null;
+    });
+    const result: FilesystemGetMetadataResult = { entries };
+    return Exit.succeed(result);
+  }
+
   async #handleProjectMutation(mutation: ProjectMutation): Promise<Exit.Exit<unknown, unknown>> {
     const nowIso = new Date(this.#now()).toISOString();
     switch (mutation.type) {
@@ -2798,11 +3242,17 @@ export class MobileHostEngine {
       }
 
       case "project.delete": {
-        if (mutation.projectId === MOBILE_HOST_DEFAULT_PROJECT_ID) {
+        if (
+          mutation.projectId === MOBILE_HOST_DEFAULT_PROJECT_ID ||
+          mutation.projectId === MOBILE_HOST_SCRATCH_PROJECT_ID
+        ) {
           return Exit.fail(
             new ProjectMutationError({
               commandId: mutation.commandId,
-              message: "The default On-Device Workspace cannot be deleted.",
+              message:
+                mutation.projectId === MOBILE_HOST_SCRATCH_PROJECT_ID
+                  ? "The On-Device Scratch workspace cannot be deleted."
+                  : "The default On-Device Workspace cannot be deleted.",
             }),
           );
         }
@@ -3861,9 +4311,16 @@ export class MobileHostEngine {
         }
       }
 
-      const baseTools = phoneToolsEnabled
-        ? [...PHONE_TOOL_DEFINITIONS, ...MEMORY_TOOL_DEFINITIONS]
-        : MEMORY_TOOL_DEFINITIONS;
+      const threadProject = this.store.getProject(record.thread.projectId);
+      const isTemporaryChat = isTemporaryChatWorkspaceRoot(threadProject?.workspaceRoot);
+
+      const baseTools = isTemporaryChat
+        ? phoneToolsEnabled
+          ? [...PHONE_TOOL_DEFINITIONS]
+          : []
+        : phoneToolsEnabled
+          ? [...PHONE_TOOL_DEFINITIONS, ...MEMORY_TOOL_DEFINITIONS]
+          : MEMORY_TOOL_DEFINITIONS;
       let toolsDisabledForTurn = false;
 
       let totalInputTokens = 0;
@@ -3880,8 +4337,12 @@ export class MobileHostEngine {
           platform: latestConfig.platform,
           phoneAutomationEnabled: phoneToolsEnabled,
           accessibilityEnabled,
-          customInstructions: latestConfig.customInstructions,
-          sharedMemory: latestConfig.sharedMemory,
+          ...(isTemporaryChat
+            ? { isTemporaryChat: true }
+            : {
+                customInstructions: latestConfig.customInstructions,
+                sharedMemory: latestConfig.sharedMemory,
+              }),
         });
 
         let assistantMessage: OrchestrationV2ConversationMessage | null = null;
@@ -4272,7 +4733,20 @@ export class MobileHostEngine {
           if (abortController.signal.aborted) break;
 
           const execResult: PhoneToolExecutionResult = MEMORY_TOOL_NAME_SET.has(toolCall.name)
-            ? await this.#executeMemoryTool(toolCall.name, toolCall.arguments)
+            ? isTemporaryChat
+              ? {
+                  ok: false,
+                  summary: summarizePhoneToolCall(toolCall.name, toolCall.arguments),
+                  output: {
+                    ok: false,
+                    error: "Shared memory tools are disabled in Temporary Chat.",
+                  },
+                  textForLlm: JSON.stringify({
+                    ok: false,
+                    error: "Shared memory tools are disabled in Temporary Chat.",
+                  }),
+                }
+              : await this.#executeMemoryTool(toolCall.name, toolCall.arguments)
             : await executePhoneTool(
                 this.#automationBackend,
                 toolCall.name,

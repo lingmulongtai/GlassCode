@@ -40,6 +40,7 @@ import {
   type ProviderInstanceConfig,
 } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { newProjectFolderName } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -69,6 +70,9 @@ import {
 
 export const MOBILE_HOST_DEFAULT_PROJECT_ID = ProjectId.make("project:mobile-workspace");
 export const MOBILE_HOST_DEFAULT_WORKSPACE_ROOT = "/device";
+export const MOBILE_HOST_SCRATCH_PROJECT_ID = ProjectId.make("project:mobile-scratch");
+export const MOBILE_HOST_SCRATCH_WORKSPACE_ROOT = "/device/scratch";
+export const MOBILE_HOST_NEW_PROJECTS_ROOT = "/device/projects";
 const MAX_SCREENSHOT_ASSETS = 24;
 const MAX_ATTACHMENT_ASSETS = 64;
 const MAX_REMOTE_ACCESS_TOKENS = 64;
@@ -859,6 +863,19 @@ export class MobileHostStore {
     this.#config = updater(this.#config);
     this.#serverSettings = this.#buildServerSettings(this.#serverSettings, this.#config);
     this.#ensureDefaultProject();
+    const existingScratch = this.#projects.get(MOBILE_HOST_SCRATCH_PROJECT_ID);
+    if (existingScratch && existingScratch.deletedAt === null) {
+      const defaultModelSelection = resolveDefaultModelSelection(this.#config);
+      if (
+        existingScratch.defaultModelSelection?.instanceId !== defaultModelSelection.instanceId ||
+        existingScratch.defaultModelSelection?.model !== defaultModelSelection.model
+      ) {
+        this.#projects.set(existingScratch.id, {
+          ...existingScratch,
+          defaultModelSelection,
+        });
+      }
+    }
     this.notifyConfigListeners();
     return this.#config;
   }
@@ -1163,19 +1180,57 @@ export class MobileHostStore {
     return project && project.deletedAt === null ? project : undefined;
   }
 
+  ensureScratchProject(): Project {
+    const existing = this.#projects.get(MOBILE_HOST_SCRATCH_PROJECT_ID);
+    const defaultModelSelection = resolveDefaultModelSelection(this.#config);
+    if (existing && existing.deletedAt === null) {
+      const needsUpdate =
+        existing.workspaceRoot !== MOBILE_HOST_SCRATCH_WORKSPACE_ROOT ||
+        existing.archivedAt != null ||
+        existing.defaultModelSelection?.instanceId !== defaultModelSelection.instanceId ||
+        existing.defaultModelSelection?.model !== defaultModelSelection.model;
+      if (needsUpdate) {
+        const updated: Project = {
+          ...existing,
+          workspaceRoot: MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
+          archivedAt: null,
+          defaultModelSelection,
+          updatedAt: new Date(this.#now()).toISOString(),
+        };
+        return this.upsertProject(updated);
+      }
+      return existing;
+    }
+    const iso = new Date(this.#now()).toISOString();
+    const project: Project = {
+      id: MOBILE_HOST_SCRATCH_PROJECT_ID,
+      title: "On-Device Scratch",
+      workspaceRoot: MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
+      defaultModelSelection,
+      scripts: [],
+      createdAt: iso,
+      updatedAt: iso,
+      deletedAt: null,
+    };
+    return this.upsertProject(project);
+  }
+
   createLocalProject(rawTitle: string): Project | null {
     const title = rawTitle.trim().slice(0, 120);
     if (!title) return null;
     const uuid = generateMobileHostUuid();
     const id = ProjectId.make(`project:mobile:${uuid}`);
     const nowIso = new Date(this.#now()).toISOString();
-    const baseSlug = title.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
-    const candidateRoot = `/device/${baseSlug}`;
+    const baseSlug = newProjectFolderName(title);
     const usedRoots = new Set(this.listProjects().map((project) => project.workspaceRoot));
-    const workspaceRoot =
-      usedRoots.has(candidateRoot) || baseSlug === "workspace"
-        ? `/device/${baseSlug}-${uuid.slice(0, 8)}`
-        : candidateRoot;
+    let workspaceRoot = `${MOBILE_HOST_NEW_PROJECTS_ROOT}/${baseSlug}`;
+    if (usedRoots.has(workspaceRoot)) {
+      let suffix = 2;
+      while (usedRoots.has(`${MOBILE_HOST_NEW_PROJECTS_ROOT}/${baseSlug}-${suffix}`)) {
+        suffix += 1;
+      }
+      workspaceRoot = `${MOBILE_HOST_NEW_PROJECTS_ROOT}/${baseSlug}-${suffix}`;
+    }
     const project: Project = {
       id,
       title,
@@ -1229,7 +1284,12 @@ export class MobileHostStore {
   }
 
   deleteProject(projectId: ProjectId): Project | undefined {
-    if (projectId === MOBILE_HOST_DEFAULT_PROJECT_ID) return undefined;
+    if (
+      projectId === MOBILE_HOST_DEFAULT_PROJECT_ID ||
+      projectId === MOBILE_HOST_SCRATCH_PROJECT_ID
+    ) {
+      return undefined;
+    }
     const existing = this.#projects.get(projectId);
     if (!existing || existing.deletedAt !== null) return undefined;
     const deleted: Project = {

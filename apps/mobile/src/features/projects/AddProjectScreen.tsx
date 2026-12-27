@@ -165,6 +165,8 @@ function platformFromOs(os: string | null | undefined): string {
   if (os === "windows") return "Win32";
   if (os === "darwin") return "MacIntel";
   if (os === "linux") return "Linux";
+  if (os === "android") return "Android";
+  if (os === "ios") return "iOS";
   return "";
 }
 

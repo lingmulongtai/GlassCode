@@ -10,14 +10,26 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RpcSession from "../../../../../packages/client-runtime/src/rpc/session.ts";
+import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
 import { AuthTerminalOperateScope, sessionGrantsScope } from "@t3tools/contracts/auth";
-import { CommandId, MessageId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProjectReadFileError } from "@t3tools/contracts/project";
+import {
+  ProjectMutationError,
+  ProjectReadFileError,
+  ProjectWriteFileError,
+} from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   MOBILE_SYSTEM_MONITOR_PROBE_COMMAND,
@@ -46,8 +58,15 @@ import {
 } from "./mobileHostEngine";
 import { encodeBase64Url } from "./mobileHostOAuth";
 import {
+  TEMPORARY_CHAT_INSTRUCTION_FILES,
+  resolveTemporaryChatWorkspaceRoot,
+} from "../threads/temporaryChat";
+import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
   MOBILE_HOST_DEFAULT_WORKSPACE_ROOT,
+  MOBILE_HOST_NEW_PROJECTS_ROOT,
+  MOBILE_HOST_SCRATCH_PROJECT_ID,
+  MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
   MobileHostStore,
   createMemoryMobileHostPersistence,
   type MobileHostPersistenceAdapter,
@@ -78,7 +97,10 @@ import {
 } from "./types";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
+const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
+const isProjectMutationError = Schema.is(ProjectMutationError);
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
 const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 
 function makeSseStreamResponse(chunks: ReadonlyArray<string>): Response {
@@ -3696,6 +3718,310 @@ describe("MobileHostEngine end-to-end with real @t3tools/client-runtime", () => 
           expect(store.config.sharedMemory.map((entry) => entry.content)).toEqual([
             "Fact #2 about coffee",
           ]);
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "exposes scratch/newProjects roots, implements scratch/createNew/file/filesystem RPCs, and isolates Temporary Chat from shared memory",
+    () =>
+      Effect.gen(function* () {
+        const capturedLlmBodies: Array<{
+          readonly systemPrompt: string;
+          readonly toolNames: ReadonlyArray<string>;
+        }> = [];
+
+        const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: unknown }>;
+            readonly tools?: ReadonlyArray<{ readonly function?: { readonly name?: string } }>;
+          };
+          const systemMessage = body.messages?.find((m) => m.role === "system");
+          const systemPrompt =
+            typeof systemMessage?.content === "string" ? systemMessage.content : "";
+          const toolNames = (body.tools ?? [])
+            .map((tool) => tool.function?.name)
+            .filter((name): name is string => typeof name === "string");
+          capturedLlmBodies.push({ systemPrompt, toolNames });
+          return makeSseStreamResponse([
+            `data: ${JSON.stringify({
+              choices: [{ delta: { content: "Acknowledged." }, finish_reason: "stop" }],
+            })}\n\ndata: [DONE]\n\n`,
+          ]);
+        }) as typeof fetch;
+
+        const config = createDefaultMobileHostConfig({
+          deviceName: "Pixel 9 Host",
+          platform: "android",
+          phoneAutomationEnabled: false,
+          customInstructions: "SECRET_CUSTOM_INSTRUCTION_MARKER",
+          sharedMemory: [
+            {
+              id: "mem_secret_1",
+              content: "SECRET_SHARED_MEMORY_MARKER",
+              createdAtMs: 1_760_000_000_000,
+              updatedAtMs: 1_760_000_000_000,
+            },
+          ],
+          providers: {
+            openai: { enabled: true, apiKey: "sk-temp-isolation" },
+          },
+        });
+        const persistence = createMemoryMobileHostPersistence();
+        const store = new MobileHostStore({ initialConfig: config, persistence });
+        const engine = new MobileHostEngine({ store, fetchFn: fakeFetch });
+        yield* Effect.addFinalizer(() => Effect.sync(() => engine.dispose()));
+        setActiveMobileHostEngine(engine);
+
+        // 1. ServerConfig exposes scratchWorkspaceRoot and newProjectsRoot and resolves temp chat cleanly.
+        const serverConfig = engine.buildServerConfig();
+        expect(serverConfig.scratchWorkspaceRoot).toBe(MOBILE_HOST_SCRATCH_WORKSPACE_ROOT);
+        expect(serverConfig.newProjectsRoot).toBe(MOBILE_HOST_NEW_PROJECTS_ROOT);
+        expect(resolveTemporaryChatWorkspaceRoot(serverConfig)).toBe(
+          "/device/glasscode-temp-chats",
+        );
+
+        const loopbackFetch = createMobileHostFetch(async () => {
+          throw new Error("Unexpected external fetch");
+        });
+        const wsCtor = createMobileHostEffectWebSocketConstructor();
+        const runtimeLayer = Layer.mergeAll(
+          layerRemoteHttpClient(loopbackFetch),
+          RpcSession.layer({}),
+        ).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, wsCtor)));
+
+        yield* Effect.gen(function* () {
+          const token = yield* bootstrapRemoteBearerSession({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            credential: config.pairingCode,
+          });
+          const ticket = yield* issueRemoteWebSocketTicket({
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            bearerToken: token.access_token,
+            use: "rpc",
+          });
+          const factory = yield* RpcSession.RpcSessionFactory;
+          const session = yield* factory.connect({
+            environmentId: config.environmentId,
+            label: config.deviceName,
+            httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+            socketUrl: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`,
+            httpAuthorization: { _tag: "Bearer", token: token.access_token },
+            target: new PrimaryConnectionTarget({
+              environmentId: config.environmentId,
+              label: config.deviceName,
+              httpBaseUrl: MOBILE_HOST_LOOPBACK_ORIGIN,
+              wsBaseUrl: MOBILE_HOST_LOOPBACK_WS_ORIGIN,
+            }),
+          });
+          yield* session.ready;
+
+          // 2. projects.ensureScratch creates and protects MOBILE_HOST_SCRATCH_PROJECT_ID.
+          const scratch = yield* session.client[WS_METHODS.projectsEnsureScratch]({});
+          expect(scratch.projectId).toBe(MOBILE_HOST_SCRATCH_PROJECT_ID);
+          expect(store.getProject(MOBILE_HOST_SCRATCH_PROJECT_ID)?.workspaceRoot).toBe(
+            MOBILE_HOST_SCRATCH_WORKSPACE_ROOT,
+          );
+          expect(store.deleteProject(MOBILE_HOST_SCRATCH_PROJECT_ID)).toBeUndefined();
+
+          const deleteScratchErr = yield* Effect.flip(
+            session.client[WS_METHODS.projectsMutate]({
+              type: "project.delete",
+              commandId: CommandId.make("cmd:del-scratch"),
+              projectId: MOBILE_HOST_SCRATCH_PROJECT_ID,
+            }),
+          );
+          expect(isProjectMutationError(deleteScratchErr)).toBe(true);
+
+          // 3. projects.createNew matches getNewProjectPathPreview and deduplicates collisions.
+          const created1 = yield* session.client[WS_METHODS.projectsCreateNew]({
+            name: "My App",
+          });
+          expect(created1.workspaceRoot).toBe(
+            getNewProjectPathPreview(MOBILE_HOST_NEW_PROJECTS_ROOT, "My App"),
+          );
+          expect(created1.workspaceRoot).toBe("/device/projects/my-app");
+
+          const created2 = yield* session.client[WS_METHODS.projectsCreateNew]({
+            name: "My App",
+          });
+          expect(created2.workspaceRoot).toBe("/device/projects/my-app-2");
+
+          // 4. projects.writeFile & projects.readFile seed Temporary Chat files and reject traversal.
+          const tempChatRoot = resolveTemporaryChatWorkspaceRoot(serverConfig)!;
+          for (const file of TEMPORARY_CHAT_INSTRUCTION_FILES) {
+            const written = yield* session.client[WS_METHODS.projectsWriteFile]({
+              cwd: tempChatRoot,
+              relativePath: file.relativePath,
+              contents: file.contents,
+            });
+            expect(written.relativePath).toBe(file.relativePath);
+
+            const readBack = yield* session.client[WS_METHODS.projectsReadFile]({
+              cwd: tempChatRoot,
+              relativePath: file.relativePath,
+            });
+            expect(readBack.exists).toBe(true);
+            expect(readBack.contents).toBe(file.contents);
+            expect(readBack.byteLength).toBeGreaterThan(0);
+          }
+
+          // Base64 write + read round-trip.
+          const b64Payload = Buffer.from("hello-base64", "utf8").toString("base64");
+          yield* session.client[WS_METHODS.projectsWriteFile]({
+            cwd: created1.workspaceRoot,
+            relativePath: "notes/hello.txt",
+            contents: b64Payload,
+            encoding: "base64",
+          });
+          const readText = yield* session.client[WS_METHODS.projectsReadFile]({
+            cwd: created1.workspaceRoot,
+            relativePath: "notes/hello.txt",
+          });
+          expect(readText.contents).toBe("hello-base64");
+          const readB64 = yield* session.client[WS_METHODS.projectsReadFile]({
+            cwd: created1.workspaceRoot,
+            relativePath: "notes/hello.txt",
+            encoding: "base64",
+          });
+          expect(readB64.contents).toBe(b64Payload);
+
+          // Path traversal rejected cleanly with typed errors.
+          const writeEscapeErr = yield* Effect.flip(
+            session.client[WS_METHODS.projectsWriteFile]({
+              cwd: tempChatRoot,
+              relativePath: "../escape.txt",
+              contents: "nope",
+            }),
+          );
+          expect(isProjectWriteFileError(writeEscapeErr)).toBe(true);
+
+          const readEscapeErr = yield* Effect.flip(
+            session.client[WS_METHODS.projectsReadFile]({
+              cwd: tempChatRoot,
+              relativePath: "../escape.txt",
+            }),
+          );
+          expect(isProjectReadFileError(readEscapeErr)).toBe(true);
+
+          // 5. filesystem.browse & filesystem.getMetadata support ~, virtual directories, and files.
+          const browseHome = yield* session.client[WS_METHODS.filesystemBrowse]({
+            partialPath: "~",
+          });
+          expect(browseHome.parentPath).toBe("/device");
+          expect(browseHome.entries.map((entry) => entry.fullPath)).toEqual(
+            expect.arrayContaining([
+              "/device/glasscode-temp-chats",
+              "/device/projects",
+              "/device/scratch",
+            ]),
+          );
+
+          const browseProjects = yield* session.client[WS_METHODS.filesystemBrowse]({
+            partialPath: "~/projects/",
+          });
+          expect(browseProjects.parentPath).toBe("/device/projects");
+          expect(browseProjects.entries.map((entry) => entry.name)).toEqual(["my-app", "my-app-2"]);
+
+          const browsePrefix = yield* session.client[WS_METHODS.filesystemBrowse]({
+            partialPath: "/device/pro",
+          });
+          expect(browsePrefix.parentPath).toBe("/device");
+          expect(browsePrefix.entries.map((entry) => entry.name)).toEqual(["projects"]);
+
+          const browseMissingErr = yield* Effect.flip(
+            session.client[WS_METHODS.filesystemBrowse]({
+              partialPath: "/does/not/exist/",
+            }),
+          );
+          expect(isFilesystemBrowseError(browseMissingErr)).toBe(true);
+          if (isFilesystemBrowseError(browseMissingErr)) {
+            expect(browseMissingErr.pathMissing).toBe(true);
+          }
+
+          const metadata = yield* session.client[WS_METHODS.filesystemGetMetadata]({
+            paths: [
+              "~",
+              "~/projects/my-app",
+              `${tempChatRoot}/AGENTS.md`,
+              "/device/does-not-exist",
+            ],
+          });
+          expect(metadata.entries[0]).toEqual({ kind: "directory" });
+          expect(metadata.entries[1]).toEqual({ kind: "directory" });
+          expect(metadata.entries[2]?.kind).toBe("file");
+          expect(metadata.entries[2]?.byteLength).toBeGreaterThan(0);
+          expect(metadata.entries[3]).toBeNull();
+
+          // 6. Temporary Chat turn skips customInstructions, sharedMemory, and MEMORY_TOOL_DEFINITIONS.
+          const tempProjectId = ProjectId.make("project:mobile-temp-chat");
+          yield* session.client[WS_METHODS.projectsMutate]({
+            type: "project.create",
+            commandId: CommandId.make("cmd:create-temp-chat-project"),
+            projectId: tempProjectId,
+            title: "Temporary Chats",
+            workspaceRoot: tempChatRoot,
+            createWorkspaceRootIfMissing: true,
+          });
+
+          const tempThreadId = ThreadId.make("thread:temp-chat-isolated");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:launch-temp-chat"),
+            threadId: tempThreadId,
+            projectId: tempProjectId,
+            title: "Temp chat",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:temp-1"),
+              text: "Brainstorm privately",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(tempThreadId));
+
+          const tempRequest = capturedLlmBodies[0];
+          expect(tempRequest).toBeDefined();
+          expect(tempRequest!.systemPrompt).not.toContain("SECRET_CUSTOM_INSTRUCTION_MARKER");
+          expect(tempRequest!.systemPrompt).not.toContain("SECRET_SHARED_MEMORY_MARKER");
+          expect(tempRequest!.systemPrompt).not.toContain("memory_save");
+          expect(tempRequest!.toolNames).not.toContain("memory_save");
+          expect(tempRequest!.toolNames).not.toContain("memory_delete");
+
+          // Regular thread STILL receives customInstructions, sharedMemory, and memory tools.
+          const regularThreadId = ThreadId.make("thread:regular-memory-enabled");
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd:launch-regular-chat"),
+            threadId: regularThreadId,
+            projectId: MOBILE_HOST_DEFAULT_PROJECT_ID,
+            title: "Regular chat",
+            modelSelection: {
+              instanceId: mobileHostProviderInstanceId("openai"),
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make("msg:reg-1"),
+              text: "Hello",
+              attachments: [],
+            },
+          });
+          yield* Effect.promise(() => engine.waitForActiveTurn(regularThreadId));
+
+          const regularRequest = capturedLlmBodies[1];
+          expect(regularRequest).toBeDefined();
+          expect(regularRequest!.systemPrompt).toContain("SECRET_CUSTOM_INSTRUCTION_MARKER");
+          expect(regularRequest!.systemPrompt).toContain("SECRET_SHARED_MEMORY_MARKER");
+          expect(regularRequest!.toolNames).toEqual(
+            expect.arrayContaining(["memory_save", "memory_delete"]),
+          );
         }).pipe(Effect.provide(runtimeLayer));
       }).pipe(Effect.scoped),
   );

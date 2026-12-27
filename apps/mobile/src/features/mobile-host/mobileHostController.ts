@@ -22,8 +22,10 @@ import {
   type MobileHostDeviceOAuthProviderId,
   type OpenRouterPkceAuthSession,
 } from "./mobileHostOAuth";
+import { isTemporaryChatWorkspaceRoot } from "../threads/temporaryChat";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
+  MOBILE_HOST_SCRATCH_PROJECT_ID,
   MobileHostStore,
   createExpoMobileHostPersistence,
   type MobileHostPersistenceAdapter,
@@ -208,6 +210,10 @@ export interface MobileHostControllerDeps {
     | ((listener: (state: MobileHostAppState) => void) => () => void)
     | undefined;
   readonly backgroundIdleGraceMs?: number | undefined;
+  readonly waitForCatalogReady?: (() => Promise<void>) | undefined;
+  readonly getCatalogEnvironmentStatus?:
+    | ((environmentId: EnvironmentId) => Promise<"missing" | "disabled" | "enabled">)
+    | undefined;
   readonly hasCatalogEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly setCatalogEnvironmentEnabled: (
     environmentId: EnvironmentId,
@@ -525,6 +531,43 @@ function createDefaultMobileHostControllerDeps(): MobileHostControllerDeps {
         removeSub = null;
       };
     },
+    waitForCatalogReady: async () => {
+      const [{ appAtomRegistry }, { environmentCatalog }] = await Promise.all([
+        import("../../state/atom-registry"),
+        import("../../connection/catalog"),
+      ]);
+      const current = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+      if (current.isReady) return;
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let unsubscribe: (() => void) | null = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          unsubscribe?.();
+          unsubscribe = null;
+          resolve();
+        };
+        const timeout = setTimeout(finish, 5_000);
+        unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (next) => {
+          if (next.isReady) finish();
+        });
+        if (appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady) {
+          finish();
+        }
+      });
+    },
+    getCatalogEnvironmentStatus: async (environmentId) => {
+      const [{ appAtomRegistry }, { environmentCatalog }] = await Promise.all([
+        import("../../state/atom-registry"),
+        import("../../connection/catalog"),
+      ]);
+      const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+      const entry = catalog.entries.get(environmentId);
+      if (!entry) return "missing";
+      return entry.enabled ? "enabled" : "disabled";
+    },
     hasCatalogEnvironment: async (environmentId) => {
       const [{ appAtomRegistry }, { environmentCatalog }] = await Promise.all([
         import("../../state/atom-registry"),
@@ -609,6 +652,17 @@ export function createMobileHostController(
   const backgroundIdleGraceMs = deps.backgroundIdleGraceMs ?? DEFAULT_BACKGROUND_IDLE_GRACE_MS;
   let bootstrapPromise: Promise<void> | null = null;
   let resolveBootstrapDeferred: (() => void) | null = null;
+  let loopbackRegistrationInFlight: Promise<void> | null = null;
+  let lastLoopbackPairingError: string | null = null;
+
+  const hasCustomCatalogCheck =
+    customDeps?.getCatalogEnvironmentStatus !== undefined ||
+    customDeps?.hasCatalogEnvironment !== undefined;
+  const useWaitForCatalogReady =
+    customDeps?.waitForCatalogReady !== undefined || !hasCustomCatalogCheck;
+  const useGetCatalogStatus =
+    customDeps?.getCatalogEnvironmentStatus !== undefined ||
+    customDeps?.hasCatalogEnvironment === undefined;
 
   let ready = false;
   let busy = false;
@@ -646,7 +700,13 @@ export function createMobileHostController(
       networkInfo,
       lanPairingUrls,
       primaryPairingUrl: lanPairingUrls[0]?.url ?? null,
-      projects: store.listProjects(),
+      projects: store
+        .listProjects()
+        .filter(
+          (project) =>
+            project.id !== MOBILE_HOST_SCRATCH_PROJECT_ID &&
+            !isTemporaryChatWorkspaceRoot(project.workspaceRoot),
+        ),
       activeThreadCount: store.countActiveRuns(),
       totalThreadCount: store.listThreadRecords().length,
       connectedClientCount: Math.max(
@@ -778,6 +838,83 @@ export function createMobileHostController(
       setActiveMobileHostEngine(null);
     }
     currentEngine.dispose();
+  };
+
+  const resolveCatalogEnvironmentStatus = async (
+    environmentId: EnvironmentId,
+  ): Promise<"missing" | "disabled" | "enabled"> => {
+    if (useGetCatalogStatus && deps.getCatalogEnvironmentStatus) {
+      return await deps.getCatalogEnvironmentStatus(environmentId).catch(() => "missing" as const);
+    }
+    const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
+    return alreadySaved ? "disabled" : "missing";
+  };
+
+  const ensureLoopbackCatalogRegistered = async (): Promise<void> => {
+    if (disposed || !store.config.enabled) return;
+    if (loopbackRegistrationInFlight !== null) {
+      return loopbackRegistrationInFlight;
+    }
+    const run = (async () => {
+      try {
+        if (useWaitForCatalogReady && deps.waitForCatalogReady) {
+          await deps.waitForCatalogReady().catch(() => undefined);
+        }
+        if (disposed || !store.config.enabled) return;
+
+        const environmentId = store.config.environmentId;
+        const status = await resolveCatalogEnvironmentStatus(environmentId);
+        if (disposed || !store.config.enabled) return;
+
+        if (status === "missing") {
+          const pairingUrl = buildMobileHostPairingUrl(
+            MOBILE_HOST_LOOPBACK_ORIGIN,
+            store.config.pairingCode,
+          );
+          const outcome = await deps.pairEnvironment(pairingUrl, environmentId);
+          if (disposed) return;
+          if (!outcome.ok) {
+            const pairingError =
+              outcome.error ?? (await resolveMessage(msg("Could not pair this device.")));
+            lastLoopbackPairingError = pairingError;
+            error = pairingError;
+            return;
+          }
+          if (error !== null && error === lastLoopbackPairingError) {
+            error = null;
+          }
+          lastLoopbackPairingError = null;
+          await deps.emitManualConnectionWakeup();
+          return;
+        }
+
+        if (status === "disabled") {
+          await deps.setCatalogEnvironmentEnabled(environmentId, true);
+          if (disposed) return;
+        }
+
+        if (error !== null && error === lastLoopbackPairingError) {
+          error = null;
+        }
+        lastLoopbackPairingError = null;
+        await deps.emitManualConnectionWakeup();
+      } catch (caught) {
+        if (!disposed) {
+          const registrationError =
+            caught instanceof Error && caught.message.length > 0
+              ? caught.message
+              : await resolveMessage(msg("Could not register this device."));
+          lastLoopbackPairingError = registrationError;
+          error = registrationError;
+        }
+      }
+    })().finally(() => {
+      if (loopbackRegistrationInFlight === run) {
+        loopbackRegistrationInFlight = null;
+      }
+    });
+    loopbackRegistrationInFlight = run;
+    return run;
   };
 
   const refreshNativeStatus = async (): Promise<void> => {
@@ -1078,7 +1215,8 @@ export function createMobileHostController(
       if (store.config.enabled) {
         const activeEngine = await ensureEngineRunning();
         if (disposed) return;
-        await deps.emitManualConnectionWakeup();
+        await ensureLoopbackCatalogRegistered();
+        if (disposed) return;
         if (store.config.remoteAccessEnabled && store.config.platform === "android") {
           const started = await enqueueLanTransition(() =>
             startLanServerUnlocked(activeEngine, store.config.port),
@@ -1163,6 +1301,8 @@ export function createMobileHostController(
       resolveBootstrapDeferred?.();
       resolveBootstrapDeferred = null;
       bootstrapPromise = null;
+      loopbackRegistrationInFlight = null;
+      lastLoopbackPairingError = null;
       setMobileHostBootstrapPromise(null);
       unsubAppActive?.();
       unsubAppActive = null;
@@ -1206,23 +1346,7 @@ export function createMobileHostController(
           await enqueueLanTransition(() => startLanServerUnlocked(activeEngine, store.config.port));
         }
 
-        const environmentId = store.config.environmentId;
-        const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
-        if (alreadySaved) {
-          await deps.setCatalogEnvironmentEnabled(environmentId, true);
-          await deps.emitManualConnectionWakeup();
-        } else {
-          const pairingUrl = buildMobileHostPairingUrl(
-            MOBILE_HOST_LOOPBACK_ORIGIN,
-            store.config.pairingCode,
-          );
-          const outcome = await deps.pairEnvironment(pairingUrl, environmentId);
-          if (!outcome.ok && outcome.error) {
-            error = outcome.error;
-          } else if (outcome.ok) {
-            await deps.emitManualConnectionWakeup();
-          }
-        }
+        await ensureLoopbackCatalogRegistered();
       } else {
         await enqueueLanTransition(async () => {
           cancelBackgroundSuspendTimer();
@@ -1238,8 +1362,8 @@ export function createMobileHostController(
         stopEngine();
 
         const environmentId = store.config.environmentId;
-        const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
-        if (alreadySaved) {
+        const status = await resolveCatalogEnvironmentStatus(environmentId);
+        if (status !== "missing") {
           await deps.setCatalogEnvironmentEnabled(environmentId, false);
         }
       }
@@ -2008,54 +2132,22 @@ export function createMobileHostController(
             if (disposed) return;
           }
 
-          if (!store.config.enabled) {
+          store.updateConfig((current) => ({
+            ...current,
+            enabled: true,
+            port: targetPort,
+            remoteAccessEnabled: true,
+          }));
+          await store.save();
+          const activeEngine = await ensureEngineRunning();
+          await ensureLoopbackCatalogRegistered();
+          const started = await startLanServerUnlocked(activeEngine, targetPort);
+          if (!started) {
             store.updateConfig((current) => ({
               ...current,
-              enabled: true,
-              port: targetPort,
-              remoteAccessEnabled: true,
+              remoteAccessEnabled: false,
             }));
             await store.save();
-            const activeEngine = await ensureEngineRunning();
-            const environmentId = store.config.environmentId;
-            const alreadySaved = await deps.hasCatalogEnvironment(environmentId).catch(() => false);
-            if (alreadySaved) {
-              await deps.setCatalogEnvironmentEnabled(environmentId, true);
-              await deps.emitManualConnectionWakeup();
-            } else {
-              const pairingUrl = buildMobileHostPairingUrl(
-                MOBILE_HOST_LOOPBACK_ORIGIN,
-                store.config.pairingCode,
-              );
-              const outcome = await deps.pairEnvironment(pairingUrl, environmentId);
-              if (outcome.ok) {
-                await deps.emitManualConnectionWakeup();
-              }
-            }
-            const started = await startLanServerUnlocked(activeEngine, targetPort);
-            if (!started) {
-              store.updateConfig((current) => ({
-                ...current,
-                remoteAccessEnabled: false,
-              }));
-              await store.save();
-            }
-          } else {
-            store.updateConfig((current) => ({
-              ...current,
-              port: targetPort,
-              remoteAccessEnabled: true,
-            }));
-            await store.save();
-            const activeEngine = await ensureEngineRunning();
-            const started = await startLanServerUnlocked(activeEngine, targetPort);
-            if (!started) {
-              store.updateConfig((current) => ({
-                ...current,
-                remoteAccessEnabled: false,
-              }));
-              await store.save();
-            }
           }
         } else {
           cancelBackgroundSuspendTimer();
@@ -2247,7 +2339,12 @@ export function createMobileHostController(
   const deleteLocalProject = async (projectId: ProjectId): Promise<boolean> => {
     await ensureReady();
     if (disposed) return false;
-    if (projectId === MOBILE_HOST_DEFAULT_PROJECT_ID) return false;
+    if (
+      projectId === MOBILE_HOST_DEFAULT_PROJECT_ID ||
+      projectId === MOBILE_HOST_SCRATCH_PROJECT_ID
+    ) {
+      return false;
+    }
     error = null;
     const deleted = store.deleteProject(projectId);
     if (!deleted) return false;
@@ -2271,6 +2368,11 @@ export function createMobileHostController(
 
   const refreshRuntimeStatus = async (): Promise<void> => {
     await ensureReady();
+    if (disposed) return;
+    if (store.config.enabled && engine !== null) {
+      await ensureLoopbackCatalogRegistered();
+      if (disposed) return;
+    }
     await refreshNativeStatus();
   };
 

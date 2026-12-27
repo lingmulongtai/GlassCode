@@ -1796,7 +1796,21 @@ export function NewTaskDraftScreen(props: {
                 }
               }}
             >
-              {environmentControl}
+              <View className="flex-row flex-wrap items-center gap-x-1 gap-y-1">
+                {flow.isTemporaryChatDraft ? null : (
+                  <ComposerInlineControl
+                    accessibilityHint={gt`Opens the project picker`}
+                    accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
+                    chevronDirection="right"
+                    disabled={isComposerInteractionLocked}
+                    icon="folder"
+                    label={contextProjectLabel}
+                    maxWidth="100%"
+                    onPress={chooseProject}
+                  />
+                )}
+                {environmentControl}
+              </View>
               <Text className="text-foreground-muted">
                 {environmentConnected && selectedEnvironmentServerConfig ? (
                   <T>

@@ -122,9 +122,23 @@ export function MobileHostSection() {
           {statusLine}
         </Text>
         {host.error ? (
-          <Text className="text-xs text-danger-foreground" numberOfLines={2}>
-            {host.error}
-          </Text>
+          <View className="mt-0.5 flex-row items-start gap-1.5">
+            <View className="mt-0.5">
+              <SymbolView
+                name="exclamationmark.circle"
+                size={13}
+                tintColorClassName="accent-danger-foreground"
+                type="monochrome"
+              />
+            </View>
+            <Text
+              accessibilityRole="alert"
+              className="min-w-0 flex-1 text-xs leading-snug text-danger-foreground"
+              numberOfLines={3}
+            >
+              {host.error}
+            </Text>
+          </View>
         ) : null}
       </Pressable>
 

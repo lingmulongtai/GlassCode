@@ -836,6 +836,7 @@ export function buildMobileHostSystemPrompt(input: {
   readonly accessibilityEnabled: boolean;
   readonly customInstructions?: string | undefined;
   readonly sharedMemory?: ReadonlyArray<MobileHostMemoryEntry> | undefined;
+  readonly isTemporaryChat?: boolean | undefined;
 }): string {
   const platformLabel = input.platform === "ios" ? "iOS" : "Android";
   const lines: Array<string> = [
@@ -843,21 +844,30 @@ export function buildMobileHostSystemPrompt(input: {
     "Give concise, accurate, and directly useful responses in the user's language.",
   ];
 
-  const trimmedInstructions = input.customInstructions?.trim();
-  if (trimmedInstructions && trimmedInstructions.length > 0) {
-    lines.push("", "User custom instructions:", trimmedInstructions);
-  }
+  if (input.isTemporaryChat) {
+    lines.push(
+      "",
+      "Temporary chat mode:",
+      "- This conversation is ephemeral and isolated.",
+      "- Do not save, reference, or modify persistent shared memory.",
+    );
+  } else {
+    const trimmedInstructions = input.customInstructions?.trim();
+    if (trimmedInstructions && trimmedInstructions.length > 0) {
+      lines.push("", "User custom instructions:", trimmedInstructions);
+    }
 
-  lines.push(
-    "",
-    "On-device shared memory:",
-    "- Facts saved with memory_save or removed with memory_delete persist locally across all models and chats on this device.",
-    "- Use memory_save when the user asks you to remember something or shares a durable preference useful across future chats, and memory_delete when asked to forget or update an outdated entry.",
-  );
-  if (input.sharedMemory && input.sharedMemory.length > 0) {
-    lines.push("Saved memory entries:");
-    for (const entry of input.sharedMemory) {
-      lines.push(`- [${entry.id}] ${entry.content}`);
+    lines.push(
+      "",
+      "On-device shared memory:",
+      "- Facts saved with memory_save or removed with memory_delete persist locally across all models and chats on this device.",
+      "- Use memory_save when the user asks you to remember something or shares a durable preference useful across future chats, and memory_delete when asked to forget or update an outdated entry.",
+    );
+    if (input.sharedMemory && input.sharedMemory.length > 0) {
+      lines.push("Saved memory entries:");
+      for (const entry of input.sharedMemory) {
+        lines.push(`- [${entry.id}] ${entry.content}`);
+      }
     }
   }
 

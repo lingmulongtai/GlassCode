@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -12,6 +13,8 @@ import {
 import { encodeBase64Url } from "./mobileHostOAuth";
 import {
   MOBILE_HOST_DEFAULT_PROJECT_ID,
+  MOBILE_HOST_NEW_PROJECTS_ROOT,
+  MOBILE_HOST_SCRATCH_PROJECT_ID,
   MobileHostStore,
   createMemoryMobileHostPersistence,
   type MobileHostPersistenceAdapter,
@@ -1549,6 +1552,164 @@ describe("mobileHostController", () => {
       expect(harness.notificationPermissionRequestCount).toBe(3);
     } finally {
       dispose();
+    }
+  });
+
+  it("auto-heals missing or disabled loopback catalog entries during bootstrap, refresh, and LAN start while filtering internal projects from controller state", async () => {
+    const persistence = createMemoryMobileHostPersistence();
+    const seededConfig = createDefaultMobileHostConfig({
+      enabled: true,
+      platform: "android",
+      deviceKind: "phone",
+      deviceName: "Auto-Heal Phone",
+    });
+    const seededStore = new MobileHostStore({
+      initialConfig: seededConfig,
+      persistence,
+    });
+    seededStore.ensureScratchProject();
+    seededStore.upsertProject({
+      id: ProjectId.make("project:mobile-temp-1"),
+      title: "Temporary Chats",
+      workspaceRoot: "/device/glasscode-temp-chats",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      deletedAt: null,
+    });
+    await seededStore.save();
+
+    // 1. Persisted enabled + catalog missing -> waits for catalog ready, pairs loopback, wakes up.
+    let catalogReadyResolved = false;
+    let releaseCatalogReady!: () => void;
+    const catalogReadyGate = new Promise<void>((resolve) => {
+      releaseCatalogReady = () => {
+        catalogReadyResolved = true;
+        resolve();
+      };
+    });
+    const harness1 = createHarness({ persistence, platform: "android", deviceKind: "phone" });
+    const setEnabledCalls1: Array<boolean> = [];
+    const controller1 = createMobileHostController({
+      ...harness1.deps,
+      waitForCatalogReady: () => catalogReadyGate,
+      getCatalogEnvironmentStatus: async (id) => {
+        if (!harness1.catalog.has(id)) return "missing";
+        return harness1.catalog.get(id) ? "enabled" : "disabled";
+      },
+      setCatalogEnvironmentEnabled: async (id, enabled) => {
+        setEnabledCalls1.push(enabled);
+        harness1.catalog.set(id, enabled);
+      },
+    });
+    const dispose1 = controller1.install();
+    try {
+      const readyPromise = controller1.ensureReady();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(catalogReadyResolved).toBe(false);
+      expect(harness1.pairCalls).toHaveLength(0);
+
+      releaseCatalogReady();
+      await readyPromise;
+
+      expect(harness1.pairCalls).toHaveLength(1);
+      expect(harness1.pairCalls[0]!.expectedId).toBe(seededConfig.environmentId);
+      expect(harness1.catalog.get(seededConfig.environmentId)).toBe(true);
+      expect(setEnabledCalls1).toEqual([]);
+      expect(harness1.wakeupCalls).toHaveLength(1);
+
+      // Scratch and temporary-chat projects stay in store/shell but are hidden from Settings local projects list.
+      expect(controller1.getState().projects.map((p) => p.id)).toEqual([
+        MOBILE_HOST_DEFAULT_PROJECT_ID,
+      ]);
+      const engine1 = getActiveMobileHostEngine()!;
+      expect(engine1.store.listProjects().map((p) => p.id)).toEqual(
+        expect.arrayContaining([
+          MOBILE_HOST_DEFAULT_PROJECT_ID,
+          MOBILE_HOST_SCRATCH_PROJECT_ID,
+          ProjectId.make("project:mobile-temp-1"),
+        ]),
+      );
+      expect(await controller1.deleteLocalProject(MOBILE_HOST_SCRATCH_PROJECT_ID)).toBe(false);
+
+      // New local projects live under /device/projects/<slug> matching AddProjectNew preview.
+      const createdProject = await controller1.createLocalProject("My App");
+      expect(createdProject?.workspaceRoot).toBe(
+        getNewProjectPathPreview(MOBILE_HOST_NEW_PROJECTS_ROOT, "My App"),
+      );
+
+      // If catalog entry becomes disabled later, refreshRuntimeStatus re-enables it automatically.
+      harness1.catalog.set(seededConfig.environmentId, false);
+      await controller1.refreshRuntimeStatus();
+      expect(harness1.catalog.get(seededConfig.environmentId)).toBe(true);
+      expect(setEnabledCalls1).toEqual([true]);
+
+      // If catalog entry disappears while enabled, setLanServerEnabled(true) re-pairs it automatically.
+      harness1.catalog.delete(seededConfig.environmentId);
+      await controller1.setLanServerEnabled(true, 3774);
+      expect(harness1.pairCalls).toHaveLength(2);
+      expect(harness1.catalog.get(seededConfig.environmentId)).toBe(true);
+    } finally {
+      dispose1();
+    }
+
+    // 2. Persisted enabled + catalog entry disabled -> bootstrap re-enables without re-pairing!
+    const harness2 = createHarness({ persistence, platform: "android", deviceKind: "phone" });
+    harness2.catalog.set(seededConfig.environmentId, false);
+    const setEnabledCalls2: Array<boolean> = [];
+    const controller2 = createMobileHostController({
+      ...harness2.deps,
+      waitForCatalogReady: async () => undefined,
+      getCatalogEnvironmentStatus: async (id) => {
+        if (!harness2.catalog.has(id)) return "missing";
+        return harness2.catalog.get(id) ? "enabled" : "disabled";
+      },
+      setCatalogEnvironmentEnabled: async (id, enabled) => {
+        setEnabledCalls2.push(enabled);
+        harness2.catalog.set(id, enabled);
+      },
+    });
+    const dispose2 = controller2.install();
+    try {
+      await controller2.ensureReady();
+      expect(harness2.pairCalls).toHaveLength(0);
+      expect(setEnabledCalls2).toEqual([true]);
+      expect(harness2.catalog.get(seededConfig.environmentId)).toBe(true);
+      expect(harness2.wakeupCalls).toHaveLength(1);
+    } finally {
+      dispose2();
+    }
+
+    // 3. Pairing failure surfaces error cleanly and clears once refreshRuntimeStatus heals pairing.
+    let shouldFailPair = true;
+    const harness3 = createHarness({ persistence, platform: "android", deviceKind: "phone" });
+    const controller3 = createMobileHostController({
+      ...harness3.deps,
+      waitForCatalogReady: async () => undefined,
+      getCatalogEnvironmentStatus: async (id) => {
+        if (!harness3.catalog.has(id)) return "missing";
+        return harness3.catalog.get(id) ? "enabled" : "disabled";
+      },
+      pairEnvironment: async (url, expectedId) => {
+        if (shouldFailPair) {
+          return { ok: false, error: "Loopback pairing failed temporarily." };
+        }
+        return await harness3.deps.pairEnvironment(url, expectedId);
+      },
+    });
+    const dispose3 = controller3.install();
+    try {
+      await controller3.ensureReady();
+      expect(controller3.getState().error).toBe("Loopback pairing failed temporarily.");
+
+      shouldFailPair = false;
+      await controller3.refreshRuntimeStatus();
+      expect(controller3.getState().error).toBeNull();
+      expect(harness3.catalog.get(seededConfig.environmentId)).toBe(true);
+    } finally {
+      dispose3();
     }
   });
 });
