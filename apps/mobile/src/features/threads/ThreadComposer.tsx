@@ -237,6 +237,7 @@ import {
   AntigravityPermissionsPopover,
   ComposerCommandsButton,
 } from "./AntigravityPermissionsSheet";
+import { ThreadTeamModeButton } from "../agent-board/ThreadInlineTeamBoard";
 import {
   applyQuickSlashCommand,
   isAntigravityProvider,
@@ -887,6 +888,9 @@ export interface ThreadComposerProps {
   readonly onFreshSession?: () => void;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
+  readonly teamModeActive?: boolean;
+  readonly teamModeRunning?: boolean;
+  readonly onToggleTeamMode?: () => void;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
@@ -3341,7 +3345,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   >
                     {compactControl}
                     {modelControl}
-                    {showPermissionsButton || showCommandsButton ? (
+                    {showPermissionsButton ||
+                    showCommandsButton ||
+                    props.onToggleTeamMode !== undefined ? (
                       <View className="ml-1 shrink-0 flex-row items-center gap-1.5">
                         {showPermissionsButton ? (
                           <AntigravityPermissionsButton
@@ -3358,6 +3364,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                             disabled={isEditorLocked}
                             size={usesLargeControls ? "large" : "regular"}
                             onPress={handleToggleActionsPopover}
+                          />
+                        ) : null}
+                        {props.onToggleTeamMode !== undefined ? (
+                          <ThreadTeamModeButton
+                            active={props.teamModeActive === true}
+                            running={props.teamModeRunning === true}
+                            disabled={isEditorLocked}
+                            size={usesLargeControls ? "large" : "regular"}
+                            onPress={props.onToggleTeamMode}
                           />
                         ) : null}
                       </View>

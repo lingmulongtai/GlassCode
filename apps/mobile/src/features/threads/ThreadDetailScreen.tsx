@@ -33,7 +33,12 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -200,10 +205,22 @@ import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
+  appendComposerDraftText,
+  clearComposerDraftContent,
   getComposerDraftSnapshot,
   setFreshSessionPending,
   insertComposerCitation,
 } from "../../state/use-composer-drafts";
+import { uuidv4 } from "../../lib/uuid";
+import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
+import { ThreadInlineTeamBoard } from "../agent-board/ThreadInlineTeamBoard";
+import {
+  buildQuickTeamBoardConfig,
+  buildThreadTeamGoal,
+  findThreadLinkedBoards,
+  type ThreadContextSnippet,
+} from "../agent-board/threadTeamMode";
+import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
@@ -369,6 +386,7 @@ export interface ThreadDetailScreenProps {
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
+    readonly placeholder?: string;
     readonly onSelectModel?: (option: ModelOption) => void;
     readonly onUpdateModelOptions?: (
       options: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -2339,6 +2357,47 @@ function ThreadDetailBody(
     }
   };
   const showContent = props.showContent ?? true;
+  const [manualTeamModeState, setManualTeamModeState] = useState<{
+    readonly key: string;
+    readonly enabled: boolean;
+  } | null>(null);
+  const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
+  const manualTeamMode =
+    manualTeamModeState !== null && manualTeamModeState.key === selectedThreadKey
+      ? manualTeamModeState.enabled
+      : null;
+  const canUseTeamMode = !props.draftMode && !isProviderSubagent;
+  const teamBoardEnv = useAgentBoardEnvironmentData({
+    environmentId: canUseTeamMode && showContent ? props.environmentId : null,
+    active: canUseTeamMode && showContent,
+    limitsActive: canUseTeamMode && showContent && manualTeamMode === true,
+  });
+  const linkedBoard = canUseTeamMode
+    ? (findThreadLinkedBoards(teamBoardEnv.boards, props.selectedThread.id)[0] ?? null)
+    : null;
+  const teamModeActive =
+    canUseTeamMode &&
+    (manualTeamMode ??
+      (linkedBoard !== null &&
+        (linkedBoard.status === "running" || linkedBoard.status === "paused")));
+  const handleToggleTeamMode = () => {
+    setManualTeamModeState({
+      key: selectedThreadKey,
+      enabled: !teamModeActive,
+    });
+  };
+  const handleTeamBoardAction = async (
+    action: Parameters<typeof teamBoardEnv.send>[0],
+    errorTitle: string,
+  ) => {
+    try {
+      await teamBoardEnv.send(action);
+      return true;
+    } catch (error) {
+      Dialog.alert(errorTitle, error instanceof Error ? error.message : gt`Team action failed.`);
+      return false;
+    }
+  };
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
@@ -2426,6 +2485,81 @@ function ThreadDetailBody(
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ): Promise<MessageId | "cancelled" | null> => {
+    if (teamModeActive && !props.draftMode && props.composerDraftKey !== null) {
+      const draft = getComposerDraftSnapshot(props.composerDraftKey);
+      const text = draft.text.trim();
+      if (!text) return null;
+      if (props.connectionStateLabel !== "connected") {
+        Dialog.alert(
+          gt`Machine offline`,
+          gt`Connect to this machine to send a message to the team.`,
+        );
+        return null;
+      }
+      if (!teamBoardEnv.canManage) {
+        Dialog.alert(
+          gt`Permission required`,
+          gt`This environment does not allow starting team sessions.`,
+        );
+        return null;
+      }
+      const ok =
+        linkedBoard !== null &&
+        (linkedBoard.status === "running" || linkedBoard.status === "paused")
+          ? await handleTeamBoardAction(
+              { type: "post", id: linkedBoard.id, text },
+              gt`Could not send team message`,
+            )
+          : await (async () => {
+              const recentMessages: ThreadContextSnippet[] = [];
+              if (selectedThreadFeed !== undefined) {
+                for (const entry of selectedThreadFeed) {
+                  if (
+                    entry.type === "message" &&
+                    (entry.message.role === "user" || entry.message.role === "assistant")
+                  ) {
+                    recentMessages.push({
+                      role: entry.message.role,
+                      text: entry.message.text,
+                    });
+                  }
+                }
+              } else if (props.selectedThreadDetailRef !== null) {
+                const rows = appAtomRegistry.get(
+                  environmentThreadDetails.visibleTurnItemsAtom(props.selectedThreadDetailRef),
+                );
+                for (const { item } of rows) {
+                  if (item.type === "user_message") {
+                    recentMessages.push({ role: "user", text: item.text });
+                  } else if (item.type === "assistant_message") {
+                    recentMessages.push({ role: "assistant", text: item.text });
+                  }
+                }
+              }
+              const config = buildQuickTeamBoardConfig({
+                projectId: props.selectedThread.projectId,
+                sourceThreadId: props.selectedThread.id,
+                goal: buildThreadTeamGoal(text, recentMessages),
+                presetId: teamPresetId,
+                primarySelection: draft.modelSelection ?? props.selectedThread.modelSelection,
+                isLocalMobileHost: teamBoardEnv.isLocalMobileHost,
+                poolInsights: teamBoardEnv.poolInsights,
+                resetOptions: teamBoardEnv.resetOptions,
+                serverConfig: props.serverConfig,
+                boards: teamBoardEnv.boards,
+                nowMs: teamBoardEnv.nowMs,
+              });
+              return handleTeamBoardAction(
+                { type: "start", id: uuidv4(), config },
+                gt`Could not start team chat`,
+              );
+            })();
+      if (ok) {
+        clearComposerDraftContent(props.composerDraftKey);
+        setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+      }
+      return null;
+    }
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
     if (hasActivePreSendMachineUpdate(preSendScopeKey)) {
@@ -2836,9 +2970,85 @@ function ThreadDetailBody(
       : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
-    footer: props.missingWorkspace ? (
-      <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
-    ) : null,
+    footer:
+      props.missingWorkspace || (canUseTeamMode && (linkedBoard !== null || teamModeActive)) ? (
+        <>
+          {props.missingWorkspace ? (
+            <MissingWorkspaceCard
+              thread={props.selectedThread}
+              workspace={props.missingWorkspace}
+            />
+          ) : null}
+          {canUseTeamMode && (linkedBoard !== null || teamModeActive) ? (
+            <ThreadInlineTeamBoard
+              environmentId={props.environmentId}
+              board={linkedBoard}
+              serverConfig={props.serverConfig}
+              isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+              teamModeActive={teamModeActive}
+              presetId={teamPresetId}
+              pending={teamBoardEnv.pending}
+              canManage={teamBoardEnv.canManage}
+              nowMs={teamBoardEnv.nowMs}
+              onSelectPreset={setTeamPresetId}
+              onPause={() => {
+                if (!linkedBoard) return;
+                void handleTeamBoardAction(
+                  { type: "pause", id: linkedBoard.id },
+                  gt`Could not pause team chat`,
+                );
+              }}
+              onResume={() => {
+                if (!linkedBoard) return;
+                void handleTeamBoardAction(
+                  { type: "resume", id: linkedBoard.id },
+                  gt`Could not resume team chat`,
+                );
+              }}
+              onStop={() => {
+                if (!linkedBoard) return;
+                void handleTeamBoardAction(
+                  { type: "stop", id: linkedBoard.id },
+                  gt`Could not stop team chat`,
+                );
+              }}
+              onRatePost={(postId, rating) => {
+                if (!linkedBoard) return;
+                void handleTeamBoardAction(
+                  { type: "rate", id: linkedBoard.id, postId, rating },
+                  gt`Could not save feedback`,
+                );
+              }}
+              onInsertMention={(handle) => {
+                if (props.composerDraftKey === null) return;
+                const currentText = getComposerDraftSnapshot(props.composerDraftKey).text;
+                const prefix = currentText.length > 0 && !/\s$/.test(currentText) ? " " : "";
+                appendComposerDraftText(props.composerDraftKey, `${prefix}@${handle} `);
+                setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+                composerEditorRef.current?.focus();
+              }}
+              onOpenAgentThread={(agentThreadId) => {
+                openLinkedThread({
+                  environmentId: String(props.environmentId),
+                  threadId: String(agentThreadId),
+                });
+              }}
+              onOpenBoardSettings={(boardId) => {
+                navigation.dispatch(
+                  StackActions.push("AgentBoard", {
+                    environmentId: String(props.environmentId),
+                    projectId: String(props.selectedThread.projectId),
+                    ...(boardId ? { boardId } : {}),
+                  }),
+                );
+              }}
+              onDismissSetup={() => {
+                setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+              }}
+            />
+          ) : null}
+        </>
+      ) : null,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree:
       props.creationState?.kind === "preparing" &&
@@ -3318,11 +3528,18 @@ function ThreadDetailBody(
                   }
                   onOpenPromptSuggestionSettings={handleOpenPromptSuggestionSettings}
                   placeholder={
-                    props.activePendingApproval
-                      ? props.activePendingApproval.supportsFeedback
-                        ? gt`Send feedback to decline this request`
-                        : gt`Send a message to decline and redirect the agent`
-                      : gt`Ask anything`
+                    props.draftMode?.placeholder
+                      ? props.draftMode.placeholder
+                      : props.activePendingApproval
+                        ? props.activePendingApproval.supportsFeedback
+                          ? gt`Send feedback to decline this request`
+                          : gt`Send a message to decline and redirect the agent`
+                        : teamModeActive
+                          ? linkedBoard &&
+                            (linkedBoard.status === "running" || linkedBoard.status === "paused")
+                            ? gt`Interject or @mention an agent…`
+                            : gt`Message the team to start group chat…`
+                          : gt`Ask anything`
                   }
                   contentMaxWidth={contentMaxWidth}
                   draftControls={props.draftMode?.controls(draftViewportHeight)}
@@ -3339,6 +3556,13 @@ function ThreadDetailBody(
                       }
                     : {})}
                   offersSideChat={props.offersSideChat && canRunThreadCommand}
+                  {...(canUseTeamMode
+                    ? {
+                        teamModeActive,
+                        teamModeRunning: linkedBoard?.status === "running",
+                        onToggleTeamMode: handleToggleTeamMode,
+                      }
+                    : {})}
                   serverConfig={props.serverConfig}
                   queueCount={props.selectedThreadQueueCount}
                   activeThreadBusy={props.activeThreadBusy}

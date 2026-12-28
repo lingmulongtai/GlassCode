@@ -127,7 +127,13 @@ import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
+import { uuidv4 } from "../../lib/uuid";
+import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
+import { ThreadTeamModeSetupStrip } from "../agent-board/ThreadInlineTeamBoard";
+import { buildQuickTeamBoardConfig, buildThreadTeamTitle } from "../agent-board/threadTeamMode";
+import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import {
@@ -261,6 +267,8 @@ export function NewTaskDraftScreen(props: {
   const safeInsets = useSafeAreaInsets();
   const barInset = useBarInset();
   const [fallbackComposerHeight, setFallbackComposerHeight] = useState<number | null>(null);
+  const [teamModeEnabled, setTeamModeEnabled] = useState(false);
+  const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
   const isMountedRef = useRef(true);
   const isFocusedRef = useRef(isFocused);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and focus so detached voice sends avoid navigating after leaving the draft screen
@@ -333,6 +341,17 @@ export function NewTaskDraftScreen(props: {
   const cancelProjectClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });
+  const createThreadCmd = useAtomCommand(threadEnvironment.create, {
+    reportFailure: false,
+  });
+  const effectiveTeamMode = teamModeEnabled && !flow.isTemporaryChatDraft;
+  const teamBoardEnv = useAgentBoardEnvironmentData({
+    environmentId: effectiveTeamMode ? (selectedProject?.environmentId ?? null) : null,
+    active: effectiveTeamMode && isFocused,
+  });
+  const toggleTeamMode = () => {
+    setTeamModeEnabled((current) => !current);
+  };
   const retryProjectClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
     reportFailure: false,
   });
@@ -858,6 +877,95 @@ export function NewTaskDraftScreen(props: {
           ? gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`
           : gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
       );
+      return null;
+    }
+
+    if (effectiveTeamMode) {
+      if (!environmentConnected) {
+        Dialog.alert(gt`Machine offline`, gt`Connect to this machine to start a team group chat.`);
+        return null;
+      }
+      if (!teamBoardEnv.canManage) {
+        Dialog.alert(
+          gt`Permission required`,
+          gt`This environment does not allow starting team sessions.`,
+        );
+        return null;
+      }
+      if (initialMessageText.length === 0) {
+        return null;
+      }
+      const newThreadId = ThreadId.make(creationMetadata.threadId);
+      const boardConfig = buildQuickTeamBoardConfig({
+        projectId: selectedProject.id,
+        sourceThreadId: newThreadId,
+        goal: initialMessageText,
+        presetId: teamPresetId,
+        primarySelection: modelSelection,
+        isLocalMobileHost: teamBoardEnv.isLocalMobileHost,
+        poolInsights: teamBoardEnv.poolInsights,
+        resetOptions: teamBoardEnv.resetOptions,
+        serverConfig: selectedEnvironmentServerConfig,
+        boards: teamBoardEnv.boards,
+        nowMs: teamBoardEnv.nowMs,
+      });
+      flow.setSubmitting(true);
+      try {
+        const created = await createThreadCmd({
+          environmentId: selectedProject.environmentId,
+          input: {
+            threadId: newThreadId,
+            projectId: selectedProject.id,
+            title: buildThreadTeamTitle(initialMessageText),
+            modelSelection,
+            runtimeMode: flow.runtimeMode,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            branch: flow.selectedBranchName ?? null,
+            worktreePath: flow.selectedWorktreePath ?? null,
+            creationSource: "mobile",
+          },
+        });
+        if (AsyncResult.isFailure(created)) {
+          const error = squashAtomCommandFailure(created);
+          Dialog.alert(
+            gt`Could not start team chat`,
+            errorDisplayMessage(error, m) ?? gt`The thread could not be created.`,
+          );
+          return null;
+        }
+        try {
+          await teamBoardEnv.send({
+            type: "start",
+            id: uuidv4(),
+            config: boardConfig,
+          });
+        } catch (error) {
+          Dialog.alert(
+            gt`Could not start team chat`,
+            error instanceof Error ? error.message : gt`Team session could not be started.`,
+          );
+          return null;
+        }
+      } finally {
+        flow.setSubmitting(false);
+      }
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(
+          submittedThreadParams(String(selectedProject.environmentId), String(newThreadId)),
+        ),
+      );
+      abortComposerDraftOperations(draftKey);
+      const draftSnapshot = getComposerDraftSnapshot(draftKey);
+      clearComposerDraftContent(draftKey, {
+        clearModelSelection: true,
+        clearWorkspaceSelection: true,
+        deferAttachmentCleanup: false,
+      });
+      void flushComposerDrafts().catch((error) => {
+        console.warn("[composer-drafts] failed to persist a sent draft", error);
+      });
+      scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
       return null;
     }
 
@@ -1505,7 +1613,34 @@ export function NewTaskDraftScreen(props: {
           onPress={() => void flow.toggleTemporaryChat()}
           showChevron={false}
         />
+        <ComposerInlineControl
+          accessibilityLabel={gt`Team mode`}
+          disabled={isComposerInteractionLocked}
+          icon="bubble.left.and.bubble.right"
+          label={gt`Team mode`}
+          onPress={toggleTeamMode}
+          selected={effectiveTeamMode}
+          showChevron={false}
+        />
       </View>
+      {effectiveTeamMode ? (
+        <View className="mt-2 w-full max-w-[440px]">
+          <ThreadTeamModeSetupStrip
+            presetId={teamPresetId}
+            isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+            onSelectPreset={setTeamPresetId}
+            onOpenAdvanced={() =>
+              navigation.dispatch(
+                StackActions.push("AgentBoard", {
+                  environmentId: String(selectedProject.environmentId),
+                  projectId: String(selectedProject.id),
+                }),
+              )
+            }
+            onDismiss={toggleTeamMode}
+          />
+        </View>
+      ) : null}
       {groupNote}
       {shareUnavailableNotice}
     </View>
@@ -1550,7 +1685,34 @@ export function NewTaskDraftScreen(props: {
           onPress={() => void flow.toggleTemporaryChat()}
           showChevron={false}
         />
+        <ComposerInlineControl
+          accessibilityLabel={gt`Team mode`}
+          disabled={isComposerInteractionLocked}
+          icon="bubble.left.and.bubble.right"
+          label={gt`Team mode`}
+          onPress={toggleTeamMode}
+          selected={effectiveTeamMode}
+          showChevron={false}
+        />
       </View>
+      {effectiveTeamMode ? (
+        <View className="w-full max-w-[440px]">
+          <ThreadTeamModeSetupStrip
+            presetId={teamPresetId}
+            isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+            onSelectPreset={setTeamPresetId}
+            onOpenAdvanced={() =>
+              navigation.dispatch(
+                StackActions.push("AgentBoard", {
+                  environmentId: String(selectedProject.environmentId),
+                  projectId: String(selectedProject.id),
+                }),
+              )
+            }
+            onDismiss={toggleTeamMode}
+          />
+        </View>
+      ) : null}
       {groupNote}
       {shareUnavailableNotice}
     </View>
@@ -1651,16 +1813,29 @@ export function NewTaskDraftScreen(props: {
         />
       </View>
       {flow.isTemporaryChatDraft ? null : (
-        <View className="shrink-0">
-          <ComposerInlineControl
-            accessibilityLabel={gt`Temporary chat`}
-            disabled={isComposerInteractionLocked}
-            icon="eye.slash"
-            label={flow.togglingTemporaryChat ? gt`Setting up…` : gt`Temporary`}
-            onPress={() => void flow.toggleTemporaryChat()}
-            showChevron={false}
-          />
-        </View>
+        <>
+          <View className="shrink-0">
+            <ComposerInlineControl
+              accessibilityLabel={gt`Temporary chat`}
+              disabled={isComposerInteractionLocked}
+              icon="eye.slash"
+              label={flow.togglingTemporaryChat ? gt`Setting up…` : gt`Temporary`}
+              onPress={() => void flow.toggleTemporaryChat()}
+              showChevron={false}
+            />
+          </View>
+          <View className="shrink-0">
+            <ComposerInlineControl
+              accessibilityLabel={gt`Team mode`}
+              disabled={isComposerInteractionLocked}
+              icon="bubble.left.and.bubble.right"
+              label={gt`Team`}
+              onPress={toggleTeamMode}
+              selected={effectiveTeamMode}
+              showChevron={false}
+            />
+          </View>
+        </>
       )}
     </View>
   );
@@ -1762,6 +1937,25 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT && effectiveTeamMode && selectedProject ? (
+        <View className="px-2 pb-1.5 pt-1">
+          <ThreadTeamModeSetupStrip
+            compact
+            presetId={teamPresetId}
+            isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+            onSelectPreset={setTeamPresetId}
+            onOpenAdvanced={() =>
+              navigation.dispatch(
+                StackActions.push("AgentBoard", {
+                  environmentId: String(selectedProject.environmentId),
+                  projectId: String(selectedProject.id),
+                }),
+              )
+            }
+            onDismiss={toggleTeamMode}
+          />
+        </View>
+      ) : null}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
@@ -1863,6 +2057,8 @@ export function NewTaskDraftScreen(props: {
             isTemporaryChat={flow.isTemporaryChatDraft}
             togglingTemporaryChat={flow.togglingTemporaryChat}
             onToggleTemporaryChat={() => void flow.toggleTemporaryChat()}
+            teamModeEnabled={effectiveTeamMode}
+            onToggleTeamMode={flow.isTemporaryChatDraft ? undefined : toggleTeamMode}
           />
         }
         draftMode={{
@@ -1871,6 +2067,7 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+          placeholder: effectiveTeamMode ? gt`Describe the task or topic for the team…` : undefined,
           onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
           onUpdateModelOptions: flow.setSelectedModelOptions,
           onSendDetachedDraft: handleStartDetached,

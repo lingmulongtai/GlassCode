@@ -132,6 +132,8 @@ export function DraftThreadHeader(props: {
   readonly isTemporaryChat?: boolean;
   readonly togglingTemporaryChat?: boolean;
   readonly onToggleTemporaryChat?: () => void;
+  readonly teamModeEnabled?: boolean;
+  readonly onToggleTeamMode?: () => void;
 }) {
   if (props.isScratch || props.isTemporaryChat) {
     return (
@@ -141,6 +143,8 @@ export function DraftThreadHeader(props: {
         isTemporaryChat={props.isTemporaryChat}
         togglingTemporaryChat={props.togglingTemporaryChat}
         onToggleTemporaryChat={props.onToggleTemporaryChat}
+        teamModeEnabled={props.teamModeEnabled}
+        onToggleTeamMode={props.onToggleTeamMode}
       />
     );
   }
@@ -160,6 +164,8 @@ function ScratchDraftThreadHeader(props: {
   readonly isTemporaryChat?: boolean;
   readonly togglingTemporaryChat?: boolean;
   readonly onToggleTemporaryChat?: () => void;
+  readonly teamModeEnabled?: boolean;
+  readonly onToggleTeamMode?: () => void;
 }) {
   const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
@@ -178,6 +184,21 @@ function ScratchDraftThreadHeader(props: {
       updateInProgress: machineSwitch.updateInProgress,
       separateBackground: true,
       onPress: machineSwitch.onPress,
+    });
+  }
+  if (props.onToggleTeamMode && !props.isTemporaryChat) {
+    actions.push({
+      id: "team-mode-toggle",
+      accessibilityLabel: props.teamModeEnabled
+        ? gt`Disable team group chat mode`
+        : gt`Enable team group chat mode`,
+      icon: "bubble.left.and.bubble.right",
+      selected: props.teamModeEnabled === true,
+      separateBackground: true,
+      onPress: () => {
+        Keyboard.dismiss();
+        props.onToggleTeamMode?.();
+      },
     });
   }
   if (props.onToggleTemporaryChat) {

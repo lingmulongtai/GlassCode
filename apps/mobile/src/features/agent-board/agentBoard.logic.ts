@@ -12,7 +12,7 @@ import type {
   BoardSeat,
   BoardState,
 } from "@t3tools/contracts/agentBoard";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
@@ -76,6 +76,7 @@ export type BoardDeadlineMode = "none" | "provider_reset" | "duration" | "clock"
 
 export interface BoardDraft {
   readonly projectId: ProjectId | null;
+  readonly sourceThreadId?: ThreadId | undefined;
   readonly goal: string;
   readonly seats: readonly BoardSeat[];
   readonly budgets: readonly BoardBudget[];
@@ -414,6 +415,7 @@ export function createDraftFromBoard(
 
   return {
     projectId: board.config.projectId,
+    ...(board.config.sourceThreadId ? { sourceThreadId: board.config.sourceThreadId } : {}),
     goal: board.config.goal,
     seats: normalizeSeatsForHost(board.config.seats, isLocalMobileHost),
     budgets: board.config.budgets,
@@ -566,6 +568,7 @@ export function buildBoardConfigFromDraft(
 
   return {
     projectId: draft.projectId,
+    ...(draft.sourceThreadId ? { sourceThreadId: draft.sourceThreadId } : {}),
     goal: draft.goal.trim(),
     seats,
     budgets,
