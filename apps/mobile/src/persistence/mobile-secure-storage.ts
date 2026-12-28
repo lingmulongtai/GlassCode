@@ -2,9 +2,17 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SecureStore from "expo-secure-store";
 
 const MobileSecureStorageOperation = Schema.Literals(["read", "write", "delete"]);
+
+// Kept lazy inside a function so Node tests importing this module never load expo-secure-store.
+function loadSecureStore(): Promise<typeof import("expo-secure-store")> {
+  try {
+    return Promise.resolve(require("expo-secure-store") as typeof import("expo-secure-store"));
+  } catch {
+    return import("expo-secure-store");
+  }
+}
 
 export class MobileSecureStorageError extends Schema.TaggedError<MobileSecureStorageError>()(
   "MobileSecureStorageError",
@@ -31,19 +39,19 @@ export class MobileSecureStorage extends Context.Service<
 const make = MobileSecureStorage.of({
   getItem: Effect.fn("MobileSecureStorage.getItem")((key) =>
     Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(key),
+      try: () => loadSecureStore().then((SecureStore) => SecureStore.getItemAsync(key)),
       catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
     }),
   ),
   setItem: Effect.fn("MobileSecureStorage.setItem")((key, value) =>
     Effect.tryPromise({
-      try: () => SecureStore.setItemAsync(key, value),
+      try: () => loadSecureStore().then((SecureStore) => SecureStore.setItemAsync(key, value)),
       catch: (cause) => new MobileSecureStorageError({ operation: "write", key, cause }),
     }),
   ),
   removeItem: Effect.fn("MobileSecureStorage.removeItem")((key) =>
     Effect.tryPromise({
-      try: () => SecureStore.deleteItemAsync(key),
+      try: () => loadSecureStore().then((SecureStore) => SecureStore.deleteItemAsync(key)),
       catch: (cause) => new MobileSecureStorageError({ operation: "delete", key, cause }),
     }),
   ),

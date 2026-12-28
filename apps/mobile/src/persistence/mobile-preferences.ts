@@ -80,6 +80,12 @@ import {
   isDeviceFrameFinish,
   type DeviceFrameFinish,
 } from "../features/devices/deviceFrameGeometry";
+import {
+  isEnvironmentsViewMode,
+  sanitizeEnvironmentDeviceIcons,
+  type DeviceHardwareIconId,
+  type EnvironmentsViewMode,
+} from "../features/connection/machineFleetModel";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import {
   isMobilePromptSuggestionLanguage,
@@ -224,7 +230,7 @@ export interface StoredGitHubDashboardLayout {
   readonly widgets: ReadonlyArray<StoredGitHubDashboardWidget>;
 }
 
-export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues";
+export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues" | "machines";
 export type TailscalePromptMode = "prompt" | "auto" | "off";
 
 export function isTailscalePromptMode(value: unknown): value is TailscalePromptMode {
@@ -384,6 +390,10 @@ export interface Preferences {
   readonly voiceFloat?: VoiceFloatPreference;
   /** Android Tailscale VPN auto-prompt behavior; unset defaults to `"prompt"`. */
   readonly tailscalePromptMode?: TailscalePromptMode;
+  /** Environments layout preference (`"grid"` Orbit tiles or `"list"` rows); unset defaults to `"grid"`. */
+  readonly environmentsViewMode?: EnvironmentsViewMode;
+  /** Per-environment custom hardware illustration overrides keyed by environment ID. */
+  readonly environmentDeviceIcons?: Readonly<Record<string, DeviceHardwareIconId>>;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -546,6 +556,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     deviceFrameFinish?: DeviceFrameFinish;
     voiceFloat?: VoiceFloatPreference;
     tailscalePromptMode?: TailscalePromptMode;
+    environmentsViewMode?: EnvironmentsViewMode;
+    environmentDeviceIcons?: Readonly<Record<string, DeviceHardwareIconId>>;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -565,7 +577,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (
     parsed.defaultSharedSlotTab === "github" ||
     parsed.defaultSharedSlotTab === "pullRequests" ||
-    parsed.defaultSharedSlotTab === "issues"
+    parsed.defaultSharedSlotTab === "issues" ||
+    parsed.defaultSharedSlotTab === "machines"
   ) {
     preferences.defaultSharedSlotTab = parsed.defaultSharedSlotTab;
   }
@@ -573,7 +586,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (
     parsed.sharedSlotTab === "github" ||
     parsed.sharedSlotTab === "pullRequests" ||
-    parsed.sharedSlotTab === "issues"
+    parsed.sharedSlotTab === "issues" ||
+    parsed.sharedSlotTab === "machines"
   ) {
     preferences.sharedSlotTab = parsed.sharedSlotTab;
   }
@@ -1093,6 +1107,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isTailscalePromptMode(parsed.tailscalePromptMode)) {
     preferences.tailscalePromptMode = parsed.tailscalePromptMode;
   }
+  if (isEnvironmentsViewMode(parsed.environmentsViewMode)) {
+    preferences.environmentsViewMode = parsed.environmentsViewMode;
+  }
+  const sanitizedIcons = sanitizeEnvironmentDeviceIcons(parsed.environmentDeviceIcons);
+  if (sanitizedIcons !== undefined) {
+    preferences.environmentDeviceIcons = sanitizedIcons;
+  }
   return preferences;
 }
 
@@ -1328,7 +1349,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const merged: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, merged);
             cachedPreferences = null;
-            const savedToDatabase = yield* saveJson(payload, undefined, wasClean && fallbackCleared);
+            const savedToDatabase = yield* saveJson(
+              payload,
+              undefined,
+              wasClean && fallbackCleared,
+            );
             const stored = parsePayload(payload);
             const sanitized = sanitizePreferences(stored ?? merged);
             if (savedToDatabase) {

@@ -4,33 +4,59 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
-vi.mock("expo-secure-store", () => ({
-  getItemAsync: vi.fn(),
-  setItemAsync: vi.fn(),
-  deleteItemAsync: vi.fn(),
-}));
-vi.mock("expo-sqlite", () => ({
-  openDatabaseAsync: vi.fn(),
-}));
-
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as MobileDatabase from "./mobile-database";
 import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 
+function makeDatabaseLayer(
+  overrides: Partial<Parameters<typeof MobileDatabase.MobileDatabase.of>[0]> = {},
+) {
+  return Layer.succeed(
+    MobileDatabase.MobileDatabase,
+    MobileDatabase.MobileDatabase.of({
+      loadCache: () => Effect.succeedNone,
+      listCache: () => Effect.succeed([]),
+      saveCache: () => Effect.void,
+      removeCache: () => Effect.void,
+      clearCacheKind: () => Effect.void,
+      clearEnvironmentCache: () => Effect.void,
+      clearAllCaches: Effect.void,
+      inspectCaches: Effect.succeed([]),
+      loadPreferencesJson: Effect.succeedNone,
+      savePreferencesJson: () => Effect.void,
+      ...overrides,
+    }),
+  );
+}
+
+function makeSecureLayer(
+  overrides: Partial<Parameters<typeof MobileSecureStorage.MobileSecureStorage.of>[0]> = {},
+) {
+  return Layer.succeed(
+    MobileSecureStorage.MobileSecureStorage,
+    MobileSecureStorage.MobileSecureStorage.of({
+      getItem: () => Effect.succeed(null),
+      setItem: () => Effect.void,
+      removeItem: () => Effect.void,
+      ...overrides,
+    }),
+  );
+}
+
 function makeStore(initialPayload?: string) {
   let savedPayload: MobileDatabase.StoredPreferencesJson | null =
     initialPayload !== undefined ? { payload: initialPayload, updatedAt: 1 } : null;
   const secure = new Map<string, string>();
-  const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+  const databaseLayer = makeDatabaseLayer({
     loadPreferencesJson: Effect.sync(() => Option.fromNullishOr(savedPayload)),
     savePreferencesJson: (payload, updatedAt) =>
       Effect.sync(() => {
         savedPayload = { payload, updatedAt };
       }),
   });
-  const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+  const secureLayer = makeSecureLayer({
     getItem: (key) => Effect.sync(() => secure.get(key) ?? null),
     setItem: (key, value) =>
       Effect.sync(() => {
@@ -98,18 +124,13 @@ describe("mobile voice preferences persistence", () => {
     () =>
       Effect.gen(function* () {
         const getItem = vi.fn(() => Effect.succeed(null));
-        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+        const databaseLayer = makeDatabaseLayer({
           loadPreferencesJson: Effect.succeedSome({
             payload: JSON.stringify({ baseFontSize: 18 }),
             updatedAt: 42,
           }),
-          savePreferencesJson: () => Effect.void,
         });
-        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
-          getItem,
-          setItem: () => Effect.void,
-          removeItem: () => Effect.void,
-        });
+        const secureLayer = makeSecureLayer({ getItem });
         const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
           Effect.provide(
             MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
@@ -132,15 +153,11 @@ describe("mobile voice preferences persistence", () => {
         Effect.succeed(key === "t3code.preferences.fallback" ? fallback : null),
       );
       const savePreferencesJson = vi.fn(() => Effect.void);
-      const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+      const databaseLayer = makeDatabaseLayer({
         loadPreferencesJson: Effect.succeedNone,
         savePreferencesJson,
       });
-      const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
-        getItem,
-        setItem: () => Effect.void,
-        removeItem: () => Effect.void,
-      });
+      const secureLayer = makeSecureLayer({ getItem });
       const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
         Effect.provide(
           MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
@@ -541,7 +558,7 @@ describe("mobile voice preferences persistence", () => {
           payload: JSON.stringify({ baseFontSize: 19, language: "ja" }),
           updatedAt: 50,
         };
-        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+        const databaseLayer = makeDatabaseLayer({
           loadPreferencesJson: Effect.suspend(() =>
             databaseAvailable
               ? Effect.succeed(Option.fromNullishOr(savedPayload))
@@ -566,11 +583,7 @@ describe("mobile voice preferences persistence", () => {
               return Effect.void;
             }),
         });
-        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
-          getItem: () => Effect.succeed(null),
-          setItem: () => Effect.void,
-          removeItem: () => Effect.void,
-        });
+        const secureLayer = makeSecureLayer();
         const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
           Effect.provide(
             MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
@@ -625,11 +638,11 @@ describe("mobile voice preferences persistence", () => {
             secure.delete(key);
           }),
         );
-        const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+        const databaseLayer = makeDatabaseLayer({
           loadPreferencesJson: Effect.sync(() => Option.some(savedPayload)),
           savePreferencesJson,
         });
-        const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+        const secureLayer = makeSecureLayer({
           getItem: (key) => Effect.sync(() => secure.get(key) ?? null),
           setItem: (key, value) =>
             Effect.sync(() => {
@@ -655,6 +668,61 @@ describe("mobile voice preferences persistence", () => {
         yield* store.savePatch({ codeWordBreak: true });
         expect(removeItem).toHaveBeenCalledTimes(1);
         expect(savePreferencesJson).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect(
+    "persists and sanitizes machines shared tab, environments view mode, and hardware icon overrides",
+    () =>
+      Effect.gen(function* () {
+        let savedPayload: MobileDatabase.StoredPreferencesJson | null = null;
+        const databaseLayer = makeDatabaseLayer({
+          loadPreferencesJson: Effect.sync(() => Option.fromNullishOr(savedPayload)),
+          savePreferencesJson: (payload, updatedAt) =>
+            Effect.sync(() => {
+              savedPayload = { payload, updatedAt };
+            }),
+        });
+        const secureLayer = makeSecureLayer();
+        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.provide(
+            MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+          ),
+        );
+
+        yield* store.savePatch({
+          defaultSharedSlotTab: "machines",
+          environmentsViewMode: "list",
+          environmentDeviceIcons: {
+            "env-mac": "macStudio",
+            "env-auto": "auto",
+          },
+        });
+
+        expect(yield* store.load).toEqual({
+          defaultSharedSlotTab: "machines",
+          environmentsViewMode: "list",
+          environmentDeviceIcons: { "env-mac": "macStudio" },
+        });
+
+        for (const nextTab of ["github", "pullRequests", "issues"] as const) {
+          yield* store.savePatch({ defaultSharedSlotTab: nextTab });
+          expect((yield* store.load).defaultSharedSlotTab).toBe(nextTab);
+        }
+
+        const corruptStore = yield* makeStore(
+          JSON.stringify({
+            defaultSharedSlotTab: "workflows",
+            environmentsViewMode: "cards",
+            environmentDeviceIcons: "macStudio",
+            navigationTabOrder: ["threads", 42, null, "machines", "threads"],
+            baseFontSize: 16,
+          }),
+        );
+        expect(yield* corruptStore.load).toEqual({
+          navigationTabOrder: ["threads", "machines", "threads"],
+          baseFontSize: 16,
+        });
       }),
   );
 });
