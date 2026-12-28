@@ -42,6 +42,31 @@ const reply = (b: BoardState, text: string) =>
   finishBoardTurn(b, { text, threadId: ThreadId.make("t-" + b.active) }, 200);
 
 describe("agent board", () => {
+  it("delivers an interruption that arrived after a seat read the board", () => {
+    const active = prepareBoardTurn(open(), "b", 10);
+    const steered = applyBoardAction(
+      { boards: [active] },
+      { type: "post", id: "b", text: "@dev also cover mobile" },
+      11,
+    );
+    const finished = reply(steered.boards[0]!, "Original work");
+    const prompt = boardPrompt(prepare(finished), seats[0]!);
+    expect(prompt).toContain("also cover mobile");
+    expect(prompt).not.toContain("Original work");
+  });
+  it("reserves active work and charges the actual cost across overlapping boards", () => {
+    const budgets = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 100,
+      estimate: 45,
+    }));
+    const current = prepareBoardTurn(open({ budgets }), "b", 2);
+    const overlap = open({ budgets }, { boards: [current] }, "next");
+    expect(prepareBoardTurn(overlap, "next", 5).status).toBe("paused");
+    const completed = finishBoardTurn(current, { text: "Finished", tokens: 12 }, 6);
+    expect(prepareBoardTurn(replaceBoard(overlap, completed), "next", 7).active).toBe("dev");
+  });
   it("keeps independent sessions on one model, queues all reviewers, then routes actionable mentions", () => {
     const dev = prepareBoardTurn(open(), "b", 2);
     expect(dev.active).toBe("dev");

@@ -63,7 +63,7 @@ function idle(
   reason: string,
   now: number,
 ): BoardState {
-  const { activeThreadId: _, ...rest } = board;
+  const { activeThreadId: _, activeSeenPosts: _seen, ...rest } = board;
   return {
     ...rest,
     active: null,
@@ -102,6 +102,7 @@ export function applyBoardAction(
       active: null,
       queue: opening(action.config, action.config.goal),
       status: "running",
+      budgetAt: now,
       reason: "",
       updatedAt: now,
     });
@@ -144,7 +145,8 @@ export function applyBoardAction(
       if (board.status === "stopped" || board.config.projectId !== config.projectId)
         throw new Error("Cannot move or edit a stopped board.");
       const queue = board.queue.filter((id) => config.seats.some((s) => s.id === id && s.enabled));
-      return update({ config, queue });
+      const refreshed = JSON.stringify(config.budgets) !== JSON.stringify(board.config.budgets);
+      return update({ config, queue, ...(refreshed ? { budgetAt: now } : {}) });
     }
     case "rate": {
       if (!board.posts.some((p) => p.id === action.postId && p.author !== "user"))
@@ -183,8 +185,15 @@ function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat,
     tokens = 0,
     tokenSamples = 0;
   for (const other of snapshot.boards) {
+    if (budget && other.id !== board.id && other.status === "running" && other.active) {
+      const reservation = other.config.budgets.find(
+        (b) => b.seatId === other.active && b.pool === budget.pool,
+      );
+      spent += reservation?.estimate ?? 0;
+    }
     for (const post of other.posts) {
-      if (other.id === board.id && budget && post.pool === budget.pool) spent += post.tokens ?? 0;
+      if (budget && post.pool === budget.pool && post.at >= (board.budgetAt ?? 0))
+        spent += post.tokens ?? 0;
       if (
         other.config.projectId !== board.config.projectId ||
         post.author !== seat.id ||
@@ -200,7 +209,7 @@ function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat,
         time += post.durationMs;
         elapsedSamples++;
       }
-      if (post.tokens) {
+      if (post.tokens && !post.estimated) {
         tokens += post.tokens;
         tokenSamples++;
       }
@@ -255,6 +264,7 @@ export function prepareBoardTurn(snapshot: BoardSnapshot, id: string, now: numbe
   return {
     ...board,
     active: selected.seat.id,
+    activeSeenPosts: board.posts.length,
     queue: board.queue.filter((h) => h !== selected.seat.id),
     updatedAt: now,
     reason: "",
@@ -277,10 +287,15 @@ export function finishBoardTurn(
     text,
     at: now,
     modelSelection: seat.modelSelection,
+    seenPosts: board.activeSeenPosts ?? board.posts.length,
     role: seat.role,
     ...(result.threadId ? { threadId: result.threadId } : {}),
     ...(budget ? { pool: budget.pool } : {}),
-    ...(result.tokens || budget ? { tokens: result.tokens || budget?.estimate || 0 } : {}),
+    ...(result.tokens
+      ? { tokens: result.tokens }
+      : budget
+        ? { tokens: budget.estimate, estimated: true }
+        : {}),
     ...(result.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
   };
   const queue = new Set(board.queue);
@@ -302,11 +317,19 @@ export function finishBoardTurn(
 }
 
 export function boardPrompt(board: BoardState, seat: BoardSeat) {
-  const previous = board.posts.findLastIndex(
-    (p) => p.author === seat.id && !!p.threadId && sameModel(p.modelSelection, seat.modelSelection),
-  );
+  const previous = board.posts.findLast((p) => p.author === seat.id);
+  const since =
+    previous?.threadId && sameModel(previous.modelSelection, seat.modelSelection)
+      ? (previous.seenPosts ?? 0)
+      : 0;
   const context = board.posts
-    .slice(previous + 1)
+    .slice(since)
+    .filter(
+      (p) =>
+        p !== previous ||
+        !previous.threadId ||
+        !sameModel(previous.modelSelection, seat.modelSelection),
+    )
     .map((p) => "@" + p.author + ": " + p.text)
     .join("\n\n")
     .slice(-32000);
