@@ -381,6 +381,7 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
 }
 
 export interface LimitAccount {
+  readonly instanceIds?: readonly ProviderInstanceId[];
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
@@ -490,6 +491,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
+      instanceIds: [...new Set([...(previous.instanceIds ?? []), ...(next.instanceIds ?? [])])],
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
@@ -517,6 +519,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         namedBy: { environmentId, instanceId: provider.instanceId },
+        instanceIds: [provider.instanceId],
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,

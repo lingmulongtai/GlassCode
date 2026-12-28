@@ -10,6 +10,11 @@ import type {
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
+export function boardAccountPool(driver: string, family: string, ids: readonly string[]) {
+  const owner = [...ids].sort()[0];
+  return owner && owner !== driver ? `${driver}:${family}:${owner}` : `${driver}:${family}`;
+}
+
 function sameModel(a: ModelSelection | undefined, b: ModelSelection) {
   const options = a?.options ?? [];
   return (
