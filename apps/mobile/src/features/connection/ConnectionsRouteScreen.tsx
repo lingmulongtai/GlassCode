@@ -1,59 +1,14 @@
-import { useGT } from "gt-react-native";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { Fragment, useState } from "react";
-import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGT } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text } from "../../components/ui/AppText";
 import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
-import { useRemoteConnections } from "../../state/use-remote-environment-registry";
-import { LocalEnvironmentList } from "./LocalEnvironmentList";
-import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
-import { TailscalePromptSettings } from "./TailscalePromptSettings";
-import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
-import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
-import { MobileHostSection } from "../mobile-host/MobileHostSection";
-import { useMobileHostState } from "../mobile-host/mobileHostController";
+import { MachinesDashboardContent, useMachinesViewMode } from "./MachinesDashboardContent";
 
 export function ConnectionsRouteScreen() {
   const gt = useGT();
-  const {
-    connectedEnvironments,
-    onReconnectEnvironment,
-    onRemoveEnvironmentPress,
-    onSetEnvironmentEnabled,
-    onSetEnvironmentPinned,
-    onUpdateEnvironment,
-  } = useRemoteConnections();
-  const mobileHostState = useMobileHostState();
-  const mobileHostEnvironmentId = mobileHostState.config.environmentId;
-  const remoteEnvironments = connectedEnvironments.filter(
-    (environment) => environment.environmentId !== mobileHostEnvironmentId,
-  );
-  const pinnedEnvironments = remoteEnvironments.filter((environment) => environment.isPinned);
-  const unpinnedEnvironments = remoteEnvironments.filter((environment) => !environment.isPinned);
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
-  const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
-  const [draftUrls, setDraftUrls] = useState<Readonly<Partial<Record<EnvironmentId, string>>>>({});
-  const handleToggle = (environmentId: EnvironmentId) => {
-    setExpandedId((prev) => (prev === environmentId ? null : environmentId));
-  };
-  const handleDraftUrlChange = (environmentId: EnvironmentId, nextUrl: string | undefined) => {
-    setDraftUrls((prev) => {
-      if (nextUrl === undefined) {
-        if (!(environmentId in prev)) return prev;
-        const next = { ...prev };
-        delete next[environmentId];
-        return next;
-      }
-      return prev[environmentId] === nextUrl ? prev : { ...prev, [environmentId]: nextUrl };
-    });
-  };
+  const { viewMode, toggleViewMode } = useMachinesViewMode();
 
   return (
     <SheetGlassRoot>
@@ -63,92 +18,25 @@ export function ConnectionsRouteScreen() {
         closeAccessibilityLabel={gt`Close environments`}
         actions={[
           {
+            accessibilityLabel:
+              viewMode === "grid" ? gt`Switch to list view` : gt`Switch to grid view`,
+            icon: viewMode === "grid" ? "list.bullet.indent" : "square.grid.2x2",
+            onPress: toggleViewMode,
+          },
+          {
             accessibilityLabel: gt`Add environment`,
             icon: "plus",
             onPress: () => navigation.navigate("ConnectionsNew"),
           },
         ]}
       />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerStyle={{
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
-          paddingHorizontal: 20,
-          paddingTop: 16,
-        }}
-      >
-        <View collapsable={false} className="gap-5">
-          <MobileHostSection />
-          {pinnedEnvironments.length > 0 ? (
-            <View collapsable={false} className="gap-3">
-              <View className="px-1">
-                <Text className="text-sm font-t3-bold text-foreground-muted">
-                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
-                </Text>
-              </View>
-              <LocalEnvironmentList
-                environments={pinnedEnvironments}
-                expandedId={expandedId}
-                draftUrls={draftUrls}
-                onDraftUrlChange={handleDraftUrlChange}
-                onToggle={handleToggle}
-                onReconnect={onReconnectEnvironment}
-                onRemove={onRemoveEnvironmentPress}
-                onSetEnabled={onSetEnvironmentEnabled}
-                onSetPinned={onSetEnvironmentPinned}
-                onUpdate={onUpdateEnvironment}
-              />
-            </View>
-          ) : null}
-          {unpinnedEnvironments.length > 0 ||
-          (pinnedEnvironments.length === 0 && !mobileHostState.config.enabled) ? (
-            <View
-              collapsable={false}
-              className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}
-            >
-              {pinnedEnvironments.length > 0 ? (
-                <View className="px-1">
-                  <Text className="text-sm font-t3-bold text-foreground-muted">
-                    {gt({
-                      context: "section heading for unpinned environments",
-                    })`Other environments`.toUpperCase()}
-                  </Text>
-                </View>
-              ) : null}
-              <LocalEnvironmentList
-                environments={unpinnedEnvironments}
-                expandedId={expandedId}
-                draftUrls={draftUrls}
-                onDraftUrlChange={handleDraftUrlChange}
-                onToggle={handleToggle}
-                onReconnect={onReconnectEnvironment}
-                onRemove={onRemoveEnvironmentPress}
-                onSetEnabled={onSetEnvironmentEnabled}
-                onSetPinned={onSetEnvironmentPinned}
-                onUpdate={onUpdateEnvironment}
-              />
-            </View>
-          ) : null}
-        </View>
-        {remoteEnvironments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => (
-            <Fragment key={environment.environmentId}>
-              <LinkedEnvironmentsSection
-                environmentId={environment.environmentId}
-                environmentLabel={environment.environmentLabel}
-              />
-              <LinkSeveralEnvironmentsAction
-                environmentId={environment.environmentId}
-                environmentLabel={environment.environmentLabel}
-              />
-            </Fragment>
-          ))}
-        <PullRequestRoutingSettings />
-        <TailscalePromptSettings />
-      </ScrollView>
+      <MachinesDashboardContent
+        surface="connections"
+        onAddEnvironment={() => navigation.navigate("ConnectionsNew")}
+        onAddRoute={(environmentId) =>
+          navigation.navigate("ConnectionsNew", { routeFor: environmentId })
+        }
+      />
     </SheetGlassRoot>
   );
 }
