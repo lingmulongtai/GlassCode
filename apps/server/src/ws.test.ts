@@ -21,11 +21,15 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthAccessWriteScope,
   AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  AuthStandardClientScopes,
   type AuthAccessStreamEvent,
 } from "@t3tools/contracts/auth";
+import { BoardError, type BoardAction } from "@t3tools/contracts/agentBoard";
 import {
   AuthSessionId,
   CheckpointId,
@@ -132,6 +136,7 @@ import {
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as AgentBoardService from "./agentBoard/AgentBoardService.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
@@ -5036,4 +5041,63 @@ it.effect(
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect("routes agentBoard.command through AgentBoardService with owner-only authorization", () =>
+  Effect.gen(function* () {
+    const received: BoardAction[] = [];
+    const serviceLayer = Layer.succeed(
+      AgentBoardService.AgentBoardService,
+      AgentBoardService.AgentBoardService.of({
+        command: (action) =>
+          Effect.suspend(() => {
+            received.push(action);
+            if (action.type === "stop" && action.id === "missing") {
+              return Effect.fail(new BoardError({ message: "Agent board not found." }));
+            }
+            return Effect.succeed({ boards: [] });
+          }),
+      }),
+    );
+    const makeClient = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(Ws.AgentBoardWsRpcGroup).pipe(
+        Effect.provide(
+          Ws.layerAgentBoardWsRpc.pipe(
+            Layer.merge(RpcAuthorization.layer(scopes)),
+            Layer.merge(
+              RpcInstrumentation.makeRpcInstrumentationLayer({
+                userAgent: undefined,
+                surface: undefined,
+              }),
+            ),
+            Layer.provide(serviceLayer),
+          ),
+        ),
+      );
+
+    const limitedClient = yield* makeClient([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    const denied = yield* limitedClient[WS_METHODS.agentBoardCommand]({ type: "list" }).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(denied._tag, "EnvironmentAuthorizationError");
+    if (denied._tag === "EnvironmentAuthorizationError") {
+      assert.strictEqual(denied.requiredPermission, AuthAccessWriteScope);
+    }
+    assert.deepEqual(received, []);
+
+    const ownerClient = yield* makeClient(AuthStandardClientScopes);
+    const snapshot = yield* ownerClient[WS_METHODS.agentBoardCommand]({ type: "list" });
+    assert.deepEqual(snapshot, { boards: [] });
+
+    const missing = yield* ownerClient[WS_METHODS.agentBoardCommand]({
+      type: "stop",
+      id: "missing",
+    }).pipe(Effect.flip);
+    assert.strictEqual(missing._tag, "BoardError");
+    assert.strictEqual(missing.message, "Agent board not found.");
+    assert.deepEqual(received, [{ type: "list" }, { type: "stop", id: "missing" }]);
+  }).pipe(Effect.scoped),
 );

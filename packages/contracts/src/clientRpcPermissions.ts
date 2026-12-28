@@ -122,6 +122,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Agent Boards launch and drive multiple threads, restricted to full trusted environment owners.
+  [WS_METHODS.agentBoardCommand]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -170,6 +172,11 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  // Agent Boards inspect and orchestrate multiple threads on the environment, so only full
+  // trusted owners with thread read/operate and access-management scopes may call them.
+  if (method === WS_METHODS.agentBoardCommand) {
+    return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthAccessWriteScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

@@ -8,6 +8,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+  AuthStandardClientScopes,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   mcpClientScopes,
@@ -1044,4 +1045,90 @@ it.effect("requires provider management to send /logout through chat", () =>
       "manager",
     ]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "restricts agentBoard.command to full trusted owners with thread create/send scopes",
+  () =>
+    Effect.gen(function* () {
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            typeof WS_METHODS.agentBoardCommand
+          > => tag !== WS_METHODS.agentBoardCommand,
+        ),
+      );
+      const handled: string[] = [];
+      const handler = group.toLayerHandler(WS_METHODS.agentBoardCommand, (action) =>
+        Effect.sync(() => {
+          handled.push(action.type);
+          return { boards: [] };
+        }),
+      );
+      const clientWith = (
+        scopes: ReadonlyArray<Parameters<typeof RpcAuthorization.layer>[0][number]>,
+      ) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        );
+
+      expect(requiredScopeForRpcMethod(WS_METHODS.agentBoardCommand)).toBe(
+        AuthOrchestrationOperateScope,
+      );
+
+      const deniedCases = [
+        { scopes: [AuthOrchestrationReadScope], missing: AuthOrchestrationOperateScope },
+        {
+          scopes: [AuthOrchestrationReadScope, AuthAccessWriteScope],
+          missing: AuthOrchestrationOperateScope,
+        },
+        {
+          scopes: [AuthOrchestrationOperateScope, AuthAccessWriteScope],
+          missing: AuthOrchestrationReadScope,
+        },
+        {
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          missing: AuthAccessWriteScope,
+        },
+        {
+          scopes: mcpClientScopes("full-access"),
+          missing: AuthAccessWriteScope,
+        },
+      ] as const;
+
+      for (const { scopes, missing } of deniedCases) {
+        const deniedClient = yield* clientWith(scopes);
+        expect(
+          yield* deniedClient[WS_METHODS.agentBoardCommand]({ type: "list" }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: missing,
+        });
+        expect(
+          yield* deniedClient[WS_METHODS.agentBoardCommand]({
+            type: "post",
+            id: "board-1",
+            text: "hello",
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: missing,
+        });
+      }
+      expect(handled).toEqual([]);
+
+      const owner = yield* clientWith(AuthStandardClientScopes);
+      expect(yield* owner[WS_METHODS.agentBoardCommand]({ type: "list" })).toEqual({ boards: [] });
+      expect(
+        yield* owner[WS_METHODS.agentBoardCommand]({
+          type: "post",
+          id: "board-1",
+          text: "hello",
+        }),
+      ).toEqual({ boards: [] });
+      expect(handled).toEqual(["list", "post"]);
+    }).pipe(Effect.scoped),
 );
