@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
@@ -16,11 +16,12 @@ const SWITCHER_ITEMS: ReadonlyArray<{
   { tab: "github", icon: "github" },
   { tab: "pullRequests", icon: "pullRequests" },
   { tab: "issues", icon: "issues" },
+  { tab: "machines", icon: "machines" },
 ];
 
 /**
- * Tablet sidebar switcher for the shared GitHub / Pull requests / Issues workspace group.
- * Lets tablet users jump or scrub across all three destinations in one glass control.
+ * Tablet sidebar switcher for the shared GitHub / Pull requests / Issues / Machines workspace group.
+ * Lets tablet users jump or scrub across all four destinations in one glass control.
  */
 export function GitHubSlotSwitcher(props: {
   readonly active: SharedSlotTab;
@@ -51,7 +52,7 @@ export function GitHubSlotSwitcher(props: {
     <View
       testID="github-slot-switcher"
       accessibilityRole="tablist"
-      accessibilityLabel={gt`GitHub sections`}
+      accessibilityLabel={gt`Workspace sections`}
       className={props.className}
       style={{ overflow: "visible" }}
     >

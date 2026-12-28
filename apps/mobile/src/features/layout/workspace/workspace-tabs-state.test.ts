@@ -24,15 +24,18 @@ import {
 } from "./workspace-tabs-state";
 
 describe("workspace root navigation", () => {
-  it("pairs Settings, chats and pull requests with a detail column, and keeps GitHub and Usage one page", () => {
+  it("pairs Settings, chats and pull requests with a detail column, and keeps GitHub, Machines and Usage one page", () => {
     expect(workspaceUsesColumns("github")).toBe(false);
+    expect(workspaceUsesColumns("machines")).toBe(false);
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
     expect(workspaceUsesColumns("github", true)).toBe(true);
+    expect(workspaceUsesColumns("machines", true)).toBe(true);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
     expect(workspaceHasSectionSidebar("github")).toBe(true);
+    expect(workspaceHasSectionSidebar("machines")).toBe(true);
     expect(workspaceHasSectionSidebar("usage")).toBe(true);
     expect(workspaceHasSectionSidebar("workflows")).toBe(true);
     expect(workspaceHasSectionSidebar("threads")).toBe(false);
@@ -46,6 +49,7 @@ describe("workspace root navigation", () => {
       "github",
       "pullRequests",
       "issues",
+      "machines",
       "usage",
     ]);
     expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(

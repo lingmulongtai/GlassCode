@@ -126,7 +126,10 @@ function WorkspaceRoot() {
               <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
             ) : paneTab === "threads" ? (
               <HomeRouteScreen />
-            ) : paneTab === "usage" || paneTab === "workflows" || paneTab === "github" ? (
+            ) : paneTab === "usage" ||
+              paneTab === "workflows" ||
+              paneTab === "github" ||
+              paneTab === "machines" ? (
               <WorkspacePageFrame width={workspacePageWidth ?? null}>
                 <WorkspaceExtraTab tab={paneTab} />
               </WorkspacePageFrame>

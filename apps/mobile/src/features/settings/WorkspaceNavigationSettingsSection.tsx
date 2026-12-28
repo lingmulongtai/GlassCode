@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 
@@ -33,6 +33,11 @@ const DEFAULT_GITHUB_TAB_OPTIONS: ReadonlyArray<{
     id: "issues",
     label: msg({ context: "screen title, list of issues" })`Issues`,
     description: msg`Open issues first in the shared GitHub slot.`,
+  },
+  {
+    id: "machines",
+    label: msg`Machines`,
+    description: msg`Open your connected machines and hardware tiles first in the shared slot.`,
   },
 ];
 

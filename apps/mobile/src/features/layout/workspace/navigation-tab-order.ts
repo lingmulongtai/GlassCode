@@ -5,13 +5,14 @@ export const NAVIGATION_TAB_ORDER = [
   "github",
   "pullRequests",
   "issues",
+  "machines",
   "usage",
 ] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
-const SHARED_SLOT_TABS = ["github", "pullRequests", "issues"] as const;
+const SHARED_SLOT_TABS = ["github", "pullRequests", "issues", "machines"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
 
 export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
@@ -19,7 +20,7 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
 }
 
 /**
- * GitHub, Pull requests, and Issues share one slot in the tab bar. The active one holds it,
+ * GitHub, Pull requests, Issues, and Machines share one slot in the tab bar. The active one holds it,
  * or else the most recent session choice, or else the user's configured default ("github").
  */
 export function sharedSlotHolder(
@@ -73,6 +74,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   github: msg({ context: "navigation tab, GitHub profile and dashboard" })`GitHub`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
+  machines: msg({ context: "navigation tab, connected machines and environments" })`Machines`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };

@@ -16,6 +16,7 @@ const TITLES = {
   github: msg("GitHub"),
   pullRequests: msg("Pull requests"),
   issues: msg({ context: "screen title, list of issues" })`Issues`,
+  machines: msg({ context: "screen title, connected machines" })`Machines`,
 } as const;
 
 /** The header title of the tab pull requests and issues share: names the list and switches it. */

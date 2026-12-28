@@ -3,7 +3,10 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceSectionTab = Extract<WorkspaceTab, "github" | "usage" | "workflows">;
+export type WorkspaceSectionTab = Extract<
+  WorkspaceTab,
+  "github" | "machines" | "usage" | "workflows"
+>;
 
 export interface WorkspaceSectionNavigationItem {
   readonly id: string;

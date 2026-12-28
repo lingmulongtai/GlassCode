@@ -133,6 +133,7 @@ function WorkspaceRootContent() {
   const sectionSidebarTab =
     usesSectionSidebar &&
     (state.selectedTab === "github" ||
+      state.selectedTab === "machines" ||
       state.selectedTab === "usage" ||
       state.selectedTab === "workflows")
       ? state.selectedTab
@@ -223,18 +224,21 @@ function WorkspaceRootContent() {
               headerTitle:
                 sidebarNavigation ||
                 (!settingsOpen &&
-                  (workspaceUsesColumns(state.selectedTab) || state.selectedTab === "github"))
+                  (workspaceUsesColumns(state.selectedTab) ||
+                    state.selectedTab === "github" ||
+                    state.selectedTab === "machines"))
                   ? renderHeaderTitle
                   : undefined,
             }}
           />
           <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-            {/* Usage and GitHub draw their own headers and skip their bodies themselves. */}
+            {/* Usage, GitHub, and Machines draw their own headers and skip their bodies themselves. */}
             {headerOnly &&
             (settingsOpen ||
               usesSectionSidebar ||
               (state.selectedTab !== "usage" &&
-                state.selectedTab !== "github")) ? null : settingsOpen ? (
+                state.selectedTab !== "github" &&
+                state.selectedTab !== "machines")) ? null : settingsOpen ? (
               <WorkspaceSettingsList />
             ) : enabled.length === 0 ? (
               <WorkspaceNoTabs />
@@ -272,7 +276,9 @@ function WorkspaceRootContent() {
             workspaceUsesColumns(state.selectedTab) ? (
             <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
           ) : (
-            <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
+            <WorkspaceSectionToolbar
+              showCompose={state.selectedTab !== "usage" && state.selectedTab !== "machines"}
+            />
           )}
         </View>
       </WorkspaceTabsContext>

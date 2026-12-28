@@ -1,6 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import type { ReactNode } from "react";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { MachinesWorkspaceScreen } from "../../connection/MachinesWorkspaceScreen";
 import { GitHubDashboardScreen } from "../../github/GitHubDashboardScreen";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
@@ -9,7 +10,7 @@ import { SharedSlotTitle } from "./SharedSlotTitle";
 import { type NavigationTab } from "./navigation-tab-order";
 
 export function WorkspaceExtraTab(props: {
-  readonly tab: Extract<NavigationTab, "github" | "usage" | "workflows">;
+  readonly tab: Extract<NavigationTab, "github" | "machines" | "usage" | "workflows">;
   readonly headerTrailing?: ReactNode;
 }) {
   const navigation = useNavigation();
@@ -24,6 +25,17 @@ export function WorkspaceExtraTab(props: {
               grow
               onPress={() => navigation.navigate("SettingsEnvironments")}
               brand={<SharedSlotTitle tab="github" />}
+            />
+          }
+        />
+      ) : props.tab === "machines" ? (
+        <MachinesWorkspaceScreen
+          workspace
+          titleContent={
+            <WorkspaceConnectionTitle
+              grow
+              onPress={() => navigation.navigate("SettingsEnvironments")}
+              brand={<SharedSlotTitle tab="machines" />}
             />
           }
         />

@@ -73,7 +73,7 @@ export function AndroidWorkspaceSidebar() {
     (tab: WorkspaceTab) =>
       tab === "threads" ? (
         <WorkspaceThreadSidebar />
-      ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
+      ) : tab === "usage" || tab === "workflows" || tab === "github" || tab === "machines" ? (
         <WorkspaceSectionSidebar tab={tab} />
       ) : tab === "issues" ? (
         <IssuesScreen

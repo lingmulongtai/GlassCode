@@ -30,6 +30,7 @@ export const NAVIGATION_TAB_ICONS = {
   github: "chevron.left.forwardslash.chevron.right",
   pullRequests: PullRequestGlyph.pullRequest,
   issues: "git.issue",
+  machines: "desktopcomputer",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
@@ -47,7 +48,7 @@ export function useHiddenNavigationTabs() {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const defaultSharedSlotTab = saved?.defaultSharedSlotTab;
   const hiddenNavigationTabs = saved?.hiddenNavigationTabs;
-  // Select only the resolved shared-slot holder ("github" | "pullRequests" | "issues") so
+  // Select only the resolved shared-slot holder ("github" | "pullRequests" | "issues" | "machines") so
   // switching between Chats, GitHub, Usage, and Settings does not re-render every layout consumer.
   const holder =
     useWorkspaceTabsSelector((state) =>

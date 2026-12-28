@@ -126,7 +126,7 @@ function SectionNavigationRow(props: {
 
 /**
  * Reusable tablet sidebar for top-level destinations that publish section navigation
- * (GitHub, Usage, Workflows). Keeps the header flush with adjacent split panes.
+ * (GitHub, Machines, Usage, Workflows). Keeps the header flush with adjacent split panes.
  */
 export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionTab }) {
   const gt = useGT();
@@ -158,7 +158,9 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
 
   const sectionContent = (
     <>
-      {props.tab === "github" ? <GitHubSlotSwitcher active="github" /> : null}
+      {props.tab === "github" || props.tab === "machines" ? (
+        <GitHubSlotSwitcher active={props.tab} />
+      ) : null}
       {config && config.groups.length > 0 ? (
         config.groups.map((group) => {
           const selectedIndex = group.items.findIndex((item) => item.selected);

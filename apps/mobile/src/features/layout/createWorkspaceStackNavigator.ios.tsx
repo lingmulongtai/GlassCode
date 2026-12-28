@@ -118,11 +118,13 @@ const isPullRequestRoute = (route: Route) =>
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
 
-type SectionSidebarTab = Extract<WorkspaceTab, "github" | "usage" | "workflows">;
+type SectionSidebarTab = Extract<WorkspaceTab, "github" | "machines" | "usage" | "workflows">;
 
 function asSectionSidebarTab(tab: WorkspaceTab | undefined): SectionSidebarTab | null {
   if (!tab || !workspaceHasSectionSidebar(tab)) return null;
-  return tab === "github" || tab === "usage" || tab === "workflows" ? tab : null;
+  return tab === "github" || tab === "machines" || tab === "usage" || tab === "workflows"
+    ? tab
+    : null;
 }
 
 type SlotWorkspace = NonNullable<ReturnType<typeof useWorkspaceTabs>>;

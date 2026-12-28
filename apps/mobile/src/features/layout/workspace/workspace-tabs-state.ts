@@ -21,12 +21,15 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "github");
+  return (
+    settingsOpen ||
+    (tab !== "usage" && tab !== "workflows" && tab !== "github" && tab !== "machines")
+  );
 }
 
 /** Top-level destinations that keep a section-navigation sidebar open on Android split layouts. */
 export function workspaceHasSectionSidebar(tab: WorkspaceTab): boolean {
-  return tab === "github" || tab === "usage" || tab === "workflows";
+  return tab === "github" || tab === "machines" || tab === "usage" || tab === "workflows";
 }
 
 export interface WorkspaceTabState {
@@ -74,6 +77,7 @@ export function initialWorkspaceTabsState(
       github: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
+      machines: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
       settings: emptyTab(),
@@ -127,7 +131,9 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows" || tab === "github") return state;
+  if (tab === "usage" || tab === "workflows" || tab === "github" || tab === "machines") {
+    return state;
+  }
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {
