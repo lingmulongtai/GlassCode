@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- On-device server engine emits server-authored wire strings, errors, and provider metadata that stay English per docs/internals/14_i18n.md. */
+import { type BoardAction, type BoardSeat, type BoardState } from "@t3tools/contracts/agentBoard";
 import {
   AuthAccessTokenResult,
   AuthAccessTokenType,
@@ -130,6 +131,14 @@ import {
   type MobileLlmUsage,
 } from "./llmStreamClient";
 import { isTemporaryChatWorkspaceRoot } from "../threads/temporaryChat";
+import {
+  MobileHostBoardRuntime,
+  buildMobileHostBoardSystemPrompt,
+  sameBoardModelSelection,
+  type ExecuteBoardSeatTurnInput,
+  type ExecuteBoardSeatTurnResult,
+  type PreparedBoardSeatThread,
+} from "./mobileHostAgentBoard";
 import {
   createMobileHostOAuthRefresher,
   decodeBase64UrlBytes,
@@ -513,6 +522,7 @@ interface WsStreamSender {
 interface WsClientConnection {
   readonly clientId: string;
   readonly meta: MobileHostWsClientMeta;
+  readonly remoteBearerToken?: string | undefined;
   readonly streams: Map<string, WsStreamSender>;
   closed: boolean;
 }
@@ -546,6 +556,7 @@ interface WsTicketEntry {
   readonly expiresAtMs: number;
   readonly use: string | undefined;
   readonly isLoopback: boolean;
+  readonly remoteBearerToken?: string | undefined;
 }
 
 interface OAuthRateLimitBucket {
@@ -667,6 +678,7 @@ export class MobileHostEngine {
   readonly #oauthRateLimits = new Map<string, OAuthRateLimitBucket>();
   readonly #configPushSubscriptions = new Set<() => void>();
   readonly #unsubConfigStore: () => void;
+  readonly #boardRuntime: MobileHostBoardRuntime;
 
   #directEndpoints: ReadonlyArray<ServerDirectEndpoint> = [];
   #lastHostResourcesSnapshot: HostResourcesSnapshot | null = null;
@@ -683,6 +695,18 @@ export class MobileHostEngine {
     this.#now = options.now ?? (() => Date.now());
     this.#getNetworkInfo = options.getNetworkInfo;
     this.#getServerStatus = options.getServerStatus;
+    if (this.store.pauseUnfinishedAgentBoards(this.#now())) {
+      void this.store.save().catch(() => undefined);
+    }
+    this.#boardRuntime = new MobileHostBoardRuntime({
+      store: this.store,
+      now: this.#now,
+      prepareSeatThread: (input) => this.#prepareBoardSeatThread(input),
+      executeSeatTurn: (input) => this.#executeBoardSeatTurn(input),
+      abortThreadTurn: (threadId, reason) => {
+        this.#abortActiveTurn(threadId, reason);
+      },
+    });
     this.#unsubConfigStore = this.store.subscribeConfig(() => {
       this.#syncSystemMonitorPollingForPowerState();
       this.#broadcastConfigUpdate();
@@ -704,7 +728,15 @@ export class MobileHostEngine {
   }
 
   hasActiveOrQueuedTurns(): boolean {
-    return this.store.countActiveRuns() > 0 || this.#pendingMessages.size > 0;
+    return (
+      this.store.countActiveRuns() > 0 ||
+      this.#pendingMessages.size > 0 ||
+      this.#boardRuntime.hasActiveWorkers()
+    );
+  }
+
+  waitForAgentBoard(boardId?: string): Promise<void> {
+    return this.#boardRuntime.waitForBoard(boardId);
   }
 
   #syncSystemMonitorPollingForPowerState(): void {
@@ -820,6 +852,7 @@ export class MobileHostEngine {
   dispose(): void {
     this.#disposed = true;
     this.#unsubConfigStore();
+    this.#boardRuntime.dispose();
     for (const session of this.#virtualTerminals.values()) {
       session.closed = true;
       this.#stopVirtualTerminalPolling(session);
@@ -1194,27 +1227,33 @@ export class MobileHostEngine {
     use: string | undefined,
     isLoopback: boolean,
     ttlMs = use === "media" ? MEDIA_TICKET_TTL_MS : WS_TICKET_TTL_MS,
+    remoteBearerToken?: string | undefined,
   ): { readonly ticket: string; readonly expiresAt: DateTime.Utc } {
     this.#pruneExpiredTickets();
     const ticket = `wst_${generateMobileHostSecretToken(24)}`;
     const expiresAtMs = this.#now() + ttlMs;
-    this.#wsTickets.set(ticket, { expiresAtMs, use, isLoopback });
+    this.#wsTickets.set(ticket, {
+      expiresAtMs,
+      use,
+      isLoopback,
+      ...(!isLoopback && remoteBearerToken !== undefined ? { remoteBearerToken } : {}),
+    });
     return {
       ticket,
       expiresAt: nowDateTimeUtc(expiresAtMs),
     };
   }
 
-  #validateWsTicket(
+  #resolveValidatedWsTicket(
     ticket: string | null | undefined,
     options: {
       readonly consume: boolean;
       readonly requiredUse?: "media" | "rpc" | undefined;
     },
-  ): boolean {
-    if (!ticket) return false;
+  ): WsTicketEntry | null {
+    if (!ticket) return null;
     const trimmed = ticket.trim();
-    if (!trimmed) return false;
+    if (!trimmed) return null;
     this.#pruneExpiredTickets();
     const now = this.#now();
     let matchedKey: string | undefined;
@@ -1225,21 +1264,39 @@ export class MobileHostEngine {
         matchedEntry = entry;
       }
     }
-    if (!matchedEntry || matchedKey === undefined) return false;
+    if (!matchedEntry || matchedKey === undefined) return null;
     if (matchedEntry.expiresAtMs <= now) {
       this.#wsTickets.delete(matchedKey);
-      return false;
+      return null;
+    }
+    if (
+      !matchedEntry.isLoopback &&
+      matchedEntry.remoteBearerToken !== undefined &&
+      !this.#isValidAccessToken(matchedEntry.remoteBearerToken, false)
+    ) {
+      this.#wsTickets.delete(matchedKey);
+      return null;
     }
     if (options.requiredUse === "media" && matchedEntry.use !== "media") {
-      return false;
+      return null;
     }
     if (options.requiredUse === "rpc" && matchedEntry.use === "media") {
-      return false;
+      return null;
     }
     if (options.consume && matchedEntry.use !== "media") {
       this.#wsTickets.delete(matchedKey);
     }
-    return true;
+    return matchedEntry;
+  }
+
+  #validateWsTicket(
+    ticket: string | null | undefined,
+    options: {
+      readonly consume: boolean;
+      readonly requiredUse?: "media" | "rpc" | undefined;
+    },
+  ): boolean {
+    return this.#resolveValidatedWsTicket(ticket, options) !== null;
   }
 
   #pruneExpiredTickets(): void {
@@ -1383,7 +1440,13 @@ export class MobileHostEngine {
         path === "/api/auth/websocket-ticket"
           ? undefined
           : path.slice("/api/auth/websocket-ticket/".length);
-      const issued = this.#issueWsTicket(use, isLoopback);
+      const bearerToken = this.#extractBearerToken(headers);
+      const issued = this.#issueWsTicket(
+        use,
+        isLoopback,
+        undefined,
+        !isLoopback ? bearerToken : undefined,
+      );
       return jsonResponse(
         200,
         encodeWsTicketJson({
@@ -1529,18 +1592,27 @@ export class MobileHostEngine {
     const wsTicket = query.get("wsTicket") ?? query.get("ticket");
     const isLoopback = meta.isLoopback === true;
 
-    const authorized =
-      this.#validateWsTicket(wsTicket, { consume: true, requiredUse: "rpc" }) ||
-      this.#isValidAccessToken(bearer, isLoopback);
+    const validatedTicket = this.#resolveValidatedWsTicket(wsTicket, {
+      consume: true,
+      requiredUse: "rpc",
+    });
+    const bearerAuthorized =
+      validatedTicket === null && this.#isValidAccessToken(bearer, isLoopback);
+    const authorized = validatedTicket !== null || bearerAuthorized;
 
     if (!authorized) {
       meta.close(4401, "Unauthorized");
       return false;
     }
 
+    const remoteBearerToken = !isLoopback
+      ? (validatedTicket?.remoteBearerToken ?? (bearerAuthorized ? bearer?.trim() : undefined))
+      : undefined;
+
     this.#wsClients.set(clientId, {
       clientId,
       meta,
+      ...(remoteBearerToken !== undefined ? { remoteBearerToken } : {}),
       streams: new Map(),
       closed: false,
     });
@@ -1790,6 +1862,34 @@ export class MobileHostEngine {
           exit: encodeUnknownExitJson(Exit.die(`Unknown RPC tag: ${tag}`)),
         });
       }
+      return;
+    }
+
+    if (
+      client.closed ||
+      (client.meta.isLoopback !== true &&
+        client.remoteBearerToken !== undefined &&
+        !this.#isValidAccessToken(client.remoteBearerToken, false))
+    ) {
+      if (!isNotification) {
+        const authErr = new EnvironmentAuthorizationError({
+          message: "Authentication required.",
+          requiredScope: "orchestration:operate",
+        });
+        let encodedExit: unknown;
+        try {
+          encodedExit = codec.encodeExit(Exit.fail(authErr));
+        } catch {
+          encodedExit = encodeUnknownExitJson(Exit.die("Authentication required."));
+        }
+        this.#sendFrame(client, {
+          _tag: "Exit",
+          requestId,
+          exit: encodedExit,
+        });
+      }
+      this.handleWsClose(client.clientId);
+      client.meta.close(4401, "Unauthorized");
       return;
     }
 
@@ -2509,6 +2609,10 @@ export class MobileHostEngine {
         const input = payload as { readonly threadId: ThreadId };
         this.#abortActiveTurn(input.threadId, "Force stopped by user");
         return Exit.succeed({ outcome: "killed", sharedWithThreadIds: [] });
+      }
+
+      case WS_METHODS.agentBoardCommand: {
+        return this.#boardRuntime.command(payload as BoardAction);
       }
 
       default:
@@ -4860,6 +4964,645 @@ export class MobileHostEngine {
         });
       }
       await this.store.save().catch(() => undefined);
+    }
+  }
+
+  #prepareBoardSeatThread(input: {
+    readonly board: BoardState;
+    readonly seat: BoardSeat;
+  }): PreparedBoardSeatThread {
+    const { board, seat } = input;
+    const previousPost = [...board.posts].reverse().find((post) => post.author === seat.id);
+    const existingRecord =
+      previousPost?.threadId !== undefined &&
+      sameBoardModelSelection(previousPost.modelSelection, seat.modelSelection)
+        ? this.store.getThreadRecord(previousPost.threadId)
+        : undefined;
+
+    if (existingRecord) {
+      const priorTurn = this.#activeTurns.get(existingRecord.thread.id)?.completion;
+      if (
+        existingRecord.thread.modelSelection.instanceId !== seat.modelSelection.instanceId ||
+        existingRecord.thread.modelSelection.model !== seat.modelSelection.model
+      ) {
+        existingRecord.thread = {
+          ...existingRecord.thread,
+          providerInstanceId: seat.modelSelection.instanceId,
+          modelSelection: seat.modelSelection,
+          updatedAt: this.store.getNowUtc(),
+        };
+      }
+      return {
+        threadId: existingRecord.thread.id,
+        reusedExistingThread: true,
+        ...(priorTurn !== undefined ? { waitForPriorTurn: priorTurn } : {}),
+      };
+    }
+
+    const created = this.store.createThread({
+      projectId: board.config.projectId,
+      title: `@${seat.id} · ${deriveThreadTitleFromPrompt(board.config.goal)}`,
+      titleRenamed: true,
+      modelSelection: seat.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "server",
+    });
+
+    return {
+      threadId: created.record.thread.id,
+      reusedExistingThread: false,
+    };
+  }
+
+  async #executeBoardSeatTurn(
+    input: ExecuteBoardSeatTurnInput,
+  ): Promise<ExecuteBoardSeatTurnResult> {
+    const { boardId, threadId, seat, prompt, abortController, onCheckDeadline } = input;
+    const record = this.store.getThreadRecord(threadId);
+    if (!record) {
+      throw new Error(`Board seat thread ${threadId} was not found.`);
+    }
+
+    if (
+      record.thread.modelSelection.instanceId !== seat.modelSelection.instanceId ||
+      record.thread.modelSelection.model !== seat.modelSelection.model
+    ) {
+      record.thread = {
+        ...record.thread,
+        providerInstanceId: seat.modelSelection.instanceId,
+        modelSelection: seat.modelSelection,
+        updatedAt: this.store.getNowUtc(),
+      };
+    }
+
+    const now = this.store.getNowUtc();
+    const runId = this.#ids.runId();
+    const nodeId = this.#ids.nodeId();
+    const providerThreadId = record.thread.activeProviderThreadId ?? this.#ids.providerThreadId();
+    const providerTurnId = this.#ids.providerTurnId();
+    const messageId = this.#ids.messageId();
+    const runOrdinal = record.runs.length + 1;
+
+    let run: OrchestrationV2Run = {
+      id: runId,
+      threadId: record.thread.id,
+      ordinal: runOrdinal,
+      providerInstanceId: record.thread.modelSelection.instanceId,
+      modelSelection: record.thread.modelSelection,
+      providerThreadId,
+      userMessageId: messageId,
+      rootNodeId: nodeId,
+      activeAttemptId: null,
+      status: "running",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    record.runs.push(run);
+
+    let providerTurn: OrchestrationV2ProviderTurn = {
+      id: providerTurnId,
+      providerThreadId,
+      nodeId,
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal: runOrdinal,
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+      model: record.thread.modelSelection.model,
+    };
+    record.providerTurns.push(providerTurn);
+
+    const userMessage: OrchestrationV2ConversationMessage = {
+      id: messageId,
+      threadId: record.thread.id,
+      runId,
+      nodeId,
+      role: "user",
+      text: prompt,
+      attachments: [],
+      streaming: false,
+      createdBy: "system",
+      creationSource: "server",
+      createdAt: now,
+      updatedAt: now,
+    };
+    record.messages.push(userMessage);
+
+    const userItem: OrchestrationV2TurnItem = {
+      type: "user_message",
+      id: this.#ids.turnItemId(),
+      threadId: record.thread.id,
+      runId,
+      nodeId,
+      providerThreadId,
+      providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: record.nextOrdinal++,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      createdBy: "system",
+      creationSource: "server",
+      messageId,
+      inputIntent: "turn_start",
+      text: prompt,
+      attachments: [],
+    };
+    record.turnItems.push(userItem);
+
+    const userLlmMessage: MobileLlmMessage = {
+      role: "user",
+      content: [{ type: "text", text: prompt }],
+    };
+    record.llmMessages.push(userLlmMessage);
+
+    record.thread = {
+      ...record.thread,
+      activeProviderThreadId: providerThreadId,
+      updatedAt: now,
+    };
+
+    this.store.emitThreadDomainEvent(
+      record,
+      {
+        id: this.#ids.eventId(),
+        threadId: record.thread.id,
+        runId,
+        type: "run.created",
+        payload: run,
+        occurredAt: now,
+      },
+      { updateShell: false },
+    );
+    this.store.emitThreadDomainEvent(
+      record,
+      {
+        id: this.#ids.eventId(),
+        threadId: record.thread.id,
+        runId,
+        type: "message.updated",
+        payload: userMessage,
+        occurredAt: now,
+      },
+      { updateShell: false },
+    );
+    this.store.emitThreadDomainEvent(record, {
+      id: this.#ids.eventId(),
+      threadId: record.thread.id,
+      runId,
+      type: "turn-item.updated",
+      payload: userItem,
+      occurredAt: now,
+    });
+
+    const replaceRun = (next: OrchestrationV2Run) => {
+      run = next;
+      const idx = record.runs.findIndex((candidate) => candidate.id === next.id);
+      if (idx >= 0) record.runs[idx] = next;
+      const updatedAt = this.store.getNowUtc();
+      record.thread = { ...record.thread, updatedAt };
+      this.store.emitThreadDomainEvent(record, {
+        id: this.#ids.eventId(),
+        threadId: record.thread.id,
+        runId: next.id,
+        type: "run.updated",
+        payload: next,
+        occurredAt: updatedAt,
+      });
+    };
+
+    const replaceProviderTurn = (next: OrchestrationV2ProviderTurn) => {
+      providerTurn = next;
+      const idx = record.providerTurns.findIndex((candidate) => candidate.id === next.id);
+      if (idx >= 0) record.providerTurns[idx] = next;
+      this.store.emitThreadDomainEvent(
+        record,
+        {
+          id: this.#ids.eventId(),
+          threadId: record.thread.id,
+          runId: run.id,
+          type: "provider-turn.updated",
+          payload: next,
+          occurredAt: this.store.getNowUtc(),
+        },
+        { updateShell: false },
+      );
+    };
+
+    const upsertTurnItem = (item: OrchestrationV2TurnItem, updateShell = false) => {
+      const idx = record.turnItems.findIndex((candidate) => candidate.id === item.id);
+      if (idx >= 0) record.turnItems[idx] = item;
+      else record.turnItems.push(item);
+      this.store.emitThreadDomainEvent(
+        record,
+        {
+          id: this.#ids.eventId(),
+          threadId: record.thread.id,
+          runId: run.id,
+          type: "turn-item.updated",
+          payload: item,
+          occurredAt: item.updatedAt,
+        },
+        { updateShell },
+      );
+    };
+
+    const upsertMessage = (message: OrchestrationV2ConversationMessage, updateShell = false) => {
+      const idx = record.messages.findIndex((candidate) => candidate.id === message.id);
+      if (idx >= 0) record.messages[idx] = message;
+      else record.messages.push(message);
+      this.store.emitThreadDomainEvent(
+        record,
+        {
+          id: this.#ids.eventId(),
+          threadId: record.thread.id,
+          runId: run.id,
+          type: "message.updated",
+          payload: message,
+          occurredAt: message.updatedAt,
+        },
+        { updateShell },
+      );
+    };
+
+    const rollbackPendingUserPrompt = () => {
+      if (record.llmMessages.at(-1) === userLlmMessage) {
+        record.llmMessages.pop();
+      }
+    };
+
+    let resolveCompletion!: () => void;
+    const completion = new Promise<void>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    const control: ActiveTurnControl = {
+      runId,
+      abortController,
+      completion,
+      suppressQueueDrain: true,
+    };
+    this.#activeTurns.set(record.thread.id, control);
+
+    let assistantMessage: OrchestrationV2ConversationMessage | null = null;
+    let assistantItem: Extract<
+      OrchestrationV2TurnItem,
+      { readonly type: "assistant_message" }
+    > | null = null;
+    let streamedText = "";
+
+    const finalizeAbortedBubble = (at: DateTime.Utc) => {
+      if (assistantMessage) {
+        upsertMessage(
+          {
+            ...assistantMessage,
+            streaming: false,
+            updatedAt: at,
+          },
+          false,
+        );
+      }
+      if (assistantItem) {
+        upsertTurnItem(
+          {
+            ...assistantItem,
+            streaming: false,
+            status: "cancelled",
+            completedAt: at,
+            updatedAt: at,
+          },
+          false,
+        );
+      }
+    };
+
+    try {
+      const latestConfig = this.store.config;
+      const providerId = parseMobileHostProviderInstanceId(seat.modelSelection.instanceId);
+      if (providerId === null)
+        throw new Error("Choose an available on-device provider for this seat.");
+      const model = seat.modelSelection.model;
+      const providerConfig = latestConfig.providers[providerId];
+
+      if (!isMobileHostProviderConfigured(providerConfig)) {
+        throw new Error(
+          `${MOBILE_HOST_PROVIDER_META[providerId].displayName} is not configured. Connect a subscription or add an API key in This device settings.`,
+        );
+      }
+
+      const board = this.store
+        .getAgentBoardSnapshot()
+        .boards.find((candidate) => candidate.id === boardId);
+      const threadProject =
+        (board ? this.store.getProject(board.config.projectId) : undefined) ??
+        this.store.getProject(record.thread.projectId);
+      const isTemporaryChat = isTemporaryChatWorkspaceRoot(threadProject?.workspaceRoot);
+
+      const systemPrompt = buildMobileHostBoardSystemPrompt({
+        deviceName: latestConfig.deviceName,
+        platform: latestConfig.platform,
+        seat,
+        customInstructions: latestConfig.customInstructions,
+        isTemporaryChat,
+      });
+
+      const ensureAssistantBubble = (at: DateTime.Utc) => {
+        if (assistantMessage && assistantItem) return;
+        const nextMsgId = this.#ids.messageId();
+        const nextItemId = this.#ids.turnItemId();
+        assistantMessage = {
+          id: nextMsgId,
+          threadId: record.thread.id,
+          runId: run.id,
+          nodeId,
+          role: "assistant",
+          text: "",
+          attachments: [],
+          streaming: true,
+          createdBy: "agent",
+          creationSource: "server",
+          createdAt: at,
+          updatedAt: at,
+        };
+        assistantItem = {
+          type: "assistant_message",
+          id: nextItemId,
+          threadId: record.thread.id,
+          runId: run.id,
+          nodeId,
+          providerThreadId,
+          providerTurnId: providerTurn.id,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: record.nextOrdinal++,
+          status: "running",
+          title: null,
+          startedAt: at,
+          completedAt: null,
+          updatedAt: at,
+          messageId: nextMsgId,
+          text: "",
+          streaming: true,
+        };
+        upsertMessage(assistantMessage, false);
+        upsertTurnItem(assistantItem, false);
+      };
+
+      let resolvedAuth = await this.resolveProviderAuth(providerId, {
+        signal: abortController.signal,
+      });
+
+      const ensureCopilotModelEnabled = async (token: string, baseUrl: string | undefined) => {
+        if (providerId !== "copilot" || !token) return;
+        const resolvedBaseUrl = baseUrl || MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl;
+        const cacheKey = `${resolvedBaseUrl}\0${model}`;
+        if (this.#enabledCopilotModels.has(cacheKey)) return;
+        this.#enabledCopilotModels.add(cacheKey);
+        await enableGitHubCopilotModelPolicy(token, model, resolvedBaseUrl, {
+          fetchFn: this.#fetchFn,
+          signal: abortController.signal,
+        }).catch(() => false);
+      };
+
+      let hasOutput = false;
+      const invokeCompletion = (auth: {
+        readonly authMode: MobileHostAuthMode;
+        readonly token: string;
+        readonly baseUrl: string | undefined;
+        readonly accountId?: string | undefined;
+      }) => {
+        const latestProviderCfg = this.store.config.providers[providerId];
+        const matchedPreset = resolveMobileHostProviderModels(latestProviderCfg).find(
+          (preset) => preset.slug === model,
+        );
+        return streamMobileLlmCompletion({
+          provider: providerId,
+          authMode: auth.authMode,
+          apiKey: auth.token,
+          baseUrl: auth.baseUrl,
+          ...(auth.accountId !== undefined ? { oauthAccountId: auth.accountId } : {}),
+          model,
+          ...(matchedPreset?.supportedEndpoints !== undefined
+            ? { supportedEndpoints: matchedPreset.supportedEndpoints }
+            : {}),
+          systemPrompt,
+          messages: this.#prepareMessagesForProvider(record.llmMessages, providerId),
+          signal: abortController.signal,
+          ...(this.#fetchFn !== undefined ? { fetchFn: this.#fetchFn } : {}),
+          onTextDelta: (delta) => {
+            if (!delta || abortController.signal.aborted) return;
+            if (onCheckDeadline()) return;
+            hasOutput = true;
+            const at = this.store.getNowUtc();
+            ensureAssistantBubble(at);
+            const offset = streamedText.length;
+            streamedText += delta;
+            assistantMessage = { ...assistantMessage!, text: streamedText, updatedAt: at };
+            assistantItem = { ...assistantItem!, text: streamedText, updatedAt: at };
+            const msgIdx = record.messages.findIndex(
+              (candidate) => candidate.id === assistantMessage!.id,
+            );
+            if (msgIdx >= 0) record.messages[msgIdx] = assistantMessage;
+            const itemIdx = record.turnItems.findIndex(
+              (candidate) => candidate.id === assistantItem!.id,
+            );
+            if (itemIdx >= 0) record.turnItems[itemIdx] = assistantItem;
+            this.store.emitTextDelta({
+              threadId: record.thread.id,
+              messageId: assistantMessage.id,
+              itemId: assistantItem.id,
+              offset,
+              chunk: delta,
+              occurredAt: at,
+            });
+          },
+        });
+      };
+
+      await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
+
+      let result: Awaited<ReturnType<typeof streamMobileLlmCompletion>>;
+      try {
+        result = await invokeCompletion(resolvedAuth);
+      } catch (caught) {
+        const latestProviderCfg = this.store.config.providers[providerId];
+        if (
+          !abortController.signal.aborted &&
+          !hasOutput &&
+          resolvedAuth.authMode === "oauth" &&
+          latestProviderCfg.oauth?.refreshToken &&
+          isUnauthorizedProviderError(caught)
+        ) {
+          resolvedAuth = await this.resolveProviderAuth(providerId, {
+            signal: abortController.signal,
+            forceRefresh: true,
+          });
+          if (providerId === "copilot") {
+            const resolvedBaseUrl =
+              resolvedAuth.baseUrl || MOBILE_HOST_PROVIDER_META.copilot.defaultBaseUrl;
+            this.#enabledCopilotModels.delete(`${resolvedBaseUrl}\0${model}`);
+            await ensureCopilotModelEnabled(resolvedAuth.token, resolvedAuth.baseUrl);
+          }
+          result = await invokeCompletion(resolvedAuth);
+        } else {
+          throw caught;
+        }
+      }
+
+      if (abortController.signal.aborted || onCheckDeadline()) {
+        rollbackPendingUserPrompt();
+        const endAt = this.store.getNowUtc();
+        finalizeAbortedBubble(endAt);
+        replaceProviderTurn({
+          ...providerTurn,
+          status: "interrupted",
+          completedAt: endAt,
+        });
+        replaceRun({
+          ...run,
+          status: "interrupted",
+          completedAt: endAt,
+        });
+        return { text: "" };
+      }
+
+      let usedTokens: number | undefined;
+      if (result.usage) {
+        const rawTotal =
+          result.usage.totalTokens > 0
+            ? result.usage.totalTokens
+            : result.usage.inputTokens + result.usage.outputTokens;
+        usedTokens = Math.max(0, Math.round(rawTotal));
+        replaceProviderTurn({
+          ...providerTurn,
+          tokenUsage: {
+            usedTokens,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            ...(result.usage.cachedInputTokens !== undefined && result.usage.cachedInputTokens > 0
+              ? { cachedInputTokens: result.usage.cachedInputTokens }
+              : {}),
+            updatedAt: new Date(this.#now()).toISOString(),
+          },
+        });
+      }
+
+      const endAt = this.store.getNowUtc();
+      const finalText = result.text || streamedText;
+      if (finalText.length > 0) {
+        ensureAssistantBubble(endAt);
+        assistantMessage = {
+          ...assistantMessage!,
+          text: finalText,
+          streaming: false,
+          updatedAt: endAt,
+        };
+        assistantItem = {
+          ...assistantItem!,
+          text: finalText,
+          streaming: false,
+          status: "completed",
+          completedAt: endAt,
+          updatedAt: endAt,
+        };
+        upsertMessage(assistantMessage, false);
+        upsertTurnItem(assistantItem, true);
+        record.llmMessages.push({
+          role: "assistant",
+          text: finalText,
+          ...(result.reasoningContent !== undefined
+            ? { reasoningContent: result.reasoningContent }
+            : {}),
+        });
+      } else {
+        rollbackPendingUserPrompt();
+      }
+
+      replaceProviderTurn({
+        ...providerTurn,
+        status: "completed",
+        completedAt: endAt,
+      });
+      replaceRun({
+        ...run,
+        status: "completed",
+        completedAt: endAt,
+      });
+      this.#lastError = null;
+      return {
+        text: finalText,
+        ...(usedTokens !== undefined && usedTokens > 0 ? { tokens: usedTokens } : {}),
+      };
+    } catch (error) {
+      rollbackPendingUserPrompt();
+      const endAt = this.store.getNowUtc();
+      if (abortController.signal.aborted) {
+        finalizeAbortedBubble(endAt);
+        replaceProviderTurn({
+          ...providerTurn,
+          status: "interrupted",
+          completedAt: endAt,
+        });
+        replaceRun({
+          ...run,
+          status: "interrupted",
+          completedAt: endAt,
+        });
+        return { text: "" };
+      }
+
+      const errorMessage = (error instanceof Error ? error.message : String(error)).slice(0, 4000);
+      this.#lastError = errorMessage;
+      finalizeAbortedBubble(endAt);
+      const errorItem: Extract<OrchestrationV2TurnItem, { readonly type: "error" }> = {
+        type: "error",
+        id: this.#ids.turnItemId(),
+        threadId: record.thread.id,
+        runId: run.id,
+        nodeId,
+        providerThreadId,
+        providerTurnId: providerTurn.id,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: record.nextOrdinal++,
+        status: "failed",
+        title: "Mobile Host Error",
+        startedAt: endAt,
+        completedAt: endAt,
+        updatedAt: endAt,
+        failure: {
+          class: "provider_error",
+          message: errorMessage || "On-device provider error.",
+          code: null,
+          retryable: true,
+        },
+      };
+      upsertTurnItem(errorItem, false);
+      replaceProviderTurn({
+        ...providerTurn,
+        status: "failed",
+        completedAt: endAt,
+      });
+      replaceRun({
+        ...run,
+        status: "failed",
+        completedAt: endAt,
+      });
+      throw error;
+    } finally {
+      const current = this.#activeTurns.get(record.thread.id);
+      if (current?.runId === runId) {
+        this.#activeTurns.delete(record.thread.id);
+      }
+      resolveCompletion();
     }
   }
 

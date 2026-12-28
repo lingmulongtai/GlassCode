@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Server-authored default workspace/thread titles stay English per docs/internals/14_i18n.md. */
+import { BoardSnapshot, BoardState } from "@t3tools/contracts/agentBoard";
 import {
   CommandId,
   EventId,
@@ -45,6 +46,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import type { MobileLlmMessage } from "./llmStreamClient";
+import { recoverPersistedAgentBoards } from "./mobileHostAgentBoard";
 import {
   MAX_MOBILE_HOST_CUSTOM_INSTRUCTIONS_LENGTH,
   MAX_MOBILE_HOST_MEMORY_ENTRIES,
@@ -213,6 +215,7 @@ interface PersistedStateFile {
   readonly projects: ReadonlyArray<unknown>;
   readonly threads: ReadonlyArray<PersistedThreadPayload>;
   readonly environmentIcon?: ServerSettings["environmentIcon"] | undefined;
+  readonly agentBoards?: unknown | undefined;
 }
 
 interface PersistedPublicConfigFile {
@@ -360,6 +363,8 @@ const providerTurnCodec = Schema.toCodecJson(OrchestrationV2ProviderTurn);
 const runtimeRequestCodec = Schema.toCodecJson(OrchestrationV2RuntimeRequest);
 const messageCodec = Schema.toCodecJson(OrchestrationV2ConversationMessage);
 const turnItemCodec = Schema.toCodecJson(OrchestrationV2TurnItem);
+const boardSnapshotCodec = Schema.toCodecJson(BoardSnapshot);
+const boardStateCodec = Schema.toCodecJson(BoardState);
 
 export type MobileHostShellListener = (item: OrchestrationV2ShellStreamItem) => void;
 export type MobileHostThreadListener = (item: OrchestrationV2ThreadStreamItem) => void;
@@ -428,6 +433,7 @@ export class MobileHostStore {
   readonly #screenshotsByToolItemId = new Map<string, string>();
   readonly #attachments = new Map<string, StoredChatAttachmentAsset>();
   readonly #remoteAccessTokens = new Set<string>();
+  #agentBoards: BoardSnapshot = { boards: [] };
 
   #saveInFlight: Promise<void> | null = null;
   readonly #savePendingWaiters: Array<{
@@ -690,6 +696,32 @@ export class MobileHostStore {
             }
           }
         }
+        if (parsed.agentBoards !== undefined) {
+          let decodedBoards: BoardSnapshot = { boards: [] };
+          try {
+            decodedBoards = Schema.decodeUnknownSync(boardSnapshotCodec)(parsed.agentBoards);
+          } catch {
+            if (
+              typeof parsed.agentBoards === "object" &&
+              parsed.agentBoards !== null &&
+              Array.isArray((parsed.agentBoards as { readonly boards?: unknown }).boards)
+            ) {
+              const decodeBoard = Schema.decodeUnknownSync(boardStateCodec);
+              const validBoards: Array<BoardState> = [];
+              for (const rawBoard of (
+                parsed.agentBoards as { readonly boards: ReadonlyArray<unknown> }
+              ).boards) {
+                try {
+                  validBoards.push(decodeBoard(rawBoard));
+                } catch {
+                  // Skip any corrupt board entry without losing remaining boards.
+                }
+              }
+              decodedBoards = { boards: validBoards };
+            }
+          }
+          this.#agentBoards = recoverPersistedAgentBoards(decodedBoards, this.#now()).snapshot;
+        }
       } catch {
         // Ignore malformed state JSON.
       }
@@ -804,6 +836,7 @@ export class MobileHostStore {
     const encodeRuntimeRequest = Schema.encodeSync(runtimeRequestCodec);
     const encodeMessage = Schema.encodeSync(messageCodec);
     const encodeTurnItem = Schema.encodeSync(turnItemCodec);
+    const encodeBoardSnapshot = Schema.encodeSync(boardSnapshotCodec);
 
     const serializedThreads: Array<PersistedThreadPayload> = [];
     for (const record of this.#threads.values()) {
@@ -826,6 +859,7 @@ export class MobileHostStore {
       projects: [...this.#projects.values()],
       threads: serializedThreads,
       environmentIcon: this.#serverSettings.environmentIcon,
+      agentBoards: encodeBoardSnapshot(this.#agentBoards),
     };
 
     await Promise.all(secretOps);
@@ -857,6 +891,23 @@ export class MobileHostStore {
     const count = this.#remoteAccessTokens.size;
     this.#remoteAccessTokens.clear();
     return count;
+  }
+
+  getAgentBoardSnapshot(): BoardSnapshot {
+    return this.#agentBoards;
+  }
+
+  setAgentBoardSnapshot(snapshot: BoardSnapshot): BoardSnapshot {
+    this.#agentBoards = snapshot;
+    return this.#agentBoards;
+  }
+
+  pauseUnfinishedAgentBoards(nowMs = this.#now()): boolean {
+    const recovered = recoverPersistedAgentBoards(this.#agentBoards, nowMs);
+    if (recovered.changed) {
+      this.#agentBoards = recovered.snapshot;
+    }
+    return recovered.changed;
   }
 
   updateConfig(updater: (current: MobileHostConfig) => MobileHostConfig): MobileHostConfig {
