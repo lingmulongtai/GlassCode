@@ -1,4 +1,7 @@
-import { registerAgentBoardRuntime } from "@t3tools/client-runtime/state/agent-board";
+import {
+  registerAgentBoardFallbackStorage,
+  registerAgentBoardRuntime,
+} from "@t3tools/client-runtime/state/agent-board";
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
@@ -15,6 +18,7 @@ import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
+import { mobileAgentBoardFallbackStorage } from "../state/agent-board-fallback-storage";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
 
@@ -88,4 +92,5 @@ export const connectionAtomRuntime: Atom.AtomRuntime<
   layer: layerConnection,
 });
 
+registerAgentBoardFallbackStorage(mobileAgentBoardFallbackStorage);
 registerAgentBoardRuntime(connectionAtomRuntime);

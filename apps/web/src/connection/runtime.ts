@@ -1,4 +1,7 @@
-import { registerAgentBoardRuntime } from "@t3tools/client-runtime/state/agent-board";
+import {
+  registerAgentBoardFallbackStorage,
+  registerAgentBoardRuntime,
+} from "@t3tools/client-runtime/state/agent-board";
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
@@ -18,6 +21,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
+import { browserAgentBoardFallbackStorage } from "./agentBoardFallbackStorage";
 import * as ConnectionPlatform from "./platform";
 
 /** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
@@ -98,4 +102,5 @@ export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Error<ConnectionLayerSource>
 > = Atom.runtime(layerForPage);
 
+registerAgentBoardFallbackStorage(browserAgentBoardFallbackStorage);
 registerAgentBoardRuntime(connectionAtomRuntime);

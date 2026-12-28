@@ -1,5 +1,6 @@
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { Persistence } from "@t3tools/client-runtime/platform";
+import { clearAgentBoardFallbackEnvironment } from "@t3tools/client-runtime/state/agent-board";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,7 @@ export const layer = Layer.succeed(
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),
+          Effect.ignore(clearAgentBoardFallbackEnvironment(environmentId)),
         ],
         { concurrency: "unbounded", discard: true },
       );
