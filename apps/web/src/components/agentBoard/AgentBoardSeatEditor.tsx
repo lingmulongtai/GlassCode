@@ -282,6 +282,7 @@ export function AgentBoardSeatEditor({
                     {activeEntry && seat.modelSelection.model ? (
                       <TraitsPicker
                         provider={activeEntry.driverKind}
+                        instanceId={seat.modelSelection.instanceId}
                         models={activeEntry.models}
                         model={seat.modelSelection.model}
                         modelOptions={seat.modelSelection.options ?? []}

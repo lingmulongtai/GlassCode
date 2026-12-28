@@ -133,15 +133,17 @@ export function AgentBoardPlannerPanel({
               min={MIN_BOARD_TURNS}
               max={MAX_BOARD_TURNS}
               disabled={readOnly}
-              value={String(draft.maxTurns)}
+              value={draft.maxTurns > 0 ? String(draft.maxTurns) : ""}
               onChange={(event) => {
-                const value = Number(event.currentTarget.value);
+                const raw = event.currentTarget.value.trim();
+                if (raw === "") {
+                  onPatchDraft({ maxTurns: 0 });
+                  return;
+                }
+                const value = Number(raw);
                 if (Number.isFinite(value)) {
                   onPatchDraft({
-                    maxTurns: Math.max(
-                      MIN_BOARD_TURNS,
-                      Math.min(MAX_BOARD_TURNS, Math.round(value)),
-                    ),
+                    maxTurns: Math.min(MAX_BOARD_TURNS, Math.max(0, Math.round(value))),
                   });
                 }
               }}
@@ -162,7 +164,8 @@ export function AgentBoardPlannerPanel({
               disabled={readOnly}
               value={String(draft.reservePercent)}
               onChange={(event) => {
-                const value = Number(event.currentTarget.value);
+                const raw = event.currentTarget.value.trim();
+                const value = raw === "" ? 0 : Number(raw);
                 if (Number.isFinite(value)) {
                   onPatchDraft({
                     reservePercent: Math.max(0, Math.min(MAX_RESERVE_PERCENT, Math.round(value))),
@@ -189,6 +192,10 @@ export function AgentBoardPlannerPanel({
                   <Var>{formatCountdownMs(resolvedDeadlineMs - nowMs)}</Var> remaining
                 </T>
               </span>
+            </Badge>
+          ) : draft.deadlineMode !== "none" ? (
+            <Badge variant="warning" size="sm">
+              <T>Deadline reached</T>
             </Badge>
           ) : (
             <Badge variant="outline" size="sm">
@@ -333,13 +340,20 @@ export function AgentBoardPlannerPanel({
                 min={1}
                 max={10_080}
                 disabled={readOnly}
-                value={String(draft.deadlineDurationMinutes)}
+                value={
+                  draft.deadlineDurationMinutes > 0 ? String(draft.deadlineDurationMinutes) : ""
+                }
                 onChange={(event) => {
-                  const value = Number(event.currentTarget.value);
+                  const raw = event.currentTarget.value.trim();
+                  if (raw === "") {
+                    onPatchDraft({ fixedDeadlineMs: 0, deadlineDurationMinutes: 0 });
+                    return;
+                  }
+                  const value = Number(raw);
                   if (Number.isFinite(value)) {
                     onPatchDraft({
                       fixedDeadlineMs: 0,
-                      deadlineDurationMinutes: Math.max(1, Math.min(10_080, Math.round(value))),
+                      deadlineDurationMinutes: Math.max(0, Math.min(10_080, Math.round(value))),
                     });
                   }
                 }}

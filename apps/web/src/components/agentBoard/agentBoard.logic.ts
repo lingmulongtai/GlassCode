@@ -24,6 +24,7 @@ import {
 } from "@t3tools/shared/usageLimitEstimates";
 import {
   displayLimitWindows,
+  planUsageWindows,
   remainingPercent,
   type LimitPool,
   type LimitPoolWindow,
@@ -250,13 +251,25 @@ export function buildInitialBoardDraft(input: {
   };
 }
 
-export function boardConfigToDraft(config: BoardConfig, nowMs: number): BoardDraft {
+export function boardConfigToDraft(
+  config: BoardConfig,
+  nowMs: number,
+  liveSeatPools?: ReadonlyMap<string, ResolvedSeatPool>,
+): BoardDraft {
   const budgetOverrides: Record<string, SeatBudgetOverride> = {};
   for (const budget of config.budgets) {
-    budgetOverrides[budget.seatId] = {
-      remainingTokens: budget.remainingTokens,
-      estimate: budget.estimate,
-    };
+    const live = liveSeatPools?.get(budget.seatId);
+    const matchesLive =
+      live !== undefined &&
+      live.poolId === budget.pool &&
+      live.estimatedRemainingTokens !== null &&
+      Math.round(live.estimatedRemainingTokens) === budget.remainingTokens;
+    if (!matchesLive) {
+      budgetOverrides[budget.seatId] = {
+        remainingTokens: budget.remainingTokens,
+        estimate: budget.estimate,
+      };
+    }
   }
   const hasFutureDeadline = config.deadline > nowMs;
   const remainingMinutes = hasFutureDeadline
@@ -427,19 +440,55 @@ export function extractProviderResetOptions(
   const options: ProviderResetOption[] = [];
   for (const pool of pools) {
     const baseName = driverDisplayName(pool.driver);
-    for (const poolWindow of displayLimitWindows(pool)) {
+    const allWindows = displayLimitWindows(pool);
+    const hasCodexPlanWindows =
+      pool.driver === "codex" && allWindows.some((w) => w.id === "primary" || w.id === "secondary");
+    const hasClaudePlanWindows =
+      pool.driver === "claudeAgent" &&
+      allWindows.some((w) => w.id === "five_hour" || w.id === "seven_day");
+    const filteredWindows = allWindows.filter(
+      (w) =>
+        !(hasCodexPlanWindows && w.id === "individual") &&
+        !(hasClaudePlanWindows && w.id === "monthly_spend"),
+    );
+    for (const poolWindow of filteredWindows) {
+      const { familyKey, familyLabel } = poolFamilyForWindow(pool.driver, poolWindow);
+      const basePoolLabel = familyLabel ? `${baseName} · ${familyLabel}` : baseName;
+      if (pool.accounts.length > 1) {
+        for (const member of poolWindow.members) {
+          if (member.window.overageAllowed === true) continue;
+          const resetAt = member.window.resetsAt ? Date.parse(member.window.resetsAt) : Number.NaN;
+          if (!Number.isFinite(resetAt) || resetAt <= nowMs) continue;
+          const ids = member.account.instanceIds?.length
+            ? member.account.instanceIds
+            : member.account.namedBy
+              ? [member.account.namedBy.instanceId]
+              : [];
+          const poolId = boardAccountPool(pool.driver, familyKey, ids);
+          const accountSuffix = member.account.displayName ?? ids[0] ?? member.account.key;
+          options.push({
+            key: `${pool.driver}:${poolWindow.id}:${member.account.key}`,
+            driver: pool.driver,
+            poolId,
+            poolLabel: `${basePoolLabel} · ${accountSuffix}`,
+            windowId: poolWindow.id,
+            windowLabel: poolWindow.label,
+            resetsAtMs: resetAt,
+            remainingPercent: remainingPercent(member.window),
+          });
+        }
+        continue;
+      }
       const nextReset = poolWindow.resets
-        .filter((entry) => entry.at > nowMs)
+        .filter((entry) => entry.at > nowMs && entry.member.window.overageAllowed !== true)
         .toSorted((left, right) => left.at - right.at)[0];
       if (!nextReset) continue;
-      const { familyKey, familyLabel } = poolFamilyForWindow(pool.driver, poolWindow);
       const poolId = `${pool.driver}:${familyKey}`;
-      const poolLabel = familyLabel ? `${baseName} · ${familyLabel}` : baseName;
       options.push({
         key: `${pool.driver}:${poolWindow.id}`,
         driver: pool.driver,
         poolId,
-        poolLabel,
+        poolLabel: basePoolLabel,
         windowId: poolWindow.id,
         windowLabel: poolWindow.label,
         resetsAtMs: nextReset.at,
@@ -510,11 +559,15 @@ export function resolveSeatPool(input: {
   const { familyKey, familyLabel } = providerFamilyForModel(entry.driverKind, canonicalSlug);
   const baseName = driverDisplayName(entry.driverKind);
 
-  const poolLabel = familyLabel ? `${baseName} · ${familyLabel}` : baseName;
+  const basePoolLabel = familyLabel ? `${baseName} · ${familyLabel}` : baseName;
   const pool = input.pools.find((candidate) => candidate.driver === entry.driverKind);
   const owner = pool?.accounts.find(
     (a) => a.instanceIds?.includes(entry.instanceId) || a.namedBy?.instanceId === entry.instanceId,
   );
+  const poolLabel =
+    pool && pool.accounts.length > 1 && owner
+      ? `${basePoolLabel} · ${owner.displayName ?? entry.instanceId}`
+      : basePoolLabel;
   const poolId = boardAccountPool(
     entry.driverKind,
     familyKey,
@@ -532,8 +585,18 @@ export function resolveSeatPool(input: {
       blockedByWeekly: false,
     };
   }
-  const matchingWindows = displayLimitWindows(pool).filter((poolWindow) =>
-    windowMatchesUsageModel(entry.driverKind, poolWindow, canonicalSlug),
+  const allWindows = displayLimitWindows(pool);
+  const hasCodexPlanWindows =
+    entry.driverKind === "codex" &&
+    allWindows.some((w) => w.id === "primary" || w.id === "secondary");
+  const hasClaudePlanWindows =
+    entry.driverKind === "claudeAgent" &&
+    allWindows.some((w) => w.id === "five_hour" || w.id === "seven_day");
+  const matchingWindows = allWindows.filter(
+    (poolWindow) =>
+      !(hasCodexPlanWindows && poolWindow.id === "individual") &&
+      !(hasClaudePlanWindows && poolWindow.id === "monthly_spend") &&
+      windowMatchesUsageModel(entry.driverKind, poolWindow, canonicalSlug),
   );
   let minTokens: number | null = null;
   let limitingWindowLabel: string | null = null;
@@ -544,8 +607,10 @@ export function resolveSeatPool(input: {
     const member = poolWindow.members.find((m) => m.account.key === owner.key);
     if (!member || !windowMatchesUsageModel(entry.driverKind, member.window, canonicalSlug))
       continue;
+    if (member.window.overageAllowed === true) continue;
+    if (planUsageWindows(entry.driverKind, [member.window]).length === 0) continue;
     const windowPct = remainingPercent(member.window);
-    if (windowPct === 0) {
+    if ((member.window.usedPercent ?? 0) >= 100) {
       minTokens = 0;
       limitingWindowLabel = poolWindow.label;
     }
@@ -651,7 +716,10 @@ export function resolveDeadlineTimestamp(input: {
       return target;
     }
     case "duration": {
-      const mins = Math.max(1, Math.min(10_080, Math.round(draft.deadlineDurationMinutes)));
+      if (!Number.isFinite(draft.deadlineDurationMinutes) || draft.deadlineDurationMinutes < 1) {
+        return 0;
+      }
+      const mins = Math.min(10_080, Math.round(draft.deadlineDurationMinutes));
       return nowMs + mins * 60_000;
     }
     case "clock": {
@@ -699,6 +767,7 @@ function buildBoardBudgets(input: {
 export function computePoolForecasts(input: {
   readonly draft: BoardDraft;
   readonly activeBoard: BoardState | null;
+  readonly allBoards?: readonly BoardState[];
   readonly seatPools: ReadonlyMap<string, ResolvedSeatPool>;
   readonly trackRecords: ReadonlyMap<string, SeatTrackRecord>;
 }): readonly PoolForecast[] {
@@ -751,12 +820,34 @@ export function computePoolForecasts(input: {
   }
 
   const reserveRatio = Math.max(0, Math.min(MAX_RESERVE_PERCENT, input.draft.reservePercent)) / 100;
+  const scopeBoards = input.allBoards ?? (input.activeBoard ? [input.activeBoard] : []);
   return [...groups.entries()].map(([poolId, group]) => {
-    const spentTokens =
-      input.activeBoard?.posts.reduce(
-        (sum, post) => (post.pool === poolId ? sum + (post.tokens ?? 0) : sum),
-        0,
-      ) ?? 0;
+    const activeBudgetsForPool =
+      input.activeBoard?.config.budgets.filter((budget) => budget.pool === poolId) ?? [];
+    const measuredAt =
+      activeBudgetsForPool.length > 0
+        ? Math.min(...activeBudgetsForPool.map((budget) => budget.measuredAt ?? 0))
+        : 0;
+    let spentTokens = 0;
+    for (const board of scopeBoards) {
+      if (
+        board.id !== input.activeBoard?.id &&
+        board.status === "running" &&
+        board.active !== null
+      ) {
+        const reservation = board.config.budgets.find(
+          (budget) => budget.seatId === board.active && budget.pool === poolId,
+        );
+        if (reservation) {
+          spentTokens += board.activeEstimate ?? reservation.estimate;
+        }
+      }
+      for (const post of board.posts) {
+        if (post.pool === poolId && post.at >= measuredAt) {
+          spentTokens += post.tokens ?? 0;
+        }
+      }
+    }
     const totalRemainingTokens =
       group.remainingCandidates.length > 0 ? Math.min(...group.remainingCandidates) : null;
     const allocatableTokens =
@@ -883,10 +974,14 @@ export function segmentPostMentions(
 ): readonly PostTextSegment[] {
   if (seatHandles.length === 0) return [{ kind: "text", value: text, start: 0 }];
   const allowed = new Set(seatHandles.map((handle) => handle.toLowerCase()));
+  // Mask code blocks, inline code, and blockquotes to match server mention parsing.
+  const masked = text
+    .replace(/(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g, (match) => " ".repeat(match.length))
+    .replace(/^\s*>.*$/gm, (match) => " ".repeat(match.length));
   const segments: PostTextSegment[] = [];
   const regex = /(^|[^\w@.\\/+-])@([\w-]{1,40})(?![\w-])/g;
   let lastIndex = 0;
-  for (const match of text.matchAll(regex)) {
+  for (const match of masked.matchAll(regex)) {
     const matchIndex = match.index ?? 0;
     const prefix = match[1] ?? "";
     const handle = match[2] ?? "";
@@ -899,7 +994,11 @@ export function segmentPostMentions(
         start: lastIndex,
       });
     }
-    segments.push({ kind: "mention", value: `@${handle}`, start: mentionStart });
+    segments.push({
+      kind: "mention",
+      value: text.slice(mentionStart, mentionStart + handle.length + 1),
+      start: mentionStart,
+    });
     lastIndex = mentionStart + handle.length + 1;
   }
   if (lastIndex < text.length) {

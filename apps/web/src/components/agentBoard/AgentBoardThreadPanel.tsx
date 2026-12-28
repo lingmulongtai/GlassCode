@@ -79,7 +79,7 @@ export function AgentBoardThreadPanel({
   readonly onResume: () => void;
   readonly onStop: () => void;
   readonly onPost: (text: string) => Promise<boolean>;
-  readonly onRate: (postId: string, rating: boolean) => void;
+  readonly onRate: (postId: string, rating: boolean | null) => void;
   readonly onInspectSeat: (seatId: string) => void;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenPlanner: () => void;
@@ -98,8 +98,13 @@ export function AgentBoardThreadPanel({
   const agentTurns = countAgentTurns(board.posts);
   const hasDeadline = board.config.deadline > 0;
   const deadlineExpired = hasDeadline && board.config.deadline <= nowMs;
+  const turnLimitReached = agentTurns >= board.config.maxTurns;
   const canResume =
-    canManage && board.status !== "running" && board.status !== "stopped" && !deadlineExpired;
+    canManage &&
+    board.status !== "running" &&
+    board.status !== "stopped" &&
+    !deadlineExpired &&
+    !turnLimitReached;
   const canPost = canManage && board.status !== "stopped" && board.posts.length < 150;
 
   const statusLabel = (() => {
@@ -437,7 +442,7 @@ export function AgentBoardThreadPanel({
                               disabled={!canManage || pending}
                               aria-pressed={post.rating === true}
                               aria-label={gt`Mark reply from @${{ handle: post.author }} helpful`}
-                              onClick={() => onRate(post.id, true)}
+                              onClick={() => onRate(post.id, post.rating === true ? null : true)}
                             >
                               <ThumbsUpIcon />
                               <T>Helpful</T>
@@ -448,7 +453,7 @@ export function AgentBoardThreadPanel({
                               disabled={!canManage || pending}
                               aria-pressed={post.rating === false}
                               aria-label={gt`Mark reply from @${{ handle: post.author }} not helpful`}
-                              onClick={() => onRate(post.id, false)}
+                              onClick={() => onRate(post.id, post.rating === false ? null : false)}
                             >
                               <ThumbsDownIcon />
                               <T>Not helpful</T>

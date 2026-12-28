@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useNowSecond } from "../../hooks/useNowSecond";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -196,7 +196,8 @@ function AgentBoardEnvironmentSession({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const nowMs = useNowSecond();
+  const nowMinuteIso = useNowMinute();
+  const nowMs = Date.parse(nowMinuteIso);
   const { boards, send, pending, error, canManage } = useAgentBoard(environmentId);
   const unifiedSettings = useEnvironmentSettings(environmentId);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -215,11 +216,11 @@ function AgentBoardEnvironmentSession({
   );
 
   const envPresentation = presentationsWithProviders.get(environmentId);
+  const selectedEnvironmentIds = new Set<EnvironmentId>([environmentId]);
   const singleEnvPresentations = envPresentation
     ? new Map([[environmentId, envPresentation]])
     : new Map();
   const limitPools = collectLimitPools(collectLimitAccounts(singleEnvPresentations), nowMs);
-  const selectedEnvironmentIds = new Set<EnvironmentId>([environmentId]);
   const { poolWindowEstimates, accountWindowEstimates } = useUsageLimitEstimates({
     pools: limitPools,
     selectedEnvironmentIds,
@@ -256,10 +257,46 @@ function AgentBoardEnvironmentSession({
     : (projectBoards.find((board) => board.id === selectedBoardId) ?? projectBoards[0] ?? null);
   const isCreateMode = selectedProject !== null && (creatingNew || selectedBoard === null);
 
+  const selectedBoardLivePools = selectedBoard
+    ? new Map(
+        selectedBoard.config.seats.map(
+          (seat) =>
+            [
+              seat.id,
+              resolveSeatPool({
+                seat,
+                entries,
+                pools: limitPools,
+                poolWindowEstimates,
+                accountWindowEstimates,
+                nowMs,
+              }),
+            ] as const,
+        ),
+      )
+    : undefined;
+
   const activeDraft: BoardDraft | null = selectedProject
     ? isCreateMode
       ? createDraftRecord?.projectId === selectedProject.id
-        ? createDraftRecord.draft
+        ? createDraftRecord.draft.seats.some((s) => !s.modelSelection.instanceId) &&
+          entries.length > 0
+          ? {
+              ...createDraftRecord.draft,
+              seats: createDraftRecord.draft.seats.map((seat) =>
+                seat.modelSelection.instanceId
+                  ? seat
+                  : {
+                      ...seat,
+                      modelSelection:
+                        resolveProjectSettings(serverSettings, selectedProject.id).settings
+                          .defaultModelSelection ??
+                        pickDefaultModelSelection(entries) ??
+                        seat.modelSelection,
+                    },
+              ),
+            }
+          : createDraftRecord.draft
         : buildInitialBoardDraft({
             projectId: selectedProject.id,
             preferredModel: resolveProjectSettings(serverSettings, selectedProject.id).settings
@@ -268,11 +305,9 @@ function AgentBoardEnvironmentSession({
             defaultRoles,
           })
       : selectedBoard
-        ? editDraftRecord &&
-          editDraftRecord.boardId === selectedBoard.id &&
-          editDraftRecord.updatedAt === selectedBoard.updatedAt
+        ? editDraftRecord && editDraftRecord.boardId === selectedBoard.id && editDraftRecord.dirty
           ? editDraftRecord.draft
-          : boardConfigToDraft(selectedBoard.config, nowMs)
+          : boardConfigToDraft(selectedBoard.config, nowMs, selectedBoardLivePools)
         : null
     : null;
 
@@ -281,7 +316,6 @@ function AgentBoardEnvironmentSession({
     selectedBoard !== null &&
     editDraftRecord !== null &&
     editDraftRecord.boardId === selectedBoard.id &&
-    editDraftRecord.updatedAt === selectedBoard.updatedAt &&
     editDraftRecord.dirty;
 
   const resetOptions = extractProviderResetOptions(limitPools, nowMs);
@@ -319,6 +353,7 @@ function AgentBoardEnvironmentSession({
     ? computePoolForecasts({
         draft: activeDraft,
         activeBoard: isCreateMode ? null : selectedBoard,
+        allBoards: boards,
         seatPools,
         trackRecords,
       })
@@ -882,7 +917,20 @@ function AgentBoardEnvironmentSession({
                       setActiveTab("team");
                     }}
                     onOpenThread={handleOpenThread}
-                    onOpenPlanner={() => setActiveTab("planner")}
+                    onOpenPlanner={() => {
+                      if (
+                        selectedBoard.config.deadline > 0 &&
+                        selectedBoard.config.deadline <= nowMs &&
+                        activeDraft
+                      ) {
+                        updateDraft((current) => ({
+                          ...current,
+                          fixedDeadlineMs: 0,
+                          deadlineMode: "duration",
+                        }));
+                      }
+                      setActiveTab("planner");
+                    }}
                   />
                 ) : null}
 

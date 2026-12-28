@@ -504,7 +504,7 @@ describe("agentBoard.logic", () => {
     expect(formatCountdownMs(125_000)).toBe("2m 05s");
   });
 
-  it("segments valid @mentions while ignoring unknown handles and email-like strings", () => {
+  it("segments valid @mentions while ignoring unknown handles, code blocks, quotes, and email-like strings", () => {
     expect(
       segmentPostMentions("Please check @kai and test@kai.dev then @Mio!", ["kai", "mio"]),
     ).toEqual([
@@ -513,6 +513,14 @@ describe("agentBoard.logic", () => {
       { kind: "text", value: " and test@kai.dev then ", start: 17 },
       { kind: "mention", value: "@Mio", start: 40 },
       { kind: "text", value: "!", start: 44 },
+    ]);
+
+    const masked = segmentPostMentions(
+      "Ignore `@kai`, ```ts\n@mio\n```, and\n> @kai\nbut ping @mio.",
+      ["kai", "mio"],
+    );
+    expect(masked.filter((segment) => segment.kind === "mention")).toEqual([
+      { kind: "mention", value: "@mio", start: 51 },
     ]);
   });
 });
