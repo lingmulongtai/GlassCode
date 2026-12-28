@@ -1,4 +1,10 @@
-import { boardAccountPool } from "@t3tools/shared/agentBoard";
+import {
+  AGENT_BOARD_PRESETS,
+  boardAccountPool,
+  buildPresetBoardSeats,
+  getAgentBoardPreset,
+  type AgentBoardPresetId,
+} from "@t3tools/shared/agentBoard";
 import type {
   BoardBudget,
   BoardConfig,
@@ -987,4 +993,65 @@ export function formatCountdownCompact(remainingMs: number): string {
     return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
   }
   return `${minutes}m`;
+}
+
+export function detectActiveBoardPreset(draft: BoardDraft): AgentBoardPresetId | null {
+  for (const preset of AGENT_BOARD_PRESETS) {
+    if (draft.maxTurns !== preset.maxTurns || draft.autoAssign !== preset.autoAssign) {
+      continue;
+    }
+    if (draft.seats.length !== preset.seats.length) continue;
+    const handlesMatch = preset.seats.every(
+      (template, index) => draft.seats[index]?.id.toLowerCase() === template.id.toLowerCase(),
+    );
+    if (handlesMatch) return preset.id;
+  }
+  return null;
+}
+
+export function applyBoardPresetToDraft(input: {
+  readonly draft: BoardDraft;
+  readonly presetId: AgentBoardPresetId;
+  readonly fallbackSelection: ModelSelection | null;
+  readonly isLocalMobileHost: boolean;
+  readonly resetOptions: readonly ProviderResetOption[];
+}): BoardDraft {
+  const preset = getAgentBoardPreset(input.presetId);
+  const nextSeats = buildPresetBoardSeats({
+    presetId: input.presetId,
+    existingSeats: input.draft.seats,
+    fallbackSelection: input.fallbackSelection,
+    isLocalMobileHost: input.isLocalMobileHost,
+  });
+  const seats =
+    nextSeats.length > 0
+      ? normalizeSeatsForHost(nextSeats, input.isLocalMobileHost)
+      : input.draft.seats;
+  const seatIds = new Set(seats.map((seat) => seat.id));
+  const budgets = input.draft.budgets.filter((budget) => seatIds.has(budget.seatId));
+  const trimmedGoal = input.draft.goal.trim();
+  const isGoalFromPreset = AGENT_BOARD_PRESETS.some(
+    (candidate) => candidate.goalTemplate.trim() === trimmedGoal,
+  );
+  const nextGoal =
+    trimmedGoal.length === 0 || isGoalFromPreset ? preset.goalTemplate : input.draft.goal;
+  const alignToReset =
+    preset.preferResetDeadline &&
+    input.draft.deadlineMode === "none" &&
+    input.resetOptions.length > 0;
+  return {
+    ...input.draft,
+    goal: nextGoal,
+    seats,
+    budgets,
+    maxTurns: preset.maxTurns,
+    reservePercent: preset.reservePercent,
+    autoAssign: preset.autoAssign,
+    ...(alignToReset
+      ? {
+          deadlineMode: "provider_reset" as const,
+          deadlineResetKey: input.resetOptions[0]!.key,
+        }
+      : {}),
+  };
 }

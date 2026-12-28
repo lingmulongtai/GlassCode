@@ -800,6 +800,9 @@ function AgentBoardSession(props: {
             serverConfig={envData.serverConfig}
             poolInsights={envData.poolInsights}
             poolProjections={poolProjections}
+            resetOptions={envData.resetOptions}
+            fallbackSelection={fallbackSelection}
+            isLocalMobileHost={envData.isLocalMobileHost}
             nowMs={envData.nowMs}
             refreshingLimits={envData.refreshingLimits}
             isNewBoard={isNewBoard}

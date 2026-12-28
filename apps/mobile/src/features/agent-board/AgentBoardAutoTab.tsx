@@ -1,7 +1,9 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { BoardBudget, BoardState } from "@t3tools/contracts/agentBoard";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import * as Haptics from "expo-haptics";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -9,7 +11,7 @@ import { Pressable, View } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
@@ -22,8 +24,10 @@ import {
   AGENT_BOARD_MAX_TURNS,
   AGENT_BOARD_MIN_RESERVE_PERCENT,
   AGENT_BOARD_MIN_TURNS,
+  applyBoardPresetToDraft,
   buildBudgetsFromLiveEstimates,
   defaultTurnTokenEstimate,
+  detectActiveBoardPreset,
   formatCountdownCompact,
   matchSeatToEnvironmentPool,
   seatProviderDriver,
@@ -31,6 +35,7 @@ import {
   type BoardValidationError,
   type EnvironmentPoolInsight,
   type PoolBudgetProjection,
+  type ProviderResetOption,
 } from "./agentBoard.logic";
 import {
   BoardGlassCard,
@@ -104,6 +109,9 @@ export function AgentBoardAutoTab(props: {
   readonly serverConfig: T3ServerConfig | null;
   readonly poolInsights: readonly EnvironmentPoolInsight[];
   readonly poolProjections: readonly PoolBudgetProjection[];
+  readonly resetOptions: readonly ProviderResetOption[];
+  readonly fallbackSelection: ModelSelection | null;
+  readonly isLocalMobileHost: boolean;
   readonly nowMs: number;
   readonly refreshingLimits: boolean;
   readonly isNewBoard: boolean;
@@ -130,6 +138,61 @@ export function AgentBoardAutoTab(props: {
   const selectedProject =
     props.projects.find((project) => project.id === props.draft.projectId) ?? null;
   const errorMessage = validationText(props.validationError);
+  const activePresetId = detectActiveBoardPreset(props.draft);
+  const presetOptions: readonly {
+    readonly id: AgentBoardPresetId;
+    readonly label: string;
+    readonly summary: string;
+    readonly icon: AppSymbolName;
+  }[] = props.isLocalMobileHost
+    ? [
+        {
+          id: "discussion",
+          label: gt`Multi-angle discussion`,
+          summary: gt`3 perspectives · debate trade-offs · 10 turns`,
+          icon: "bubble.left.and.bubble.right",
+        },
+        {
+          id: "architecture_review",
+          label: gt`Architecture review`,
+          summary: gt`Blueprint & risk critique · 12 turns`,
+          icon: "checkmark.shield",
+        },
+      ]
+    : [
+        {
+          id: "overnight_build",
+          label: gt`Overnight build`,
+          summary: gt`Blueprint first · self-healing checks · 24 turns`,
+          icon: "moon",
+        },
+        {
+          id: "architecture_review",
+          label: gt`Build & review`,
+          summary: gt`1 writer + 2 independent reviewers · 12 turns`,
+          icon: "checkmark.shield",
+        },
+        {
+          id: "discussion",
+          label: gt`Discussion`,
+          summary: gt`No file edits · multi-angle critique · 10 turns`,
+          icon: "bubble.left.and.bubble.right",
+        },
+      ];
+
+  const handleApplyPreset = (presetId: AgentBoardPresetId) => {
+    if (!editable) return;
+    void Haptics.selectionAsync();
+    props.onUpdateDraft((current) =>
+      applyBoardPresetToDraft({
+        draft: current,
+        presetId,
+        fallbackSelection: props.fallbackSelection,
+        isLocalMobileHost: props.isLocalMobileHost,
+        resetOptions: props.resetOptions,
+      }),
+    );
+  };
 
   const upsertSeatBudget = (
     seatId: string,
@@ -190,6 +253,67 @@ export function AgentBoardAutoTab(props: {
               onPress={props.onPauseToEdit}
             />
           </BoardInsetBox>
+        ) : null}
+
+        {props.isNewBoard && editable ? (
+          <View className="gap-2">
+            <Text className="text-xs font-t3-medium text-foreground-muted">
+              <T>Workflow preset</T>
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {presetOptions.map((preset) => {
+                const selected = activePresetId === preset.id;
+                return (
+                  <Pressable
+                    key={preset.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => handleApplyPreset(preset.id)}
+                    className="flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-75"
+                    style={{
+                      borderColor: selected
+                        ? isDark
+                          ? "rgba(110, 155, 255, 0.72)"
+                          : "rgba(37, 99, 235, 0.52)"
+                        : isDark
+                          ? "rgba(255, 255, 255, 0.14)"
+                          : "rgba(15, 23, 42, 0.12)",
+                      backgroundColor: selected
+                        ? isDark
+                          ? "rgba(59, 130, 246, 0.24)"
+                          : "rgba(37, 99, 235, 0.12)"
+                        : isDark
+                          ? "rgba(255, 255, 255, 0.06)"
+                          : "rgba(15, 23, 42, 0.04)",
+                    }}
+                  >
+                    <SymbolView
+                      name={preset.icon}
+                      size={13}
+                      tintColor={selected ? (isDark ? "#93c5fd" : "#1d4ed8") : undefined}
+                      tintColorClassName={selected ? undefined : "accent-foreground-muted"}
+                      type="monochrome"
+                    />
+                    <Text
+                      className={
+                        selected
+                          ? "text-xs font-t3-semibold"
+                          : "text-xs font-t3-semibold text-foreground"
+                      }
+                      style={selected ? { color: isDark ? "#dbeafe" : "#1d4ed8" } : undefined}
+                    >
+                      {preset.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {activePresetId ? (
+              <Text className="text-2xs text-foreground-muted">
+                {presetOptions.find((preset) => preset.id === activePresetId)?.summary}
+              </Text>
+            ) : null}
+          </View>
         ) : null}
 
         <View className="gap-1.5">
