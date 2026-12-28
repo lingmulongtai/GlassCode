@@ -410,7 +410,9 @@ function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) 
             );
 
       if (AsyncResult.isSuccess(result)) {
-        const nextSnapshot = result.value;
+        const nextSnapshot = atoms.isFallbackActive(targetEnvironmentId)
+          ? (atoms.getFallbackSnapshot(targetEnvironmentId) ?? result.value)
+          : result.value;
         const staleList = action.type === "list" && requestEpoch !== mutationEpoch;
         if (mounted && currentEnvironmentId === targetEnvironmentId && !staleList) {
           updateSnapshot((previous) => ({

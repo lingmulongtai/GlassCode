@@ -37,7 +37,7 @@ import {
   replaceBoard,
 } from "@t3tools/shared/agentBoard";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { truncate } from "@t3tools/shared/String";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -157,9 +157,7 @@ function seatThreadTitle(board: BoardState, seat: BoardSeat): string {
   const goal = board.config.goal.replace(/\s+/g, " ").trim();
   if (goal.length === 0) return prefix;
   const full = `${prefix}: ${goal}`;
-  return full.length <= MAX_TITLE_GRAPHEMES
-    ? full
-    : `${graphemePrefix(full, MAX_TITLE_GRAPHEMES - 3)}...`;
+  return full.length <= MAX_TITLE_GRAPHEMES ? full : truncate(full, MAX_TITLE_GRAPHEMES - 3);
 }
 
 function extractTurnText(
@@ -356,6 +354,7 @@ export interface AgentBoardFallbackManager {
     environmentId: EnvironmentId,
     action: BoardAction,
   ) => Effect.Effect<BoardSnapshot, BoardError, EnvironmentRegistry | EnvironmentSupervisor>;
+  readonly getSnapshot: (environmentId: EnvironmentId) => BoardSnapshot | undefined;
   readonly subscribe: (
     environmentId: EnvironmentId,
     listener: (snapshot: BoardSnapshot) => void,
@@ -495,15 +494,23 @@ export function createAgentBoardFallbackManager(
     readonly threadId: ThreadId;
     readonly messageId: MessageId;
     readonly seat: BoardSeat;
+    readonly knownRunIds?: ReadonlySet<RunId>;
   }) {
     const startedAt = yield* Clock.currentTimeMillis;
     while (true) {
       const exit = yield* Effect.exit(getThreadProjection(input.threadId, ["runs"]));
       if (exit._tag === "Success") {
-        const run = exit.value.runs.find(
+        const matched = exit.value.runs.find(
           (candidate) => candidate.userMessageId === input.messageId,
         );
-        if (run !== undefined) return run.id;
+        if (matched !== undefined) return matched.id;
+        // Fallback if an upstream server rewrites userMessageId: detect the newly created run.
+        if (input.knownRunIds !== undefined) {
+          const created = exit.value.runs.findLast(
+            (candidate) => !input.knownRunIds!.has(candidate.id),
+          );
+          if (created !== undefined) return created.id;
+        }
       } else if (!isTransientTransportFailure(exit.cause)) {
         return yield* toBoardError(`Could not read thread run for @${input.seat.id}`)(
           Cause.squash(exit.cause),
@@ -535,7 +542,7 @@ export function createAgentBoardFallbackManager(
         : undefined);
 
     if (existingThreadId !== undefined) {
-      const projection = yield* getThreadProjection(existingThreadId, []).pipe(
+      const projection = yield* getThreadProjection(existingThreadId, ["runs"]).pipe(
         Effect.mapError(toBoardError(`Could not read thread for @${seat.id}`)),
       );
       const thread = projection.thread;
@@ -554,6 +561,7 @@ export function createAgentBoardFallbackManager(
           message: `Seat @${seat.id} thread ${existingThreadId} is archived.`,
         });
       }
+      const knownRunIds = new Set(projection.runs.map((run) => run.id));
       yield* syncThreadPermissions({
         threadId: existingThreadId,
         permissions,
@@ -578,6 +586,7 @@ export function createAgentBoardFallbackManager(
         threadId: existingThreadId,
         messageId,
         seat,
+        knownRunIds,
       });
       return { threadId: existingThreadId, runId } as const;
     }
@@ -610,15 +619,16 @@ export function createAgentBoardFallbackManager(
       }).pipe(Effect.ignore);
     }
 
-    const directRun = launched.projection.runs.find(
-      (candidate) => candidate.userMessageId === messageId,
-    );
+    const directRun =
+      launched.projection.runs.find((candidate) => candidate.userMessageId === messageId) ??
+      launched.projection.runs.at(-1);
     const runId =
       directRun?.id ??
       (yield* waitForRunCreation({
         threadId: launched.threadId,
         messageId,
         seat,
+        knownRunIds: new Set<RunId>(),
       }));
     return { threadId: launched.threadId, runId } as const;
   });
@@ -891,9 +901,13 @@ export function createAgentBoardFallbackManager(
         const fiber = yield* Effect.forkDetach(task, { startImmediately: true });
         store.workers.set(id, fiber);
       }
-      return next;
+      // Return the latest snapshot after worker startup so immediate active-seat transitions are not lost.
+      return store.stored ?? next;
     }).pipe(store.commands.withPermits(1), Effect.uninterruptible);
   };
+
+  const getSnapshot: AgentBoardFallbackManager["getSnapshot"] = (environmentId) =>
+    stores.get(environmentId)?.stored;
 
   const subscribe: AgentBoardFallbackManager["subscribe"] = (environmentId, listener) => {
     const store = getStore(environmentId);
@@ -936,6 +950,7 @@ export function createAgentBoardFallbackManager(
 
   return {
     command,
+    getSnapshot,
     subscribe,
     clearEnvironment,
     setStorage,

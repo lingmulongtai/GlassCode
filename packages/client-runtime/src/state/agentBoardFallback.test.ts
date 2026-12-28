@@ -550,20 +550,30 @@ describe("client-side Agent Board fallback for official T3 Code servers", () => 
         ],
       });
 
+      const longJapaneseGoal =
+        "公式のT3 Codeサーバーでもチーム開発モードが安定して動作するようにクライアント側オーケストレーションの設計とエッジケース検証を進める";
       const started = yield* Effect.promise(() =>
         runAtomCommand(
           harness.registry,
           harness.atoms.command,
           {
             environmentId: ENV_OFFICIAL,
-            input: { type: "start", id: "team-pause", config: makeBoardConfig() },
+            input: {
+              type: "start",
+              id: "team-pause",
+              config: makeBoardConfig({ goal: longJapaneseGoal }),
+            },
           },
           { reportFailure: false },
         ),
       );
       expect(started._tag).toBe("Success");
+      if (started._tag === "Success") {
+        expect(started.value.boards.find((b) => b.id === "team-pause")?.active).toBe("Kai");
+      }
 
       const activeTurn = yield* Deferred.await(startedDeferred);
+      expect(harness.launchedInputs[0]?.title.length).toBeLessThanOrEqual(72);
 
       const paused = yield* Effect.promise(() =>
         runAtomCommand(

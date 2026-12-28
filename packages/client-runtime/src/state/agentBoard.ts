@@ -49,6 +49,7 @@ export interface AgentBoardEnvironmentAtoms {
     environmentId: EnvironmentId,
     listener: (snapshot: BoardSnapshot) => void,
   ) => () => void;
+  readonly getFallbackSnapshot: (environmentId: EnvironmentId) => BoardSnapshot | undefined;
   readonly isFallbackActive: (environmentId: EnvironmentId) => boolean;
   readonly clearFallbackEnvironment: (environmentId: EnvironmentId) => Effect.Effect<void>;
 }
@@ -163,6 +164,7 @@ function makeAgentBoardEnvironmentAtoms<R, E>(
     sessionGenerationAtom: (environmentId) =>
       environmentId === null ? ZERO_ATOM : environmentSessionGenerationAtom(runtime, environmentId),
     subscribeFallback: (environmentId, listener) => fallback.subscribe(environmentId, listener),
+    getFallbackSnapshot: (environmentId) => fallback.getSnapshot(environmentId),
     isFallbackActive: (environmentId) => fallbackSessionByEnv.has(environmentId),
     clearFallbackEnvironment: (environmentId) =>
       Effect.sync(() => {
