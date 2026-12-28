@@ -20,7 +20,9 @@ import {
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Clipboard from "expo-clipboard";
 import { msg } from "gt-react-native";
 import { use, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";

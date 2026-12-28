@@ -286,6 +286,16 @@ export function getCachedGitHubRepoIssuesAndPrs(
   return issuesCache.get(fullName.toLowerCase()) ?? null;
 }
 
+export type GitHubRepoApiErrorCode =
+  | "invalid_repo"
+  | "auth_required"
+  | "rate_limited"
+  | "overview_failed"
+  | "files_failed"
+  | "file_failed"
+  | "commits_failed"
+  | "activity_failed";
+
 export async function fetchGitHubRepositoryOverview(
   fullName: string,
   fallback: {
@@ -297,9 +307,12 @@ export async function fetchGitHubRepositoryOverview(
     readonly updatedAt: string | null;
   },
   token: string | null = null,
-): Promise<{ readonly overview: GitHubRepoOverview | null; readonly error: string | null }> {
+): Promise<{
+  readonly overview: GitHubRepoOverview | null;
+  readonly error: GitHubRepoApiErrorCode | null;
+}> {
   const split = splitFullName(fullName);
-  if (!split) return { overview: null, error: "Invalid repository name." };
+  if (!split) return { overview: null, error: "invalid_repo" };
   const [owner, repo] = split;
   const base = `https://api.github.com/repos/${owner}/${repo}`;
 
@@ -312,12 +325,12 @@ export async function fetchGitHubRepositoryOverview(
 
   if (!metaRes.ok || typeof metaRes.json !== "object" || metaRes.json === null) {
     const cached = getCachedGitHubRepoOverview(fullName);
-    const error =
+    const error: GitHubRepoApiErrorCode =
       metaRes.status === 404 && !token
-        ? "Sign in to GitHub in GlassCode to inspect private repositories."
+        ? "auth_required"
         : metaRes.status === 403
-          ? "GitHub API rate limit reached. Sign in with a token or try again shortly."
-          : "Could not load repository details.";
+          ? "rate_limited"
+          : "overview_failed";
     return { overview: cached, error };
   }
 
@@ -393,9 +406,12 @@ export async function fetchGitHubRepositoryDirectory(
   path: string,
   ref?: string,
   token: string | null = null,
-): Promise<{ readonly entries: readonly GitHubRepoTreeEntry[]; readonly error: string | null }> {
+): Promise<{
+  readonly entries: readonly GitHubRepoTreeEntry[];
+  readonly error: GitHubRepoApiErrorCode | null;
+}> {
   const split = splitFullName(fullName);
-  if (!split) return { entries: [], error: "Invalid repository name." };
+  if (!split) return { entries: [], error: "invalid_repo" };
   const [owner, repo] = split;
   const encodedPath = encodeRepoPath(path);
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
@@ -406,7 +422,7 @@ export async function fetchGitHubRepositoryDirectory(
   if (!res.ok) {
     return {
       entries: getCachedGitHubRepoDirectory(fullName, path) ?? [],
-      error: "Could not load repository files.",
+      error: "files_failed",
     };
   }
   const entries = parseGitHubRepoContents(res.json);
@@ -421,16 +437,19 @@ export async function fetchGitHubRepositoryFile(
   path: string,
   ref?: string,
   token: string | null = null,
-): Promise<{ readonly file: GitHubRepoFileContent | null; readonly error: string | null }> {
+): Promise<{
+  readonly file: GitHubRepoFileContent | null;
+  readonly error: GitHubRepoApiErrorCode | null;
+}> {
   const split = splitFullName(fullName);
-  if (!split) return { file: null, error: "Invalid repository name." };
+  if (!split) return { file: null, error: "invalid_repo" };
   const [owner, repo] = split;
   const encodedPath = encodeRepoPath(path);
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
   const url = `https://api.github.com/repos/${owner}/${repo}/contents/${encodedPath}${query}`;
   const res = await fetchGitHubApiJson(url, token);
   if (!res.ok || typeof res.json !== "object" || res.json === null) {
-    return { file: null, error: "Could not load file contents." };
+    return { file: null, error: "file_failed" };
   }
   const record = res.json as Record<string, unknown>;
   const name = typeof record.name === "string" ? record.name : (path.split("/").at(-1) ?? path);
@@ -467,9 +486,12 @@ export async function fetchGitHubRepositoryCommits(
   fullName: string,
   branch?: string,
   token: string | null = null,
-): Promise<{ readonly commits: readonly GitHubRepoCommitItem[]; readonly error: string | null }> {
+): Promise<{
+  readonly commits: readonly GitHubRepoCommitItem[];
+  readonly error: GitHubRepoApiErrorCode | null;
+}> {
   const split = splitFullName(fullName);
-  if (!split) return { commits: [], error: "Invalid repository name." };
+  if (!split) return { commits: [], error: "invalid_repo" };
   const [owner, repo] = split;
   const shaParam = branch ? `&sha=${encodeURIComponent(branch)}` : "";
   const url = `https://api.github.com/repos/${owner}/${repo}/commits?per_page=25${shaParam}`;
@@ -477,7 +499,7 @@ export async function fetchGitHubRepositoryCommits(
   if (!res.ok) {
     return {
       commits: getCachedGitHubRepoCommits(fullName) ?? [],
-      error: "Could not load commits.",
+      error: "commits_failed",
     };
   }
   const commits = parseGitHubRepoCommits(res.json);
@@ -488,16 +510,19 @@ export async function fetchGitHubRepositoryCommits(
 export async function fetchGitHubRepositoryIssuesAndPrs(
   fullName: string,
   token: string | null = null,
-): Promise<{ readonly items: readonly GitHubRepoIssueOrPrItem[]; readonly error: string | null }> {
+): Promise<{
+  readonly items: readonly GitHubRepoIssueOrPrItem[];
+  readonly error: GitHubRepoApiErrorCode | null;
+}> {
   const split = splitFullName(fullName);
-  if (!split) return { items: [], error: "Invalid repository name." };
+  if (!split) return { items: [], error: "invalid_repo" };
   const [owner, repo] = split;
   const url = `https://api.github.com/repos/${owner}/${repo}/issues?state=open&per_page=25`;
   const res = await fetchGitHubApiJson(url, token);
   if (!res.ok) {
     return {
       items: getCachedGitHubRepoIssuesAndPrs(fullName) ?? [],
-      error: "Could not load issues and pull requests.",
+      error: "activity_failed",
     };
   }
   const items = parseGitHubRepoIssuesAndPrs(res.json);

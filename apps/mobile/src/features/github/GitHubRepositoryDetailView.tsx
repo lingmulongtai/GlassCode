@@ -17,6 +17,7 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useProjects } from "../../state/entities";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { getMobileGitHubTokenSnapshot } from "./mobileGitHubAuth";
 import {
@@ -29,6 +30,7 @@ import {
   getCachedGitHubRepoDirectory,
   getCachedGitHubRepoIssuesAndPrs,
   getCachedGitHubRepoOverview,
+  type GitHubRepoApiErrorCode,
   type GitHubRepoCommitItem,
   type GitHubRepoFileContent,
   type GitHubRepoIssueOrPrItem,
@@ -89,37 +91,99 @@ export function GitHubRepositoryDetailView(props: {
   const selectDetail = useSelectWorkspaceDetail();
 
   const repoKey = props.repository.fullName;
+  const formatApiError = (code: GitHubRepoApiErrorCode | null): string | null => {
+    switch (code) {
+      case "invalid_repo":
+        return gt`Invalid repository name.`;
+      case "auth_required":
+        return gt`Sign in to GitHub in GlassCode to inspect private repositories.`;
+      case "rate_limited":
+        return gt`GitHub API rate limit reached. Sign in with a token or try again shortly.`;
+      case "overview_failed":
+        return gt`Could not load repository details.`;
+      case "files_failed":
+        return gt`Could not load repository files.`;
+      case "file_failed":
+        return gt`Could not load file contents.`;
+      case "commits_failed":
+        return gt`Could not load commits.`;
+      case "activity_failed":
+        return gt`Could not load issues and pull requests.`;
+      default:
+        return null;
+    }
+  };
   const [tab, setTab] = useState<RepoDetailTab>("readme");
-  const [overview, setOverview] = useState<GitHubRepoOverview | null>(() =>
-    getCachedGitHubRepoOverview(repoKey),
-  );
-  const [overviewLoading, setOverviewLoading] = useState(
-    () => !getCachedGitHubRepoOverview(repoKey),
-  );
-  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [overviewResult, setOverviewResult] = useState<{
+    readonly key: string;
+    readonly data: GitHubRepoOverview | null;
+    readonly error: GitHubRepoApiErrorCode | null;
+  } | null>(null);
   const [copiedClone, setCopiedClone] = useState(false);
 
-  const [currentPath, setCurrentPath] = useState("");
-  const [treeEntries, setTreeEntries] = useState<readonly GitHubRepoTreeEntry[]>(
-    () => getCachedGitHubRepoDirectory(repoKey, "") ?? [],
-  );
-  const [treeLoading, setTreeLoading] = useState(false);
-  const [treeError, setTreeError] = useState<string | null>(null);
-  const [openFile, setOpenFile] = useState<GitHubRepoFileContent | null>(null);
+  const [pathState, setPathState] = useState<{ readonly repo: string; readonly path: string }>({
+    repo: repoKey,
+    path: "",
+  });
+  const currentPath = pathState.repo === repoKey ? pathState.path : "";
+  const setCurrentPath = (nextPath: string) => setPathState({ repo: repoKey, path: nextPath });
+
+  const treeRequestKey = `${repoKey}:${currentPath}`;
+  const [treeResult, setTreeResult] = useState<{
+    readonly key: string;
+    readonly entries: readonly GitHubRepoTreeEntry[];
+    readonly error: GitHubRepoApiErrorCode | null;
+  } | null>(null);
+  const [openFileState, setOpenFileState] = useState<{
+    readonly repo: string;
+    readonly file: GitHubRepoFileContent | null;
+  }>({ repo: repoKey, file: null });
+  const openFile = openFileState.repo === repoKey ? openFileState.file : null;
+  const setOpenFile = (nextFile: GitHubRepoFileContent | null) =>
+    setOpenFileState({ repo: repoKey, file: nextFile });
   const [fileLoading, setFileLoading] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileErrorCode, setFileErrorCode] = useState<GitHubRepoApiErrorCode | null>(null);
 
-  const [commits, setCommits] = useState<readonly GitHubRepoCommitItem[]>(
-    () => getCachedGitHubRepoCommits(repoKey) ?? [],
-  );
-  const [commitsLoading, setCommitsLoading] = useState(false);
-  const [commitsError, setCommitsError] = useState<string | null>(null);
+  const [commitsResult, setCommitsResult] = useState<{
+    readonly key: string;
+    readonly commits: readonly GitHubRepoCommitItem[];
+    readonly error: GitHubRepoApiErrorCode | null;
+  } | null>(null);
 
-  const [issuesAndPrs, setIssuesAndPrs] = useState<readonly GitHubRepoIssueOrPrItem[]>(
-    () => getCachedGitHubRepoIssuesAndPrs(repoKey) ?? [],
-  );
-  const [issuesLoading, setIssuesLoading] = useState(false);
-  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const [issuesResult, setIssuesResult] = useState<{
+    readonly key: string;
+    readonly items: readonly GitHubRepoIssueOrPrItem[];
+    readonly error: GitHubRepoApiErrorCode | null;
+  } | null>(null);
+
+  const cachedOverview = getCachedGitHubRepoOverview(repoKey);
+  const overview =
+    overviewResult?.key === repoKey ? (overviewResult.data ?? cachedOverview) : cachedOverview;
+  const overviewLoading = overviewResult?.key !== repoKey && cachedOverview === null;
+  const overviewError =
+    overviewResult?.key === repoKey ? formatApiError(overviewResult.error) : null;
+
+  const cachedTree = getCachedGitHubRepoDirectory(repoKey, currentPath);
+  const treeEntries = treeResult?.key === treeRequestKey ? treeResult.entries : (cachedTree ?? []);
+  const treeLoading =
+    tab === "code" &&
+    openFile === null &&
+    treeResult?.key !== treeRequestKey &&
+    cachedTree === null;
+  const treeError = treeResult?.key === treeRequestKey ? formatApiError(treeResult.error) : null;
+  const fileError = formatApiError(fileErrorCode);
+
+  const cachedCommits = getCachedGitHubRepoCommits(repoKey);
+  const commits = commitsResult?.key === repoKey ? commitsResult.commits : (cachedCommits ?? []);
+  const commitsLoading =
+    tab === "commits" && commitsResult?.key !== repoKey && cachedCommits === null;
+  const commitsError = commitsResult?.key === repoKey ? formatApiError(commitsResult.error) : null;
+
+  const cachedIssues = getCachedGitHubRepoIssuesAndPrs(repoKey);
+  const issuesAndPrs = issuesResult?.key === repoKey ? issuesResult.items : (cachedIssues ?? []);
+  const issuesLoading =
+    tab === "activity" && issuesResult?.key !== repoKey && cachedIssues === null;
+  const issuesError = issuesResult?.key === repoKey ? formatApiError(issuesResult.error) : null;
 
   const matchingProject = projects.find((project) => {
     if (project.archivedAt != null) return false;
@@ -132,12 +196,6 @@ export function GitHubRepositoryDetailView(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches fresh GitHub repository metadata and README whenever the selected repository changes
   useEffect(() => {
     let cancelled = false;
-    const cached = getCachedGitHubRepoOverview(repoKey);
-    setOverview(cached);
-    setOverviewLoading(!cached);
-    setOverviewError(null);
-    setCurrentPath("");
-    setOpenFile(null);
     void fetchGitHubRepositoryOverview(
       repoKey,
       {
@@ -151,9 +209,7 @@ export function GitHubRepositoryDetailView(props: {
       getMobileGitHubTokenSnapshot(),
     ).then((outcome) => {
       if (cancelled) return;
-      if (outcome.overview) setOverview(outcome.overview);
-      setOverviewError(outcome.error);
-      setOverviewLoading(false);
+      setOverviewResult({ key: repoKey, data: outcome.overview, error: outcome.error });
     });
     return () => {
       cancelled = true;
@@ -172,14 +228,6 @@ export function GitHubRepositoryDetailView(props: {
   useEffect(() => {
     if (tab !== "code" || openFile !== null) return;
     let cancelled = false;
-    const cached = getCachedGitHubRepoDirectory(repoKey, currentPath);
-    if (cached) {
-      setTreeEntries(cached);
-      setTreeLoading(false);
-    } else {
-      setTreeLoading(true);
-    }
-    setTreeError(null);
     void fetchGitHubRepositoryDirectory(
       repoKey,
       currentPath,
@@ -187,36 +235,24 @@ export function GitHubRepositoryDetailView(props: {
       getMobileGitHubTokenSnapshot(),
     ).then((outcome) => {
       if (cancelled) return;
-      setTreeEntries(outcome.entries);
-      setTreeError(outcome.error);
-      setTreeLoading(false);
+      setTreeResult({ key: treeRequestKey, entries: outcome.entries, error: outcome.error });
     });
     return () => {
       cancelled = true;
     };
-  }, [currentPath, openFile, overview?.defaultBranch, repoKey, tab]);
+  }, [currentPath, openFile, overview?.defaultBranch, repoKey, tab, treeRequestKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads recent repository commits when the Commits tab is selected
   useEffect(() => {
     if (tab !== "commits") return;
     let cancelled = false;
-    const cached = getCachedGitHubRepoCommits(repoKey);
-    if (cached) {
-      setCommits(cached);
-      setCommitsLoading(false);
-    } else {
-      setCommitsLoading(true);
-    }
-    setCommitsError(null);
     void fetchGitHubRepositoryCommits(
       repoKey,
       overview?.defaultBranch,
       getMobileGitHubTokenSnapshot(),
     ).then((outcome) => {
       if (cancelled) return;
-      setCommits(outcome.commits);
-      setCommitsError(outcome.error);
-      setCommitsLoading(false);
+      setCommitsResult({ key: repoKey, commits: outcome.commits, error: outcome.error });
     });
     return () => {
       cancelled = true;
@@ -227,20 +263,10 @@ export function GitHubRepositoryDetailView(props: {
   useEffect(() => {
     if (tab !== "activity") return;
     let cancelled = false;
-    const cached = getCachedGitHubRepoIssuesAndPrs(repoKey);
-    if (cached) {
-      setIssuesAndPrs(cached);
-      setIssuesLoading(false);
-    } else {
-      setIssuesLoading(true);
-    }
-    setIssuesError(null);
     void fetchGitHubRepositoryIssuesAndPrs(repoKey, getMobileGitHubTokenSnapshot()).then(
       (outcome) => {
         if (cancelled) return;
-        setIssuesAndPrs(outcome.items);
-        setIssuesError(outcome.error);
-        setIssuesLoading(false);
+        setIssuesResult({ key: repoKey, items: outcome.items, error: outcome.error });
       },
     );
     return () => {
@@ -251,7 +277,7 @@ export function GitHubRepositoryDetailView(props: {
   const handleOpenFile = (entry: GitHubRepoTreeEntry) => {
     void Haptics.selectionAsync();
     setFileLoading(true);
-    setFileError(null);
+    setFileErrorCode(null);
     setOpenFile({
       path: entry.path,
       name: entry.name,
@@ -267,7 +293,7 @@ export function GitHubRepositoryDetailView(props: {
       getMobileGitHubTokenSnapshot(),
     ).then((outcome) => {
       setFileLoading(false);
-      setFileError(outcome.error);
+      setFileErrorCode(outcome.error);
       if (outcome.file) setOpenFile(outcome.file);
     });
   };
@@ -775,7 +801,9 @@ export function GitHubRepositoryDetailView(props: {
                 >
                   <View className="flex-row items-start gap-2">
                     <SymbolView
-                      name={item.isPullRequest ? "arrow.triangle.pull" : "exclamationmark.circle"}
+                      name={
+                        item.isPullRequest ? PullRequestGlyph.pullRequest : "exclamationmark.circle"
+                      }
                       size={14}
                       tintColor={
                         item.isPullRequest

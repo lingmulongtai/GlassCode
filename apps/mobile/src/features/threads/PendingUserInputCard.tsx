@@ -11,7 +11,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import { useRef, type ComponentRef } from "react";
 import {
   Platform,
   Pressable,
@@ -195,7 +195,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const questionOffsetsRef = useRef<Record<string, number>>({});
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
