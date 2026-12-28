@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.80"
+            VERSION="2.4.81"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -163,6 +163,9 @@ jobs:
           cd apps/mobile
           ../../node_modules/.bin/vp test run \
             app.config.test.ts \
+            src/features/agent-board/agentBoard.logic.test.ts \
+            src/features/mobile-host/mobileHostAgentBoard.test.ts \
+            src/features/home/home-list-filter-menu.test.ts \
             src/lib/liquidGlass.test.ts \
             src/lib/mobileTheme.test.ts \
             src/lib/rootNavigation.test.ts \

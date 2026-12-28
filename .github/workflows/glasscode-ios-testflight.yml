@@ -109,6 +109,9 @@ jobs:
           cd apps/mobile
           ../../node_modules/.bin/vp test run \
             app.config.test.ts \
+            src/features/agent-board/agentBoard.logic.test.ts \
+            src/features/mobile-host/mobileHostAgentBoard.test.ts \
+            src/features/home/home-list-filter-menu.test.ts \
             src/features/updates/github-apk-updates.test.ts \
             src/features/updates/glasscode-auto-updater.test.ts \
             src/features/devices/deviceFrameGeometry.test.ts \

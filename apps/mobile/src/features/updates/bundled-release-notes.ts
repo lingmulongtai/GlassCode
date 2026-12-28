@@ -2,6 +2,12 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.81": [
+    "- **Agent Board** Give a team a shared goal. Pick the model, effort and role for each seat, including multiple seats on the same provider.",
+    "- **Review and revise** Let one writer implement the task and invite reviewers to check the result. Use @mentions to redirect the conversation, pause to adjust the team or stop the board.",
+    "- **Work within your limits** Set a turn limit and a deadline, including a provider reset. When estimates are available, seats sharing a quota draw from one token budget. Rate replies to inform future assignments.",
+    "- **Choose the host** Use a matching GlassCode server from this release for PC work. Boards hosted on your phone are for discussion and cannot edit project files.",
+  ].join("\n"),
   "2.4.80": [
     "- **3-Tier Mobile Host Power Modes & Quiet Android Notifications**: Choose **Always on** (continuous background dev host with remote chat, phone control, and remote System Monitor), **Balanced** (finishes active replies then pauses idle background sharing and monitoring to protect battery), or **Foreground** (zero background residency or notifications) in **Settings -> This device**, paired with a silent `IMPORTANCE_MIN` Android notification channel, a **Running notification** toggle, a 1-tap system channel shortcut, race-free Foreground Service synchronization, and serialized LAN pause/resume.",
     "- **Mobile Devices in Environments, Projects, Shared Memory & Custom Instructions**: Exposes your phone or tablet directly in **New chat -> Environment**, **Temporary chat**, and **`+` Add project** (**New project** and **Local folder**) via `/device/scratch` and `/device/projects` with startup loopback catalog auto-heal, a 1-tap **Start chatting** entry, unified **Custom instructions** and up to 50 cross-model **Shared memories** (`memory_save` / `memory_delete` tools with automatic non-tool-model retry and seamless mid-thread provider switching), and phone-only **Local projects** across all 11 locales.",
