@@ -396,7 +396,11 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
               onAgentChange: setSelectedAgentKey,
               onToggleGroupByProject: toggleProjectFolders,
               onOpenAgentBoard: () => {
-                const scopedProject = selectedProjectScope?.representative ?? null;
+                const scopedProject =
+                  selectedProjectScope?.representative &&
+                  !isTemporaryChatProject(selectedProjectScope.representative)
+                    ? selectedProjectScope.representative
+                    : null;
                 const environmentId =
                   selectedEnvironmentId ?? scopedProject?.environmentId ?? undefined;
                 const projectId =

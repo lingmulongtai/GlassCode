@@ -14,10 +14,16 @@ import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { BoardValidationError } from "./agentBoard.logic";
 
+const ANDROID_DARK_BOARD_GLASS_SHADE = "rgba(10, 13, 22, 0.5)";
+const ANDROID_DARK_BOARD_GLASS_RIM = "rgba(255, 255, 255, 0.08)";
+
 export function BoardGlassCard(props: {
   readonly className?: string;
   readonly children: ReactNode;
 }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+
   if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
@@ -26,6 +32,10 @@ export function BoardGlassCard(props: {
         cornerRadius={22}
         blurRadius={16}
         refraction={0.18}
+        rimColor={isDark ? ANDROID_DARK_BOARD_GLASS_RIM : undefined}
+        shadeColor={
+          Platform.OS === "android" && isDark ? ANDROID_DARK_BOARD_GLASS_SHADE : undefined
+        }
         className={props.className}
       >
         {props.children}

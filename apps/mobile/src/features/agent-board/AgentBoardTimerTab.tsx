@@ -136,15 +136,22 @@ export function AgentBoardTimerTab(props: {
                 disabled={!editable}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  props.onUpdateDraft((current) => ({
-                    ...current,
-                    deadlineEpochMs: 0,
-                    deadlineMode: mode.id,
-                    deadlineResetKey:
-                      mode.id === "provider_reset"
-                        ? (current.deadlineResetKey ?? props.resetOptions[0]?.key ?? null)
-                        : current.deadlineResetKey,
-                  }));
+                  props.onUpdateDraft((current) => {
+                    const hasCurrentReset =
+                      current.deadlineResetKey !== null &&
+                      props.resetOptions.some((option) => option.key === current.deadlineResetKey);
+                    return {
+                      ...current,
+                      deadlineEpochMs: 0,
+                      deadlineMode: mode.id,
+                      deadlineResetKey:
+                        mode.id === "provider_reset"
+                          ? hasCurrentReset
+                            ? current.deadlineResetKey
+                            : (props.resetOptions[0]?.key ?? null)
+                          : current.deadlineResetKey,
+                    };
+                  });
                 }}
                 className="rounded-full px-3 py-1.5 active:opacity-75 disabled:opacity-45"
                 style={{
@@ -326,13 +333,20 @@ export function AgentBoardTimerTab(props: {
                 <T>Minutes from now (1–10080)</T>
               </Text>
               <AppTextInput
-                value={String(props.draft.deadlineDurationMins)}
+                value={
+                  props.draft.deadlineDurationMins > 0
+                    ? String(props.draft.deadlineDurationMins)
+                    : ""
+                }
+                placeholder="90"
                 editable={editable}
                 keyboardType="number-pad"
                 onChangeText={(raw) => {
-                  const parsed = Number(raw.replace(/[^0-9]/g, ""));
+                  const digits = raw.replace(/[^0-9]/g, "");
+                  const parsed = digits.length > 0 ? Number(digits) : 0;
                   props.onUpdateDraft((current) => ({
                     ...current,
+                    deadlineEpochMs: 0,
                     deadlineDurationMins: Number.isFinite(parsed) ? parsed : 0,
                   }));
                 }}
@@ -428,7 +442,10 @@ export function AgentBoardTimerTab(props: {
 
         {!props.isNewBoard && editable ? (
           <View className="flex-row flex-wrap items-center justify-end gap-2">
-            {props.activeBoard?.status === "paused" && !isPastDeadline ? (
+            {(props.activeBoard?.status === "paused" ||
+              props.activeBoard?.status === "failed" ||
+              props.activeBoard?.status === "done") &&
+            !isPastDeadline ? (
               <Button
                 label={gt`Apply & resume`}
                 icon="play.fill"

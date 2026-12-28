@@ -1,5 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { BoardBudget, BoardPost, BoardState } from "@t3tools/contracts/agentBoard";
+import type { BoardBudget, BoardState } from "@t3tools/contracts/agentBoard";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import * as Haptics from "expo-haptics";
@@ -100,7 +100,6 @@ function NumericStepper(props: {
 export function AgentBoardAutoTab(props: {
   readonly draft: BoardDraft;
   readonly boards: readonly BoardState[];
-  readonly activeBoardPosts: readonly BoardPost[];
   readonly projects: readonly EnvironmentProject[];
   readonly serverConfig: T3ServerConfig | null;
   readonly poolInsights: readonly EnvironmentPoolInsight[];
@@ -376,7 +375,10 @@ export function AgentBoardAutoTab(props: {
                   : null;
               const lowQuota = insight.remainingPercent <= 20;
               return (
-                <BoardInsetBox key={`${insight.poolKey}:${insight.windowId}`} className="gap-1.5">
+                <BoardInsetBox
+                  key={`${insight.poolKey}:${insight.windowKind}:${insight.windowId}`}
+                  className="gap-1.5"
+                >
                   <View className="flex-row items-center justify-between gap-2">
                     <View className="min-w-0 flex-1 flex-row items-center gap-2">
                       <ProviderIcon provider={insight.driver} size={15} />
@@ -579,7 +581,7 @@ export function AgentBoardAutoTab(props: {
                               current ? { ...current, pool } : null,
                             )
                           }
-                          className="rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5 text-xs text-foreground"
+                          className="rounded-lg border border-border-subtle bg-subtle px-2.5 py-1.5 text-xs text-foreground"
                         />
                       </View>
                       <View className="flex-row gap-2">
@@ -588,11 +590,13 @@ export function AgentBoardAutoTab(props: {
                             <T>Remaining tokens</T>
                           </Text>
                           <AppTextInput
-                            value={String(entry.remainingTokens)}
+                            value={entry.remainingTokens > 0 ? String(entry.remainingTokens) : ""}
+                            placeholder="0"
                             editable={editable}
                             keyboardType="number-pad"
                             onChangeText={(raw) => {
-                              const parsed = Number(raw.replace(/[^0-9]/g, ""));
+                              const digits = raw.replace(/[^0-9]/g, "");
+                              const parsed = digits.length > 0 ? Number(digits) : 0;
                               upsertSeatBudget(seat.id, (current) =>
                                 current
                                   ? {
@@ -602,7 +606,7 @@ export function AgentBoardAutoTab(props: {
                                   : null,
                               );
                             }}
-                            className="rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5 text-xs tabular-nums text-foreground"
+                            className="rounded-lg border border-border-subtle bg-subtle px-2.5 py-1.5 text-xs tabular-nums text-foreground"
                           />
                         </View>
                         <View className="flex-1 gap-1">
@@ -610,21 +614,23 @@ export function AgentBoardAutoTab(props: {
                             <T>Est. tokens / turn</T>
                           </Text>
                           <AppTextInput
-                            value={String(entry.estimate)}
+                            value={entry.estimate > 0 ? String(entry.estimate) : ""}
+                            placeholder="1"
                             editable={editable}
                             keyboardType="number-pad"
                             onChangeText={(raw) => {
-                              const parsed = Number(raw.replace(/[^0-9]/g, ""));
+                              const digits = raw.replace(/[^0-9]/g, "");
+                              const parsed = digits.length > 0 ? Number(digits) : 0;
                               upsertSeatBudget(seat.id, (current) =>
                                 current
                                   ? {
                                       ...current,
-                                      estimate: Math.max(1, Number.isFinite(parsed) ? parsed : 1),
+                                      estimate: Number.isFinite(parsed) ? parsed : 0,
                                     }
                                   : null,
                               );
                             }}
-                            className="rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5 text-xs tabular-nums text-foreground"
+                            className="rounded-lg border border-border-subtle bg-subtle px-2.5 py-1.5 text-xs tabular-nums text-foreground"
                           />
                         </View>
                       </View>

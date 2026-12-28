@@ -578,7 +578,7 @@ export function AgentBoardTeamTab(props: {
             const isLast = index === props.draft.seats.length - 1;
             return (
               <Pressable
-                key={`${seat.id}-${seat.modelSelection.instanceId}-${seat.modelSelection.model}-${seat.role}`}
+                key={`${seat.id}:${seat.modelSelection.instanceId}:${seat.modelSelection.model}`}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Edit seat @${{ handle: seat.id }}`}
                 onPress={() => {
@@ -656,9 +656,11 @@ export function AgentBoardTeamTab(props: {
                         ? `${record.positiveCount} / ${record.ratedCount}`
                         : gt`New`}
                   </Text>
-                  <Text className="text-2xs text-foreground-tertiary">
-                    {record.ratedCount > 0 ? gt`helpful` : gt`ratings`}
-                  </Text>
+                  {seat.enabled ? (
+                    <Text className="text-2xs text-foreground-tertiary">
+                      {record.ratedCount > 0 ? gt`helpful` : `0 ${gt`ratings`}`}
+                    </Text>
+                  ) : null}
                 </View>
 
                 <SymbolView

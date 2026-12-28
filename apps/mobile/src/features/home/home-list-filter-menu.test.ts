@@ -88,7 +88,7 @@ it("adds the Agent Board shortcut when a handler is provided", () => {
     expect.objectContaining({
       id: "open-agent-board",
       title: "Agent Board",
-      icon: "robot",
+      icon: "bubble.left.and.bubble.right",
       onPress: onOpenAgentBoard,
     }),
   );

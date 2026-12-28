@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/usageLimitEstimates";
 import {
   displayLimitWindows,
+  planUsageWindows,
   remainingPercent,
   type LimitPool,
   type LimitPoolWindow,
@@ -437,7 +438,10 @@ export function resolveDraftDeadlineEpochMs(
       return selected ? selected.resetsAtMs : draft.deadlineEpochMs;
     }
     case "duration": {
-      const clampedMins = Math.max(1, Math.min(10_080, Math.round(draft.deadlineDurationMins)));
+      if (!Number.isFinite(draft.deadlineDurationMins) || draft.deadlineDurationMins < 1) {
+        return 0;
+      }
+      const clampedMins = Math.min(10_080, Math.round(draft.deadlineDurationMins));
       return nowMs + clampedMins * 60_000;
     }
     case "clock": {
@@ -649,10 +653,22 @@ export function buildEnvironmentLimitInsights(input: {
 
   for (const pool of input.pools) {
     const providerLabel = providerDisplayName(pool.driver, input.serverConfig);
-    const windows = displayLimitWindows(pool);
+    const allWindows = displayLimitWindows(pool);
+    const hasCodexPlanWindows =
+      pool.driver === "codex" && allWindows.some((w) => w.id === "primary" || w.id === "secondary");
+    const hasClaudePlanWindows =
+      pool.driver === "claudeAgent" &&
+      allWindows.some((w) => w.id === "five_hour" || w.id === "seven_day");
+    const windows = allWindows.filter(
+      (w) =>
+        !(hasCodexPlanWindows && w.id === "individual") &&
+        !(hasClaudePlanWindows && w.id === "monthly_spend"),
+    );
 
     for (const window of windows) {
       for (const member of window.members) {
+        if (member.window.overageAllowed === true) continue;
+        if (planUsageWindows(pool.driver, [member.window]).length === 0) continue;
         const account = member.account;
         const ids = account?.instanceIds?.length
           ? account.instanceIds
@@ -691,8 +707,10 @@ export function buildEnvironmentLimitInsights(input: {
         const parsed = member.window.resetsAt ? Date.parse(member.window.resetsAt) : Number.NaN;
         const soonestResetMs = Number.isFinite(parsed) && parsed > input.nowMs ? parsed : null;
         const remaining = remainingPercent(member.window);
-        const estimatedRemainingTokens =
-          remaining === 0 ? 0 : (estimate?.estimatedRemainingTokens ?? null);
+        const exhausted = (member.window.usedPercent ?? 0) >= 100;
+        const estimatedRemainingTokens = exhausted
+          ? 0
+          : (estimate?.estimatedRemainingTokens ?? null);
         const accountLabel =
           pool.accounts.length > 1 ? `${label} · ${account.displayName ?? ids[0]}` : label;
         const insight: EnvironmentPoolInsight = {

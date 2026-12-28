@@ -5,10 +5,6 @@ import { T, useGT } from "gt-react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { buildModelOptions, groupByProvider, serverConfigForCwd } from "../../lib/modelOptions";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import {
-  rememberModelOptions,
-  withRememberedModelOptions,
-} from "../../state/use-model-option-memory";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import {
@@ -45,19 +41,27 @@ export function AgentBoardSeatModelRouteScreen() {
       selectedModel={session.selection}
       prompt=""
       onPromptChange={() => {}}
-      restoreSelection={withRememberedModelOptions}
+      restoreSelection={(selection) =>
+        selection.instanceId === session.selection.instanceId &&
+        selection.model === session.selection.model
+          ? session.selection
+          : selection
+      }
       onSelectModel={(option) => {
-        const nextSelection = withRememberedModelOptions(option.selection);
-        rememberModelOptions(nextSelection);
+        const nextSelection =
+          option.selection.instanceId === session.selection.instanceId &&
+          option.selection.model === session.selection.model
+            ? session.selection
+            : option.selection;
         updateAgentBoardSeatModelPickerSelection(nextSelection);
       }}
       onUpdateOptionSelections={(options) => {
         const nextSelection = { ...session.selection, options };
-        rememberModelOptions(nextSelection);
         updateAgentBoardSeatModelPickerSelection(nextSelection);
       }}
       runtimeMode={session.writer ? "full-access" : "approval-required"}
       onUpdateRuntimeMode={() => {}}
+      hideRuntimeMode
       onClose={() => navigation.goBack()}
     />
   );

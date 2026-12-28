@@ -339,6 +339,7 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly hideRuntimeMode?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -358,6 +359,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly hideRuntimeMode: boolean;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -621,6 +623,7 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    hideRuntimeMode: props.hideRuntimeMode === true,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -958,33 +961,35 @@ function ThreadSettingsOptionsItem(props: {
           </Animated.View>
         );
       })}
-      <Animated.View layout={optionsLayoutTransition}>
-        <OptionMenu
-          isLast
-          label={gt({ context: "agent permission mode setting" })`Runtime`}
-          value={(() => {
-            const label = session.runtimeModeChoices.find(
-              (choice) => choice.mode === session.runtimeMode,
-            )?.label;
-            return label === undefined ? undefined : m(label);
-          })()}
-          choices={session.runtimeModeChoices.map((choice) => ({
-            id: choice.mode,
-            label:
-              selectedProvider?.driver === "antigravity" && choice.mode === "auto"
-                ? gt`Auto (Recommended)`
-                : m(choice.label),
-            description:
-              choice.disabledReason ??
-              (selectedProvider?.driver === "antigravity" && choice.mode === "auto"
-                ? gt`Sandboxed auto-approval for routine actions.`
-                : m(choice.description)),
-            disabled: choice.disabledReason !== undefined,
-            selected: choice.mode === session.runtimeMode,
-            onPress: () => session.onUpdateRuntimeMode(choice.mode),
-          }))}
-        />
-      </Animated.View>
+      {!session.hideRuntimeMode ? (
+        <Animated.View layout={optionsLayoutTransition}>
+          <OptionMenu
+            isLast
+            label={gt({ context: "agent permission mode setting" })`Runtime`}
+            value={(() => {
+              const label = session.runtimeModeChoices.find(
+                (choice) => choice.mode === session.runtimeMode,
+              )?.label;
+              return label === undefined ? undefined : m(label);
+            })()}
+            choices={session.runtimeModeChoices.map((choice) => ({
+              id: choice.mode,
+              label:
+                selectedProvider?.driver === "antigravity" && choice.mode === "auto"
+                  ? gt`Auto (Recommended)`
+                  : m(choice.label),
+              description:
+                choice.disabledReason ??
+                (selectedProvider?.driver === "antigravity" && choice.mode === "auto"
+                  ? gt`Sandboxed auto-approval for routine actions.`
+                  : m(choice.description)),
+              disabled: choice.disabledReason !== undefined,
+              selected: choice.mode === session.runtimeMode,
+              onPress: () => session.onUpdateRuntimeMode(choice.mode),
+            }))}
+          />
+        </Animated.View>
+      ) : null}
     </Animated.View>
   );
 

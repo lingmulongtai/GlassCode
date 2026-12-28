@@ -9,7 +9,7 @@ import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/base
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -21,6 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
+import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useHardwareBack } from "../../lib/backHandler";
@@ -34,7 +35,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 import { AgentBoardAutoTab } from "./AgentBoardAutoTab";
 import { AgentBoardHero } from "./AgentBoardHero";
-import { BoardGlassCard, BoardInsetBox, BoardStatusPill } from "./AgentBoardPrimitives";
+import { BoardGlassCard, BoardStatusPill, useBoardValidationText } from "./AgentBoardPrimitives";
 import { AgentBoardStreamTab } from "./AgentBoardStreamTab";
 import { AgentBoardTeamTab } from "./AgentBoardTeamTab";
 import { AgentBoardTimerTab } from "./AgentBoardTimerTab";
@@ -81,15 +82,27 @@ function AgentBoardSession(props: {
     environmentId: props.environmentId,
     active: props.active,
   });
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const validationText = useBoardValidationText();
 
   const [projectFilterId, setProjectFilterId] = useState<ProjectId | null>(props.initialProjectId);
-  const visibleBoards = sortBoardsForDisplay(envData.boards, projectFilterId);
+  const effectiveProjectFilterId =
+    projectFilterId !== null &&
+    (envData.environmentProjects.length === 0 ||
+      envData.environmentProjects.some((project) => project.id === projectFilterId))
+      ? projectFilterId
+      : null;
+  const visibleBoards = sortBoardsForDisplay(envData.boards, effectiveProjectFilterId);
 
   const [selectedBoardId, setSelectedBoardId] = useState<string | null>(props.initialBoardId);
   const [creatingNew, setCreatingNew] = useState(false);
   const [tab, setTab] = useState<AgentBoardTab>("board");
   const [editingSeatIndex, setEditingSeatIndex] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const scrollToTop = () => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+  };
 
   const activeBoard: BoardState | null = creatingNew
     ? null
@@ -105,8 +118,8 @@ function AgentBoardSession(props: {
   const activeTab: AgentBoardTab = isNewBoard && tab === "board" ? "auto" : tab;
 
   const defaultProject =
-    (projectFilterId
-      ? envData.environmentProjects.find((project) => project.id === projectFilterId)
+    (effectiveProjectFilterId
+      ? envData.environmentProjects.find((project) => project.id === effectiveProjectFilterId)
       : undefined) ??
     envData.environmentProjects.find((project) => project.pinnedAt != null) ??
     envData.environmentProjects[0] ??
@@ -135,7 +148,7 @@ function AgentBoardSession(props: {
 
   const syncedSourceKey = isNewBoard
     ? `new:${props.environmentId}:${activeProjectId ?? "none"}:${envData.isLocalMobileHost ? "local" : "remote"}:${modelOptions.length > 0 ? "ready" : "empty"}`
-    : `board:${activeBoard.id}:${activeBoard.updatedAt}:${envData.isLocalMobileHost ? "local" : "remote"}`;
+    : `board:${activeBoard.id}:${activeBoard.updatedAt}:${envData.isLocalMobileHost ? "local" : "remote"}:${envData.resetOptions.length > 0 ? "resets" : "no-resets"}`;
 
   const buildSyncedDraft = (): BoardDraft =>
     activeBoard && !isNewBoard
@@ -171,17 +184,23 @@ function AgentBoardSession(props: {
     const sameNewMode =
       isNewBoard && draftState.sourceKey.startsWith(`new:${props.environmentId}:`);
     if (draftState.dirty && (sameIdentity || sameNewMode)) {
-      const normalizedSeats = normalizeSeatsForHost(
-        draftState.draft.seats,
-        envData.isLocalMobileHost,
-      );
+      let nextDraft = draftState.draft;
+      if (sameNewMode && (nextDraft.projectId === null || nextDraft.seats.length === 0)) {
+        const hydrated = buildSyncedDraft();
+        nextDraft = {
+          ...nextDraft,
+          projectId: nextDraft.projectId ?? hydrated.projectId,
+          seats: nextDraft.seats.length > 0 ? nextDraft.seats : hydrated.seats,
+        };
+      }
+      const normalizedSeats = normalizeSeatsForHost(nextDraft.seats, envData.isLocalMobileHost);
       setDraftState({
         sourceKey: syncedSourceKey,
         dirty: true,
         draft:
-          normalizedSeats === draftState.draft.seats
-            ? draftState.draft
-            : { ...draftState.draft, seats: normalizedSeats },
+          normalizedSeats === nextDraft.seats
+            ? nextDraft
+            : { ...nextDraft, seats: normalizedSeats },
       });
     } else {
       setDraftState({
@@ -266,12 +285,32 @@ function AgentBoardSession(props: {
     envData.serverConfig,
     draftProject?.workspaceRoot ?? null,
   );
-  const draftModelOptions = buildModelOptions(
+  const baseDraftModelOptions = buildModelOptions(
     configForDraftProject,
     fallbackSelection,
     undefined,
     draft.projectId,
   );
+  const draftModelOptions = (() => {
+    const merged = [...baseDraftModelOptions];
+    const seen = new Set(merged.map((o) => `${o.selection.instanceId}\u0000${o.slug}`));
+    for (const seat of draft.seats) {
+      const key = `${seat.modelSelection.instanceId}\u0000${seat.modelSelection.model}`;
+      if (seen.has(key)) continue;
+      for (const option of buildModelOptions(
+        configForDraftProject,
+        seat.modelSelection,
+        undefined,
+        draft.projectId,
+      )) {
+        const candidateKey = `${option.selection.instanceId}\u0000${option.slug}`;
+        if (seen.has(candidateKey)) continue;
+        seen.add(candidateKey);
+        merged.push(option);
+      }
+    }
+    return merged;
+  })();
 
   const poolProjections = computePoolBudgetProjections({
     seats: draft.seats,
@@ -293,7 +332,7 @@ function AgentBoardSession(props: {
       requireFutureDeadline: true,
     });
     if (freshError !== null) {
-      setActionError(null);
+      setActionError(validationText(freshError));
       return;
     }
     const config = buildBoardConfigFromDraft(
@@ -311,6 +350,7 @@ function AgentBoardSession(props: {
       setSelectedBoardId(id);
       setEditingSeatIndex(null);
       setTab("board");
+      scrollToTop();
     }
   };
 
@@ -321,7 +361,10 @@ function AgentBoardSession(props: {
       isLocalMobileHost: envData.isLocalMobileHost,
       requireFutureDeadline: andResume,
     });
-    if (freshError !== null) return;
+    if (freshError !== null) {
+      setActionError(validationText(freshError));
+      return;
+    }
     const config = buildBoardConfigFromDraft(
       draft,
       envData.resetOptions,
@@ -335,7 +378,10 @@ function AgentBoardSession(props: {
     setDraftState((current) => ({ ...current, dirty: false }));
     if (andResume) {
       const resumed = await runAction({ type: "resume", id: activeBoard.id });
-      if (resumed) setTab("board");
+      if (resumed) {
+        setTab("board");
+        scrollToTop();
+      }
     }
   };
 
@@ -373,15 +419,19 @@ function AgentBoardSession(props: {
         );
         updateDraft((current) => ({
           ...current,
-          budgets: current.budgets.map((b) =>
-            b.seatId !== seat.id || !changed
-              ? b
-              : {
-                  ...b,
-                  pool: match?.poolKey ?? String(selection.instanceId),
-                  remainingTokens: Math.max(0, Math.round(match?.estimatedRemainingTokens ?? 0)),
-                },
-          ),
+          budgets: !changed
+            ? current.budgets
+            : match?.estimatedRemainingTokens != null
+              ? current.budgets.map((b) =>
+                  b.seatId !== seat.id
+                    ? b
+                    : {
+                        ...b,
+                        pool: match.poolKey,
+                        remainingTokens: Math.max(0, Math.round(match.estimatedRemainingTokens!)),
+                      },
+                )
+              : current.budgets.filter((b) => b.seatId !== seat.id),
           seats: current.seats.map((entry, idx) =>
             idx === seatIndex ? { ...entry, modelSelection: selection } : entry,
           ),
@@ -442,6 +492,7 @@ function AgentBoardSession(props: {
       title={gt`Agent Board`}
       subtitle={props.environmentLabel}
       menus={appBarMenus}
+      avoidsKeyboard
       actions={
         envData.canManage
           ? [
@@ -462,6 +513,7 @@ function AgentBoardSession(props: {
                     setCreatingNew(true);
                     setTab("auto");
                   }
+                  scrollToTop();
                 },
               },
             ]
@@ -469,7 +521,9 @@ function AgentBoardSession(props: {
       }
     >
       <ScrollView
+        ref={scrollViewRef}
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-3 px-4 pt-3"
@@ -541,14 +595,22 @@ function AgentBoardSession(props: {
               </View>
             </Menu>
           ) : (
-            <View className="flex-row items-center gap-1.5">
+            <View
+              className="flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
+              style={{
+                backgroundColor: isDark ? "rgba(10, 13, 22, 0.45)" : "rgba(255, 255, 255, 0.55)",
+              }}
+            >
               <SymbolView
                 name="robot"
                 size={14}
                 tintColorClassName="accent-primary"
                 type="monochrome"
               />
-              <Text className="text-xs font-t3-semibold text-foreground-muted">
+              <Text
+                className="text-xs font-t3-semibold text-foreground"
+                style={androidWallpaperTextShadow(isDark)}
+              >
                 <T>New board</T>
               </Text>
             </View>
@@ -563,12 +625,13 @@ function AgentBoardSession(props: {
                 {
                   id: "__all__",
                   title: gt`All projects`,
-                  state: projectFilterId === null ? ("on" as const) : ("off" as const),
+                  state: effectiveProjectFilterId === null ? ("on" as const) : ("off" as const),
                 },
                 ...envData.environmentProjects.map((project) => ({
                   id: String(project.id),
                   title: project.title,
-                  state: projectFilterId === project.id ? ("on" as const) : ("off" as const),
+                  state:
+                    effectiveProjectFilterId === project.id ? ("on" as const) : ("off" as const),
                 })),
               ]}
               onPressAction={({ nativeEvent }) => {
@@ -586,7 +649,7 @@ function AgentBoardSession(props: {
               <View
                 className="max-w-[160px] flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
                 style={{
-                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
+                  backgroundColor: isDark ? "rgba(10, 13, 22, 0.45)" : "rgba(255, 255, 255, 0.55)",
                 }}
               >
                 <SymbolView
@@ -597,17 +660,34 @@ function AgentBoardSession(props: {
                 />
                 <Text
                   className="shrink text-xs font-t3-medium text-foreground-secondary"
+                  style={androidWallpaperTextShadow(isDark)}
                   numberOfLines={1}
                 >
-                  {projectFilterId ? projectTitleFor(projectFilterId) : gt`All projects`}
+                  {effectiveProjectFilterId
+                    ? projectTitleFor(effectiveProjectFilterId)
+                    : gt`All projects`}
                 </Text>
               </View>
             </Menu>
           ) : null}
         </View>
 
+        {!envData.canManage && isNewBoard ? (
+          <BoardGlassCard className="flex-row items-center gap-2.5 px-3.5 py-3">
+            <SymbolView
+              name="exclamationmark.circle"
+              size={15}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+            <Text className="min-w-0 flex-1 text-xs text-foreground-secondary">
+              <T>Read-only connection: this session cannot manage agent boards.</T>
+            </Text>
+          </BoardGlassCard>
+        ) : null}
+
         {displayError ? (
-          <BoardInsetBox className="flex-row items-center justify-between gap-2.5">
+          <BoardGlassCard className="flex-row items-center justify-between gap-2.5 px-3.5 py-3">
             <View className="min-w-0 flex-1 flex-row items-center gap-2">
               <SymbolView
                 name="exclamationmark.triangle"
@@ -628,7 +708,7 @@ function AgentBoardSession(props: {
                 <T>Retry</T>
               </Text>
             </Pressable>
-          </BoardInsetBox>
+          </BoardGlassCard>
         ) : null}
 
         <SegmentedControl
@@ -716,7 +796,6 @@ function AgentBoardSession(props: {
           <AgentBoardAutoTab
             draft={draft}
             boards={envData.boards}
-            activeBoardPosts={activeBoard?.posts ?? []}
             projects={envData.environmentProjects}
             serverConfig={envData.serverConfig}
             poolInsights={envData.poolInsights}
@@ -858,11 +937,13 @@ export function AgentBoardRouteScreen(props: StaticScreenProps<AgentBoardRoutePa
       (mobileHost.config.enabled && entry.environmentId === mobileHost.config.environmentId),
   );
 
+  const requestedEnvRaw = params?.environmentId?.trim();
+  const requestedEnvId = requestedEnvRaw ? EnvironmentId.make(requestedEnvRaw) : null;
+
   const initialEnvironmentId: EnvironmentId | null = (() => {
-    if (params?.environmentId) {
-      const requested = EnvironmentId.make(params.environmentId);
-      if (availableEnvironments.some((entry) => entry.environmentId === requested)) {
-        return requested;
+    if (requestedEnvId) {
+      if (availableEnvironments.some((entry) => entry.environmentId === requestedEnvId)) {
+        return requestedEnvId;
       }
     }
     const settingsTarget = settingsFilter.selectedTargets[0];
@@ -936,7 +1017,13 @@ export function AgentBoardRouteScreen(props: StaticScreenProps<AgentBoardRoutePa
     );
   }
 
-  const initialProjectId = params?.projectId ? ProjectId.make(params.projectId) : null;
+  const matchesInitialRouteEnv =
+    pickedEnvironmentId === null &&
+    (requestedEnvId === null || activeEnvironment.environmentId === requestedEnvId);
+  const requestedProjectRaw = params?.projectId?.trim();
+  const initialProjectId =
+    matchesInitialRouteEnv && requestedProjectRaw ? ProjectId.make(requestedProjectRaw) : null;
+  const initialBoardId = matchesInitialRouteEnv ? params?.boardId?.trim() || null : null;
 
   return (
     <AgentBoardSession
@@ -944,7 +1031,7 @@ export function AgentBoardRouteScreen(props: StaticScreenProps<AgentBoardRoutePa
       environmentId={activeEnvironment.environmentId}
       environmentLabel={activeEnvironment.label}
       initialProjectId={initialProjectId}
-      initialBoardId={params?.boardId ?? null}
+      initialBoardId={initialBoardId}
       active={isFocused}
       environmentMenu={environmentMenu}
     />

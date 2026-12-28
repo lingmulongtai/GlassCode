@@ -8,6 +8,7 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { useMobileHostState } from "../mobile-host/mobileHostController";
+import { isTemporaryChatProject } from "../threads/temporaryChat";
 import { useRefreshLimits } from "../usage/UsageLimitsSection";
 import { useUsageLimitEstimates } from "../usage/useUsageLimitEstimates";
 import { buildEnvironmentLimitInsights } from "./agentBoard.logic";
@@ -29,7 +30,10 @@ export function useAgentBoardEnvironmentData(input: {
   const environmentProjects = useMemo(
     () =>
       allProjects.filter(
-        (project) => project.environmentId === environmentId && project.archivedAt == null,
+        (project) =>
+          project.environmentId === environmentId &&
+          project.archivedAt == null &&
+          !isTemporaryChatProject(project),
       ),
     [allProjects, environmentId],
   );

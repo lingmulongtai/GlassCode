@@ -58,7 +58,7 @@ export function AgentBoardHero(props: {
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
           <View
-            className="flex-row items-center gap-1.5 rounded-full px-2.5 py-1"
+            className="max-w-full flex-row items-center gap-1.5 rounded-full px-2.5 py-1"
             style={{
               backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
             }}
@@ -69,7 +69,10 @@ export function AgentBoardHero(props: {
               tintColorClassName="accent-foreground-secondary"
               type="monochrome"
             />
-            <Text className="text-xs font-t3-medium text-foreground-secondary" numberOfLines={1}>
+            <Text
+              className="shrink text-xs font-t3-medium text-foreground-secondary"
+              numberOfLines={1}
+            >
               {`${props.environmentLabel} · ${props.projectTitle}`}
             </Text>
           </View>

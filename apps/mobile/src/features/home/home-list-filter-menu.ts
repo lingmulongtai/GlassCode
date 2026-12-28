@@ -76,7 +76,7 @@ export function buildHomeListFilterMenuItems(
           {
             id: "open-agent-board",
             title: resolve(msg("Agent Board")),
-            icon: "robot",
+            icon: "bubble.left.and.bubble.right",
             onPress: props.onOpenAgentBoard,
           },
         ]

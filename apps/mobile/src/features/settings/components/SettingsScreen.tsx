@@ -42,6 +42,7 @@ export function SettingsScreen(
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
+    readonly avoidsKeyboard?: boolean;
   },
 ) {
   const route = useRoute();
@@ -98,7 +99,7 @@ export function SettingsScreen(
     <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
       <ScreenScrollViewMaxWidth value={detailMaxWidth}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent avoidsKeyboard={Boolean(props.search)}>
+          <SettingsScreenContent avoidsKeyboard={props.avoidsKeyboard ?? Boolean(props.search)}>
             {props.children}
           </SettingsScreenContent>
         </ScreenScrollViewSurface>

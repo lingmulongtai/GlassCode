@@ -65,7 +65,7 @@ function BoardPostRow(props: {
   readonly pending: boolean;
   readonly locale: string;
   readonly isLast: boolean;
-  readonly onRate: (postId: string, rating: boolean) => void;
+  readonly onRate: (postId: string, rating: boolean | null) => void;
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
@@ -158,7 +158,7 @@ function BoardPostRow(props: {
                     disabled={!props.canManage || props.pending}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      props.onRate(post.id, true);
+                      props.onRate(post.id, post.rating === true ? null : true);
                     }}
                     className="min-h-8 flex-row items-center gap-1 rounded-full px-2.5 py-1 active:opacity-70 disabled:opacity-45"
                     style={{
@@ -222,7 +222,7 @@ function BoardPostRow(props: {
                     disabled={!props.canManage || props.pending}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      props.onRate(post.id, false);
+                      props.onRate(post.id, post.rating === false ? null : false);
                     }}
                     className="min-h-8 flex-row items-center gap-1 rounded-full px-2.5 py-1 active:opacity-70 disabled:opacity-45"
                     style={{
@@ -326,7 +326,7 @@ export function AgentBoardStreamTab(props: {
   readonly pending: boolean;
   readonly canManage: boolean;
   readonly onPost: (text: string) => Promise<boolean>;
-  readonly onRate: (postId: string, rating: boolean) => void;
+  readonly onRate: (postId: string, rating: boolean | null) => void;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenTimer: () => void;
   readonly onOpenAuto: () => void;
