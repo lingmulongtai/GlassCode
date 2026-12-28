@@ -63,7 +63,7 @@ function idle(
   reason: string,
   now: number,
 ): BoardState {
-  const { activeThreadId: _, activeSeenPosts: _seen, ...rest } = board;
+  const { activeEstimate: _, activeSeenPosts: _seen, ...rest } = board;
   return {
     ...rest,
     active: null,
@@ -84,6 +84,19 @@ function opening(config: BoardConfig, text: string) {
   return writer ? [writer.id] : enabled.map((s) => s.id);
 }
 
+function measure(config: BoardConfig, now: number, previous?: BoardConfig): BoardConfig {
+  return {
+    ...config,
+    budgets: config.budgets.map((budget) => ({
+      ...budget,
+      measuredAt:
+        previous?.budgets.find(
+          (b) => b.pool === budget.pool && b.remainingTokens === budget.remainingTokens,
+        )?.measuredAt ?? now,
+    })),
+  };
+}
+
 export function applyBoardAction(
   snapshot: BoardSnapshot,
   action: BoardAction,
@@ -97,17 +110,29 @@ export function applyBoardAction(
       throw new Error("Choose a future deadline.");
     const next = replaceBoard(snapshot, {
       id: action.id,
-      config: action.config,
+      config: measure(action.config, now),
       posts: [],
       active: null,
       queue: opening(action.config, action.config.goal),
       status: "running",
-      budgetAt: now,
       reason: "",
       updatedAt: now,
     });
     if (next.boards.length <= 24) return next;
-    const oldest = next.boards.findLast((b) => b.status === "done" || b.status === "stopped");
+    const protectedPools = new Map<string, number>();
+    for (const b of next.boards) {
+      if (b.status === "stopped" || b.status === "done") continue;
+      for (const budget of b.config.budgets)
+        protectedPools.set(
+          budget.pool,
+          Math.min(protectedPools.get(budget.pool) ?? now, budget.measuredAt ?? 0),
+        );
+    }
+    const oldest = next.boards.findLast(
+      (b) =>
+        (b.status === "done" || b.status === "stopped") &&
+        !b.posts.some((p) => p.pool && p.at >= (protectedPools.get(p.pool) ?? Infinity)),
+    );
     if (!oldest) throw new Error("Stop a board before creating another.");
     return { boards: next.boards.filter((b) => b !== oldest) };
   }
@@ -145,8 +170,7 @@ export function applyBoardAction(
       if (board.status === "stopped" || board.config.projectId !== config.projectId)
         throw new Error("Cannot move or edit a stopped board.");
       const queue = board.queue.filter((id) => config.seats.some((s) => s.id === id && s.enabled));
-      const refreshed = JSON.stringify(config.budgets) !== JSON.stringify(board.config.budgets);
-      return update({ config, queue, ...(refreshed ? { budgetAt: now } : {}) });
+      return update({ config: measure(config, now, board.config), queue });
     }
     case "rate": {
       if (!board.posts.some((p) => p.id === action.postId && p.author !== "user"))
@@ -177,6 +201,21 @@ export function applyBoardAction(
 
 function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat, now: number) {
   const budget = board.config.budgets.find((b) => b.seatId === seat.id);
+  let limit = Infinity;
+  let measuredAt = 0;
+  if (budget) {
+    for (const other of snapshot.boards) {
+      if (other.id !== board.id && other.status !== "running") continue;
+      for (const current of other.config.budgets) {
+        if (current.pool !== budget.pool) continue;
+        const at = current.measuredAt ?? 0;
+        if (at < measuredAt) continue;
+        if (at > measuredAt) limit = Infinity;
+        measuredAt = at;
+        limit = Math.min(limit, current.remainingTokens);
+      }
+    }
+  }
   let hits = 0,
     ratings = 0,
     spent = 0,
@@ -189,11 +228,10 @@ function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat,
       const reservation = other.config.budgets.find(
         (b) => b.seatId === other.active && b.pool === budget.pool,
       );
-      spent += reservation?.estimate ?? 0;
+      if (reservation) spent += other.activeEstimate ?? reservation.estimate;
     }
     for (const post of other.posts) {
-      if (budget && post.pool === budget.pool && post.at >= (board.budgetAt ?? 0))
-        spent += post.tokens ?? 0;
+      if (budget && post.pool === budget.pool && post.at >= measuredAt) spent += post.tokens ?? 0;
       if (
         other.config.projectId !== board.config.projectId ||
         post.author !== seat.id ||
@@ -217,19 +255,13 @@ function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat,
   }
   const expected = tokenSamples ? Math.ceil(tokens / tokenSamples) : 0;
   const estimate = Math.max(expected, budget?.estimate ?? 0);
-  const cap = budget
-    ? Math.min(
-        ...board.config.budgets.filter((b) => b.pool === budget.pool).map((b) => b.remainingTokens),
-      ) *
-        (1 - board.config.reservePercent / 100) -
-      spent
-    : Infinity;
+  const cap = limit * (1 - board.config.reservePercent / 100) - spent;
   const tooLate =
     board.config.deadline > 0 &&
     elapsedSamples > 0 &&
     now + time / elapsedSamples > board.config.deadline;
   const score = (hits + 1) / (ratings + 2) - estimate / Math.max(1, cap);
-  return { score, tooLate, affordable: estimate <= cap };
+  return { score, estimate, tooLate, affordable: estimate <= cap };
 }
 
 export function prepareBoardTurn(snapshot: BoardSnapshot, id: string, now: number): BoardState {
@@ -251,7 +283,9 @@ export function prepareBoardTurn(snapshot: BoardSnapshot, id: string, now: numbe
   const selected =
     config.autoAssign && !addressed.length
       ? eligible.sort((a, b) => b.score - a.score)[0]
-      : candidates[0];
+      : config.autoAssign
+        ? eligible[0]
+        : candidates[0];
   if (!selected || !selected.affordable || selected.tooLate)
     return idle(
       board,
@@ -264,6 +298,7 @@ export function prepareBoardTurn(snapshot: BoardSnapshot, id: string, now: numbe
   return {
     ...board,
     active: selected.seat.id,
+    activeEstimate: selected.estimate,
     activeSeenPosts: board.posts.length,
     queue: board.queue.filter((h) => h !== selected.seat.id),
     updatedAt: now,
@@ -291,10 +326,10 @@ export function finishBoardTurn(
     role: seat.role,
     ...(result.threadId ? { threadId: result.threadId } : {}),
     ...(budget ? { pool: budget.pool } : {}),
-    ...(result.tokens
+    ...(result.tokens !== undefined
       ? { tokens: result.tokens }
       : budget
-        ? { tokens: budget.estimate, estimated: true }
+        ? { tokens: board.activeEstimate ?? budget.estimate, estimated: true }
         : {}),
     ...(result.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
   };
@@ -305,8 +340,9 @@ export function finishBoardTurn(
       if (reviewer.enabled && !reviewer.writer) queue.add(reviewer.id);
   }
   const posts = [...board.posts, post];
+  const { activeThreadId: _, ...finished } = board;
   const next = idle(
-    { ...board, active: null, posts, queue: [...queue] },
+    { ...finished, active: null, posts, queue: [...queue] },
     queue.size ? "running" : "done",
     "",
     now,
@@ -340,6 +376,10 @@ export function boardPrompt(board: BoardState, seat: BoardSeat) {
   return [
     "You are @" + seat.id + " on a shared project board. Answer in the user's language.",
     "User goal: " + board.config.goal,
+    board.activeThreadId
+      ? "A previous attempt was interrupted. Inspect existing work before continuing. Previous thread: " +
+        board.activeThreadId
+      : "",
     "Team:\n" + team,
     seat.writer
       ? "You alone implement the requested changes. Test the result and report files, evidence and open questions."

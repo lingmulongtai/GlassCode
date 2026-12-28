@@ -42,6 +42,49 @@ const reply = (b: BoardState, text: string) =>
   finishBoardTurn(b, { text, threadId: ThreadId.make("t-" + b.active) }, 200);
 
 describe("agent board", () => {
+  it("keeps shared spend after editing turn estimates and handles real zero usage", () => {
+    const budgets = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 100,
+      estimate: 20,
+    }));
+    const b = prepareBoardTurn(open({ budgets }), "b", 3);
+    expect(finishBoardTurn(b, { text: "ok", tokens: 0 }, 4).posts[0]?.tokens).toBe(0);
+    const finished = finishBoardTurn(b, { text: "ok", tokens: 70 }, 4);
+    const paused = applyBoardAction({ boards: [finished] }, { type: "pause", id: "b" }, 5);
+    const changed = applyBoardAction(
+      paused,
+      {
+        type: "configure",
+        id: "b",
+        config: {
+          ...config,
+          budgets: budgets.reverse().map((x) => ({ ...x, estimate: 15, measuredAt: 20 })),
+        },
+      },
+      6,
+    );
+    const resumed = applyBoardAction(changed, { type: "resume", id: "b" }, 7);
+    expect(prepareBoardTurn(resumed, "b", 8).status).toBe("paused");
+  });
+  it("reserves a learned estimate until another board completes", () => {
+    const budgets = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 100,
+      estimate: 15,
+    }));
+    const past = finishBoardTurn(
+      prepareBoardTurn(open({ autoAssign: false }), "b", 2),
+      { text: "ok", tokens: 70 },
+      3,
+    );
+    const a = prepareBoardTurn(open({ budgets }, { boards: [past] }, "a"), "a", 5);
+    expect(a.activeEstimate).toBe(70);
+    const shared = open({ budgets, goal: "@qa test" }, { boards: [a, past] }, "c");
+    expect(prepareBoardTurn(shared, "c", 6).status).toBe("paused");
+  });
   it("delivers an interruption that arrived after a seat read the board", () => {
     const active = prepareBoardTurn(open(), "b", 10);
     const steered = applyBoardAction(

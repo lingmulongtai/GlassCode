@@ -24,6 +24,7 @@ export const BoardBudget = Schema.Struct({
   pool: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   remainingTokens: NonNegativeInt,
   estimate: PositiveInt,
+  measuredAt: Schema.optionalKey(NonNegativeInt),
 });
 export type BoardBudget = typeof BoardBudget.Type;
 export const BoardConfig = Schema.Struct({
@@ -63,7 +64,7 @@ export const BoardState = Schema.Struct({
   active: Schema.NullOr(Handle),
   activeThreadId: Schema.optionalKey(ThreadId),
   activeSeenPosts: Schema.optionalKey(NonNegativeInt),
-  budgetAt: Schema.optionalKey(NonNegativeInt),
+  activeEstimate: Schema.optionalKey(NonNegativeInt),
   updatedAt: NonNegativeInt,
 });
 export type BoardState = typeof BoardState.Type;
