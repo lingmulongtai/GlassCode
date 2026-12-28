@@ -259,6 +259,7 @@ export function FloatingWorkingControl(props: {
   const capsuleWidth = useSharedValue<number | null>(null);
   const measuredWidthRef = useRef<number | null>(null);
   const androidCapsuleMeasuredWidth = useSharedValue(0);
+  const androidStatusMeasuredWidth = useSharedValue(0);
   const workingLabelForSizing = props.status?.kind === "working" ? props.status.label : null;
   const syncAnimatedStatusWidth = useCallback(
     (width: number, minDelta: number) => {
@@ -445,33 +446,40 @@ export function FloatingWorkingControl(props: {
   }));
   const androidCatStyle = useAnimatedStyle(() => {
     const liveStatusW = capsuleWidth.value ?? 0;
-    const effectiveW = liveStatusW > 0 ? liveStatusW : androidCapsuleMeasuredWidth.value;
+    const measuredCapsuleW = androidCapsuleMeasuredWidth.value;
+    const measuredStatusW = androidStatusMeasuredWidth.value;
+    const effectiveCapsuleW =
+      !hasTrailingSegments && liveStatusW > 0
+        ? liveStatusW
+        : measuredCapsuleW > 0
+          ? measuredCapsuleW
+          : liveStatusW;
     const frame = computeGlassBubbleFrame({
       progress: androidCapsulePresence.value,
-      targetWidth: effectiveW,
+      targetWidth: effectiveCapsuleW,
       targetHeight: ANDROID_CONTROL_HEIGHT,
       reducedMotion: Boolean(reducedMotion),
       mode: "vertical-edge",
     });
-    const hasWidth = effectiveW > 0;
-    if (hasTrailingSegments) {
-      const targetLeft = Math.max(
-        CAT_EDGE_INSET_DP,
-        Math.round(
-          (liveStatusW > 0 ? liveStatusW : statusWidth) -
-            ACTIVITY_PILL_CAT_WIDTH -
-            CAT_EDGE_INSET_DP,
-        ),
-      );
-      return {
-        bottom: Math.max(0, frame.height - 2),
-        left: targetLeft,
-        opacity: hasWidth ? frame.opacity : 0,
-      };
-    }
+    const rawAnchorW = hasTrailingSegments
+      ? measuredStatusW > 0
+        ? measuredStatusW
+        : liveStatusW > 0
+          ? liveStatusW
+          : statusWidth
+      : effectiveCapsuleW;
+    const clampedAnchorW =
+      effectiveCapsuleW > 0 ? Math.min(rawAnchorW, effectiveCapsuleW) : rawAnchorW;
+    const hasWidth = effectiveCapsuleW > 0 && clampedAnchorW > 0;
+    // Always position via `left` (never flip between `left` and `right`) so Android Fabric
+    // never retains a stale opposite inset when trailing chips appear or disappear.
+    const targetLeft = Math.max(
+      CAT_EDGE_INSET_DP,
+      Math.round(clampedAnchorW - ACTIVITY_PILL_CAT_WIDTH - CAT_EDGE_INSET_DP),
+    );
     return {
       bottom: Math.max(0, frame.height - 2),
-      right: CAT_EDGE_INSET_DP,
+      left: targetLeft,
       opacity: hasWidth ? frame.opacity : 0,
     };
   });
@@ -549,6 +557,12 @@ export function FloatingWorkingControl(props: {
         pointerEvents={statusInteractive ? "box-none" : "none"}
         className={`h-11 items-center justify-center overflow-hidden${isWorkingStatus ? " rounded-full" : ""}`}
         style={[{ height: pillHeight }, statusSlotAnimatedStyle]}
+        onLayout={(event) => {
+          const nextW = event.nativeEvent.layout.width;
+          if (isAndroid && nextW > 0) {
+            androidStatusMeasuredWidth.set(nextW);
+          }
+        }}
       >
         {workingPhase !== null ? (
           <ActivityPillFill
@@ -927,6 +941,7 @@ export function FloatingWorkingControl(props: {
               ]}
             >
               <View
+                key={catLayout.left !== undefined ? "cat-left" : "cat-right"}
                 pointerEvents="none"
                 style={[{ position: "absolute", bottom: catLayout.bottom }, catHorizontalStyle]}
               >
@@ -946,6 +961,7 @@ export function FloatingWorkingControl(props: {
             </View>
             {isWorkingStatus ? (
               <View
+                key={catLayout.left !== undefined ? "cat-left" : "cat-right"}
                 pointerEvents="none"
                 style={[{ position: "absolute", bottom: catLayout.bottom }, catHorizontalStyle]}
               >
