@@ -191,6 +191,10 @@ function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) 
     };
 
     const scheduleAfterBoards = (boards: readonly BoardState[]) => {
+      if (atoms.isFallbackActive(environmentId)) {
+        clearPollTimer();
+        return;
+      }
       lastPollIntervalMs = pollIntervalFor(boards);
       // oxlint-disable-next-line effecttsgo/global-date -- Record completion timestamp for foreground resume checks.
       lastPollAtMs = Date.now();
@@ -296,6 +300,7 @@ function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) 
         clearPollTimer();
         return;
       }
+      if (atoms.isFallbackActive(environmentId)) return;
       if (inFlightSends > 0) return;
       // oxlint-disable-next-line effecttsgo/global-date -- Elapsed background time determines whether an immediate refresh is due.
       const elapsed = Date.now() - lastPollAtMs;
@@ -305,6 +310,23 @@ function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) 
         armPollTimer(lastPollIntervalMs - elapsed);
       }
     };
+
+    const unsubscribeFallback = atoms.subscribeFallback(environmentId, (nextSnapshot) => {
+      if (!active || !authorized || !mounted || currentEnvironmentId !== environmentId) return;
+      if (inFlightSends > 0) return;
+      const nextBoards = nextSnapshot.boards;
+      updateSnapshot((previous) => ({
+        environmentId,
+        boards:
+          previous.environmentId === environmentId
+            ? reuseUnchanged(previous.boards, nextBoards)
+            : nextBoards,
+        loaded: true,
+        loadingInitial: false,
+        error: null,
+        inFlightSends: previous.environmentId === environmentId ? previous.inFlightSends : 0,
+      }));
+    });
 
     const unsubscribeForeground = subscribeQueryPollingForeground(handleVisibilityChange);
     if (typeof document !== "undefined") {
@@ -320,6 +342,7 @@ function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) 
       clearPollTimer();
       listAbort?.abort();
       listAbort = null;
+      unsubscribeFallback();
       unsubscribeForeground();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
