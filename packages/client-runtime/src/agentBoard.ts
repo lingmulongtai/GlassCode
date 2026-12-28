@@ -4,10 +4,11 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 import { isAuthorizationFailure, scopeRequiredError } from "./rpc/client.ts";
-import { resolveAgentBoardAtoms } from "./state/agentBoard.ts";
+import { type AgentBoardEnvironmentAtoms, resolveAgentBoardAtoms } from "./state/agentBoard.ts";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
@@ -26,12 +27,28 @@ export interface UseAgentBoardResult {
   readonly canManage: boolean;
 }
 
-interface BoardViewState {
+interface BoardViewSnapshot {
   readonly environmentId: EnvironmentId | null;
   readonly boards: readonly BoardState[];
   readonly loaded: boolean;
   readonly loadingInitial: boolean;
   readonly error: string | null;
+  readonly inFlightSends: number;
+}
+
+interface SyncInput {
+  readonly atoms: AgentBoardEnvironmentAtoms | null;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly environmentId: EnvironmentId | null;
+  readonly canManage: boolean;
+  readonly isConnected: boolean;
+  readonly sessionGeneration: number;
+}
+
+interface SendTarget {
+  readonly atoms: AgentBoardEnvironmentAtoms | null;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly environmentId: EnvironmentId | null;
 }
 
 const EMPTY_BOARDS: readonly BoardState[] = Object.freeze([]);
@@ -63,83 +80,88 @@ function pollIntervalFor(boards: readonly BoardState[]): number {
   return hasRunningBoard(boards) ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
 }
 
-function emptyBoardState(environmentId: EnvironmentId | null): BoardViewState {
+function emptyBoardSnapshot(environmentId: EnvironmentId | null): BoardViewSnapshot {
   return {
     environmentId,
     boards: EMPTY_BOARDS,
     loaded: false,
     loadingInitial: false,
     error: null,
+    inFlightSends: 0,
   };
 }
 
-/**
- * Environment-scoped Agent Board hook for web and mobile clients.
- * Only fetches or polls while mounted, connected, foregrounded, and authorized as a full owner.
- */
-export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoardResult {
-  const registry = useContext(RegistryContext);
-  const atoms = resolveAgentBoardAtoms(registry);
+function createAgentBoardController(initialEnvironmentId: EnvironmentId | null) {
+  let snapshot = emptyBoardSnapshot(initialEnvironmentId);
+  const listeners = new Set<() => void>();
 
-  const canManage = useAtomValue(
-    atoms !== null && environmentId !== null ? atoms.canManageAtom(environmentId) : FALSE_ATOM,
-  );
-  const isConnected = useAtomValue(
-    atoms !== null && environmentId !== null ? atoms.isConnectedAtom(environmentId) : FALSE_ATOM,
-  );
-  const sessionGeneration = useAtomValue(
-    atoms !== null && environmentId !== null
-      ? atoms.sessionGenerationAtom(environmentId)
-      : ZERO_ATOM,
-  );
+  let mounted = false;
+  let currentEnvironmentId: EnvironmentId | null = initialEnvironmentId;
+  let currentCanManage = false;
+  let currentSessionGeneration = 0;
+  let mutationEpoch = 0;
+  let inFlightSends = 0;
+  let sendScopeEpoch = 0;
+  let listAbort: AbortController | null = null;
+  let reschedulePoll: ((boards: readonly BoardState[]) => void) | null = null;
 
-  const [state, setState] = useState<BoardViewState>(() => emptyBoardState(environmentId));
-  const [inFlightState, setInFlightState] = useState<{
-    readonly environmentId: EnvironmentId | null;
-    readonly count: number;
-  }>({ environmentId, count: 0 });
+  const setSnapshot = (next: BoardViewSnapshot) => {
+    if (
+      snapshot.environmentId === next.environmentId &&
+      snapshot.boards === next.boards &&
+      snapshot.loaded === next.loaded &&
+      snapshot.loadingInitial === next.loadingInitial &&
+      snapshot.error === next.error &&
+      snapshot.inFlightSends === next.inFlightSends
+    ) {
+      return;
+    }
+    snapshot = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
 
-  const mountedRef = useRef(false);
-  const currentEnvRef = useRef<EnvironmentId | null>(environmentId);
-  const canManageRef = useRef(canManage);
-  const boardsRef = useRef<readonly BoardState[]>(EMPTY_BOARDS);
-  const mutationEpochRef = useRef(0);
-  const inFlightSendsRef = useRef(0);
-  const listAbortRef = useRef<AbortController | null>(null);
-  const reschedulePollRef = useRef<((boards: readonly BoardState[]) => void) | null>(null);
+  const updateSnapshot = (updater: (previous: BoardViewSnapshot) => BoardViewSnapshot) => {
+    setSnapshot(updater(snapshot));
+  };
 
-  currentEnvRef.current = environmentId;
-  canManageRef.current = canManage;
-  boardsRef.current =
-    canManage && state.environmentId === environmentId ? state.boards : EMPTY_BOARDS;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track mount lifetime across React StrictMode remounts so settled async RPCs never update an unmounted component.
-  useEffect(() => {
-    mountedRef.current = true;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
     return () => {
-      mountedRef.current = false;
+      listeners.delete(listener);
     };
-  }, []);
+  };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize board state with the environment's authenticated RPC while mounted, connected, and foregrounded.
-  useEffect(() => {
-    setState((previous) =>
+  const getSnapshot = () => snapshot;
+
+  const sync = (input: SyncInput): (() => void) => {
+    const { atoms, registry, environmentId, canManage, isConnected, sessionGeneration } = input;
+    const switchedEnvironment = currentEnvironmentId !== environmentId;
+    mounted = true;
+    currentEnvironmentId = environmentId;
+    currentCanManage = canManage;
+    currentSessionGeneration = sessionGeneration;
+
+    if (switchedEnvironment || !canManage) {
+      sendScopeEpoch += 1;
+      inFlightSends = 0;
+    }
+    updateSnapshot((previous) =>
       previous.environmentId === environmentId && canManage
-        ? previous
-        : emptyBoardState(environmentId),
-    );
-    inFlightSendsRef.current = 0;
-    setInFlightState((previous) =>
-      previous.environmentId === environmentId && previous.count === 0
-        ? previous
-        : { environmentId, count: 0 },
+        ? previous.inFlightSends === inFlightSends
+          ? previous
+          : { ...previous, inFlightSends }
+        : emptyBoardSnapshot(environmentId),
     );
 
     if (atoms === null || environmentId === null || !canManage || !isConnected) {
-      reschedulePollRef.current = null;
-      listAbortRef.current?.abort();
-      listAbortRef.current = null;
-      return;
+      reschedulePoll = null;
+      listAbort?.abort();
+      listAbort = null;
+      return () => {
+        mounted = false;
+      };
     }
 
     let active = true;
@@ -163,7 +185,7 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
       pollTimer = setTimeout(() => {
         pollTimer = null;
         if (!active || !authorized || !isForegroundVisible()) return;
-        if (inFlightSendsRef.current > 0) return;
+        if (inFlightSends > 0) return;
         void fetchList(false);
       }, delayMs);
     };
@@ -175,7 +197,7 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
       armPollTimer(lastPollIntervalMs);
     };
 
-    reschedulePollRef.current = (boards) => {
+    reschedulePoll = (boards) => {
       if (!active || !authorized) return;
       scheduleAfterBoards(boards);
     };
@@ -183,13 +205,14 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
     const fetchList = async (initial: boolean) => {
       if (!active || !authorized) return;
       clearPollTimer();
-      listAbortRef.current?.abort();
+      listAbort?.abort();
       const controller = new AbortController();
-      listAbortRef.current = controller;
-      const requestEpoch = mutationEpochRef.current;
+      listAbort = controller;
+      const requestEpoch = mutationEpoch;
+      const requestGeneration = currentSessionGeneration;
 
       if (initial) {
-        setState((previous) => {
+        updateSnapshot((previous) => {
           if (previous.environmentId === environmentId && previous.loaded) return previous;
           return {
             environmentId,
@@ -197,6 +220,7 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
             loaded: false,
             loadingInitial: true,
             error: null,
+            inFlightSends: previous.environmentId === environmentId ? previous.inFlightSends : 0,
           };
         });
       }
@@ -208,22 +232,27 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
         { signal: controller.signal, reportFailure: false },
       );
 
-      if (listAbortRef.current === controller) {
-        listAbortRef.current = null;
+      if (listAbort === controller) {
+        listAbort = null;
       }
-      if (!active || !mountedRef.current || currentEnvRef.current !== environmentId) {
+      if (
+        !active ||
+        !mounted ||
+        currentEnvironmentId !== environmentId ||
+        currentSessionGeneration !== requestGeneration
+      ) {
         return;
       }
       if (isAtomCommandInterrupted(result)) {
         return;
       }
-      if (requestEpoch !== mutationEpochRef.current || inFlightSendsRef.current > 0) {
+      if (requestEpoch !== mutationEpoch || inFlightSends > 0) {
         return;
       }
 
       if (AsyncResult.isSuccess(result)) {
         const nextBoards = result.value.boards;
-        setState((previous) => ({
+        updateSnapshot((previous) => ({
           environmentId,
           boards:
             previous.environmentId === environmentId
@@ -232,6 +261,7 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
           loaded: true,
           loadingInitial: false,
           error: null,
+          inFlightSends: previous.environmentId === environmentId ? previous.inFlightSends : 0,
         }));
         scheduleAfterBoards(nextBoards);
         return;
@@ -243,13 +273,14 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
         authorized = false;
         clearPollTimer();
       }
-      setState((previous) => ({
+      updateSnapshot((previous) => ({
         environmentId,
         boards:
           !authFailed && previous.environmentId === environmentId ? previous.boards : EMPTY_BOARDS,
         loaded: !authFailed && previous.environmentId === environmentId ? previous.loaded : false,
         loadingInitial: false,
         error: message,
+        inFlightSends: previous.environmentId === environmentId ? previous.inFlightSends : 0,
       }));
       if (!authFailed) {
         lastPollIntervalMs = IDLE_POLL_INTERVAL_MS;
@@ -265,7 +296,7 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
         clearPollTimer();
         return;
       }
-      if (inFlightSendsRef.current > 0) return;
+      if (inFlightSends > 0) return;
       // oxlint-disable-next-line effecttsgo/global-date -- Elapsed background time determines whether an immediate refresh is due.
       const elapsed = Date.now() - lastPollAtMs;
       if (elapsed >= lastPollIntervalMs) {
@@ -284,128 +315,209 @@ export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoar
 
     return () => {
       active = false;
-      reschedulePollRef.current = null;
+      mounted = false;
+      reschedulePoll = null;
       clearPollTimer();
-      listAbortRef.current?.abort();
-      listAbortRef.current = null;
+      listAbort?.abort();
+      listAbort = null;
       unsubscribeForeground();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [atoms, registry, environmentId, canManage, isConnected, sessionGeneration]);
+  };
 
-  const send = useCallback(
-    async (action: BoardAction): Promise<BoardSnapshot> => {
-      const targetEnvironmentId = environmentId;
-      if (atoms === null || targetEnvironmentId === null) {
-        const denied = scopeRequiredError(AuthOrchestrationOperateScope);
-        if (mountedRef.current && currentEnvRef.current === targetEnvironmentId) {
-          setState((previous) => ({
-            ...(previous.environmentId === targetEnvironmentId
-              ? previous
-              : emptyBoardState(targetEnvironmentId)),
-            error: denied.message,
-          }));
-        }
-        throw denied;
-      }
-
-      if (action.type !== "list") {
-        mutationEpochRef.current += 1;
-        listAbortRef.current?.abort();
-        listAbortRef.current = null;
-      }
-
-      const adjustInFlight = (delta: 1 | -1) => {
-        if (currentEnvRef.current !== targetEnvironmentId) return;
-        inFlightSendsRef.current = Math.max(0, inFlightSendsRef.current + delta);
-        if (!mountedRef.current) return;
-        setInFlightState((previous) => ({
-          environmentId: targetEnvironmentId,
-          count: Math.max(
-            0,
-            (previous.environmentId === targetEnvironmentId ? previous.count : 0) + delta,
-          ),
+  const send = async (action: BoardAction, target: SendTarget): Promise<BoardSnapshot> => {
+    const { atoms, registry, environmentId: targetEnvironmentId } = target;
+    if (atoms === null || targetEnvironmentId === null) {
+      const denied = scopeRequiredError(AuthOrchestrationOperateScope);
+      if (mounted && currentEnvironmentId === targetEnvironmentId) {
+        updateSnapshot((previous) => ({
+          ...(previous.environmentId === targetEnvironmentId
+            ? previous
+            : emptyBoardSnapshot(targetEnvironmentId)),
+          error: denied.message,
         }));
-      };
+      }
+      throw denied;
+    }
 
-      adjustInFlight(1);
-      try {
-        const result =
-          action.type === "list"
-            ? await runAtomCommand(
-                registry,
-                atoms.list,
-                { environmentId: targetEnvironmentId, input: action },
-                { reportFailure: false },
-              )
-            : await runAtomCommand(
-                registry,
-                atoms.command,
-                { environmentId: targetEnvironmentId, input: action },
-                { reportFailure: false },
-              );
+    const requestEpoch = action.type === "list" ? mutationEpoch : ++mutationEpoch;
+    if (action.type !== "list") {
+      listAbort?.abort();
+      listAbort = null;
+    }
 
-        if (AsyncResult.isSuccess(result)) {
-          const snapshot = result.value;
-          if (mountedRef.current && currentEnvRef.current === targetEnvironmentId) {
-            setState((previous) => ({
-              environmentId: targetEnvironmentId,
-              boards: canManageRef.current
-                ? previous.environmentId === targetEnvironmentId
-                  ? reuseUnchanged(previous.boards, snapshot.boards)
-                  : snapshot.boards
-                : EMPTY_BOARDS,
-              loaded: canManageRef.current,
-              loadingInitial: false,
-              error: null,
-            }));
-            reschedulePollRef.current?.(snapshot.boards);
-          }
-          return snapshot;
-        }
+    const callScopeEpoch = sendScopeEpoch;
+    let counted = false;
+    const adjustInFlight = (delta: 1 | -1) => {
+      if (currentEnvironmentId !== targetEnvironmentId || callScopeEpoch !== sendScopeEpoch) return;
+      if (delta === 1) {
+        counted = true;
+      } else if (!counted) {
+        return;
+      }
+      inFlightSends = Math.max(0, inFlightSends + delta);
+      if (!mounted) return;
+      updateSnapshot((previous) => ({
+        ...(previous.environmentId === targetEnvironmentId
+          ? previous
+          : emptyBoardSnapshot(targetEnvironmentId)),
+        inFlightSends,
+      }));
+    };
 
-        const thrown = squashAtomCommandFailure(result);
-        const message = atomCommandFailureMessage(result);
-        const authFailed = isAuthorizationFailure(result.cause);
-        if (
-          mountedRef.current &&
-          currentEnvRef.current === targetEnvironmentId &&
-          !isAtomCommandInterrupted(result)
-        ) {
-          setState((previous) => ({
+    adjustInFlight(1);
+    let rescheduled = false;
+    let authRejected = false;
+    try {
+      const result =
+        action.type === "list"
+          ? await runAtomCommand(
+              registry,
+              atoms.list,
+              { environmentId: targetEnvironmentId, input: action },
+              { reportFailure: false },
+            )
+          : await runAtomCommand(
+              registry,
+              atoms.command,
+              { environmentId: targetEnvironmentId, input: action },
+              { reportFailure: false },
+            );
+
+      if (AsyncResult.isSuccess(result)) {
+        const nextSnapshot = result.value;
+        const staleList = action.type === "list" && requestEpoch !== mutationEpoch;
+        if (mounted && currentEnvironmentId === targetEnvironmentId && !staleList) {
+          updateSnapshot((previous) => ({
             environmentId: targetEnvironmentId,
-            boards:
-              !authFailed && canManageRef.current && previous.environmentId === targetEnvironmentId
-                ? previous.boards
-                : EMPTY_BOARDS,
+            boards: currentCanManage
+              ? previous.environmentId === targetEnvironmentId
+                ? reuseUnchanged(previous.boards, nextSnapshot.boards)
+                : nextSnapshot.boards
+              : EMPTY_BOARDS,
+            loaded: currentCanManage,
+            loadingInitial: false,
+            error: null,
+            inFlightSends:
+              previous.environmentId === targetEnvironmentId ? previous.inFlightSends : 0,
+          }));
+          reschedulePoll?.(nextSnapshot.boards);
+          rescheduled = true;
+        }
+        return nextSnapshot;
+      }
+
+      const thrown = squashAtomCommandFailure(result);
+      const message = atomCommandFailureMessage(result);
+      const authFailed = isAuthorizationFailure(result.cause);
+      authRejected = authFailed;
+      if (
+        mounted &&
+        currentEnvironmentId === targetEnvironmentId &&
+        !isAtomCommandInterrupted(result)
+      ) {
+        let preservedBoards: readonly BoardState[] = EMPTY_BOARDS;
+        updateSnapshot((previous) => {
+          preservedBoards =
+            !authFailed && currentCanManage && previous.environmentId === targetEnvironmentId
+              ? previous.boards
+              : EMPTY_BOARDS;
+          return {
+            environmentId: targetEnvironmentId,
+            boards: preservedBoards,
             loaded:
-              !authFailed && canManageRef.current && previous.environmentId === targetEnvironmentId
+              !authFailed && currentCanManage && previous.environmentId === targetEnvironmentId
                 ? previous.loaded
                 : false,
             loadingInitial: false,
             error: message,
-          }));
-          if (!authFailed) {
-            reschedulePollRef.current?.(boardsRef.current);
-          }
+            inFlightSends:
+              previous.environmentId === targetEnvironmentId ? previous.inFlightSends : 0,
+          };
+        });
+        if (!authFailed) {
+          reschedulePoll?.(preservedBoards);
+          rescheduled = true;
         }
-        throw thrown;
-      } finally {
-        adjustInFlight(-1);
       }
-    },
-    [atoms, registry, environmentId],
+      throw thrown;
+    } finally {
+      adjustInFlight(-1);
+      if (
+        !rescheduled &&
+        !authRejected &&
+        mounted &&
+        currentEnvironmentId === targetEnvironmentId &&
+        inFlightSends === 0
+      ) {
+        reschedulePoll?.(snapshot.boards);
+      }
+    }
+  };
+
+  return {
+    subscribe,
+    getSnapshot,
+    sync,
+    send,
+  };
+}
+
+/**
+ * Environment-scoped Agent Board hook for web and mobile clients.
+ * Only fetches or polls while mounted, connected, foregrounded, and authorized as a full owner.
+ */
+export function useAgentBoard(environmentId: EnvironmentId | null): UseAgentBoardResult {
+  const registry = useContext(RegistryContext);
+  const atoms = resolveAgentBoardAtoms(registry);
+
+  const canManage = useAtomValue(
+    atoms !== null && environmentId !== null ? atoms.canManageAtom(environmentId) : FALSE_ATOM,
+  );
+  const isConnected = useAtomValue(
+    atoms !== null && environmentId !== null ? atoms.isConnectedAtom(environmentId) : FALSE_ATOM,
+  );
+  const sessionGeneration = useAtomValue(
+    atoms !== null && environmentId !== null
+      ? atoms.sessionGenerationAtom(environmentId)
+      : ZERO_ATOM,
   );
 
-  const sameEnvironment = state.environmentId === environmentId;
-  const boards = canManage && sameEnvironment ? state.boards : EMPTY_BOARDS;
-  const error = sameEnvironment ? state.error : null;
-  const inFlightSends = inFlightState.environmentId === environmentId ? inFlightState.count : 0;
+  const [controller] = useState(() => createAgentBoardController(environmentId));
+  const view = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize board state with the environment's authenticated RPC, visibility listeners, and adaptive poll timer while mounted, connected, and foregrounded.
+  useEffect(
+    () =>
+      controller.sync({
+        atoms,
+        registry,
+        environmentId,
+        canManage,
+        isConnected,
+        sessionGeneration,
+      }),
+    [controller, atoms, registry, environmentId, canManage, isConnected, sessionGeneration],
+  );
+
+  const send = useCallback(
+    (action: BoardAction) => controller.send(action, { atoms, registry, environmentId }),
+    [controller, atoms, registry, environmentId],
+  );
+
+  const sameEnvironment = view.environmentId === environmentId;
+  const boards = canManage && sameEnvironment ? view.boards : EMPTY_BOARDS;
+  const error = sameEnvironment ? view.error : null;
+  const inFlightSends = sameEnvironment ? view.inFlightSends : 0;
   const pending =
     inFlightSends > 0 ||
-    (canManage && isConnected && sameEnvironment && state.loadingInitial && !state.loaded);
+    (canManage && isConnected && sameEnvironment && view.loadingInitial && !view.loaded);
 
   return {
     boards,
