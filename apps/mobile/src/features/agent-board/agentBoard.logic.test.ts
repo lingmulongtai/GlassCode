@@ -257,6 +257,13 @@ describe("agentBoard.logic", () => {
       nowMs,
     );
     expect(hydrated.deadlineMode).toBe("provider_reset");
+    expect(
+      resolveDraftDeadlineEpochMs(
+        hydrated,
+        [{ ...resetOption, resetsAtMs: resetOption.resetsAtMs + 3600000 }],
+        nowMs,
+      ),
+    ).toBe(resetOption.resetsAtMs);
     expect(hydrated.deadlineResetKey).toBe(resetOption.key);
   });
 

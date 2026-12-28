@@ -637,16 +637,18 @@ export function resolveDeadlineTimestamp(input: {
   readonly nowMs: number;
 }): number {
   const { draft, resetOptions, nowMs } = input;
+  if (draft.deadlineMode !== "none" && draft.fixedDeadlineMs > 0) return draft.fixedDeadlineMs;
   switch (draft.deadlineMode) {
     case "none":
       return 0;
     case "reset": {
-      const selected =
-        resetOptions.find((option) => option.key === draft.deadlineResetKey) ?? resetOptions[0];
+      const selected = draft.deadlineResetKey
+        ? resetOptions.find((option) => option.key === draft.deadlineResetKey)
+        : resetOptions[0];
       if (!selected) return 0;
       const bufferMs = Math.max(0, Math.round(draft.handoffBufferMinutes)) * 60_000;
       const target = selected.resetsAtMs - bufferMs;
-      return target > nowMs ? target : selected.resetsAtMs;
+      return target;
     }
     case "duration": {
       const mins = Math.max(1, Math.min(10_080, Math.round(draft.deadlineDurationMinutes)));
@@ -837,7 +839,7 @@ export function validateBoardDraft(input: {
   ) {
     errors.push({ code: "reserve_range" });
   }
-  if (draft.deadlineMode !== "none" && resolvedDeadlineMs > 0 && resolvedDeadlineMs <= nowMs) {
+  if (draft.deadlineMode !== "none" && resolvedDeadlineMs <= nowMs) {
     errors.push({ code: "deadline_past" });
   }
   return errors;

@@ -426,12 +426,14 @@ export function resolveDraftDeadlineEpochMs(
   resetOptions: readonly ProviderResetOption[],
   nowMs: number,
 ): number {
+  if (draft.deadlineMode !== "none" && draft.deadlineEpochMs > 0) return draft.deadlineEpochMs;
   switch (draft.deadlineMode) {
     case "none":
       return 0;
     case "provider_reset": {
-      const selected =
-        resetOptions.find((option) => option.key === draft.deadlineResetKey) ?? resetOptions[0];
+      const selected = draft.deadlineResetKey
+        ? resetOptions.find((option) => option.key === draft.deadlineResetKey)
+        : resetOptions[0];
       return selected ? selected.resetsAtMs : draft.deadlineEpochMs;
     }
     case "duration": {
@@ -499,7 +501,10 @@ export function validateBoardDraft(
   if (deadline > 8_640_000_000_000_000) {
     return "deadline_in_past";
   }
-  if (draft.deadlineMode !== "none" && options.requireFutureDeadline && deadline <= nowMs) {
+  if (
+    draft.deadlineMode !== "none" &&
+    (deadline === 0 || (options.requireFutureDeadline && deadline <= nowMs))
+  ) {
     return "deadline_in_past";
   }
 

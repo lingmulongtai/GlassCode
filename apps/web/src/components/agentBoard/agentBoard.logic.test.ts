@@ -492,6 +492,13 @@ describe("agentBoard.logic", () => {
       nowMs: NOW_MS,
     });
     expect(resetDeadline).toBe(resets[0]!.resetsAtMs - 15 * 60_000);
+    expect(
+      resolveDeadlineTimestamp({
+        draft: { ...draft, deadlineMode: "duration", fixedDeadlineMs: resetDeadline },
+        resetOptions: resets,
+        nowMs: NOW_MS + 60000,
+      }),
+    ).toBe(resetDeadline);
 
     expect(formatCountdownMs(3_725_000)).toBe("1h 02m");
     expect(formatCountdownMs(125_000)).toBe("2m 05s");

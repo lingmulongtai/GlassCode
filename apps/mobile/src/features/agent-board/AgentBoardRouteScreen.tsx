@@ -44,6 +44,7 @@ import {
 } from "./agent-board-seat-picker-state";
 import {
   buildBoardConfigFromDraft,
+  matchSeatToEnvironmentPool,
   computePoolBudgetProjections,
   createDraftFromBoard,
   createInitialBoardDraft,
@@ -362,8 +363,25 @@ function AgentBoardSession(props: {
       writer: envData.isLocalMobileHost ? false : seat.writer,
       selection: seat.modelSelection,
       onApply: (selection) => {
+        const changed =
+          selection.instanceId !== seat.modelSelection.instanceId ||
+          selection.model !== seat.modelSelection.model;
+        const match = matchSeatToEnvironmentPool(
+          { modelSelection: selection },
+          envData.poolInsights,
+          envData.serverConfig,
+        );
         updateDraft((current) => ({
           ...current,
+          budgets: current.budgets.map((b) =>
+            b.seatId !== seat.id || !changed
+              ? b
+              : {
+                  ...b,
+                  pool: match?.poolKey ?? String(selection.instanceId),
+                  remainingTokens: Math.max(0, Math.round(match?.estimatedRemainingTokens ?? 0)),
+                },
+          ),
           seats: current.seats.map((entry, idx) =>
             idx === seatIndex ? { ...entry, modelSelection: selection } : entry,
           ),

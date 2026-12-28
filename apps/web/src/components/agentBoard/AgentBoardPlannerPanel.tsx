@@ -206,6 +206,7 @@ export function AgentBoardPlannerPanel({
               disabled={readOnly}
               onClick={() =>
                 onPatchDraft({
+                  fixedDeadlineMs: 0,
                   deadlineMode: mode,
                   ...(mode === "reset" && !draft.deadlineResetKey && resetOptions[0]
                     ? { deadlineResetKey: resetOptions[0].key }
@@ -229,7 +230,7 @@ export function AgentBoardPlannerPanel({
                   disabled={readOnly}
                   value={selectedReset?.key ?? ""}
                   onValueChange={(value) => {
-                    if (value) onPatchDraft({ deadlineResetKey: value });
+                    if (value) onPatchDraft({ fixedDeadlineMs: 0, deadlineResetKey: value });
                   }}
                 >
                   <SelectTrigger id="agent-board-reset-window" size="sm">
@@ -312,7 +313,9 @@ export function AgentBoardPlannerPanel({
                   size="xs"
                   variant={draft.deadlineDurationMinutes === minutes ? "secondary" : "outline"}
                   disabled={readOnly}
-                  onClick={() => onPatchDraft({ deadlineDurationMinutes: minutes })}
+                  onClick={() =>
+                    onPatchDraft({ fixedDeadlineMs: 0, deadlineDurationMinutes: minutes })
+                  }
                 >
                   {minutes >= 60 ? gt`${{ hours: minutes / 60 }}h` : gt`${{ minutes }}m`}
                 </Button>
@@ -335,6 +338,7 @@ export function AgentBoardPlannerPanel({
                   const value = Number(event.currentTarget.value);
                   if (Number.isFinite(value)) {
                     onPatchDraft({
+                      fixedDeadlineMs: 0,
                       deadlineDurationMinutes: Math.max(1, Math.min(10_080, Math.round(value))),
                     });
                   }
@@ -357,7 +361,10 @@ export function AgentBoardPlannerPanel({
               disabled={readOnly}
               value={draft.deadlineClockTime}
               onChange={(event) =>
-                onPatchDraft({ deadlineClockTime: event.currentTarget.value || "06:00" })
+                onPatchDraft({
+                  fixedDeadlineMs: 0,
+                  deadlineClockTime: event.currentTarget.value || "06:00",
+                })
               }
             />
           </div>

@@ -379,6 +379,15 @@ function AgentBoardEnvironmentSession({
       const nextSeats = current.seats.map((seat, seatIndex) =>
         seatIndex === index ? updatedSeat : seat,
       );
+      if (
+        patch.modelSelection &&
+        (previous.modelSelection.instanceId !== patch.modelSelection.instanceId ||
+          previous.modelSelection.model !== patch.modelSelection.model)
+      ) {
+        const overrides = { ...current.budgetOverrides };
+        delete overrides[previous.id];
+        return { ...current, seats: nextSeats, budgetOverrides: overrides };
+      }
       if (patch.id !== undefined && patch.id !== previous.id) {
         const nextOverrides: Record<string, SeatBudgetOverride> = { ...current.budgetOverrides };
         const moved = nextOverrides[previous.id];

@@ -138,6 +138,7 @@ export function AgentBoardTimerTab(props: {
                   void Haptics.selectionAsync();
                   props.onUpdateDraft((current) => ({
                     ...current,
+                    deadlineEpochMs: 0,
                     deadlineMode: mode.id,
                     deadlineResetKey:
                       mode.id === "provider_reset"
@@ -356,6 +357,7 @@ export function AgentBoardTimerTab(props: {
               onChangeText={(deadlineClockTime) =>
                 props.onUpdateDraft((current) => ({
                   ...current,
+                  deadlineEpochMs: 0,
                   deadlineClockTime,
                 }))
               }
