@@ -65,6 +65,7 @@ export const BoardState = Schema.Struct({
   active: Schema.NullOr(Handle),
   itemIndex: Schema.optionalKey(NonNegativeInt),
   activeThreadId: Schema.optionalKey(ThreadId),
+  activeThreadSeat: Schema.optionalKey(Handle),
   activeSeenPosts: Schema.optionalKey(NonNegativeInt),
   activeEstimate: Schema.optionalKey(NonNegativeInt),
   updatedAt: NonNegativeInt,
@@ -77,7 +78,12 @@ export const BoardAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("resume"), id: Id }),
   Schema.Struct({ type: Schema.Literal("stop"), id: Id }),
   Schema.Struct({ type: Schema.Literal("post"), id: Id, text: Text }),
-  Schema.Struct({ type: Schema.Literal("rate"), id: Id, postId: Id, rating: Schema.Boolean }),
+  Schema.Struct({
+    type: Schema.Literal("rate"),
+    id: Id,
+    postId: Id,
+    rating: Schema.NullOr(Schema.Boolean),
+  }),
   Schema.Struct({ type: Schema.Literal("configure"), id: Id, config: BoardConfig }),
 ]);
 export type BoardAction = typeof BoardAction.Type;

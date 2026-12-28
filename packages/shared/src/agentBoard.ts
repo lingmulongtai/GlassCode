@@ -104,16 +104,24 @@ function opening(config: BoardConfig, text: string) {
   return writer ? [writer.id] : enabled.map((s) => s.id);
 }
 
-function measure(config: BoardConfig, now: number, previous?: BoardConfig): BoardConfig {
+function measure(
+  config: BoardConfig,
+  now: number,
+  snapshot: BoardSnapshot,
+  previous?: BoardConfig,
+): BoardConfig {
+  const overlap = snapshot.boards.flatMap((board) => board.config.budgets);
   return {
     ...config,
-    budgets: config.budgets.map((budget) => ({
-      ...budget,
-      measuredAt:
-        previous?.budgets.find(
-          (b) => b.pool === budget.pool && b.remainingTokens === budget.remainingTokens,
-        )?.measuredAt ?? now,
-    })),
+    budgets: config.budgets.map((budget) => {
+      const matches = (b: typeof budget) =>
+        b.pool === budget.pool && b.remainingTokens === budget.remainingTokens;
+      // Importing the same balance on another board must not refund completed turns.
+      const measuredAt =
+        previous?.budgets.find(matches)?.measuredAt ??
+        Math.min(now, ...overlap.filter(matches).map((b) => b.measuredAt ?? now));
+      return { ...budget, measuredAt };
+    }),
   };
 }
 
@@ -130,7 +138,7 @@ export function applyBoardAction(
       throw new Error("Choose a future deadline.");
     const next = replaceBoard(snapshot, {
       id: action.id,
-      config: measure(action.config, now),
+      config: measure(action.config, now, snapshot),
       posts: [],
       active: null,
       queue: opening(action.config, currentBoardGoal(action)),
@@ -178,6 +186,8 @@ export function applyBoardAction(
       if (board.status === "stopped") throw new Error("This board has been stopped.");
       if (board.config.deadline && board.config.deadline <= now)
         throw new Error("Extend the deadline first.");
+      if (board.posts.filter((p) => p.author !== "user").length >= board.config.maxTurns)
+        throw new Error("Raise max turns before resuming.");
       return update({
         status: "running",
         reason: "",
@@ -192,7 +202,7 @@ export function applyBoardAction(
       const queue = board.queue.filter((id) => config.seats.some((s) => s.id === id && s.enabled));
       const changed = board.config.goal !== config.goal;
       return update({
-        config: measure(config, now, board.config),
+        config: measure(config, now, snapshot, board.config),
         queue: changed ? opening(config, currentBoardGoal(action)) : queue,
         ...(changed ? { itemIndex: 0 } : {}),
       });
@@ -201,9 +211,14 @@ export function applyBoardAction(
       if (!board.posts.some((p) => p.id === action.postId && p.author !== "user"))
         throw new Error("Select an agent reply.");
       return update({
-        posts: board.posts.map((p) =>
-          p.id === action.postId ? { ...p, rating: action.rating } : p,
-        ),
+        posts: board.posts.map((p) => {
+          if (p.id !== action.postId) return p;
+          if (action.rating === null) {
+            const { rating: _, ...rest } = p;
+            return rest;
+          }
+          return { ...p, rating: action.rating };
+        }),
       });
     }
     case "post": {
@@ -215,10 +230,19 @@ export function applyBoardAction(
         text: action.text,
         at: now,
       };
+      const agentTurns = board.posts.filter((p) => p.author !== "user").length;
+      const wakePatch: Partial<BoardState> =
+        board.status !== "done"
+          ? {}
+          : board.config.deadline && board.config.deadline <= now
+            ? { status: "paused" as const, reason: "Deadline reached" }
+            : agentTurns >= board.config.maxTurns
+              ? { status: "paused" as const, reason: "Turn limit reached" }
+              : { status: "running" as const, reason: "" };
       return update({
         posts: [...board.posts, post],
         queue: [...new Set([...opening(board.config, action.text), ...board.queue])],
-        ...(board.status === "done" ? { status: "running" as const, reason: "" } : {}),
+        ...wakePatch,
       });
     }
   }
@@ -228,21 +252,32 @@ function specialties(goal: string): readonly string[] {
   return goal.toLowerCase().match(/#[\p{L}\p{N}_-]+/gu) ?? [];
 }
 
+function isIndependentFirstReview(board: BoardState, seat: BoardSeat) {
+  const writer = board.config.seats.find((s) => s.enabled && s.writer);
+  const lastWork = writer ? board.posts.findLastIndex((p) => p.author === writer.id) : -1;
+  // Each first review should assess the same work before seeing peer conclusions.
+  const independent =
+    !seat.writer &&
+    lastWork >= 0 &&
+    !board.posts
+      .slice(lastWork + 1)
+      .some(
+        (p) => p.author === seat.id || mentions(board.config, p.text, p.author).includes(seat.id),
+      );
+  return { lastWork, independent };
+}
+
 function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat, now: number) {
   const budget = board.config.budgets.find((b) => b.seatId === seat.id);
   let limit = Infinity;
   let measuredAt = 0;
   if (budget) {
-    for (const other of snapshot.boards) {
-      if (other.id !== board.id && other.status !== "running") continue;
-      for (const current of other.config.budgets) {
-        if (current.pool !== budget.pool) continue;
-        const at = current.measuredAt ?? 0;
-        if (at < measuredAt) continue;
-        if (at > measuredAt) limit = Infinity;
-        measuredAt = at;
-        limit = Math.min(limit, current.remainingTokens);
-      }
+    measuredAt = budget.measuredAt ?? 0;
+    limit = budget.remainingTokens;
+    for (const current of board.config.budgets) {
+      if (current.pool !== budget.pool) continue;
+      limit = Math.min(limit, current.remainingTokens);
+      measuredAt = Math.min(measuredAt, current.measuredAt ?? 0);
     }
   }
   const topics = specialties(currentBoardGoal(board));
@@ -295,7 +330,10 @@ function assessment(snapshot: BoardSnapshot, board: BoardState, seat: BoardSeat,
     board.config.deadline > 0 &&
     elapsedSamples > 0 &&
     now + time / elapsedSamples > board.config.deadline;
-  const score = (hits + 1) / (ratings + 2) + (specialty ? 0.09 : 0) - estimate / Math.max(1, cap);
+  const headroomPenalty = Number.isFinite(cap)
+    ? Math.min(0.25, (estimate / Math.max(1, cap)) * 0.25)
+    : 0;
+  const score = (hits + 1) / (ratings + 2) + (specialty ? 0.09 : 0) - headroomPenalty;
   return { score, estimate, tooLate, affordable: estimate <= cap };
 }
 
@@ -325,20 +363,22 @@ export function prepareBoardTurn(snapshot: BoardSnapshot, id: string, now: numbe
       : config.autoAssign
         ? eligible[0]
         : candidates[0];
+  const considered = config.autoAssign ? candidates : candidates.slice(0, 1);
   if (!selected || !selected.affordable || selected.tooLate)
     return idle(
       board,
       "paused",
-      candidates.every((c) => c.tooLate)
+      considered.every((c) => c.tooLate)
         ? "Not enough time before deadline"
         : "Check remaining token budget",
       now,
     );
+  const { lastWork, independent } = isIndependentFirstReview(board, selected.seat);
   return {
     ...board,
     active: selected.seat.id,
     activeEstimate: selected.estimate,
-    activeSeenPosts: board.posts.length,
+    activeSeenPosts: independent ? lastWork + 1 : board.posts.length,
     queue: board.queue.filter((h) => h !== selected.seat.id),
     updatedAt: now,
     reason: "",
@@ -386,7 +426,9 @@ export function finishBoardTurn(
   if (advance) {
     for (const handle of opening(board.config, items[itemIndex]!)) queue.add(handle);
   }
-  const { activeThreadId: _, ...finished } = board;
+  const clearInterrupted = !board.activeThreadSeat || board.activeThreadSeat === seat.id;
+  const { activeThreadId: _, activeThreadSeat: _seat, ...clearedBoard } = board;
+  const finished = clearInterrupted ? clearedBoard : board;
   const next = idle(
     { ...finished, ...(advance ? { itemIndex } : {}), active: null, posts, queue: [...queue] },
     queue.size ? "running" : "done",
@@ -404,17 +446,7 @@ export function boardPrompt(board: BoardState, seat: BoardSeat) {
     previous?.threadId && sameModel(previous.modelSelection, seat.modelSelection)
       ? (previous.seenPosts ?? 0)
       : 0;
-  const writer = board.config.seats.find((s) => s.enabled && s.writer);
-  const lastWork = writer ? board.posts.findLastIndex((p) => p.author === writer.id) : -1;
-  // Each first review should assess the same work before seeing peer conclusions.
-  const independent =
-    !seat.writer &&
-    lastWork >= 0 &&
-    !board.posts
-      .slice(lastWork + 1)
-      .some(
-        (p) => p.author === seat.id || mentions(board.config, p.text, p.author).includes(seat.id),
-      );
+  const { lastWork, independent } = isIndependentFirstReview(board, seat);
   const context = board.posts
     .slice(since)
     .filter((p, i) => !independent || since + i <= lastWork || p.author === "user")
@@ -431,12 +463,16 @@ export function boardPrompt(board: BoardState, seat: BoardSeat) {
     .filter((s) => s.enabled)
     .map((s) => "@" + s.id + " (" + (s.writer ? "writer" : "reviewer") + ") " + s.role)
     .join("\n");
+  const interruptedThreadId =
+    board.activeThreadId && (!board.activeThreadSeat || board.activeThreadSeat === seat.id)
+      ? board.activeThreadId
+      : undefined;
   return [
     "You are @" + seat.id + " on a shared project board. Answer in the user's language.",
     "User goal: " + currentBoardGoal(board),
-    board.activeThreadId
+    interruptedThreadId
       ? "A previous attempt was interrupted. Inspect existing work before continuing. Previous thread: " +
-        board.activeThreadId
+        interruptedThreadId
       : "",
     "Team:\n" + team,
     board.itemIndex ? "Work only on the current checklist item. Prior items are context only." : "",

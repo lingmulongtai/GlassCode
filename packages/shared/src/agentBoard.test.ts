@@ -160,6 +160,22 @@ describe("agent board", () => {
     const done = reply(b, "@dev foo@qa.com `@audit`\n~~~js\n@audit\n~~~\n> @qa");
     expect(done.status).toBe("done");
   });
+  it("does not refund charges when starting a second board with the same balance", () => {
+    const budgets = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 100,
+      estimate: 30,
+    }));
+    const dev = prepareBoardTurn(open({ budgets }), "b", 2);
+    const finished = finishBoardTurn(dev, { text: "ok", tokens: 60 }, 3);
+    const newBoard = applyBoardAction(
+      { boards: [finished] },
+      { type: "start", id: "two", config: { ...config, budgets } },
+      4,
+    );
+    expect(prepareBoardTurn(newBoard, "two", 5).status).toBe("paused");
+  });
   it("counts a shared pool once and retains a reserve", () => {
     const b = prepareBoardTurn(
       open({
@@ -222,5 +238,104 @@ describe("agent board", () => {
         3,
       ),
     ).toThrow();
+  });
+  it("does not refund spent quota after a prior board pauses or finishes, and keeps manual caps isolated per board", () => {
+    const budgets = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 100,
+      estimate: 30,
+    }));
+    const dev = prepareBoardTurn(open({ budgets }), "b", 2);
+    const finished = finishBoardTurn(dev, { text: "ok", tokens: 60 }, 3);
+    const stopped = applyBoardAction({ boards: [finished] }, { type: "stop", id: "b" }, 4);
+    const second = applyBoardAction(
+      stopped,
+      { type: "start", id: "two", config: { ...config, budgets } },
+      5,
+    );
+    expect(prepareBoardTurn(second, "two", 6).status).toBe("paused");
+
+    // A tighter manual cap on a second running board must not throttle the first board.
+    const boardA = open({ budgets }, { boards: [] }, "a").boards[0]!;
+    const manualCap = seats.map((s) => ({
+      seatId: s.id,
+      pool: "one",
+      remainingTokens: 10,
+      estimate: 5,
+    }));
+    const withManual = applyBoardAction(
+      { boards: [boardA] },
+      { type: "start", id: "manual", config: { ...config, budgets: manualCap } },
+      2,
+    );
+    expect(prepareBoardTurn(withManual, "a", 3).active).toBe("dev");
+  });
+  it("delivers hidden peer reviews on follow-up turns after independent initial review", () => {
+    const dev = prepareBoardTurn(open(), "b", 1);
+    const audit = prepare(reply(dev, "Patched"));
+    const qaFirst = prepare(reply(audit, "Audit spotted a race condition"));
+    expect(boardPrompt(qaFirst, seats[2]!)).not.toContain("Audit spotted a race condition");
+    const qaDone = reply(qaFirst, "@audit Let's compare notes");
+    const auditSecond = prepare(qaDone);
+    const qaSecond = prepare(reply(auditSecond, "@qa Can you re-check my earlier note?"));
+    const followUpPrompt = boardPrompt(qaSecond, seats[2]!);
+    expect(followUpPrompt).toContain("Audit spotted a race condition");
+    expect(followUpPrompt).not.toContain("@audit Let's compare notes");
+  });
+  it("reports deadline reason when an unmetered non-autoAssign seat is too late, clears ratings, and scopes interrupted thread notices", () => {
+    const first = prepareBoardTurn(open({ autoAssign: false, deadline: 1000 }), "b", 10);
+    const finished = finishBoardTurn(
+      first,
+      { text: "@qa done", threadId: ThreadId.make("t-dev"), durationMs: 600 },
+      20,
+    );
+    const rated = applyBoardAction(
+      { boards: [finished] },
+      { type: "rate", id: "b", postId: "1", rating: true },
+      25,
+    );
+    expect(rated.boards[0]!.posts[0]!.rating).toBe(true);
+    const unrated = applyBoardAction(
+      rated,
+      { type: "rate", id: "b", postId: "1", rating: null },
+      26,
+    );
+    expect(unrated.boards[0]!.posts[0]!.rating).toBeUndefined();
+
+    // Non-autoAssign dev is too late (800 + 600 > 1000), while qa has no duration samples.
+    const nextDev = applyBoardAction(
+      { boards: [finished] },
+      { type: "post", id: "b", text: "@dev @qa follow up" },
+      30,
+    );
+    const paused = prepareBoardTurn(nextDev, "b", 800);
+    expect(paused.status).toBe("paused");
+    expect(paused.reason).toBe("Not enough time before deadline");
+
+    // Seat-scoped interruption notice only shows for the interrupted seat.
+    const interrupted: BoardState = {
+      ...finished,
+      activeThreadId: ThreadId.make("t-interrupted"),
+      activeThreadSeat: "dev",
+    };
+    expect(boardPrompt(interrupted, seats[0]!)).toContain("t-interrupted");
+    expect(boardPrompt(interrupted, seats[2]!)).not.toContain("t-interrupted");
+  });
+  it("guards resume and waking a done board against turn limit and expired deadlines", () => {
+    const b1 = prepareBoardTurn(open({ maxTurns: 2, autoAssign: false }), "b", 1);
+    const b2 = prepare(reply(b1, "@qa check"));
+    const done = reply(b2, "all set");
+    expect(done.status).toBe("done");
+    expect(() => applyBoardAction({ boards: [done] }, { type: "resume", id: "b" }, 500)).toThrow(
+      /max turns/i,
+    );
+    const posted = applyBoardAction(
+      { boards: [done] },
+      { type: "post", id: "b", text: "@dev one more thing" },
+      501,
+    );
+    expect(posted.boards[0]!.status).toBe("paused");
+    expect(posted.boards[0]!.reason).toBe("Turn limit reached");
   });
 });

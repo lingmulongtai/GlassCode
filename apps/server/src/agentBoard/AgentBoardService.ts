@@ -64,9 +64,11 @@ const make = Effect.gen(function* () {
     );
     const now = yield* Clock.currentTimeMillis;
     let snapshot: BoardSnapshot = data;
+    let recovered = false;
     // A disconnected provider may have changed the workspace before the last durable reply.
     for (const board of data.boards) {
       if (board.status === "running") {
+        recovered = true;
         snapshot = applyBoardAction(snapshot, { type: "pause", id: board.id }, now);
         const paused = snapshot.boards.find((b) => b.id === board.id);
         if (paused)
@@ -75,6 +77,14 @@ const make = Effect.gen(function* () {
             reason: "Server restarted. Check the last thread before resuming.",
           });
       }
+    }
+    if (recovered) {
+      const contents = yield* encode(snapshot).pipe(Effect.mapError(storageError));
+      yield* writeFileStringAtomically({ filePath, contents }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError(storageError),
+      );
     }
     stored = snapshot;
     return snapshot;
@@ -129,7 +139,11 @@ const make = Effect.gen(function* () {
         seat,
         prompt: boardPrompt(board, seat),
         onThread: (threadId) =>
-          update(id, (current) => ({ ...current, activeThreadId: threadId })).pipe(Effect.asVoid),
+          update(id, (current) => ({
+            ...current,
+            activeThreadId: threadId,
+            activeThreadSeat: seat.id,
+          })).pipe(Effect.asVoid),
       });
       const until = board.config.deadline;
       const result =

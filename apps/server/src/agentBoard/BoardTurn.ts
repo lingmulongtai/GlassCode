@@ -303,9 +303,12 @@ const make = Effect.gen(function* () {
       runtimeMode: permissions.runtimeMode,
       interactionMode: permissions.interactionMode,
     } as const;
-    const existingThreadId = board.posts.findLast(
-      (post) => post.author === seat.id && post.threadId !== undefined,
-    )?.threadId;
+    const existingThreadId =
+      board.posts.findLast((post) => post.author === seat.id && post.threadId !== undefined)
+        ?.threadId ??
+      (board.activeThreadId !== undefined && board.activeThreadSeat === seat.id
+        ? board.activeThreadId
+        : undefined);
 
     if (existingThreadId !== undefined) {
       const shell = yield* threads
