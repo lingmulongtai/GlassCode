@@ -85,6 +85,38 @@ describe("agent board", () => {
     const shared = open({ budgets, goal: "@qa test" }, { boards: [a, past] }, "c");
     expect(prepareBoardTurn(shared, "c", 6).status).toBe("paused");
   });
+  it("hands checklist items to the writer in order and hides peer verdicts on first review", () => {
+    const snapshot = open({ goal: "- [ ] #Android IME\n- [ ] #Web keyboard" });
+    const dev = prepareBoardTurn(snapshot, "b", 1);
+    expect(boardPrompt(dev, seats[0]!)).not.toContain("keyboard");
+    const audit = prepare(reply(dev, "Patched"));
+    const qa = prepare(reply(audit, "Looks fine"));
+    expect(boardPrompt(qa, seats[2]!)).not.toContain("Looks fine");
+    const next = prepare(reply(qa, "Passed"));
+    expect(next.active).toBe("dev");
+    expect(boardPrompt(next, seats[0]!)).toContain("[2/2] #Web keyboard");
+  });
+  it("gives relevant ratings more weight when assigning tagged tasks", () => {
+    const review = seats.slice(1);
+    const data = ["#Web", "#Android"].reduce<BoardSnapshot>(
+      (snapshot, tag, index) => {
+        const b = prepareBoardTurn(open({ seats: review, goal: tag }, snapshot, tag), tag, 2);
+        const finished = reply(b, "ok");
+        return replaceBoard(snapshot, {
+          ...finished,
+          posts: finished.posts.map((p) => ({
+            ...p,
+            author: review[index]!.id,
+            role: review[index]!.role,
+            rating: true,
+          })),
+        });
+      },
+      { boards: [] },
+    );
+    const next = open({ seats: review, goal: "test #android" }, data);
+    expect(prepareBoardTurn(next, "b", 3).active).toBe("qa");
+  });
   it("delivers an interruption that arrived after a seat read the board", () => {
     const active = prepareBoardTurn(open(), "b", 10);
     const steered = applyBoardAction(

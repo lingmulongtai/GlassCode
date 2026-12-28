@@ -50,6 +50,7 @@ export const BoardPost = Schema.Struct({
   role: Schema.optionalKey(Schema.String),
   pool: Schema.optionalKey(Schema.String),
   estimated: Schema.optionalKey(Schema.Boolean),
+  itemIndex: Schema.optionalKey(NonNegativeInt),
   seenPosts: Schema.optionalKey(NonNegativeInt),
   rating: Schema.optionalKey(Schema.Boolean),
 });
@@ -62,6 +63,7 @@ export const BoardState = Schema.Struct({
   reason: Schema.String,
   queue: Schema.Array(Handle),
   active: Schema.NullOr(Handle),
+  itemIndex: Schema.optionalKey(NonNegativeInt),
   activeThreadId: Schema.optionalKey(ThreadId),
   activeSeenPosts: Schema.optionalKey(NonNegativeInt),
   activeEstimate: Schema.optionalKey(NonNegativeInt),
