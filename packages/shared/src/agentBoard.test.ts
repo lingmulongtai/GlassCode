@@ -3,9 +3,12 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { BoardConfig, BoardSnapshot, BoardState } from "@t3tools/contracts/agentBoard";
 import {
+  AGENT_BOARD_PRESETS,
   applyBoardAction,
   boardPrompt,
+  buildPresetBoardSeats,
   finishBoardTurn,
+  getAgentBoardPreset,
   prepareBoardTurn,
   replaceBoard,
 } from "./agentBoard.ts";
@@ -337,5 +340,56 @@ describe("agent board", () => {
     );
     expect(posted.boards[0]!.status).toBe("paused");
     expect(posted.boards[0]!.reason).toBe("Turn limit reached");
+  });
+
+  it("builds workflow presets while preserving per-seat model selections and host writer constraints", () => {
+    const overnight = getAgentBoardPreset("overnight_build");
+    expect(AGENT_BOARD_PRESETS.map((preset) => preset.id)).toEqual([
+      "overnight_build",
+      "architecture_review",
+      "discussion",
+    ]);
+    expect(overnight.maxTurns).toBe(24);
+    expect(overnight.preferResetDeadline).toBe(true);
+    expect(overnight.goalTemplate).toContain("- [ ]");
+
+    const customSeats = [
+      { ...seats[0]!, modelSelection: { ...modelSelection, model: "neon-pro" } },
+      { ...seats[1]!, modelSelection: { ...modelSelection, model: "claude-opus" } },
+    ];
+    const pcSeats = buildPresetBoardSeats({
+      presetId: "overnight_build",
+      existingSeats: customSeats,
+      fallbackSelection: modelSelection,
+      isLocalMobileHost: false,
+    });
+    expect(pcSeats.map((s) => s.id)).toEqual(["Kai", "Mio", "Ren"]);
+    expect(pcSeats.filter((s) => s.writer).map((s) => s.id)).toEqual(["Kai"]);
+    expect(pcSeats[0]?.modelSelection.model).toBe("neon-pro");
+    expect(pcSeats[1]?.modelSelection.model).toBe("claude-opus");
+    expect(pcSeats[2]?.modelSelection.model).toBe("neon-pro");
+    expect(pcSeats[0]?.role).toContain("self-healing verification loop");
+
+    const mobileSeats = buildPresetBoardSeats({
+      presetId: "overnight_build",
+      existingSeats: customSeats,
+      fallbackSelection: modelSelection,
+      isLocalMobileHost: true,
+      lowercaseHandles: true,
+    });
+    expect(mobileSeats.map((s) => s.id)).toEqual(["kai", "mio", "ren"]);
+    expect(mobileSeats.some((s) => s.writer)).toBe(false);
+    expect(mobileSeats[0]?.role).toContain("without editing files");
+    expect(mobileSeats[0]?.role).not.toContain("Implement minimal, decoupled diffs");
+
+    const mobileReviewSeats = buildPresetBoardSeats({
+      presetId: "architecture_review",
+      existingSeats: customSeats,
+      fallbackSelection: modelSelection,
+      isLocalMobileHost: true,
+    });
+    expect(mobileReviewSeats.some((s) => s.writer)).toBe(false);
+    expect(mobileReviewSeats[0]?.role).toContain("without editing files");
+    expect(mobileReviewSeats[0]?.role).not.toContain("Implement the requested changes");
   });
 });

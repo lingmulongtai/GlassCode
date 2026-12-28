@@ -490,3 +490,140 @@ export function boardPrompt(board: BoardState, seat: BoardSeat) {
     .filter(Boolean)
     .join("\n\n");
 }
+
+export type AgentBoardPresetId = "overnight_build" | "architecture_review" | "discussion";
+
+export interface AgentBoardPresetSeatTemplate {
+  readonly id: string;
+  readonly role: string;
+  readonly writer: boolean;
+}
+
+export interface AgentBoardPreset {
+  readonly id: AgentBoardPresetId;
+  readonly maxTurns: number;
+  readonly reservePercent: number;
+  readonly autoAssign: boolean;
+  readonly preferResetDeadline: boolean;
+  readonly requiresWriterCapableHost: boolean;
+  readonly goalTemplate: string;
+  readonly seats: readonly AgentBoardPresetSeatTemplate[];
+}
+
+export const AGENT_BOARD_PRESETS: readonly AgentBoardPreset[] = [
+  {
+    id: "overnight_build",
+    maxTurns: 24,
+    reservePercent: 15,
+    autoAssign: true,
+    preferResetDeadline: true,
+    requiresWriterCapableHost: true,
+    goalTemplate: [
+      "- [ ] Outline system blueprint (data flow, state, security boundaries, error handling, extension points)",
+      "- [ ] Implement minimal decoupled diffs and run a self-healing build/test verification loop until green",
+      "- [ ] Independent architecture review, regression check, and concise decision handoff",
+    ].join("\n"),
+    seats: [
+      {
+        id: "Kai",
+        role: "Outline a concise system blueprint first (data flow, state, security boundaries, error handling, extension points). Implement minimal, decoupled diffs using real tools and run a self-healing verification loop (typecheck, build, tests; fix every failure yourself) before handing off.",
+        writer: true,
+      },
+      {
+        id: "Mio",
+        role: "Audit the blueprint and diff for coupling, contract boundaries, security edges, and extensibility without editing files. Request focused follow-ups only for concrete defects.",
+        writer: false,
+      },
+      {
+        id: "Ren",
+        role: "Independently verify build and test evidence, regression risks, and UX ergonomics without editing files. Compress final decisions, verified checks, and open risks into a crisp handoff.",
+        writer: false,
+      },
+    ],
+  },
+  {
+    id: "architecture_review",
+    maxTurns: 12,
+    reservePercent: 20,
+    autoAssign: true,
+    preferResetDeadline: false,
+    requiresWriterCapableHost: false,
+    goalTemplate: "",
+    seats: [
+      {
+        id: "Kai",
+        role: "Implement the requested changes cleanly, run targeted checks, and report files and concrete evidence.",
+        writer: true,
+      },
+      {
+        id: "Mio",
+        role: "Review architecture, contracts, edge cases, and maintainability without editing files.",
+        writer: false,
+      },
+      {
+        id: "Ren",
+        role: "Verify tests, UX ergonomics, and regression coverage independently without editing files.",
+        writer: false,
+      },
+    ],
+  },
+  {
+    id: "discussion",
+    maxTurns: 10,
+    reservePercent: 20,
+    autoAssign: true,
+    preferResetDeadline: false,
+    requiresWriterCapableHost: false,
+    goalTemplate: "",
+    seats: [
+      {
+        id: "Nagi",
+        role: "Lead the discussion, weigh trade-offs across proposals, and synthesize clear recommendations.",
+        writer: false,
+      },
+      {
+        id: "Mio",
+        role: "Review user experience, ergonomics, and real-world edge cases independently.",
+        writer: false,
+      },
+      {
+        id: "Ren",
+        role: "Challenge assumptions, verify technical accuracy, and surface hidden risks.",
+        writer: false,
+      },
+    ],
+  },
+] as const;
+
+export function getAgentBoardPreset(presetId: AgentBoardPresetId): AgentBoardPreset {
+  return AGENT_BOARD_PRESETS.find((preset) => preset.id === presetId) ?? AGENT_BOARD_PRESETS[1]!;
+}
+
+const READ_ONLY_LEAD_ROLE =
+  "Outline the architecture, weigh trade-offs, and propose concrete implementation steps without editing files.";
+
+export function buildPresetBoardSeats(input: {
+  readonly presetId: AgentBoardPresetId;
+  readonly existingSeats: readonly BoardSeat[];
+  readonly fallbackSelection: ModelSelection | null;
+  readonly isLocalMobileHost: boolean;
+  readonly lowercaseHandles?: boolean;
+}): readonly BoardSeat[] {
+  const preset = getAgentBoardPreset(input.presetId);
+  const fallback = input.existingSeats[0]?.modelSelection ?? input.fallbackSelection;
+  if (!fallback) return [];
+  let writerAssigned = false;
+  return preset.seats.map((template, index) => {
+    const preservedSelection = input.existingSeats[index]?.modelSelection ?? fallback;
+    const allowWriter = !input.isLocalMobileHost && template.writer && !writerAssigned;
+    if (allowWriter) writerAssigned = true;
+    const role = input.isLocalMobileHost && template.writer ? READ_ONLY_LEAD_ROLE : template.role;
+    return {
+      id: input.lowercaseHandles ? template.id.toLowerCase() : template.id,
+      role,
+      modelSelection: preservedSelection,
+      writer: allowWriter,
+      enabled: true,
+    };
+  });
+}
