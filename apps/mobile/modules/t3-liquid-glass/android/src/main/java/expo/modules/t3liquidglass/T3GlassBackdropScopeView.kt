@@ -931,8 +931,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (next == hostsWebView) return next
     hostsWebView = next
     if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      contentNode?.discardDisplayList()
+      if (!localRecording) {
+        contentNode?.discardDisplayList()
+      }
       hasRecordedDisplayList = false
+      T3GlassBackdropRegistry.clearScopeOutgoingRenderDependencies(this)
     }
     localVersion += 1L
     structuralLocalVersion += 1L
@@ -1932,6 +1935,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       descendantInvalidatePending = false
       hasDescendantMotionSignature = false
       lastDescendantMotionSignature = 0L
+      if (!localRecording && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        contentNode?.discardDisplayList()
+      }
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
   }
@@ -1981,8 +1987,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     publishedWindowY = Int.MIN_VALUE
     publishedWidth = 0
     publishedHeight = 0
+    if (!localRecording && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      contentNode?.discardDisplayList()
+    }
     super.onDetachedFromWindow()
-    T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
+    T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode, detached = true)
   }
 
   override fun dispatchDraw(canvas: Canvas) {
@@ -1990,8 +1999,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop) {
       // Vulkan hwui SIGTRAP guard: never draw a WebView scope into an offscreen blur layer.
       if (hostsWebView) return
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && hasRecordedDisplayList && node.hasDisplayList()) {
-        canvas.drawRenderNode(node)
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        node != null &&
+        !localRecording &&
+        hasRecordedDisplayList &&
+        node.hasDisplayList()
+      ) {
+        if (T3GlassBackdropRegistry.tryRecordPriorSiblingScopeDraw(this)) {
+          canvas.drawRenderNode(node)
+        }
         return
       }
       super.dispatchDraw(canvas)
@@ -2020,6 +2037,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       // Lenses keep referencing this node until they re-record; empty it so none draws the WebView.
       node.discardDisplayList()
       hasRecordedDisplayList = false
+      T3GlassBackdropRegistry.clearScopeOutgoingRenderDependencies(this)
     }
     // Skip GPU content recording when no external or sibling glass consumer subscribes to snapshots.
     val needsSnapshot = T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
@@ -2036,6 +2054,12 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     ) {
       if (windowVisibility != View.VISIBLE || !needsSnapshot) {
         hasRecordedDisplayList = false
+      }
+      if (!active || hostsWebView || windowVisibility != View.VISIBLE) {
+        if (!localRecording && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          node?.discardDisplayList()
+        }
+        T3GlassBackdropRegistry.clearScopeOutgoingRenderDependencies(this)
       }
       super.dispatchDraw(canvas)
       return
@@ -2063,6 +2087,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       slot.veilColor = veilColor
     }
     localRecording = true
+    T3GlassBackdropRegistry.beginScopeRenderRecording(this)
     var recorded = false
     val wasRecordedBefore = hasRecordedDisplayList
     try {
@@ -2117,6 +2142,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       Log.e(LOG_TAG, "Failed to record content scope RenderNode", error)
       recorded = false
     } finally {
+      T3GlassBackdropRegistry.endScopeRenderRecording(this, recorded)
       localRecording = false
     }
     if (!recorded) {

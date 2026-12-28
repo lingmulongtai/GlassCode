@@ -2427,4 +2427,120 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun renderGraphGuardBlocksDirectTransitiveReentrantAndStaleCacheCycles() {
+    val guard = GlassRenderGraphGuard<String, String>()
+    val scopeWorkspace = "scope:workspace"
+    val scopeDest = "scope:add-project-destination"
+    val scopeThird = "scope:third"
+    val destButton = "consumer:dest-button"
+    val workspaceComposer = "consumer:workspace-composer"
+    val thirdButton = "consumer:third-button"
+
+    // Initially acyclic: destination button inside scopeDest may sample scopeWorkspace.
+    assertFalse(guard.wouldCreateCycle(listOf(scopeDest), scopeWorkspace))
+    guard.beginScopeRecording(scopeDest)
+    // Re-entrant sampling of the scope currently being recorded is forbidden.
+    assertTrue(guard.wouldCreateCycle(emptyList(), scopeDest))
+    guard.updateConsumerDependencies(destButton, listOf(scopeDest), listOf(scopeWorkspace))
+    guard.endScopeRecording(scopeDest, succeeded = true)
+
+    // Now scopeDest -> scopeWorkspace exists: a consumer inside scopeWorkspace must NOT sample scopeDest
+    // (this is the exact ThreadHandoff -> AddProjectDestination RenderNode cycle that crashed libhwui).
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeDest))
+    assertTrue(guard.wouldConsumerCreateCycle(listOf(scopeWorkspace), destButton))
+    // Self-sampling is also blocked.
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeWorkspace))
+
+    // Even if scopeDest re-records without re-drawing the clean destButton child, consumer edges
+    // stay linked to scopeDest so scopeWorkspace still cannot close the cycle.
+    guard.beginScopeRecording(scopeDest)
+    guard.endScopeRecording(scopeDest, succeeded = true)
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeDest))
+
+    // Transitive 3-scope cycle: scopeThird -> scopeDest -> scopeWorkspace blocks scopeWorkspace -> scopeThird.
+    assertFalse(guard.wouldCreateCycle(listOf(scopeThird), scopeDest))
+    guard.updateConsumerDependencies(thirdButton, listOf(scopeThird), listOf(scopeDest))
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeThird))
+    assertFalse(guard.wouldCreateCycle(listOf(scopeThird), scopeWorkspace))
+
+    // Clearing scopeDest and later re-linking via a cache-hit refresh restores cycle protection.
+    guard.clearScope(scopeDest)
+    guard.refreshConsumerDependencies(destButton, listOf(scopeDest))
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeDest))
+
+    // Pausing scopeWorkspace (clearScopeOutgoing) preserves incoming destButton -> scopeWorkspace
+    // so reactivating scopeWorkspace still cannot close a cycle before destButton redraws.
+    guard.clearScopeOutgoing(scopeWorkspace)
+    assertTrue(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeDest))
+
+    // Detaching scopeWorkspace (clearScope) scrubs incoming references so detached scopes are not retained.
+    guard.clearScope(scopeWorkspace)
+    assertTrue(guard.consumerDependenciesOf(destButton).isEmpty())
+    assertFalse(guard.wouldCreateCycle(listOf(scopeWorkspace), scopeDest))
+
+    // Unenclosed overlay consumer (e.g. SheetGlassRoot / AppBar) can sample freely without closing a cycle.
+    guard.updateConsumerDependencies(workspaceComposer, listOf(scopeWorkspace), listOf(scopeDest))
+    assertFalse(guard.wouldCreateCycle(emptyList(), scopeWorkspace))
+    assertFalse(guard.wouldCreateCycle(emptyList(), scopeDest))
+    assertTrue(guard.wouldCreateCycle(listOf(scopeDest), scopeWorkspace))
+    guard.clearConsumer(workspaceComposer)
+    assertFalse(guard.wouldCreateCycle(listOf(scopeDest), scopeWorkspace))
+  }
+
+  @Test
+  fun transitioningDetachedSiblingReturnsIndeterminateOrderAndIsExcludedFromSampling() {
+    class TransitionNode(val name: String) {
+      var parent: TransitionNode? = null
+      val children = mutableListOf<TransitionNode>()
+      fun attach(child: TransitionNode): TransitionNode {
+        child.parent = this
+        children.add(child)
+        return child
+      }
+      // Mirrors Android ViewGroup.startViewTransition: removed from mChildren while mParent stays set.
+      fun startViewTransition(child: TransitionNode) {
+        children.remove(child)
+      }
+    }
+
+    val stack = TransitionNode("ScreenStack")
+    val baseScreen = stack.attach(TransitionNode("baseRoute"))
+    val scopeWorkspace = baseScreen.attach(TransitionNode("scopeWorkspace"))
+    val workspaceComposer = scopeWorkspace.attach(TransitionNode("workspaceComposer"))
+
+    val destScreen = stack.attach(TransitionNode("AddProjectDestination"))
+    val scopeDest = destScreen.attach(TransitionNode("scopeDest"))
+    val destButton = scopeDest.attach(TransitionNode("destButton"))
+
+    fun drawPos(parent: TransitionNode, child: TransitionNode): Int = parent.children.indexOf(child)
+    fun order(a: TransitionNode, b: TransitionNode): Int =
+      compareNodeDrawOrder(a, b, parentOf = { it.parent }, childDrawingPosition = ::drawPos)
+
+    // Before pop transition: baseScreen strictly precedes destScreen.
+    assertTrue(order(scopeWorkspace, destButton) < 0)
+    assertTrue(order(scopeDest, workspaceComposer) > 0)
+
+    // During pop transition: destScreen is in mTransitioningViews (mParent == stack, index == -1).
+    stack.startViewTransition(destScreen)
+    assertEquals(0, order(scopeDest, workspaceComposer))
+    assertEquals(0, order(scopeWorkspace, destButton))
+
+    // Strict `< 0` (excluding `>= 0`) prevents either screen from sampling the other while transitioning.
+    val selectedForWorkspace = sampleableContentScopes(
+      scopes = listOf(scopeWorkspace, scopeDest),
+      containsConsumer = { hasAncestorNode(workspaceComposer, it) { n -> n.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { n -> n.parent } },
+      canDraw = { true },
+      isConsumerAncestorOfScope = { hasAncestorNode(it, workspaceComposer) { n -> n.parent } },
+      isDrawnAfterConsumer = { order(it, workspaceComposer) >= 0 },
+      drawOrderComparator = Comparator { a, b -> order(a, b) },
+    )
+    assertTrue(selectedForWorkspace.isEmpty())
+
+    // Intra-screen glass (dest AppBar above scopeDest inside destScreen) still has strict `< 0`.
+    val destAppBar = destScreen.attach(TransitionNode("destAppBar"))
+    assertTrue(order(scopeDest, destAppBar) < 0)
+  }
 }

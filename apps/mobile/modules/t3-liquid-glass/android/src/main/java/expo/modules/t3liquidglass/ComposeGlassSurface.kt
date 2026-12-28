@@ -396,6 +396,7 @@ fun ComposeGlassSurface(
   val drawCache = remember { ComposeSurfaceDrawCache() }
   val windowTracker = remember { ComposeWindowBackdropTracker() }
   val priorSiblingBackdrop = remember { GlassPriorSiblingBackdrop() }
+  val recordedScopeDependencies = remember { ArrayList<T3GlassBackdropScopeView>(4) }
   val hostLoc = remember { IntArray(2) }
   val drawRootWindowLoc = remember { IntArray(2) }
   val drawRootScreenLoc = remember { IntArray(2) }
@@ -423,6 +424,7 @@ fun ComposeGlassSurface(
       contentConsumerHolder.registration = null
       windowTracker.skippedPriorSiblingsOnLastDraw = false
       T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
+      T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
       priorSiblingBackdrop.clear()
       onDispose {}
     } else {
@@ -533,6 +535,7 @@ fun ComposeGlassSurface(
         windowTracker.lastInViewport = true
         windowTracker.skippedPriorSiblingsOnLastDraw = false
         T3GlassBackdropRegistry.removeTransitionSettleCallback(transitionSettleCallback)
+        T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
         priorSiblingBackdrop.clear()
         wallpaperReg.dispose()
         contentReg?.dispose()
@@ -829,6 +832,7 @@ fun ComposeGlassSurface(
           blurLayer = blurLayer,
           lens = lens,
           drawCache = drawCache,
+          recordedScopeDependencies = recordedScopeDependencies,
           material = material,
           effectiveTint = effectiveTint,
         )
@@ -868,6 +872,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   blurLayer: GraphicsLayer,
   lens: GlassLens?,
   drawCache: ComposeSurfaceDrawCache,
+  recordedScopeDependencies: ArrayList<T3GlassBackdropScopeView>,
   material: GlassMaterial,
   effectiveTint: Color,
 ): Boolean {
@@ -875,7 +880,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   // Re-entrancy guard when an overlying glass surface records a prior sibling containing this
   // Compose control: reuse our already-recorded static layer without recursing or mutating state.
   if (T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop) {
-    if (drawCache.hasValidStaticLayer()) {
+    if (
+      drawCache.hasValidStaticLayer() &&
+      T3GlassBackdropRegistry.tryRecordPriorSiblingConsumerDraw(drawCache)
+    ) {
       clipPath(path) {
         drawLayer(blurLayer)
         drawRect(effectiveTint)
@@ -1046,6 +1054,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
 
   if (!canSampleLocal && !drawNativeLayer) {
     drawCache.invalidateBlurLayer()
+    T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
     return false
   }
 
@@ -1113,6 +1122,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
 
     if (drawCache.shouldRecordBlurLayer(cacheKey)) {
       var recorded = false
+      recordedScopeDependencies.clear()
       blurLayer.record {
         var anyDrawn = false
         if (drawNativeLayer) {
@@ -1173,13 +1183,23 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
                         scopes = drawableScopes,
                         consumerBounds = consumerBounds,
                         consumerWindowToken = hostView.windowToken,
+                        consumerView = hostView,
+                        drawnOut = recordedScopeDependencies,
                       ) || anyDrawn
                     }
                     if (hasPriorSiblings) {
-                      anyDrawn = priorSiblingBackdrop.drawIntoWindowCanvas(
-                        recording = nativeCanvas,
-                        outermostScope = outermostScope,
-                      ) || anyDrawn
+                      T3GlassBackdropRegistry.beginPriorSiblingRenderRecording(hostView)
+                      val priorDrawn = try {
+                        priorSiblingBackdrop.drawIntoWindowCanvas(
+                          recording = nativeCanvas,
+                          outermostScope = outermostScope,
+                        )
+                      } finally {
+                        recordedScopeDependencies.addAll(
+                          T3GlassBackdropRegistry.endPriorSiblingRenderRecording(),
+                        )
+                      }
+                      anyDrawn = priorDrawn || anyDrawn
                     }
                   } finally {
                     nativeCanvas.restore()
@@ -1203,11 +1223,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       }
       if (!recorded) {
         drawCache.invalidateBlurLayer()
+        recordedScopeDependencies.clear()
+        T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
         return@runCatching false
       }
+      T3GlassBackdropRegistry.updateConsumerRenderDependencies(
+        consumerToken = drawCache,
+        consumerView = hostView,
+        drawnScopes = recordedScopeDependencies,
+      )
+      recordedScopeDependencies.clear()
       drawCache.markBlurLayerRecorded(cacheKey, usedPreBlurredWallpaper = usedPreBlurredWallpaper)
     } else {
       usedPreBlurredWallpaper = drawCache.lastUsedPreBlurredWallpaper
+      if (hasContent) {
+        T3GlassBackdropRegistry.refreshConsumerRenderDependencies(
+          consumerToken = drawCache,
+          consumerView = hostView,
+        )
+      }
     }
 
     val lensBlur = if (usedPreBlurredWallpaper) 0f else radius

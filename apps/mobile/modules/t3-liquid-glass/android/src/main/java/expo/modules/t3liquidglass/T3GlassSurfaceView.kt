@@ -762,6 +762,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var lastStyleReadHeight: Float = -1f
   private var lastStyleReadDensity: Float = -1f
   private val priorSiblingBackdrop = GlassPriorSiblingBackdrop()
+  private val recordedScopeDependencies = ArrayList<T3GlassBackdropScopeView>(4)
 
   private var lastDrawnTransformKey: GlassTransformKey? = null
   private var lastDrawnWindowBounds: GlassIntRect = GlassIntRect()
@@ -1416,6 +1417,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     lastLensRecordUptimeMs = Long.MIN_VALUE
     cancelPendingOutputLayerPromotion()
     clearCachedOutputLayer()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      lensNode?.discardDisplayList()
+    }
+    T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
     priorSiblingBackdrop.clear()
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
@@ -1536,7 +1541,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           canvas.isHardwareAccelerated &&
           node != null &&
           cachedLensValid &&
-          node.hasDisplayList()
+          node.hasDisplayList() &&
+          T3GlassBackdropRegistry.tryRecordPriorSiblingConsumerDraw(this)
       if (drewCached) {
         canvas.save()
         applyClip(canvas, w, h, corners)
@@ -1654,11 +1660,28 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     quantizedAlpha: Int,
   ): LiveBackdropDrawResult {
     if (nested || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) {
+      if (cachedLensValid) {
+        cachedLensValid = false
+        clearCachedOutputLayer()
+        lensNode?.discardDisplayList()
+      }
+      T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
       return LiveBackdropDrawResult.NONE
     }
-    if (backdropChannel == GlassBackdropChannel.NONE) return LiveBackdropDrawResult.NONE
+    if (backdropChannel == GlassBackdropChannel.NONE) {
+      if (cachedLensValid) {
+        cachedLensValid = false
+        clearCachedOutputLayer()
+        lensNode?.discardDisplayList()
+      }
+      T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
+      return LiveBackdropDrawResult.NONE
+    }
     if (!invertMatrix3x3(drawMatrixValues, windowToViewValues)) {
       cachedLensValid = false
+      clearCachedOutputLayer()
+      lensNode?.discardDisplayList()
+      T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
       return LiveBackdropDrawResult.NONE
     }
     windowToViewMatrix.setValues(windowToViewValues)
@@ -1721,6 +1744,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
 
     if (!hasWallpaper && !hasContent) {
+      if (cachedLensValid) {
+        cachedLensValid = false
+        clearCachedOutputLayer()
+        lensNode?.discardDisplayList()
+      }
+      T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
       return LiveBackdropDrawResult.NONE
     }
     val node = lensNode ?: return LiveBackdropDrawResult.NONE
@@ -1833,6 +1862,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       if (!cacheMatches) {
         cachedOutputValid = false
         usedPreBlurredWallpaper = false
+        recordedScopeDependencies.clear()
         node.setPosition(0, 0, width, sliceH)
         val recording = node.beginRecording(width, sliceH)
         val drawn = try {
@@ -1908,10 +1938,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               scopes = drawableScopes,
               consumerBounds = windowBounds,
               consumerWindowToken = windowToken,
+              consumerView = this,
+              drawnOut = recordedScopeDependencies,
             ) || anyDrawn
           }
           if (hasPriorSiblings) {
-            anyDrawn = priorSiblingBackdrop.drawIntoWindowCanvas(recording, outermostScope) || anyDrawn
+            T3GlassBackdropRegistry.beginPriorSiblingRenderRecording(this)
+            val priorDrawn = try {
+              priorSiblingBackdrop.drawIntoWindowCanvas(recording, outermostScope)
+            } finally {
+              recordedScopeDependencies.addAll(T3GlassBackdropRegistry.endPriorSiblingRenderRecording())
+            }
+            anyDrawn = priorDrawn || anyDrawn
           }
           recording.restore()
           anyDrawn
@@ -1920,8 +1958,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         }
         if (!drawn || !node.hasDisplayList()) {
           cachedLensValid = false
+          recordedScopeDependencies.clear()
+          T3GlassBackdropRegistry.clearConsumerRenderDependencies(this)
           return@runCatching LiveBackdropDrawResult.NONE
         }
+        T3GlassBackdropRegistry.updateConsumerRenderDependencies(
+          consumerToken = this,
+          consumerView = this,
+          drawnScopes = recordedScopeDependencies,
+        )
+        recordedScopeDependencies.clear()
 
         cachedLensTransformKey = transformKey
         cachedLensAlphaQuantized = quantizedAlpha
@@ -1942,6 +1988,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedUsedPreBlurredWallpaper = usedPreBlurredWallpaper
         cachedLensValid = true
         lastLensRecordUptimeMs = nowUptimeMs
+      } else if (hasContent) {
+        T3GlassBackdropRegistry.refreshConsumerRenderDependencies(
+          consumerToken = this,
+          consumerView = this,
+        )
       }
       lastDrawnWallpaperPositionVersion = wallpaperPositionVersion
       lastDrawnWallpaperOriginDeltaX = wallpaperOriginDeltaX

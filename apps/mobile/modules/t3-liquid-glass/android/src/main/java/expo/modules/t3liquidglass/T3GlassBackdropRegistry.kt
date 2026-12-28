@@ -792,6 +792,288 @@ internal class ContentRecordingGuard {
   }
 }
 
+/**
+ * Tracks live directed RenderNode references between [T3GlassBackdropScopeView] instances so
+ * sampling can never close a cycle in Android HWUI's RenderNode display-list graph (which causes
+ * infinite recursion / SIGSEGV stack overflow in libhwui's DamageAccumulator::computeTransformImpl).
+ */
+internal class GlassRenderGraphGuard<TScope : Any, TConsumer : Any> {
+  // Direct scope -> scope references captured during a scope's own recording pass (e.g. nested scopes).
+  private val directScopeEdges = IdentityHashMap<TScope, MutableSet<TScope>>()
+  // Live consumer -> target scopes currently baked into that consumer's lens RenderNode / GraphicsLayer.
+  private val consumerEdges = IdentityHashMap<TConsumer, MutableSet<TScope>>()
+  // Reverse index: enclosing scope -> consumers currently inside it that reference external scopes.
+  private val scopeConsumers = IdentityHashMap<TScope, MutableSet<TConsumer>>()
+  // Enclosing scopes currently linked to each consumer (for O(1) updates and cleanup).
+  private val consumerEnclosingScopes = IdentityHashMap<TConsumer, MutableList<TScope>>()
+  // Stack of scopes currently inside RenderNode.beginRecording() .. endRecording().
+  private val recordingScopes = ArrayList<TScope>(4)
+  private val recordingDeps = ArrayList<MutableSet<TScope>>(4)
+  // Reusable BFS scratch collections (guarded by external lock / UI thread).
+  private val visitQueue = ArrayList<TScope>(8)
+  private val visited = Collections.newSetFromMap(IdentityHashMap<TScope, Boolean>())
+
+  private fun newScopeSet(): MutableSet<TScope> =
+    Collections.newSetFromMap(IdentityHashMap<TScope, Boolean>())
+
+  private fun newConsumerSet(): MutableSet<TConsumer> =
+    Collections.newSetFromMap(IdentityHashMap<TConsumer, Boolean>())
+
+  fun isRecording(scope: TScope): Boolean {
+    for (i in 0 until recordingScopes.size) {
+      if (recordingScopes[i] === scope) return true
+    }
+    return false
+  }
+
+  private fun isSourceOrRecording(candidate: TScope, sourceScopes: List<TScope>): Boolean {
+    for (i in 0 until sourceScopes.size) {
+      if (sourceScopes[i] === candidate) return true
+    }
+    for (i in 0 until recordingScopes.size) {
+      if (recordingScopes[i] === candidate) return true
+    }
+    return false
+  }
+
+  /**
+   * Returns true if adding an edge from every scope in [sourceScopes] (and any currently-recording
+   * scope) to [targetScope] could create a cycle in the live HWUI RenderNode graph.
+   */
+  fun wouldCreateCycle(sourceScopes: List<TScope>, targetScope: TScope): Boolean {
+    if (isRecording(targetScope)) return true
+    if (sourceScopes.isEmpty() && recordingScopes.isEmpty()) return false
+    for (i in 0 until sourceScopes.size) {
+      if (sourceScopes[i] === targetScope) return true
+    }
+    val hasDirect = !directScopeEdges[targetScope].isNullOrEmpty()
+    val hasConsumers = !scopeConsumers[targetScope].isNullOrEmpty()
+    if (!hasDirect && !hasConsumers) return false
+
+    visitQueue.clear()
+    visited.clear()
+    visited.add(targetScope)
+    visitQueue.add(targetScope)
+    var head = 0
+    try {
+      while (head < visitQueue.size) {
+        val current = visitQueue[head++]
+        val direct = directScopeEdges[current]
+        if (direct != null) {
+          for (next in direct) {
+            if (isSourceOrRecording(next, sourceScopes)) return true
+            if (visited.add(next)) visitQueue.add(next)
+          }
+        }
+        val consumers = scopeConsumers[current]
+        if (consumers != null) {
+          for (consumer in consumers) {
+            val targets = consumerEdges[consumer] ?: continue
+            for (next in targets) {
+              if (isSourceOrRecording(next, sourceScopes)) return true
+              if (visited.add(next)) visitQueue.add(next)
+            }
+          }
+        }
+        for (r in 0 until recordingScopes.size) {
+          if (recordingScopes[r] === current) {
+            for (next in recordingDeps[r]) {
+              if (isSourceOrRecording(next, sourceScopes)) return true
+              if (visited.add(next)) visitQueue.add(next)
+            }
+          }
+        }
+      }
+      return false
+    } finally {
+      visitQueue.clear()
+      visited.clear()
+    }
+  }
+
+  /**
+   * Returns true if drawing [cachedConsumer]'s already-recorded lens into [sourceScopes] could
+   * create a cycle via any scope baked inside [cachedConsumer].
+   */
+  fun wouldConsumerCreateCycle(sourceScopes: List<TScope>, cachedConsumer: TConsumer): Boolean {
+    val targets = consumerEdges[cachedConsumer] ?: return false
+    if (targets.isEmpty()) return false
+    for (target in targets) {
+      if (wouldCreateCycle(sourceScopes, target)) return true
+    }
+    return false
+  }
+
+  fun consumerDependenciesOf(consumer: TConsumer): Set<TScope> =
+    consumerEdges[consumer]?.toSet() ?: emptySet()
+
+  fun beginScopeRecording(scope: TScope) {
+    recordingScopes.add(scope)
+    recordingDeps.add(newScopeSet())
+  }
+
+  fun recordActiveRecordingDependency(targetScope: TScope) {
+    for (i in 0 until recordingScopes.size) {
+      val rec = recordingScopes[i]
+      if (rec !== targetScope) {
+        recordingDeps[i].add(targetScope)
+      }
+    }
+  }
+
+  fun endScopeRecording(scope: TScope, succeeded: Boolean) {
+    var idx = -1
+    for (i in recordingScopes.size - 1 downTo 0) {
+      if (recordingScopes[i] === scope) {
+        idx = i
+        break
+      }
+    }
+    if (idx < 0) return
+    val deps = recordingDeps.removeAt(idx)
+    recordingScopes.removeAt(idx)
+    if (succeeded) {
+      if (deps.isEmpty()) {
+        directScopeEdges.remove(scope)
+      } else {
+        directScopeEdges[scope] = deps
+      }
+      for (i in 0 until recordingScopes.size) {
+        val outer = recordingScopes[i]
+        if (outer !== scope) {
+          recordingDeps[i].add(scope)
+        }
+      }
+    } else {
+      directScopeEdges.remove(scope)
+    }
+  }
+
+  fun updateConsumerDependencies(
+    consumer: TConsumer,
+    enclosingScopes: List<TScope>,
+    targetScopes: Collection<TScope>,
+  ) {
+    val prevEnclosing = consumerEnclosingScopes.remove(consumer)
+    if (prevEnclosing != null) {
+      for (i in 0 until prevEnclosing.size) {
+        val scope = prevEnclosing[i]
+        val set = scopeConsumers[scope]
+        if (set != null) {
+          set.remove(consumer)
+          if (set.isEmpty()) scopeConsumers.remove(scope)
+        }
+      }
+    }
+    if (targetScopes.isEmpty()) {
+      consumerEdges.remove(consumer)
+      return
+    }
+    val nextTargets = newScopeSet()
+    for (target in targetScopes) {
+      nextTargets.add(target)
+      recordActiveRecordingDependency(target)
+    }
+    consumerEdges[consumer] = nextTargets
+    if (enclosingScopes.isEmpty()) return
+    val retainedEnclosing = ArrayList<TScope>(enclosingScopes.size)
+    for (i in 0 until enclosingScopes.size) {
+      val scope = enclosingScopes[i]
+      retainedEnclosing.add(scope)
+      val set = scopeConsumers[scope] ?: newConsumerSet().also { scopeConsumers[scope] = it }
+      set.add(consumer)
+    }
+    consumerEnclosingScopes[consumer] = retainedEnclosing
+  }
+
+  fun refreshConsumerDependencies(
+    consumer: TConsumer,
+    enclosingScopes: List<TScope>,
+  ) {
+    val targets = consumerEdges[consumer]
+    if (targets.isNullOrEmpty()) return
+    for (target in targets) {
+      recordActiveRecordingDependency(target)
+    }
+    if (enclosingScopes.isEmpty()) return
+    val existing = consumerEnclosingScopes[consumer]
+    val retained = existing ?: ArrayList<TScope>(enclosingScopes.size).also {
+      consumerEnclosingScopes[consumer] = it
+    }
+    for (i in 0 until enclosingScopes.size) {
+      val scope = enclosingScopes[i]
+      if (!retained.any { it === scope }) {
+        retained.add(scope)
+      }
+      val set = scopeConsumers[scope] ?: newConsumerSet().also { scopeConsumers[scope] = it }
+      set.add(consumer)
+    }
+  }
+
+  fun clearConsumer(consumer: TConsumer) {
+    consumerEdges.remove(consumer)
+    val prevEnclosing = consumerEnclosingScopes.remove(consumer) ?: return
+    for (i in 0 until prevEnclosing.size) {
+      val scope = prevEnclosing[i]
+      val set = scopeConsumers[scope]
+      if (set != null) {
+        set.remove(consumer)
+        if (set.isEmpty()) scopeConsumers.remove(scope)
+      }
+    }
+  }
+
+  /**
+   * Clears only [scope]'s outgoing edges while its display list is empty (e.g. inactive or
+   * WebView-hosting), preserving incoming references from other consumers that may still hold
+   * a reference to the same [RenderNode] instance if [scope] later reactivates.
+   */
+  fun clearScopeOutgoing(scope: TScope) {
+    directScopeEdges.remove(scope)
+  }
+
+  /** Fully removes a detached [scope] from both outgoing and incoming reference sets. */
+  fun clearScope(scope: TScope) {
+    directScopeEdges.remove(scope)
+    val directIter = directScopeEdges.entries.iterator()
+    while (directIter.hasNext()) {
+      val entry = directIter.next()
+      entry.value.remove(scope)
+      if (entry.value.isEmpty()) directIter.remove()
+    }
+    val consumerIter = consumerEdges.entries.iterator()
+    while (consumerIter.hasNext()) {
+      val entry = consumerIter.next()
+      entry.value.remove(scope)
+      if (entry.value.isEmpty()) {
+        val consumer = entry.key
+        consumerIter.remove()
+        val encList = consumerEnclosingScopes.remove(consumer)
+        if (encList != null) {
+          for (i in 0 until encList.size) {
+            val enc = encList[i]
+            val set = scopeConsumers[enc]
+            if (set != null) {
+              set.remove(consumer)
+              if (set.isEmpty()) scopeConsumers.remove(enc)
+            }
+          }
+        }
+      }
+    }
+    val consumers = scopeConsumers.remove(scope)
+    if (consumers != null) {
+      for (consumer in consumers) {
+        val list = consumerEnclosingScopes[consumer]
+        if (list != null) {
+          list.removeAll { it === scope }
+          if (list.isEmpty()) consumerEnclosingScopes.remove(consumer)
+        }
+      }
+    }
+  }
+}
+
 internal inline fun <TNode : Any> hasAncestorNode(
   candidate: TNode?,
   ancestor: TNode,
@@ -1517,7 +1799,8 @@ object T3GlassBackdropRegistry {
                 )
           val consumerInside = consumer != null && isDescendantOf(consumer, scope)
           val scopeInside = consumer != null && isDescendantOf(scope, consumer)
-          val drawnAfter = consumer != null && !consumerInside && !scopeInside && compareViewDrawOrder(scope, consumer) > 0
+          val notStrictlyBefore =
+            consumer != null && !consumerInside && !scopeInside && compareViewDrawOrder(scope, consumer) >= 0
           if (
             shouldNotifyScopeSnapshotConsumer(
               visible = entry.visible,
@@ -1525,7 +1808,7 @@ object T3GlassBackdropRegistry {
               sameWindow = sameWindow,
               consumerInsideScope = consumerInside,
               scopeInsideConsumer = scopeInside,
-              scopeDrawnAfterConsumer = drawnAfter,
+              scopeDrawnAfterConsumer = notStrictlyBefore,
               boundsOverlap = boundsOverlap,
             ) &&
             !isExternalConsumerCoveredByNestedScope(scope, entry)
@@ -1698,6 +1981,12 @@ object T3GlassBackdropRegistry {
 
   private val activeContentScopes = CopyOnWriteArrayList<T3GlassBackdropScopeView>()
   private val contentRecordingGuard = ContentRecordingGuard()
+  private val renderGraphLock = Any()
+  private val renderGraphGuard = GlassRenderGraphGuard<T3GlassBackdropScopeView, Any>()
+  private val enclosingScopeScratch = ThreadLocal.withInitial { ArrayList<T3GlassBackdropScopeView>(4) }
+  private val priorSiblingSourceScopes = ArrayList<T3GlassBackdropScopeView>(4)
+  private val priorSiblingCapturedScopes =
+    Collections.newSetFromMap(IdentityHashMap<T3GlassBackdropScopeView, Boolean>())
   private val mainHandler by lazy {
     Handler(Looper.getMainLooper())
   }
@@ -1705,6 +1994,146 @@ object T3GlassBackdropRegistry {
   // Prevents nested glass views from re-recording lenses when drawn as prior-sibling backdrop.
   @Volatile
   internal var isRecordingPriorSiblingBackdrop: Boolean = false
+
+  internal fun collectEnclosingBackdropScopes(
+    view: View?,
+    out: MutableList<T3GlassBackdropScopeView>,
+  ) {
+    out.clear()
+    var current = view?.parent
+    while (current != null) {
+      if (current is T3GlassBackdropScopeView) {
+        out.add(current)
+      }
+      current = current.parent
+    }
+  }
+
+  internal fun beginScopeRenderRecording(scope: T3GlassBackdropScopeView) {
+    synchronized(renderGraphLock) {
+      renderGraphGuard.beginScopeRecording(scope)
+    }
+  }
+
+  internal fun endScopeRenderRecording(scope: T3GlassBackdropScopeView, succeeded: Boolean) {
+    synchronized(renderGraphLock) {
+      renderGraphGuard.endScopeRecording(scope, succeeded)
+    }
+  }
+
+  internal fun clearScopeOutgoingRenderDependencies(scope: T3GlassBackdropScopeView) {
+    synchronized(renderGraphLock) {
+      renderGraphGuard.clearScopeOutgoing(scope)
+    }
+  }
+
+  internal fun clearScopeRenderDependencies(scope: T3GlassBackdropScopeView) {
+    synchronized(renderGraphLock) {
+      renderGraphGuard.clearScope(scope)
+    }
+  }
+
+  internal fun wouldSamplingCreateCycle(
+    consumerView: View?,
+    targetScope: T3GlassBackdropScopeView,
+  ): Boolean {
+    val scratch = enclosingScopeScratch.get()!!
+    collectEnclosingBackdropScopes(consumerView, scratch)
+    return try {
+      synchronized(renderGraphLock) {
+        renderGraphGuard.wouldCreateCycle(scratch, targetScope)
+      }
+    } finally {
+      scratch.clear()
+    }
+  }
+
+  internal fun updateConsumerRenderDependencies(
+    consumerToken: Any,
+    consumerView: View?,
+    drawnScopes: Collection<T3GlassBackdropScopeView>,
+  ) {
+    val scratch = enclosingScopeScratch.get()!!
+    collectEnclosingBackdropScopes(consumerView, scratch)
+    try {
+      synchronized(renderGraphLock) {
+        renderGraphGuard.updateConsumerDependencies(consumerToken, scratch, drawnScopes)
+      }
+    } finally {
+      scratch.clear()
+    }
+  }
+
+  internal fun refreshConsumerRenderDependencies(
+    consumerToken: Any,
+    consumerView: View?,
+  ) {
+    val scratch = enclosingScopeScratch.get()!!
+    collectEnclosingBackdropScopes(consumerView, scratch)
+    try {
+      synchronized(renderGraphLock) {
+        renderGraphGuard.refreshConsumerDependencies(consumerToken, scratch)
+      }
+    } finally {
+      scratch.clear()
+    }
+  }
+
+  internal fun clearConsumerRenderDependencies(consumerToken: Any) {
+    synchronized(renderGraphLock) {
+      renderGraphGuard.clearConsumer(consumerToken)
+    }
+  }
+
+  internal fun beginPriorSiblingRenderRecording(consumerView: View?) {
+    synchronized(renderGraphLock) {
+      collectEnclosingBackdropScopes(consumerView, priorSiblingSourceScopes)
+      priorSiblingCapturedScopes.clear()
+    }
+  }
+
+  internal fun endPriorSiblingRenderRecording(): Set<T3GlassBackdropScopeView> {
+    synchronized(renderGraphLock) {
+      val result =
+        if (priorSiblingCapturedScopes.isEmpty()) {
+          emptySet()
+        } else {
+          val copy = Collections.newSetFromMap(IdentityHashMap<T3GlassBackdropScopeView, Boolean>())
+          copy.addAll(priorSiblingCapturedScopes)
+          copy
+        }
+      priorSiblingSourceScopes.clear()
+      priorSiblingCapturedScopes.clear()
+      return result
+    }
+  }
+
+  internal fun tryRecordPriorSiblingScopeDraw(scope: T3GlassBackdropScopeView): Boolean {
+    synchronized(renderGraphLock) {
+      if (renderGraphGuard.wouldCreateCycle(priorSiblingSourceScopes, scope)) {
+        return false
+      }
+      priorSiblingCapturedScopes.add(scope)
+      renderGraphGuard.recordActiveRecordingDependency(scope)
+      return true
+    }
+  }
+
+  internal fun tryRecordPriorSiblingConsumerDraw(consumerToken: Any): Boolean {
+    synchronized(renderGraphLock) {
+      if (renderGraphGuard.wouldConsumerCreateCycle(priorSiblingSourceScopes, consumerToken)) {
+        return false
+      }
+      val deps = renderGraphGuard.consumerDependenciesOf(consumerToken)
+      if (deps.isNotEmpty()) {
+        priorSiblingCapturedScopes.addAll(deps)
+        for (dep in deps) {
+          renderGraphGuard.recordActiveRecordingDependency(dep)
+        }
+      }
+      return true
+    }
+  }
 
   @Volatile
   private var contentFrameCallbackScheduled = false
@@ -1891,8 +2320,14 @@ object T3GlassBackdropRegistry {
     scope: T3GlassBackdropScopeView,
     invalidator: () -> Unit,
     node: Any?,
+    detached: Boolean = false,
   ) {
     val removed = activeContentScopes.remove(scope)
+    if (detached) {
+      clearScopeRenderDependencies(scope)
+    } else {
+      clearScopeOutgoingRenderDependencies(scope)
+    }
     if (content.activeInvalidator === invalidator) {
       content.activeInvalidator = null
       content.veilColor = 0
@@ -1955,7 +2390,7 @@ object T3GlassBackdropRegistry {
         !current.hostsWebView &&
         !isDescendantOf(consumer, current) &&
         !isDescendantOf(current, consumer) &&
-        compareViewDrawOrder(current, consumer) <= 0
+        compareViewDrawOrder(current, consumer) < 0
       ) {
         return true
       }
@@ -1993,7 +2428,7 @@ object T3GlassBackdropRegistry {
         if (consumer != null && (isDescendantOf(consumer, nested) || isDescendantOf(nested, consumer))) {
           continue
         }
-        if (consumer != null && compareViewDrawOrder(nested, consumer) > 0) {
+        if (consumer != null && compareViewDrawOrder(nested, consumer) >= 0) {
           continue
         }
         if (nested.coversConsumerBounds(effectiveBounds, consumerToken)) {
@@ -2074,7 +2509,7 @@ object T3GlassBackdropRegistry {
       if (isExternalConsumerCoveredByNestedScope(scope, entry)) {
         return@notifyBeforeDraw false
       }
-      compareViewDrawOrder(scope, consumer) <= 0
+      compareViewDrawOrder(scope, consumer) < 0
     }
   }
 
@@ -2106,7 +2541,8 @@ object T3GlassBackdropRegistry {
       (
         isDescendantOf(consumerView, scope) ||
           isDescendantOf(scope, consumerView) ||
-          compareViewDrawOrder(scope, consumerView) > 0
+          compareViewDrawOrder(scope, consumerView) >= 0 ||
+          wouldSamplingCreateCycle(consumerView, scope)
         )
     ) {
       return false
@@ -2161,10 +2597,10 @@ object T3GlassBackdropRegistry {
           consumerWidth = consumerBounds.width,
           consumerHeight = consumerBounds.height,
           consumerWindowToken = consumerWindowToken,
-        )
+        ) && !wouldSamplingCreateCycle(consumerView, scope)
       },
       isConsumerAncestorOfScope = { scope -> consumerView != null && isDescendantOf(scope, consumerView) },
-      isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
+      isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) >= 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
       preferCoveringNestedScope = preferCoveringNestedScope,
       coversConsumerInAncestor = { ancestor, child ->
@@ -2198,7 +2634,7 @@ object T3GlassBackdropRegistry {
           consumerBounds.overlaps(location[0], location[1], scope.width, scope.height)
       },
       isConsumerAncestorOfScope = { scope -> isDescendantOf(scope, consumerView) },
-      isDrawnAfterConsumer = { scope -> compareViewDrawOrder(scope, consumerView) > 0 },
+      isDrawnAfterConsumer = { scope -> compareViewDrawOrder(scope, consumerView) >= 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
     ).lastOrNull()?.veilColor ?: 0
   }
@@ -2329,12 +2765,18 @@ object T3GlassBackdropRegistry {
     scopes: List<T3GlassBackdropScopeView>,
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
+    consumerView: View? = null,
+    drawnOut: MutableCollection<T3GlassBackdropScopeView>? = null,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || scopes.isEmpty()) return false
     var anyDrawn = false
     for (scope in scopes) {
+      if (consumerView != null && wouldSamplingCreateCycle(consumerView, scope)) {
+        continue
+      }
       if (scope.drawSnapshotIntoWindowCanvas(canvas, consumerBounds, consumerWindowToken)) {
         anyDrawn = true
+        drawnOut?.add(scope)
       }
     }
     return anyDrawn
