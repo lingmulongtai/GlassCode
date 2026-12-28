@@ -51,6 +51,7 @@ import { AgentBoardPlannerPanel } from "./AgentBoardPlannerPanel";
 import { AgentBoardSeatEditor } from "./AgentBoardSeatEditor";
 import { AgentBoardThreadPanel } from "./AgentBoardThreadPanel";
 import {
+  applyBoardPresetToDraft,
   boardConfigToDraft,
   buildBoardConfigFromDraft,
   buildInitialBoardDraft,
@@ -939,11 +940,23 @@ function AgentBoardEnvironmentSession({
                     draft={activeDraft}
                     nowMs={nowMs}
                     readOnly={isCreateMode ? !canManage : boardEditLocked}
+                    isNewBoard={isCreateMode}
                     resetOptions={resetOptions}
                     resolvedDeadlineMs={resolvedDeadlineMs}
                     forecasts={forecasts}
                     trackRecords={trackRecords}
                     onPatchDraft={(patch) => updateDraft((current) => ({ ...current, ...patch }))}
+                    onApplyPreset={(presetId) =>
+                      updateDraft((current) =>
+                        applyBoardPresetToDraft({
+                          draft: current,
+                          presetId,
+                          fallbackSelection:
+                            current.seats[0]?.modelSelection ?? pickDefaultModelSelection(entries),
+                          resetOptions,
+                        }),
+                      )
+                    }
                   />
                 ) : null}
 

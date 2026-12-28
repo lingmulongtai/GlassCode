@@ -8,11 +8,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
+  applyBoardPresetToDraft,
   boardConfigToDraft,
   buildBoardConfigFromDraft,
   buildInitialBoardDraft,
   computePoolForecasts,
   computeSeatTrackRecord,
+  detectActiveBoardPreset,
   extractProviderResetOptions,
   formatCountdownMs,
   formatSeatModelSummary,
@@ -522,5 +524,76 @@ describe("agentBoard.logic", () => {
     expect(masked.filter((segment) => segment.kind === "mention")).toEqual([
       { kind: "mention", value: "@mio", start: 51 },
     ]);
+  });
+
+  it("applies overnight build preset with provider reset alignment without clobbering user goals", () => {
+    const entries = makeProviderEntries();
+    const { pools } = makePools();
+    const resets = extractProviderResetOptions(pools, NOW_MS);
+    const draft = buildInitialBoardDraft({
+      projectId: PROJECT_ID,
+      entries,
+      defaultRoles: ["Writer", "Review", "Test"],
+    });
+    const overnight = applyBoardPresetToDraft({
+      draft,
+      presetId: "overnight_build",
+      fallbackSelection: draft.seats[0]!.modelSelection,
+      resetOptions: resets,
+    });
+    expect(detectActiveBoardPreset(overnight)).toBe("overnight_build");
+    expect(overnight.maxTurns).toBe(24);
+    expect(overnight.deadlineMode).toBe("reset");
+    expect(overnight.deadlineResetKey).toBe(resets[0]!.key);
+    expect(overnight.goal).toContain("- [ ]");
+
+    const custom = applyBoardPresetToDraft({
+      draft: { ...overnight, goal: "Ship new dashboard" },
+      presetId: "discussion",
+      fallbackSelection: draft.seats[0]!.modelSelection,
+      resetOptions: resets,
+    });
+    expect(custom.goal).toBe("Ship new dashboard");
+    expect(custom.seats.every((seat) => !seat.writer)).toBe(true);
+    expect(detectActiveBoardPreset(custom)).toBe("discussion");
+
+    // Untouched preset goal cycles Overnight build -> Build & review -> Discussion without
+    // overriding non-"none" deadlines or breaking when resetOptions or seat selections are empty.
+    const untouchedReview = applyBoardPresetToDraft({
+      draft: { ...overnight, deadlineMode: "duration", deadlineDurationMinutes: 120 },
+      presetId: "architecture_review",
+      fallbackSelection: draft.seats[0]!.modelSelection,
+      resetOptions: resets,
+    });
+    expect(untouchedReview.goal).toBe("");
+    expect(untouchedReview.deadlineMode).toBe("duration");
+    expect(detectActiveBoardPreset(untouchedReview)).toBe("architecture_review");
+
+    const untouchedDiscussion = applyBoardPresetToDraft({
+      draft: untouchedReview,
+      presetId: "discussion",
+      fallbackSelection: draft.seats[0]!.modelSelection,
+      resetOptions: resets,
+    });
+    expect(untouchedDiscussion.goal).toBe("");
+    expect(untouchedDiscussion.seats.every((seat) => !seat.writer)).toBe(true);
+    expect(detectActiveBoardPreset(untouchedDiscussion)).toBe("discussion");
+
+    const overnightNoResets = applyBoardPresetToDraft({
+      draft,
+      presetId: "overnight_build",
+      fallbackSelection: draft.seats[0]!.modelSelection,
+      resetOptions: [],
+    });
+    expect(overnightNoResets.deadlineMode).toBe("none");
+
+    const emptyPool = applyBoardPresetToDraft({
+      draft: { ...draft, seats: [] },
+      presetId: "overnight_build",
+      fallbackSelection: null,
+      resetOptions: resets,
+    });
+    expect(emptyPool.seats).toEqual([]);
+    expect(emptyPool.maxTurns).toBe(24);
   });
 });

@@ -11,6 +11,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { AgentBoardPlannerPanel } from "./AgentBoardPlannerPanel";
 import { AgentBoardThreadPanel } from "./AgentBoardThreadPanel";
 import {
+  applyBoardPresetToDraft,
   buildInitialBoardDraft,
   resolveDeadlineTimestamp,
   type BoardDraft,
@@ -94,10 +95,12 @@ const entries: readonly ProviderInstanceEntry[] = [
 function PlannerHarness({
   resetOptions,
   forecasts,
+  isNewBoard = true,
   onDeadlineChange,
 }: {
   readonly resetOptions: readonly ProviderResetOption[];
   readonly forecasts: readonly PoolForecast[];
+  readonly isNewBoard?: boolean;
   readonly onDeadlineChange: (deadlineMs: number, autoAssign: boolean) => void;
 }) {
   const [draft, setDraft] = useState<BoardDraft>(() =>
@@ -114,12 +117,26 @@ function PlannerHarness({
       draft={draft}
       nowMs={NOW_MS}
       readOnly={false}
+      isNewBoard={isNewBoard}
       resetOptions={resetOptions}
       resolvedDeadlineMs={resolvedDeadlineMs}
       forecasts={forecasts}
       trackRecords={new Map()}
       onPatchDraft={(patch) => {
         const next = { ...draft, ...patch };
+        setDraft(next);
+        onDeadlineChange(
+          resolveDeadlineTimestamp({ draft: next, resetOptions, nowMs: NOW_MS }),
+          next.autoAssign,
+        );
+      }}
+      onApplyPreset={(presetId) => {
+        const next = applyBoardPresetToDraft({
+          draft,
+          presetId,
+          fallbackSelection: draft.seats[0]?.modelSelection ?? null,
+          resetOptions,
+        });
         setDraft(next);
         onDeadlineChange(
           resolveDeadlineTimestamp({ draft: next, resetOptions, nowMs: NOW_MS }),
@@ -290,4 +307,48 @@ it("selects provider reset timer and renders real pooled token forecasts in Agen
 
   await screen.getByRole("switch", { name: "Automatic assignment" }).click();
   expect(onDeadlineChange).toHaveBeenLastCalledWith(resetAt - 15 * 60_000, false);
+});
+
+it("applies Overnight build preset in AgentBoardPlannerPanel", async () => {
+  const onDeadlineChange = vi.fn();
+  const resetAt = NOW_MS + 90 * 60_000;
+  const resetOptions: readonly ProviderResetOption[] = [
+    {
+      key: "antigravity:gemini-five-hour",
+      driver: AGY_DRIVER,
+      poolId: "antigravity:gemini",
+      poolLabel: "Antigravity · Gemini",
+      windowId: "gemini-five-hour",
+      windowLabel: "Gemini 5h",
+      resetsAtMs: resetAt,
+      remainingPercent: 75,
+    },
+  ];
+
+  await using screen = await render(
+    <PlannerHarness
+      resetOptions={resetOptions}
+      forecasts={[]}
+      onDeadlineChange={onDeadlineChange}
+    />,
+  );
+
+  await expect.element(screen.getByText("Workflow preset")).toBeVisible();
+  await screen.getByRole("button", { name: "Overnight build" }).click();
+
+  await expect
+    .element(screen.getByLabelText("Goal"))
+    .toHaveValue(
+      [
+        "- [ ] Outline system blueprint (data flow, state, security boundaries, error handling, extension points)",
+        "- [ ] Implement minimal decoupled diffs and run a self-healing build/test verification loop until green",
+        "- [ ] Independent architecture review, regression check, and concise decision handoff",
+      ].join("\n"),
+    );
+  await expect.element(screen.getByLabelText("Max agent turns")).toHaveValue(24);
+  await expect.element(screen.getByLabelText("Reserve headroom (%)")).toHaveValue(15);
+  await expect
+    .element(screen.getByText("Blueprint first · self-healing build/test loop · 24 turns"))
+    .toBeVisible();
+  expect(onDeadlineChange).toHaveBeenLastCalledWith(resetAt - 15 * 60_000, true);
 });

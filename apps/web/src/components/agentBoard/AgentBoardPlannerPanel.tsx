@@ -1,6 +1,15 @@
+import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { AlertTriangleIcon, ClockIcon, GaugeIcon, ShuffleIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ClockIcon,
+  GaugeIcon,
+  MessageSquareIcon,
+  MoonIcon,
+  ShieldCheckIcon,
+  ShuffleIcon,
+} from "lucide-react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { textDirection } from "../../textDirection";
@@ -13,6 +22,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import {
+  detectActiveBoardPreset,
   formatCountdownMs,
   MAX_BOARD_TURNS,
   MAX_RESERVE_PERCENT,
@@ -30,20 +40,24 @@ export function AgentBoardPlannerPanel({
   draft,
   nowMs,
   readOnly,
+  isNewBoard,
   resetOptions,
   resolvedDeadlineMs,
   forecasts,
   trackRecords,
   onPatchDraft,
+  onApplyPreset,
 }: {
   readonly draft: BoardDraft;
   readonly nowMs: number;
   readonly readOnly: boolean;
+  readonly isNewBoard: boolean;
   readonly resetOptions: readonly ProviderResetOption[];
   readonly resolvedDeadlineMs: number;
   readonly forecasts: readonly PoolForecast[];
   readonly trackRecords: ReadonlyMap<string, SeatTrackRecord>;
   readonly onPatchDraft: (patch: Partial<BoardDraft>) => void;
+  readonly onApplyPreset: (presetId: AgentBoardPresetId) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -76,10 +90,64 @@ export function AgentBoardPlannerPanel({
     { mode: "duration", label: gt`Duration` },
     { mode: "clock", label: gt`Specific time` },
   ];
+  const activePresetId = detectActiveBoardPreset(draft);
+  const presets: readonly {
+    readonly id: AgentBoardPresetId;
+    readonly label: string;
+    readonly summary: string;
+  }[] = [
+    {
+      id: "overnight_build",
+      label: gt`Overnight build`,
+      summary: gt`Blueprint first · self-healing build/test loop · 24 turns`,
+    },
+    {
+      id: "architecture_review",
+      label: gt`Build & review`,
+      summary: gt`1 writer + 2 independent reviewers · 12 turns`,
+    },
+    {
+      id: "discussion",
+      label: gt`Discussion`,
+      summary: gt`Read-only multi-angle debate & synthesis · 10 turns`,
+    },
+  ];
 
   return (
     <div className="space-y-5">
       <section className="space-y-3 rounded-xl border border-border/70 bg-card/70 p-4">
+        {isNewBoard && !readOnly ? (
+          <div className="space-y-2">
+            <Label>
+              <T>Workflow preset</T>
+            </Label>
+            <div className="flex flex-wrap gap-1.5">
+              {presets.map((preset) => (
+                <Button
+                  key={preset.id}
+                  size="xs"
+                  variant={activePresetId === preset.id ? "secondary" : "outline"}
+                  onClick={() => onApplyPreset(preset.id)}
+                >
+                  {preset.id === "overnight_build" ? (
+                    <MoonIcon className="size-3.5" />
+                  ) : preset.id === "architecture_review" ? (
+                    <ShieldCheckIcon className="size-3.5" />
+                  ) : (
+                    <MessageSquareIcon className="size-3.5" />
+                  )}
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+            {activePresetId ? (
+              <p className="text-xs text-muted-foreground">
+                {presets.find((preset) => preset.id === activePresetId)?.summary}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="space-y-1">
           <Label htmlFor="agent-board-goal">
             <T>Goal</T>
