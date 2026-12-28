@@ -124,8 +124,7 @@ export function AgentBoardWorkspace({
   const environmentProjects = resolvedEnvironment
     ? projects.filter(
         (project) =>
-          project.environmentId === resolvedEnvironment.environmentId &&
-          project.archivedAt === undefined,
+          project.environmentId === resolvedEnvironment.environmentId && project.archivedAt == null,
       )
     : [];
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(initialProjectId);
