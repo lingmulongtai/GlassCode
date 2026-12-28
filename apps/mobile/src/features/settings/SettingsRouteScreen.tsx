@@ -443,6 +443,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
           gt`MCP servers & connectors`,
         ),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`, gt`Recurring automations`),
+        page(
+          "SettingsAgentBoard",
+          "robot",
+          gt`Agent Board`,
+          gt`Multi-agent discussions and collaborative reviews`,
+        ),
       ],
     },
     {

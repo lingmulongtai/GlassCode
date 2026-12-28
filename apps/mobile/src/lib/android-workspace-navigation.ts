@@ -74,6 +74,7 @@ const COMPACT_FADE_PUSH_ROUTES = new Set([
   "NewTaskThreadSettings",
   "ThreadSettingsSheet",
   "SettingsScheduledTaskModel",
+  "AgentBoardSeatModel",
 ]);
 
 // Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
@@ -95,6 +96,7 @@ const COMPACT_SLIDE_PUSH_ROUTES = new Set([
   "ActionsRun",
   "Issue",
   "WorkflowRun",
+  "AgentBoard",
   "PullRequestFile",
   "PullRequestGuideStop",
   "PullRequestDiscussion",

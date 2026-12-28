@@ -66,10 +66,21 @@ export function buildHomeListFilterMenuItems(
     readonly onAgentChange?: (agentKey: string | null) => void;
     readonly onToggleGroupByProject?: () => void;
     readonly onSelectThreads?: () => void;
+    readonly onOpenAgentBoard?: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
+    ...(props.onOpenAgentBoard
+      ? [
+          {
+            id: "open-agent-board",
+            title: resolve(msg("Agent Board")),
+            icon: "robot",
+            onPress: props.onOpenAgentBoard,
+          },
+        ]
+      : []),
     ...(props.onSelectThreads
       ? [
           {

@@ -188,6 +188,8 @@ import {
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
+import { AgentBoardRouteScreen } from "./features/agent-board/AgentBoardRouteScreen";
+import { AgentBoardSeatModelRouteScreen } from "./features/agent-board/AgentBoardSeatModelRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
@@ -267,6 +269,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsChatDefaultComputer: msg("Default computer"),
   SettingsChatDefaultModel: msg("Default model"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsAgentBoard: msg("Agent Board"),
+  AgentBoard: msg("Agent Board"),
+  AgentBoardSeatModel: msg("Seat model"),
   SettingsTools: msg("Tools"),
   SettingsToolsServer: msg("MCP server"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
@@ -570,6 +575,11 @@ const SETTINGS_SCREENS = {
       ...settingsPage(),
       headerTitleStyle: { fontSize: 16, fontWeight: "800" },
     },
+  }),
+  SettingsAgentBoard: createNativeStackScreen({
+    screen: AgentBoardRouteScreen,
+    linking: "settings/agent-board",
+    options: settingsPage(),
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
     screen: SettingsScheduledTaskNewRouteScreen,
@@ -1008,6 +1018,15 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: WorkflowRunRouteScreen,
       linking: { path: "workflows/:environmentId/:runId" },
       options: pageRoute(),
+    }),
+    AgentBoard: createNativeStackScreen({
+      screen: AgentBoardRouteScreen,
+      linking: "agent-board/:environmentId?/:projectId?",
+      options: pageRoute(),
+    }),
+    AgentBoardSeatModel: createNativeStackScreen({
+      screen: AgentBoardSeatModelRouteScreen,
+      options: THREAD_SETTINGS_ROUTE,
     }),
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,

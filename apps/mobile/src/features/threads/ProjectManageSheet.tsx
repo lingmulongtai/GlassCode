@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
@@ -958,6 +958,25 @@ export function ProjectManageSheet({ route }: StaticScreenProps<ProjectManageRou
               disabled={targetNewChatProject === null}
               onPress={handleNewChat}
             />
+            {!isTemporaryFolder && representativeProject !== null ? (
+              <>
+                <View className="border-t border-border-subtle" />
+                <ListActionRow
+                  icon="robot"
+                  label={gt`Agent Board`}
+                  description={gt`Multi-agent discussion and collaborative review`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    navigation.dispatch(
+                      StackActions.replace("AgentBoard", {
+                        environmentId: String(representativeProject.environmentId),
+                        projectId: String(representativeProject.id),
+                      }),
+                    );
+                  }}
+                />
+              </>
+            ) : null}
             <View className="border-t border-border-subtle" />
 
             <ListActionRow

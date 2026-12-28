@@ -5,7 +5,7 @@ import { dismissKeyboardSafely } from "../../lib/dismissKeyboard";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
@@ -395,6 +395,22 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
               onProjectChange: setSelectedProjectKey,
               onAgentChange: setSelectedAgentKey,
               onToggleGroupByProject: toggleProjectFolders,
+              onOpenAgentBoard: () => {
+                const scopedProject = selectedProjectScope?.representative ?? null;
+                const environmentId =
+                  selectedEnvironmentId ?? scopedProject?.environmentId ?? undefined;
+                const projectId =
+                  scopedProject &&
+                  (environmentId === undefined || scopedProject.environmentId === environmentId)
+                    ? scopedProject.id
+                    : undefined;
+                navigation.dispatch(
+                  StackActions.push("AgentBoard", {
+                    ...(environmentId ? { environmentId: String(environmentId) } : {}),
+                    ...(projectId ? { projectId: String(projectId) } : {}),
+                  }),
+                );
+              },
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),

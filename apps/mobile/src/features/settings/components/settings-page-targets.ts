@@ -29,6 +29,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsChatDefaultComputer",
   "SettingsChatDefaultModel",
   "SettingsScheduledTasks",
+  "SettingsAgentBoard",
   "SettingsTools",
   "SettingsProjectGrouping",
   "SettingsClientStorage",

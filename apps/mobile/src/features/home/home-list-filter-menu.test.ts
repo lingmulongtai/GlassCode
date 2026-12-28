@@ -86,3 +86,24 @@ it("adds the Group chats by project toggle when a handler is provided", () => {
     }),
   ]);
 });
+
+it("adds the Agent Board shortcut when a handler is provided", () => {
+  const onOpenAgentBoard = vi.fn();
+  const items = buildHomeListFilterMenuItems({
+    environments: [],
+    projects: [],
+    selectedEnvironmentId: null,
+    selectedProjectKey: null,
+    onEnvironmentChange: vi.fn(),
+    onProjectChange: vi.fn(),
+    onOpenAgentBoard,
+  });
+  expect(items[0]).toEqual(
+    expect.objectContaining({
+      id: "open-agent-board",
+      title: "Agent Board",
+      icon: "robot",
+      onPress: onOpenAgentBoard,
+    }),
+  );
+});
