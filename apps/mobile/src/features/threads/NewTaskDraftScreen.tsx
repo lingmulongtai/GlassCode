@@ -1587,7 +1587,7 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   ) : flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
+    <View className="w-full items-center gap-2 px-6" testID="new-task-hero">
       <Text
         className="text-center text-2xl font-t3-medium tracking-tight text-foreground"
         numberOfLines={2}
@@ -1645,7 +1645,7 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
+    <View className="w-full items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
           {headingFirstLine}

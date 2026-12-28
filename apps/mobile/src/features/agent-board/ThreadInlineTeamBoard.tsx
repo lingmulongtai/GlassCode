@@ -271,7 +271,15 @@ export function ThreadTeamModeSetupStrip(props: {
               />
               <Text
                 className="text-xs font-t3-semibold"
-                style={{ color: selected ? (isDark ? "#EDE9FE" : "#6D28D9") : undefined }}
+                style={{
+                  color: selected
+                    ? isDark
+                      ? "#EDE9FE"
+                      : "#6D28D9"
+                    : isDark
+                      ? "rgba(255, 255, 255, 0.84)"
+                      : "rgba(15, 23, 42, 0.78)",
+                }}
               >
                 {preset.label}
               </Text>

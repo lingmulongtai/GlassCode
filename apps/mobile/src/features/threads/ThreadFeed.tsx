@@ -7466,7 +7466,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : {})}
               scrollToOverflowEnabled
               estimatedItemSize={240}
-              alignItemsAtEnd
+              alignItemsAtEnd={groupedFeed.length > 0 || !props.footer}
               initialScrollAtEnd
               onReady={() => {
                 setLoadedListKey(feedThreadKey);
@@ -7563,6 +7563,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               contentContainerStyle={{
                 ...(props.fitShortFeedToViewport ? { minHeight: "100%" } : {}),
                 paddingTop: FEED_PADDING_TOP,
+                ...(groupedFeed.length === 0 && props.footer
+                  ? { paddingBottom: bottomContentInset + 16 }
+                  : {}),
                 paddingLeft: contentHorizontalPadding + contentLeftInset,
                 paddingRight: contentHorizontalPadding + contentRightInset,
               }}
@@ -7591,6 +7594,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
+        !props.footer &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (
           <View
