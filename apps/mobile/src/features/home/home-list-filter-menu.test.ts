@@ -1,20 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("../../components/EnvironmentMachineSymbol", () => ({
-  ENVIRONMENT_MACHINE_SYMBOLS: {
-    server: "server.rack",
-    cloud: "cloud",
-    linux: "terminal",
-    desktop: "desktopcomputer",
-    laptop: "laptopcomputer",
-    "mac-mini": "macmini",
-    "mac-studio": "macstudio",
-    phone: "iphone",
-    tablet: "ipad",
-  },
-}));
-
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
