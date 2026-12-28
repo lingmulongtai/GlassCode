@@ -2,6 +2,10 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.84": [
+    "- **Team Mode & Agent Board on Official T3 Code Servers**: Automatically detects official upstream T3 Code servers without `agentBoard.command` and runs multi-agent Team Mode and Agent Board directly from GlassCode over standard Orchestration V2 RPCs (`launchThread`, `dispatchCommand`, `getThreadProjection`, and `run.interrupt`) with local persistence, safe restart recovery, and live seat updates across mobile and web.",
+    "- **Hermes Safety, Snapshot Race & Web Project Fixes**: Uses Hermes-safe title truncation, eliminates the start-time active-seat snapshot race, strengthens run lookup across server versions, and fixes Web Agent Board filtering out projects with `archivedAt: null`.",
+  ].join("\n"),
   "2.4.83": [
     "- **Android Thread Handoff Crash Fix**: Fixes a native `RenderThread` stack-overflow crash when moving a thread to another machine without selecting a destination project folder (opening the clone/new-folder confirmation screen over the handoff sheet).",
     "- **Liquid Glass RenderNode Cycle Protection**: Hardens `T3GlassBackdropRegistry`, `T3GlassBackdropScopeView`, and Android glass surfaces with strict draw-order gating during fragment transitions and a live `RenderNode` dependency cycle guard so screen transitions never form recursive backdrop loops.",

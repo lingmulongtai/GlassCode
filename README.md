@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.83)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.84)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Team Mode & Agent Board on Official T3 Code Servers (`v2.4.84`)**: Automatically falls back to client-side orchestration over standard Orchestration V2 RPCs (`launchThread`, `dispatchCommand`, `getThreadProjection`, `run.interrupt`) whenever a connected server does not expose `agentBoard.command`, with local persistence on mobile (`expo-file-system`) and web (`localStorage`), safe restart recovery, Hermes-safe title truncation, start-snapshot race protection, and Web Agent Board `archivedAt: null` project visibility fix.
 - **Android Thread Handoff Crash Fix & Liquid Glass RenderNode Cycle Protection (`v2.4.83`)**: Fixes a reliable Android `RenderThread` stack-overflow crash when moving a thread to another machine without selecting a destination project folder (opening the clone/new-folder confirmation screen) by tightening draw-order checks for transitioning screens and enforcing acyclic `RenderNode` backdrop graphs across `T3GlassBackdropRegistry`, `T3GlassBackdropScopeView`, `T3GlassSurfaceView`, and `ComposeGlassSurface`.
 - **In-Thread Team Mode, Liquid Glass Machines Tab, Instant In-App GitHub Repo Viewer & Mobile UX Fixes (`v2.4.82`)**: Adds a 1-tap **Team mode** toggle directly in **New chat** and inside any chat's composer toolbar so multiple agents collaborate and review live inside the main conversation thread without slash commands; introduces Orbit-style Liquid Glass **Machines** tiles, route switcher, shared **Machines** tab, and **Overnight build** presets; persists the **GitHub** dashboard cache for instant loads and opens pinned/listed repositories inside a full in-app detail viewer (Overview, README, Code browser, Commits, PRs & Issues, and 1-tap New chat); improves dark-mode contrast and unanswered-question navigation (`Answer N more`) with accidental-stop confirmation on **PendingUserInputCard**; and fixes Android `ActivityPillCat` horizontal drift.
 - **Agent Board (`v2.4.81`)**: Pair the mobile app with the matching GlassCode server to run a team of agents with per-seat models and effort, one writer, independent review threads, shared token budgets and a deadline. On-device boards support discussion. See [Agent Board](docs/user/agent-board.md).
@@ -298,7 +299,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.83.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.84.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
