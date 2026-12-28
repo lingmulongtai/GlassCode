@@ -2,6 +2,13 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.82": [
+    "- **In-Thread Team Mode**: Toggle multi-agent group chat directly from **New chat** or mid-conversation from the composer toolbar—watch agents implement, review, and reply inline without typing slash commands, and interject or `@mention` seats at any time.",
+    "- **Liquid Glass Machines Tab & Overnight Build Presets**: Switch between compact list and Orbit-style Liquid Glass machine tiles with a shared **Machines** tab, route switcher, custom device icons, and one-tap **Overnight build** presets for Agent Board.",
+    "- **Instant GitHub Cache & In-App Repository Viewer**: Cached GitHub dashboards now render immediately on open with silent background refresh, and tapping any pinned, owned, or starred repository opens README, interactive Code browser, Commits, PRs & Issues, and 1-tap New chat right inside GlassCode.",
+    "- **Question Card Contrast, Progress & Stop Safety**: Fixed dark-mode disabled button contrast on **Submit answers**, added an `Answer N more (X/Y)` scroll-to-next-unanswered button, and added confirmation before stopping an active run while questions are open.",
+    "- **Thinking Cat Alignment Fix**: Anchored the live thinking indicator cat to a single measured horizontal coordinate on Android so it no longer drifts when trailing status chips appear or disappear.",
+  ].join("\n"),
   "2.4.81": [
     "- **Agent Board** Give a team a shared goal. Pick the model, effort and role for each seat, including multiple seats on the same provider.",
     "- **Review and revise** Let one writer implement the task and invite reviewers to check the result. Use @mentions to redirect the conversation, pause to adjust the team or stop the board.",
