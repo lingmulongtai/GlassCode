@@ -3,8 +3,10 @@ import { vi } from "vite-plus/test";
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  AuthStandardClientScopes,
   type AuthEnvironmentScope,
   type AuthSessionState,
 } from "@t3tools/contracts/auth";
@@ -178,6 +180,64 @@ describe("command permissions", () => {
       setScopes([AuthSettingsWriteScope, AuthProvidersManageScope]);
       expect(registry.get(update.permissionAtom(env, mixedInput))).toBe(true);
       yield* update.authorize(registry, env, mixedInput);
+    }),
+  );
+
+  it.effect("gates agentBoard.command to full trusted owner sessions per environment", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const otherEnv = EnvironmentId.make("other-target");
+      registry.mount(sessions(otherEnv));
+      const boardPermissions = createCommandPermissions(runtime, WS_METHODS.agentBoardCommand);
+      const setScopes = (
+        environmentId: EnvironmentId,
+        scopes: ReadonlyArray<AuthEnvironmentScope>,
+        authenticated = true,
+      ) =>
+        registry.set(
+          sessions(environmentId),
+          AsyncResult.success({ ...grant(false), authenticated, scopes, permissions: scopes }),
+        );
+
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(false);
+
+      // Unauthenticated / guest-like session is denied.
+      setScopes(env, AuthStandardClientScopes, false);
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(false);
+      expect((yield* boardPermissions.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
+
+      // Read-only session is denied.
+      setScopes(env, [AuthOrchestrationReadScope]);
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(false);
+      expect(
+        (yield* boardPermissions.authorize(registry, env).pipe(Effect.flip)).requiredPermission,
+      ).toBe(AuthOrchestrationOperateScope);
+
+      // Narrowed session without access:write is denied.
+      setScopes(env, [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(false);
+      expect(
+        (yield* boardPermissions.authorize(registry, env).pipe(Effect.flip)).requiredPermission,
+      ).toBe(AuthAccessWriteScope);
+
+      // Access-write without thread create/send operate scope is denied.
+      setScopes(env, [AuthOrchestrationReadScope, AuthAccessWriteScope]);
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(false);
+      expect(
+        (yield* boardPermissions.authorize(registry, env).pipe(Effect.flip)).requiredPermission,
+      ).toBe(AuthOrchestrationOperateScope);
+
+      // Full trusted owner session on `env` is allowed without leaking to `otherEnv`.
+      setScopes(env, AuthStandardClientScopes);
+      setScopes(otherEnv, [AuthOrchestrationReadScope]);
+      expect(registry.get(boardPermissions.permissionAtom(env))).toBe(true);
+      yield* boardPermissions.authorize(registry, env);
+      expect(registry.get(boardPermissions.permissionAtom(otherEnv))).toBe(false);
+      expect((yield* boardPermissions.authorize(registry, otherEnv).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
     }),
   );
 });

@@ -651,7 +651,9 @@ export function setQueryPollingForeground(foreground: boolean): void {
   }
 }
 
-function subscribeQueryPollingForeground(listener: ForegroundVisibilityListener): () => void {
+export function subscribeQueryPollingForeground(
+  listener: ForegroundVisibilityListener,
+): () => void {
   queryPollingForegroundListeners.add(listener);
   return () => {
     queryPollingForegroundListeners.delete(listener);

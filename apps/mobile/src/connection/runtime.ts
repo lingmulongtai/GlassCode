@@ -1,3 +1,4 @@
+import { registerAgentBoardRuntime } from "@t3tools/client-runtime/state/agent-board";
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
@@ -86,3 +87,5 @@ export const connectionAtomRuntime: Atom.AtomRuntime<
   registry: appAtomRegistry,
   layer: layerConnection,
 });
+
+registerAgentBoardRuntime(connectionAtomRuntime);
