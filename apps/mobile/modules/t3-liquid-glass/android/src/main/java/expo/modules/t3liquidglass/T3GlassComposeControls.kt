@@ -761,6 +761,7 @@ internal fun resolveGlassControlIconRes(iconKey: String?): Int? = when (iconKey)
   "github" -> R.drawable.t3_github
   "pullRequests" -> R.drawable.t3_pull_requests
   "issues" -> R.drawable.t3_issues
+  "machines" -> R.drawable.t3_machines
   "usage" -> R.drawable.t3_usage
   "workflows" -> R.drawable.t3_workflows
   "chats" -> R.drawable.t3_chats
@@ -1066,6 +1067,7 @@ private fun GlassSegmentedComposable(
       },
   ) {
     if (maxWidth <= 8.dp) return@BoxWithConstraints
+    val segmentMaxWidth = maxWidth
     val cell = ((maxWidth - 4.dp) / labels.size).coerceAtLeast(4.dp)
     val cellDp = cell.value
     val insetPx = with(density) { 2.dp.toPx() }
@@ -1207,6 +1209,7 @@ private fun GlassSegmentedComposable(
             foreground
           }
           val iconRes = resolveGlassControlIconRes(icons.getOrNull(index))
+          val narrowFourIconLayout = labels.size >= 4 && segmentMaxWidth < 360.dp
           Box(
             Modifier
               .weight(1f)
@@ -1231,29 +1234,38 @@ private fun GlassSegmentedComposable(
               },
             contentAlignment = Alignment.Center,
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = if (iconRes != null) 4.dp else 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(if (iconRes != null) 4.dp else 0.dp),
-            ) {
-              if (iconRes != null) {
-                Icon(
-                  painter = painterResource(iconRes),
-                  contentDescription = null,
-                  tint = contentColor,
-                  modifier = Modifier.size(15.dp),
+            if (iconRes != null && narrowFourIconLayout) {
+              Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+              )
+            } else {
+              Row(
+                modifier = Modifier.padding(horizontal = if (iconRes != null) 4.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (iconRes != null) 4.dp else 0.dp),
+              ) {
+                if (iconRes != null) {
+                  Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp),
+                  )
+                }
+                Text(
+                  text = label,
+                  color = contentColor,
+                  fontSize = if (iconRes != null) 12.sp else 13.sp,
+                  lineHeight = if (iconRes != null) 16.sp else 17.sp,
+                  fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
-              Text(
-                text = label,
-                color = contentColor,
-                fontSize = if (iconRes != null) 12.sp else 13.sp,
-                lineHeight = if (iconRes != null) 16.sp else 17.sp,
-                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
             }
           }
         }

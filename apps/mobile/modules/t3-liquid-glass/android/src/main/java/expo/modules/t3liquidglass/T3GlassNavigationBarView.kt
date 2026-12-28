@@ -1196,6 +1196,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     "github" -> "GitHub"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
+    "machines" -> "Machines"
     "workflows" -> "Workflows"
     "usage" -> "Usage"
     else -> "Settings"
@@ -1211,6 +1212,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       "github" -> R.drawable.t3_github
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
+      "machines" -> R.drawable.t3_machines
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
       else -> R.drawable.t3_settings
