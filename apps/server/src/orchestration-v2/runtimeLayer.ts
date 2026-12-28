@@ -1,4 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
+import * as AgentBoardService from "../agentBoard/AgentBoardService.ts";
+import * as BoardTurn from "../agentBoard/BoardTurn.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -446,6 +448,17 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  AgentBoardService.layer.pipe(
+    Layer.provide(BoardTurn.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadLaunchProvided,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        layerEventSink,
+      ),
+    ),
+  ),
   layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
