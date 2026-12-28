@@ -1451,3 +1451,23 @@ export const unlinkThreadPullRequest = Effect.fn("EnvironmentCommands.unlinkThre
     });
   },
 );
+
+export type CreateThreadInput = Omit<
+  Extract<OrchestrationV2Command, { type: "thread.create" }>,
+  "type" | "commandId" | "createdBy" | "creationSource"
+> & {
+  readonly creationSource?: OrchestrationV2CreationSource;
+} & CommandMetadata;
+
+export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
+  input: CreateThreadInput,
+) {
+  const { creationSource, ...rest } = input;
+  return yield* dispatch({
+    ...rest,
+    type: "thread.create",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: creationSource ?? "web",
+  });
+});

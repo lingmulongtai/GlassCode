@@ -29,6 +29,7 @@ export const BoardBudget = Schema.Struct({
 export type BoardBudget = typeof BoardBudget.Type;
 export const BoardConfig = Schema.Struct({
   projectId: ProjectId,
+  sourceThreadId: Schema.optionalKey(ThreadId),
   goal: Text,
   seats: Schema.Array(BoardSeat).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
   budgets: Schema.Array(BoardBudget).check(Schema.isMaxLength(8)),

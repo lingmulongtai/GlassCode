@@ -12,7 +12,7 @@ import type {
   BoardSeat,
   BoardState,
 } from "@t3tools/contracts/agentBoard";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
@@ -62,6 +62,7 @@ export interface SeatBudgetOverride {
 
 export interface BoardDraft {
   readonly projectId: ProjectId;
+  readonly sourceThreadId?: ThreadId | undefined;
   readonly goal: string;
   readonly seats: readonly BoardSeat[];
   readonly seatKeys: readonly string[];
@@ -283,6 +284,7 @@ export function boardConfigToDraft(
     : DEFAULT_DURATION_MINUTES;
   return {
     projectId: config.projectId,
+    ...(config.sourceThreadId ? { sourceThreadId: config.sourceThreadId } : {}),
     goal: config.goal,
     seats: config.seats.map((seat) => ({ ...seat })),
     seatKeys: config.seats.map((seat, index) => `seat:${seat.id}:${index}`),
@@ -950,6 +952,7 @@ export function buildBoardConfigFromDraft(input: {
 }): BoardConfig {
   return {
     projectId: input.draft.projectId,
+    ...(input.draft.sourceThreadId ? { sourceThreadId: input.draft.sourceThreadId } : {}),
     goal: input.draft.goal.trim(),
     seats: input.draft.seats.map((seat) => ({
       ...seat,

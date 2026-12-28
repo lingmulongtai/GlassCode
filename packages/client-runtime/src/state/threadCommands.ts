@@ -39,6 +39,7 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   confirmSideChatTurn,
+  createThread,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -287,6 +288,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
+    create: threadCommand("create", createThread),
 
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
