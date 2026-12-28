@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.82)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.83)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Android Thread Handoff Crash Fix & Liquid Glass RenderNode Cycle Protection (`v2.4.83`)**: Fixes a reliable Android `RenderThread` stack-overflow crash when moving a thread to another machine without selecting a destination project folder (opening the clone/new-folder confirmation screen) by tightening draw-order checks for transitioning screens and enforcing acyclic `RenderNode` backdrop graphs across `T3GlassBackdropRegistry`, `T3GlassBackdropScopeView`, `T3GlassSurfaceView`, and `ComposeGlassSurface`.
 - **In-Thread Team Mode, Liquid Glass Machines Tab, Instant In-App GitHub Repo Viewer & Mobile UX Fixes (`v2.4.82`)**: Adds a 1-tap **Team mode** toggle directly in **New chat** and inside any chat's composer toolbar so multiple agents collaborate and review live inside the main conversation thread without slash commands; introduces Orbit-style Liquid Glass **Machines** tiles, route switcher, shared **Machines** tab, and **Overnight build** presets; persists the **GitHub** dashboard cache for instant loads and opens pinned/listed repositories inside a full in-app detail viewer (Overview, README, Code browser, Commits, PRs & Issues, and 1-tap New chat); improves dark-mode contrast and unanswered-question navigation (`Answer N more`) with accidental-stop confirmation on **PendingUserInputCard**; and fixes Android `ActivityPillCat` horizontal drift.
 - **Agent Board (`v2.4.81`)**: Pair the mobile app with the matching GlassCode server to run a team of agents with per-seat models and effort, one writer, independent review threads, shared token budgets and a deadline. On-device boards support discussion. See [Agent Board](docs/user/agent-board.md).
 - **Mobile Host 3-Tier Power Modes, Quiet Android Notifications, Environments/Projects/Shared Memory, Reorganized Settings, and Flicker-Free Search (`v2.4.80`)**: Adds selectable **Always on**, **Balanced**, and **Foreground** power modes in **Settings -> This device** controlling background LAN hosting, remote System Monitor streaming, and Android Foreground Service behavior (with a silent `IMPORTANCE_MIN` channel, a **Running notification** toggle, a 1-tap Android notification channel shortcut, race-free FGS lifecycle locking, and serialized pause/resume); exposes mobile devices directly in **New chat -> Environment**, **Temporary chat**, and **`+` Add project** (**New project** / **Local folder**) via `/device/scratch` and `/device/projects` with startup loopback catalog auto-heal, 1-tap **Start chatting**, unified **Custom instructions**, **Shared memory** (up to 50 entries with automatic `memory_save` / `memory_delete` tools and non-tool-model fallback), seamless mid-thread cross-provider switching, and standalone phone-only **Local projects** across all 11 locales; reorganizes Settings into 6 clearly labeled groups with subtitles and full **This device** search indexing; and eliminates Android search header flickering (decoupling `swipeGestureEnabled` from `WorkspaceTabPanes` layout and removing per-keystroke backdrop repulsing) and stuck soft keyboards when closing, cancelling, or returning to search across Chats, Settings, PRs, Issues, Archive, Files, and Process lists.
@@ -297,7 +298,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.82.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.83.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
