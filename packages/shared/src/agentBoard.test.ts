@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vite-plus/test";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BoardConfig, BoardSnapshot, BoardState } from "@t3tools/contracts/agentBoard";
+import {
+  applyBoardAction,
+  boardPrompt,
+  finishBoardTurn,
+  prepareBoardTurn,
+  replaceBoard,
+} from "./agentBoard.ts";
+
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("antigravity"),
+  model: "neon",
+  options: [{ id: "thought_level", value: "high" }],
+};
+const seats = ["dev", "audit", "qa"].map((id) => ({
+  id,
+  role: id,
+  enabled: true,
+  writer: id === "dev",
+  modelSelection,
+}));
+const config: BoardConfig = {
+  projectId: ProjectId.make("demo"),
+  goal: "Fix input",
+  seats,
+  budgets: [],
+  deadline: 0,
+  maxTurns: 8,
+  reservePercent: 20,
+  autoAssign: true,
+};
+const open = (
+  patch: Partial<BoardConfig> = {},
+  snapshot: BoardSnapshot = { boards: [] },
+  id = "b",
+) => applyBoardAction(snapshot, { type: "start", id, config: { ...config, ...patch } }, 1);
+const prepare = (b: BoardState) => prepareBoardTurn({ boards: [b] }, b.id, 100);
+const reply = (b: BoardState, text: string) =>
+  finishBoardTurn(b, { text, threadId: ThreadId.make("t-" + b.active) }, 200);
+
+describe("agent board", () => {
+  it("keeps independent sessions on one model, queues all reviewers, then routes actionable mentions", () => {
+    const dev = prepareBoardTurn(open(), "b", 2);
+    expect(dev.active).toBe("dev");
+    const review = prepare(reply(dev, "I fixed it."));
+    expect(review.active).toBe("audit");
+    const qa = prepare(reply(review, "@dev Fix this. @Dev @audit"));
+    expect(qa.active).toBe("qa");
+    const next = prepare(reply(qa, "No other issues."));
+    expect(next.active).toBe("dev");
+    const prompt = boardPrompt(next, seats[0]!);
+    expect(prompt).toContain("Fix this.");
+    expect(prompt).not.toContain("I fixed it.");
+  });
+  it("ignores code, quotes, self mentions and email addresses", () => {
+    const b = prepareBoardTurn(open({ autoAssign: false }), "b", 2);
+    const done = reply(b, "@dev foo@qa.com `@audit`\n~~~js\n@audit\n~~~\n> @qa");
+    expect(done.status).toBe("done");
+  });
+  it("counts a shared pool once and retains a reserve", () => {
+    const b = prepareBoardTurn(
+      open({
+        budgets: seats.map((s) => ({
+          seatId: s.id,
+          pool: "one",
+          remainingTokens: 100,
+          estimate: 41,
+        })),
+      }),
+      "b",
+      1,
+    );
+    expect(prepare(reply(b, "done"))).toMatchObject({ active: null, status: "paused" });
+  });
+  it("uses rated outcomes in the same project and isolates a change to effort", () => {
+    const a = prepareBoardTurn(open({ goal: "@qa check" }), "b", 2);
+    const rated = applyBoardAction(
+      { boards: [reply(a, "yes")] },
+      { type: "rate", id: "b", postId: "1", rating: true },
+      3,
+    );
+    const reviewSeats = seats.slice(1);
+    expect(prepareBoardTurn(open({ seats: reviewSeats }, rated, "next"), "next", 10).active).toBe(
+      "qa",
+    );
+    const fresh = reviewSeats.map((s) => ({
+      ...s,
+      modelSelection: { ...modelSelection, options: [] },
+    }));
+    expect(prepareBoardTurn(open({ seats: fresh }, rated, "next"), "next", 10).active).toBe(
+      "audit",
+    );
+  });
+  it("retains user intervention during a turn, ignores late completions after pausing, and enforces the deadline", () => {
+    const b = prepareBoardTurn(open({ deadline: 300 }), "b", 5);
+    const withPost = applyBoardAction(
+      { boards: [b] },
+      { type: "post", id: "b", text: "@qa check" },
+      10,
+    );
+    const paused = applyBoardAction(withPost, { type: "pause", id: "b" }, 12).boards[0]!;
+    expect(reply(paused, "stale")).toBe(paused);
+    expect(paused.queue).toEqual(["dev", "qa"]);
+    const resumed = applyBoardAction(
+      replaceBoard(withPost, paused),
+      { type: "resume", id: "b" },
+      200,
+    );
+    expect(prepareBoardTurn(resumed, "b", 300).status).toBe("paused");
+  });
+  it("rejects multiple writers, handle collisions, and environment project changes", () => {
+    expect(() => open({ seats: seats.map((s) => ({ ...s, writer: true })) })).toThrow(/one seat/);
+    expect(() => open({ seats: [...seats, { ...seats[2]!, id: "QA" }] })).toThrow(/unique/);
+    const paused = applyBoardAction(open(), { type: "pause", id: "b" }, 2);
+    expect(() =>
+      applyBoardAction(
+        paused,
+        { type: "configure", id: "b", config: { ...config, projectId: ProjectId.make("another") } },
+        3,
+      ),
+    ).toThrow();
+  });
+});
