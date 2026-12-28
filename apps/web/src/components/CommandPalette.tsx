@@ -86,6 +86,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -289,6 +290,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openAgentBoard } from "./agentBoard/agentBoardDialogStore";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -2031,6 +2033,34 @@ function OpenCommandPaletteDialog(props: {
             ? paletteRouteTarget.threadRef.environmentId
             : null),
       );
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:agent-board",
+    searchTerms: [
+      "agent board",
+      "board",
+      "team",
+      "crew",
+      "multi-agent",
+      "auto assign",
+      "reviewers",
+      "agents",
+    ],
+    title: gt`Open Agent Board`,
+    icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openAgentBoard({
+        environmentId:
+          contextualProjectRef?.environmentId ??
+          currentProjectEnvironmentId ??
+          (paletteRouteTarget?.kind === "server"
+            ? paletteRouteTarget.threadRef.environmentId
+            : null),
+        projectId: contextualProjectRef?.projectId ?? null,
+      });
     },
   });
 

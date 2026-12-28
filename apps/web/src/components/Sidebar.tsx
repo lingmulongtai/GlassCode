@@ -278,6 +278,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+import { openAgentBoard } from "./agentBoard/agentBoardDialogStore";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1428,6 +1429,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(readNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)));
   });
+  const openAgentBoardForProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    const [entry] = buildSidebarProjectPickerEntries({
+      groups: [group],
+      preferredProjectRef: resolveThreadActionProjectRef({
+        ...newThreadContext,
+        activeThread: newThreadContext.activeThread ?? undefined,
+      }),
+    });
+    const target = entry?.targetProject ?? group;
+    openAgentBoard({
+      environmentId: target.environmentId,
+      projectId: target.id,
+    });
+  });
+  const handleOpenAgentBoardClick = useStableCallback(() => {
+    if (isMobile) setOpenMobile(false);
+    const preferred = resolveThreadActionProjectRef({
+      ...newThreadContext,
+      activeThread: newThreadContext.activeThread ?? undefined,
+    });
+    if (preferred) {
+      openAgentBoard({
+        environmentId: preferred.environmentId,
+        projectId: preferred.projectId,
+      });
+      return;
+    }
+    const scopedTarget = scopedProjectGroups[0];
+    openAgentBoard({
+      environmentId: scopedTarget?.environmentId ?? null,
+      projectId: scopedTarget?.id ?? null,
+    });
+  });
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1441,6 +1476,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              { id: "agent-board", label: gt`Agent Board` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1459,6 +1495,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "agent-board":
+            openAgentBoardForProjectFolder(group);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3835,6 +3874,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
+              onOpenAgentBoard={handleOpenAgentBoardClick}
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}

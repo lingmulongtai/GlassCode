@@ -3,8 +3,14 @@ import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
+import { agentBoardDialogRequestAtom } from "./agentBoard/agentBoardDialogStore";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
+const LazyAgentBoardDialog = lazy(() =>
+  import("./agentBoard/AgentBoardDialog").then((module) => ({
+    default: module.AgentBoardDialog,
+  })),
+);
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
 );
@@ -13,6 +19,16 @@ const LazyUseInAnotherAppDialog = lazy(() =>
     default: module.UseInAnotherAppDialog,
   })),
 );
+
+export function AgentBoardDialogHost() {
+  const request = useAtomValue(agentBoardDialogRequestAtom);
+  if (request === null) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyAgentBoardDialog request={request} />
+    </Suspense>
+  );
+}
 
 export function CustomSnoozeDialogHost() {
   const request = useCustomSnoozeRequest((state) => state.request);
