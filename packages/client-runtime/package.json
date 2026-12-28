@@ -353,18 +353,6 @@
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },
-  "peerDependencies": {
-    "@effect/atom-react": "catalog:",
-    "react": "catalog:"
-  },
-  "peerDependenciesMeta": {
-    "@effect/atom-react": {
-      "optional": true
-    },
-    "react": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@effect/atom-react": "catalog:",
     "@effect/vitest": "catalog:",
@@ -376,5 +364,17 @@
     "remark-parse": "catalog:",
     "unified": "catalog:",
     "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@effect/atom-react": "catalog:",
+    "react": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@effect/atom-react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
   }
 }
