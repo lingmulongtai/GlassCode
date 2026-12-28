@@ -913,4 +913,131 @@ describe("MobileHostEngine agentBoard.command", () => {
       vi.useRealTimers();
     }
   });
+
+  it("rejects unconfigured on-device providers up front and rolls back when persistence save fails", async () => {
+    const persistence = createMemoryMobileHostPersistence();
+    const unconfiguredHost = createDefaultMobileHostConfig({
+      deviceName: "Unconfigured Phone",
+      platform: "android",
+    });
+    const unconfiguredStore = new MobileHostStore({
+      initialConfig: unconfiguredHost,
+      persistence,
+      now: () => 1_770_050_000_000,
+    });
+    const unconfiguredEngine = new MobileHostEngine({
+      store: unconfiguredStore,
+      fetchFn: (async () => {
+        throw new Error("Should not call fetch for unconfigured provider");
+      }) as typeof fetch,
+      now: () => 1_770_050_000_000,
+    });
+    try {
+      const replies = new Map<string, unknown>();
+      const waiters = new Map<string, () => void>();
+      unconfiguredEngine.handleWsOpen("loopback-unconfigured", {
+        url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+        headers: { authorization: `Bearer ${unconfiguredHost.loopbackToken}` },
+        isLoopback: true,
+        send: (text) => {
+          const parsed = JSON.parse(text) as { readonly requestId?: string };
+          if (parsed.requestId !== undefined) {
+            replies.set(parsed.requestId, parsed);
+            waiters.get(parsed.requestId)?.();
+          }
+        },
+        close: () => {},
+      });
+      const done = new Promise<void>((resolve) => {
+        waiters.set("req-unconfigured", resolve);
+      });
+      unconfiguredEngine.handleWsMessage(
+        "loopback-unconfigured",
+        JSON.stringify({
+          _tag: "Request",
+          id: "req-unconfigured",
+          tag: WS_METHODS.agentBoardCommand,
+          payload: {
+            type: "start",
+            id: "board-unconfigured",
+            config: makeSampleBoardConfig(),
+          },
+        }),
+      );
+      await done;
+      expect(JSON.stringify(replies.get("req-unconfigured"))).toContain("not configured");
+      expect(unconfiguredStore.getAgentBoardSnapshot().boards).toHaveLength(0);
+    } finally {
+      unconfiguredEngine.dispose();
+    }
+
+    // Verify rollback before starting any worker when persistence.save fails.
+    const failingPersistence = {
+      ...createMemoryMobileHostPersistence(),
+      writeText: async () => {
+        throw new Error("Disk full");
+      },
+    };
+    let fetchCalled = false;
+    const configuredHost = createDefaultMobileHostConfig({
+      deviceName: "Configured Phone",
+      platform: "android",
+      providers: {
+        openai: { enabled: true, apiKey: "sk-rollback-test" },
+      },
+    });
+    const failingStore = new MobileHostStore({
+      initialConfig: configuredHost,
+      persistence: failingPersistence,
+      now: () => 1_770_050_000_000,
+    });
+    const failingEngine = new MobileHostEngine({
+      store: failingStore,
+      fetchFn: (async () => {
+        fetchCalled = true;
+        throw new Error("Should not launch turn after failed save");
+      }) as typeof fetch,
+      now: () => 1_770_050_000_000,
+    });
+    try {
+      const replies = new Map<string, unknown>();
+      const waiters = new Map<string, () => void>();
+      failingEngine.handleWsOpen("loopback-save-fail", {
+        url: `${MOBILE_HOST_LOOPBACK_WS_ORIGIN}/ws`,
+        headers: { authorization: `Bearer ${configuredHost.loopbackToken}` },
+        isLoopback: true,
+        send: (text) => {
+          const parsed = JSON.parse(text) as { readonly requestId?: string };
+          if (parsed.requestId !== undefined) {
+            replies.set(parsed.requestId, parsed);
+            waiters.get(parsed.requestId)?.();
+          }
+        },
+        close: () => {},
+      });
+      const done = new Promise<void>((resolve) => {
+        waiters.set("req-save-fail", resolve);
+      });
+      failingEngine.handleWsMessage(
+        "loopback-save-fail",
+        JSON.stringify({
+          _tag: "Request",
+          id: "req-save-fail",
+          tag: WS_METHODS.agentBoardCommand,
+          payload: {
+            type: "start",
+            id: "board-save-fail",
+            config: makeSampleBoardConfig(),
+          },
+        }),
+      );
+      await done;
+      expect(JSON.stringify(replies.get("req-save-fail"))).toContain("BoardError");
+      expect(failingStore.getAgentBoardSnapshot().boards).toHaveLength(0);
+      expect(failingEngine.hasActiveOrQueuedTurns()).toBe(false);
+      expect(fetchCalled).toBe(false);
+    } finally {
+      failingEngine.dispose();
+    }
+  });
 });

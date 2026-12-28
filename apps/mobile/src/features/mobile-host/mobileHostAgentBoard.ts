@@ -17,7 +17,12 @@ import {
 } from "@t3tools/shared/agentBoard";
 import * as Exit from "effect/Exit";
 
-import { parseMobileHostProviderInstanceId, type MobileHostPlatform } from "./types";
+import {
+  MOBILE_HOST_PROVIDER_META,
+  parseMobileHostProviderInstanceId,
+  type MobileHostPlatform,
+  type MobileHostProviderId,
+} from "./types";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const REBOOT_PAUSE_REASON = "Mobile host restarted. Check the last thread before resuming.";
@@ -155,6 +160,7 @@ export interface MobileHostBoardStoreBinding {
 export interface MobileHostBoardRuntimeOptions {
   readonly store: MobileHostBoardStoreBinding;
   readonly now: () => number;
+  readonly isProviderConfigured?: (providerId: MobileHostProviderId) => boolean;
   readonly prepareSeatThread: (input: {
     readonly board: BoardState;
     readonly seat: BoardSeat;
@@ -198,15 +204,18 @@ function stripSeatThreadIdsForFreshThread(board: BoardState, seatId: string): Bo
 export class MobileHostBoardRuntime {
   readonly #store: MobileHostBoardStoreBinding;
   readonly #now: () => number;
+  readonly #isProviderConfigured: (providerId: MobileHostProviderId) => boolean;
   readonly #prepareSeatThread: MobileHostBoardRuntimeOptions["prepareSeatThread"];
   readonly #executeSeatTurn: MobileHostBoardRuntimeOptions["executeSeatTurn"];
   readonly #abortThreadTurn: MobileHostBoardRuntimeOptions["abortThreadTurn"];
   readonly #workers = new Map<string, ActiveBoardWorker>();
+  #commandQueue: Promise<unknown> = Promise.resolve();
   #disposed = false;
 
   constructor(options: MobileHostBoardRuntimeOptions) {
     this.#store = options.store;
     this.#now = options.now;
+    this.#isProviderConfigured = options.isProviderConfigured ?? (() => true);
     this.#prepareSeatThread = options.prepareSeatThread;
     this.#executeSeatTurn = options.executeSeatTurn;
     this.#abortThreadTurn = options.abortThreadTurn;
@@ -253,7 +262,19 @@ export class MobileHostBoardRuntime {
     return changed;
   }
 
-  async command(rawAction: BoardAction): Promise<Exit.Exit<BoardSnapshot, BoardError>> {
+  command(rawAction: BoardAction): Promise<Exit.Exit<BoardSnapshot, BoardError>> {
+    const run = this.#commandQueue.then(
+      () => this.#executeCommand(rawAction),
+      () => this.#executeCommand(rawAction),
+    );
+    this.#commandQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  async #executeCommand(rawAction: BoardAction): Promise<Exit.Exit<BoardSnapshot, BoardError>> {
     const deadlineTripped = this.checkDeadlinesSync();
 
     if (rawAction.type === "list") {
@@ -264,17 +285,26 @@ export class MobileHostBoardRuntime {
       return Exit.succeed(this.#store.getAgentBoardSnapshot());
     }
 
-    if (
-      (rawAction.type === "start" || rawAction.type === "configure") &&
-      rawAction.config.seats.some(
-        (s) => s.enabled && parseMobileHostProviderInstanceId(s.modelSelection.instanceId) === null,
-      )
-    )
-      return Exit.fail(
-        new BoardError({
-          message: "Choose an available on-device provider for every active seat.",
-        }),
-      );
+    if (rawAction.type === "start" || rawAction.type === "configure") {
+      for (const seat of rawAction.config.seats) {
+        if (!seat.enabled) continue;
+        const providerId = parseMobileHostProviderInstanceId(seat.modelSelection.instanceId);
+        if (providerId === null) {
+          return Exit.fail(
+            new BoardError({
+              message: "Choose an available on-device provider for every active seat.",
+            }),
+          );
+        }
+        if (!this.#isProviderConfigured(providerId)) {
+          return Exit.fail(
+            new BoardError({
+              message: `${MOBILE_HOST_PROVIDER_META[providerId].displayName} is not configured. Connect a subscription or add an API key in This device settings.`,
+            }),
+          );
+        }
+      }
+    }
 
     const action: BoardAction =
       rawAction.type === "start" || rawAction.type === "configure"
@@ -298,6 +328,11 @@ export class MobileHostBoardRuntime {
     }
 
     this.#store.setAgentBoardSnapshot(nextSnapshot);
+    const saveErr = await this.#saveStoreOrError();
+    if (saveErr !== null) {
+      this.#store.setAgentBoardSnapshot(previousSnapshot);
+      return Exit.fail(saveErr);
+    }
 
     const updatedBoard = nextSnapshot.boards.find((candidate) => candidate.id === action.id);
     const existingWorker = this.#workers.get(action.id);
@@ -305,6 +340,7 @@ export class MobileHostBoardRuntime {
 
     if (existingWorker && (!updatedBoard || updatedBoard.status !== "running" || starting)) {
       this.#abortWorker(action.id, action.type === "stop" ? "stop" : "pause");
+      await existingWorker.completion.catch(() => undefined);
     }
     if (
       updatedBoard &&
@@ -313,11 +349,10 @@ export class MobileHostBoardRuntime {
       !this.#workers.has(action.id)
     ) {
       this.#startWorker(action.id);
-    }
-
-    const saveErr = await this.#saveStoreOrError();
-    if (saveErr !== null) {
-      return Exit.fail(saveErr);
+      const startSaveErr = await this.#saveStoreOrError();
+      if (startSaveErr !== null) {
+        return Exit.fail(startSaveErr);
+      }
     }
 
     return Exit.succeed(this.#store.getAgentBoardSnapshot());
@@ -381,7 +416,6 @@ export class MobileHostBoardRuntime {
       if (activeThreadId !== null) {
         this.#abortThreadTurn(activeThreadId, "Deadline reached");
       }
-      this.#workers.delete(boardId);
     }
 
     void this.#saveStoreBestEffort();
@@ -399,7 +433,6 @@ export class MobileHostBoardRuntime {
     if (activeThreadId !== null) {
       this.#abortThreadTurn(activeThreadId, abortMessage);
     }
-    this.#workers.delete(boardId);
   }
 
   #prepareNextTurnSync(boardId: string): PreparedTurnStep | null {
@@ -434,6 +467,7 @@ export class MobileHostBoardRuntime {
     const activeBoard: BoardState = {
       ...prepared,
       activeThreadId: threadId,
+      activeThreadSeat: seat.id,
     };
     this.#store.setAgentBoardSnapshot(replaceBoard(snapshot, activeBoard));
 

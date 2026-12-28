@@ -701,6 +701,8 @@ export class MobileHostEngine {
     this.#boardRuntime = new MobileHostBoardRuntime({
       store: this.store,
       now: this.#now,
+      isProviderConfigured: (providerId) =>
+        isMobileHostProviderConfigured(this.store.config.providers[providerId]),
       prepareSeatThread: (input) => this.#prepareBoardSeatThread(input),
       executeSeatTurn: (input) => this.#executeBoardSeatTurn(input),
       abortThreadTurn: (threadId, reason) => {
