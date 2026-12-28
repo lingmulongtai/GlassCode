@@ -110,6 +110,9 @@ jobs:
           ../../node_modules/.bin/vp test run \
             app.config.test.ts \
             src/features/agent-board/agentBoard.logic.test.ts \
+            src/features/agent-board/threadTeamMode.test.ts \
+            src/features/github/githubDashboardCache.test.ts \
+            src/features/github/githubRepositoryApi.test.ts \
             src/features/mobile-host/mobileHostAgentBoard.test.ts \
             src/features/home/home-list-filter-menu.test.ts \
             src/features/connection/machineFleetModel.test.ts \
