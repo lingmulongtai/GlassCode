@@ -73,7 +73,9 @@ export function Button(props: ButtonProps) {
           : tone === "text"
             ? "rgba(0, 0, 0, 0)"
             : isDark
-              ? "rgba(34, 42, 62, 0.44)"
+              ? isNestedInGlass
+                ? "rgba(255, 255, 255, 0.13)"
+                : "rgba(34, 42, 62, 0.56)"
               : isNestedInGlass
                 ? "rgba(15, 23, 42, 0.08)"
                 : "rgba(255, 255, 255, 0.66)";
@@ -81,7 +83,9 @@ export function Button(props: ButtonProps) {
   const fallbackColor =
     tone === "secondary"
       ? isDark
-        ? "rgba(32, 38, 56, 0.72)"
+        ? isNestedInGlass
+          ? "rgba(255, 255, 255, 0.14)"
+          : "rgba(32, 38, 56, 0.78)"
         : isNestedInGlass
           ? "rgba(15, 23, 42, 0.08)"
           : "rgba(255, 255, 255, 0.86)"
@@ -107,7 +111,14 @@ export function Button(props: ButtonProps) {
           ? "#FFFFFF"
           : tone === "text"
             ? colors["--color-primary-text"]
-            : colors["--color-foreground"];
+            : (colors["--color-foreground"] ?? (isDark ? "#FFFFFF" : "#111827"));
+
+  const disabledContentColor =
+    tone === "primary" || tone === "danger"
+      ? "rgba(255, 255, 255, 0.74)"
+      : isDark
+        ? "rgba(226, 232, 240, 0.72)"
+        : "rgba(15, 23, 42, 0.52)";
 
   return (
     <Pressable
@@ -149,7 +160,7 @@ export function Button(props: ButtonProps) {
             alignItems: "center",
             justifyContent: "center",
             gap: 8,
-            opacity: disabled ? 0.5 : 1,
+            opacity: disabled ? 0.84 : 1,
           }}
         >
           {props.loading ? (
@@ -158,14 +169,14 @@ export function Button(props: ButtonProps) {
             <SymbolView
               name={props.icon}
               size={mediumIconSize}
-              tintColor={disabled ? colors["--color-foreground-muted"] : contentColor}
+              tintColor={disabled ? disabledContentColor : contentColor}
             />
           ) : null}
           <AppText
             textRole="footnote"
             className="font-t3-medium"
             numberOfLines={1}
-            style={{ color: disabled ? colors["--color-foreground-muted"] : contentColor }}
+            style={{ color: disabled ? disabledContentColor : contentColor }}
           >
             {props.label}
           </AppText>

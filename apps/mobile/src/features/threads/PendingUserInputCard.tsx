@@ -30,6 +30,7 @@ import Animated, {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
+import * as Dialog from "../../components/ui/Dialog";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -194,9 +195,56 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;
+  const scrollViewRef = useRef<ScrollView>(null);
+  const questionOffsetsRef = useRef<Record<string, number>>({});
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
   const cardHeight = useSharedValue(0);
+
+  const isQuestionAnswered = (question: ThreadUserInputQuestion): boolean => {
+    const draft = props.drafts[question.id];
+    if (!draft) return false;
+    if (draft.customAnswer && draft.customAnswer.trim().length > 0) return true;
+    return question.options.some((option) =>
+      isPendingUserInputOptionSelected(question, draft, option.value ?? option.label.trim()),
+    );
+  };
+  const answeredCount = props.pendingUserInput.questions.filter(isQuestionAnswered).length;
+  const firstUnanswered = props.pendingUserInput.questions.find(
+    (question) => !isQuestionAnswered(question),
+  );
+  const unansweredCount = Math.max(0, count - answeredCount);
+  const canScrollToUnanswered =
+    props.canOperateThread &&
+    !responseDisabled &&
+    props.answers === null &&
+    firstUnanswered !== undefined &&
+    hasMultipleQuestions;
+  const scrollToNextUnanswered = () => {
+    if (!firstUnanswered) return;
+    triggerSelectionHaptic();
+    const targetY = questionOffsetsRef.current[firstUnanswered.id];
+    if (typeof targetY === "number") {
+      scrollViewRef.current?.scrollTo({ y: Math.max(0, targetY - 6), animated: true });
+    } else {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }
+  };
+  const handleConfirmStop = () => {
+    if (!props.onStopThread) return;
+    Dialog.alert(
+      gt`Stop this run?`,
+      gt`Stopping cancels the active task and dismisses these questions.`,
+      [
+        { text: gt`Keep answering`, style: "cancel" },
+        {
+          text: gt({ context: "verb, stops the thread" })`Stop`,
+          style: "destructive",
+          onPress: props.onStopThread,
+        },
+      ],
+    );
+  };
   const notifyCoverage = () => {
     // The card resizes with the keyboard every frame, so easing each sample would leave the
     // feed inset and floating controls trailing it.
@@ -242,7 +290,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         variant="danger"
         className={compact ? "bg-transparent" : undefined}
         disabled={!props.canOperateThread}
-        onPress={props.onStopThread}
+        onPress={compact ? props.onStopThread : handleConfirmStop}
       />
     ) : null;
   const bar = (
@@ -278,6 +326,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const cardContent = (
     <>
       <ScrollView
+        ref={scrollViewRef}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-3 pb-1"
@@ -301,6 +350,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           return (
             <View
               key={question.id}
+              onLayout={(event) => {
+                questionOffsetsRef.current[question.id] = event.nativeEvent.layout.y;
+              }}
               className={cn("gap-2.5", questionIndex > 0 ? "pt-3.5" : "pt-0.5")}
               style={
                 questionIndex > 0
@@ -560,11 +612,32 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         />
         <View className="min-w-0 flex-1">
           <Button
-            label={count === 1 ? gt`Submit answer` : gt`Submit answers`}
+            label={
+              props.answers !== null
+                ? count === 1
+                  ? gt`Submit answer`
+                  : gt`Submit answers`
+                : hasMultipleQuestions && unansweredCount > 0
+                  ? gt`Answer ${{ remaining: unansweredCount }} more (${{ answered: answeredCount }}/${{ total: count }})`
+                  : count === 1
+                    ? gt`Submit answer`
+                    : gt`Submit answers`
+            }
+            icon={canScrollToUnanswered ? "arrow.down" : undefined}
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
+            disabled={
+              !props.canOperateThread ||
+              responseDisabled ||
+              (props.answers === null && !canScrollToUnanswered)
+            }
+            onPress={() => {
+              if (props.answers !== null) {
+                void props.onSubmit();
+              } else if (canScrollToUnanswered) {
+                scrollToNextUnanswered();
+              }
+            }}
           />
         </View>
         {stopButton(false)}
