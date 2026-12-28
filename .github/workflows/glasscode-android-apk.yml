@@ -201,6 +201,7 @@ jobs:
             src/features/desktop-stream/desktop-stream.browser.test.ts \
             src/features/desktop-stream/parsecLauncher.test.ts \
             src/state/file-transfers.test.ts \
+            src/features/connection/machineFleetModel.test.ts \
             src/features/connection/tailscaleVpn.test.ts \
             src/widgets/homeWidgets.test.ts \
             src/features/settings/SettingsToolsRouteScreen.test.ts \

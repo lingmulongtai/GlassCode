@@ -112,6 +112,7 @@ jobs:
             src/features/agent-board/agentBoard.logic.test.ts \
             src/features/mobile-host/mobileHostAgentBoard.test.ts \
             src/features/home/home-list-filter-menu.test.ts \
+            src/features/connection/machineFleetModel.test.ts \
             src/features/updates/github-apk-updates.test.ts \
             src/features/updates/glasscode-auto-updater.test.ts \
             src/features/devices/deviceFrameGeometry.test.ts \
