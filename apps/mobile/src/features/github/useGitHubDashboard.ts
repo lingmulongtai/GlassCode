@@ -40,6 +40,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { workspaceConnections } from "../../state/workspace";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
+  clearGitHubDashboardCache,
+  getCachedGitHubDashboardSnapshot,
+  hydrateGitHubDashboardCache,
+  saveGitHubDashboardCache,
+  subscribeGitHubDashboardCache,
+} from "./githubDashboardCache";
+import {
   computePublicContributionWindows,
   defaultGitHubDashboardLayout,
   derivePublicYearCommits,
@@ -617,8 +624,14 @@ export function useGitHubDashboard() {
     getMobileGitHubTokenSnapshot,
     () => null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted GitHub token from device secure storage while the dashboard is active
+  const persistedCache = useSyncExternalStore(
+    subscribeGitHubDashboardCache,
+    getCachedGitHubDashboardSnapshot,
+    () => null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted GitHub token and cached dashboard snapshot from device storage for instant frame-0 render
   useEffect(() => {
+    void hydrateGitHubDashboardCache();
     if (!active) return;
     void hydrateMobileGitHubToken();
   }, [active]);
@@ -655,7 +668,13 @@ export function useGitHubDashboard() {
     };
   }, [connectedIds.length, sourceEntries]);
 
-  const activeOverride = overrideState?.signature === envSignature ? overrideState : null;
+  // Keep already-loaded override data across transient environment reconnects so GitHub never flashes back to a skeleton.
+  const activeOverride =
+    overrideState &&
+    (overrideState.signature === envSignature ||
+      (overrideState.result?.status === "authenticated" && Boolean(overrideState.result.profile)))
+      ? overrideState
+      : null;
   const savedLastGitHubLogin = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.lastGitHubLogin ?? null)
     : null;
@@ -855,11 +874,21 @@ export function useGitHubDashboard() {
     timeZone,
   ]);
 
-  const rawData = activeOverride
+  const liveData = activeOverride
     ? activeOverride.result
     : serverAuthenticated
       ? queryDerived.result
       : (cachedFallback ?? (autoFallbackPending ? null : queryDerived.result));
+  const liveSource = activeOverride
+    ? activeOverride.source
+    : serverAuthenticated
+      ? "server"
+      : cachedFallback
+        ? "public-fallback"
+        : queryDerived.source;
+  const usingPersistedCache =
+    !(liveData?.status === "authenticated" && Boolean(liveData.profile)) && persistedCache !== null;
+  const rawData = usingPersistedCache ? persistedCache.result : liveData;
   const workspaceGitHubRepos = useMemo(
     () => extractWorkspaceGitHubRepositories(projects),
     [projects],
@@ -868,22 +897,33 @@ export function useGitHubDashboard() {
     () => mergeWorkspaceRepositories(rawData, workspaceGitHubRepos),
     [rawData, workspaceGitHubRepos],
   );
-  const source = activeOverride
-    ? activeOverride.source
-    : serverAuthenticated
-      ? "server"
-      : cachedFallback
-        ? "public-fallback"
-        : queryDerived.source;
-  const error = activeOverride
-    ? activeOverride.error
-    : cachedFallback || autoFallbackPending
-      ? null
-      : queryDerived.error;
+  const source = usingPersistedCache ? persistedCache.source : liveSource;
+  const error = usingPersistedCache
+    ? null
+    : activeOverride
+      ? activeOverride.error
+      : cachedFallback || autoFallbackPending
+        ? null
+        : queryDerived.error;
+  const hasVisibleAuthenticatedData = data?.status === "authenticated" && Boolean(data.profile);
   const loading =
+    !hasVisibleAuthenticatedData &&
     (queryDerived.loading || mobileAuthPending || autoFallbackPending || serverSyncPending) &&
     !activeOverride?.result &&
     (!cachedFallback || Boolean(mobileToken));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves fresh authenticated GitHub dashboard snapshots to disk so subsequent opens render instantly without waiting on network
+  useEffect(() => {
+    if (
+      !liveData ||
+      liveData.status !== "authenticated" ||
+      !liveData.profile?.login ||
+      !liveSource
+    ) {
+      return;
+    }
+    void saveGitHubDashboardCache(liveData, liveSource);
+  }, [liveData, liveSource]);
 
   const persistLoginCandidate = discoveredLogin ?? data?.profile?.login ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the discovered GitHub login to mobile preferences so cold opens can fall back immediately
@@ -993,6 +1033,7 @@ export function useGitHubDashboard() {
   const signOutMobileGitHub = async () => {
     suppressAutoServerTokenSync();
     await clearMobileGitHubToken();
+    await clearGitHubDashboardCache();
     setOverrideState(null);
     setSettledMobileAuthKey(null);
     setSettledAutoFallbackKey(null);

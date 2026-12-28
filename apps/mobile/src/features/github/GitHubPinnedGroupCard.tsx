@@ -45,6 +45,7 @@ export function GitHubPinnedGroupCard({
   ownerLogin,
   twoColumns,
   onEditPins,
+  onOpenRepository,
 }: {
   readonly repositories: ReadonlyArray<GitHubDashboardRepository>;
   readonly pinnedRepositoryIds: ReadonlyArray<number>;
@@ -53,6 +54,7 @@ export function GitHubPinnedGroupCard({
   readonly ownerLogin?: string;
   readonly twoColumns: boolean;
   readonly onEditPins: () => void;
+  readonly onOpenRepository?: (repo: GitHubDashboardRepository) => void;
 }) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
@@ -68,6 +70,10 @@ export function GitHubPinnedGroupCard({
     .filter((repo): repo is GitHubDashboardRepository => repo !== undefined);
 
   const openRepo = (repo: GitHubDashboardRepository) => {
+    if (onOpenRepository) {
+      onOpenRepository(repo);
+      return;
+    }
     if (!isGitHubRepositoryUrl(repo.htmlUrl, repo.fullName, host)) return;
     void tryOpenExternalUrl(repo.htmlUrl, "external-link");
   };

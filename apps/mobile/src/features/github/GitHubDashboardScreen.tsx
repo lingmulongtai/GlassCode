@@ -1,5 +1,4 @@
 import type { GitHubDashboardRepository } from "@t3tools/contracts/githubDashboard";
-import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
@@ -54,6 +53,7 @@ import {
 } from "./GitHubContributionWidgets";
 import { GitHubPinnedGroupCard } from "./GitHubPinnedGroupCard";
 import { GitHubProfileCard } from "./GitHubProfileCard";
+import { GitHubRepositoryDetailView } from "./GitHubRepositoryDetailView";
 import {
   GitHubAchievementsCard,
   GitHubPortraitCard,
@@ -127,11 +127,15 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     setSubpageState(next);
   };
   const selectSubpage = (next: GitHubSubpage) => {
+    setSelectedRepository(null);
     setRepoSearch("");
     setSubpage(next);
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
   };
   const [editingWidgets, setEditingWidgets] = useState(false);
+  const [selectedRepository, setSelectedRepository] = useState<GitHubDashboardRepository | null>(
+    null,
+  );
   const [repoSearch, setRepoSearch] = useState("");
   const [repoSort, setRepoSort] = useState<GitHubRepositorySort>("updated");
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
@@ -141,7 +145,11 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const dashboard = useGitHubDashboard();
   const { data, layout } = dashboard;
 
-  useHardwareBack(subpage !== "profile" || editingWidgets, () => {
+  useHardwareBack(selectedRepository !== null || subpage !== "profile" || editingWidgets, () => {
+    if (selectedRepository !== null) {
+      setSelectedRepository(null);
+      return true;
+    }
     if (subpage !== "profile") {
       setSubpage("profile");
       return true;
@@ -186,19 +194,21 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   };
 
   const headerTitle =
-    subpage === "repositories"
-      ? gt`Repositories`
-      : subpage === "starred"
-        ? gt`Starred`
-        : subpage === "widgets"
-          ? gt`Widgets`
-          : subpage === "pins"
-            ? gt`Pinned repositories`
-            : usesSidebarSections
-              ? authenticated && data?.profile?.login
-                ? `@${data.profile.login}`
-                : gt`Overview`
-              : gt`GitHub`;
+    selectedRepository !== null
+      ? (selectedRepository.fullName.split("/").at(-1) ?? selectedRepository.fullName)
+      : subpage === "repositories"
+        ? gt`Repositories`
+        : subpage === "starred"
+          ? gt`Starred`
+          : subpage === "widgets"
+            ? gt`Widgets`
+            : subpage === "pins"
+              ? gt`Pinned repositories`
+              : usesSidebarSections
+                ? authenticated && data?.profile?.login
+                  ? `@${data.profile.login}`
+                  : gt`Overview`
+                : gt`GitHub`;
 
   const headerActions: ReadonlyArray<AppBarAction> = (() => {
     if (subpage === "widgets") {
@@ -368,8 +378,8 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   }, [data, repoSearch, repoSort, subpage]);
 
   const openRepository = (repo: GitHubDashboardRepository) => {
-    if (!data || !isGitHubRepositoryUrl(repo.htmlUrl, repo.fullName, data.host)) return;
-    void tryOpenExternalUrl(repo.htmlUrl, "external-link");
+    setSelectedRepository(repo);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const quickSidebarRepos = useMemo(() => {
@@ -476,10 +486,14 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const appBar = (
     <AppBar
       title={headerTitle}
-      titleContent={subpage === "profile" && !usesSidebarSections ? props.titleContent : undefined}
-      actions={headerActions}
+      titleContent={
+        selectedRepository === null && subpage === "profile" && !usesSidebarSections
+          ? props.titleContent
+          : undefined
+      }
+      actions={selectedRepository === null ? headerActions : undefined}
       refresh={
-        subpage === "profile"
+        selectedRepository === null && subpage === "profile"
           ? {
               accessibilityLabel: gt`Refresh`,
               disabled: dashboard.loading || dashboard.refreshing,
@@ -488,9 +502,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           : undefined
       }
       onBack={
-        subpage !== "profile" && !usesSidebarSections ? () => setSubpage("profile") : undefined
+        selectedRepository !== null
+          ? () => setSelectedRepository(null)
+          : subpage !== "profile" && !usesSidebarSections
+            ? () => setSubpage("profile")
+            : undefined
       }
-      guardBack={subpage !== "profile" && !usesSidebarSections}
+      guardBack={selectedRepository !== null || (subpage !== "profile" && !usesSidebarSections)}
       hideBottomBorder
     />
   );
@@ -577,6 +595,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             host={data.host}
             ownerLogin={data.profile.login}
             twoColumns={twoColumns}
+            onOpenRepository={openRepository}
             onEditPins={() => {
               setRepoSearch("");
               setSubpage("pins");
@@ -629,7 +648,16 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   };
 
   const renderContent = () => {
-    if (dashboard.connectedCount === 0 && !dashboard.mobileAuthenticated) {
+    if (selectedRepository !== null) {
+      return (
+        <GitHubRepositoryDetailView
+          repository={selectedRepository}
+          onRequestBack={() => setSelectedRepository(null)}
+        />
+      );
+    }
+
+    if (dashboard.connectedCount === 0 && !dashboard.mobileAuthenticated && !authenticated) {
       return (
         <EmptyState
           title={gt`Connect an environment`}
