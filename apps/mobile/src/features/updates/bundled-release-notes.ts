@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.86": [
+    "- **Rich Liquid Glass Link Previews in Chat**: Automatically renders native Liquid Glass embed cards for **X (Twitter)** (expandable post text, 1-4 photo lightbox gallery, direct in-app video/GIF playback, quote tweets, and engagement metrics), **Instagram** (signature magenta avatar ring, Reels/Posts/Profiles, carousel photos, and in-app video playback), **YouTube** / Shorts, and general OpenGraph websites with 1-tap Copy Link and Open actions.",
+    "- **Overhauled Cinema Video Player HUD & Gestures**: Replaces the boxed player controls with open cinema gradients and adds press-and-hold **2x speed boost**, double-tap **+/-10s** stacked seeking on both inline and fullscreen video, a morphing tactile scrubber with vertical **0.5x / 0.25x fine scrubbing** and live seek-delta pill, a 1-tap **Speed Picker Tray** (`0.5x`-`2x`), **Loop** toggle, **Fit / Fill** screen toggle with pinch-to-fill, and smooth **swipe-down-to-dismiss**.",
+    "- **Cleaner Fullscreen & Inline Video Chrome**: Removes the redundant stacked bottom Save bar in fullscreen video (consolidating Save/Share into the top header so the timeline sits cleanly above the gesture bar) and refines inline video posters with 16px rounded corners, subtle cinema scrim, and a frosted play orb across all 11 locales.",
+  ].join("\n"),
   "2.4.85": [
     "- **Realistic Front-Facing Device Portraits & Hardware Auto-Detection**: Replaces flat Machine tile SVGs with crisp 0-degree front-elevation transparent studio product photos covering **MacBook Pro**, **Mac mini**, **Mac Studio**, **iMac**, **ASUS ProArt P16**, **Galaxy S25 Ultra**, **Galaxy Tab S11 Ultra**, Windows laptops, Desktop PCs, Linux servers, iPhone, Android phones, and iPad/Tablets, paired with `expo-device` / Windows SMBIOS chassis detection and full manual selection in **Change icon**.",
     "- **Android Image Viewer Swipe Flash Fix**: Invalidates `T3GlassBackdropScopeView` whenever deactivation discards its `RenderNode` display list and stabilizes `ViewerPageSlot` base layout bounds so swiping between chat images never flashes the underlying chat screen.",
@@ -116,6 +121,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.86": [
+    "- **チャット内のリッチリンクプレビュー（X / Instagram / YouTube / 一般Web）**: チャットに貼られた URL から Liquid Glass 埋め込みカードを自動表示します。**X (Twitter)** は本文展開・1〜4枚画像ギャラリー・動画/GIFのアプリ内直接再生・引用ポスト・各種メトリクスに対応し、**Instagram** はマゼンタリング付きアバター・リール/投稿/プロフィール・カルーセル画像＆動画再生に対応。**YouTube** や一般サイトの OpenGraph プレビューもリンクコピー＆外部オープン付きで表示します。",
+    "- **動画プレイヤーの UI/UX をシネマ仕様に全面刷新**: 重たい箱型コントロールを廃して開放感のある上下グラデーション HUD へ刷新し、画面**長押しで 2 倍速再生**、左右**ダブルタップで ±10 秒連続シーク**、指を上に持ち上げて微調整できる**精密シーク（0.5× / 0.25×）＆移動量ピル**、1タップ**速度ピッカートレイ（0.5×〜2×）**、**ループ再生**、**ピンチ拡大による Fit/Fill 切替**、そして**上下スワイプで閉じる**ジェスチャーを追加しました。",
+    "- **全画面・インライン動画まわりのUI整理**: 全画面動画でタイムラインを押し上げていた重複下部バーを撤去（保存・共有を上部ヘッダーへ集約）し、インライン動画サムネイルも 16px 角丸とフロスト再生オーブに磨き上げました（全 11 言語翻訳対応）。",
+  ].join("\n"),
   "2.4.85": [
     "- **正面ビューのリアルデバイス画像＆自動判別強化**: マシンタイルのフラット SVG を正面 0° 対称の透過スタジオ製品画像へ刷新し、**MacBook Pro**・**Mac mini**・**Mac Studio**・**iMac**・**ASUS ProArt P16**・**Galaxy S25 Ultra**・**Galaxy Tab S11 Ultra**・Windows ノート・デスクトップ PC・Linux サーバー・iPhone・Android・iPad／タブレットに対応。`expo-device` や Windows SMBIOS 筐体判定による自動判別と **アイコンを変更** からの手動選択も強化しました。",
     "- **Android 画像ビューアのスワイプ時チャット画面一瞬戻りバグ修正**: `T3GlassBackdropScopeView` 無効化時に破棄した `RenderNode` を即座に `invalidate()` するよう修正し、ページ切替時のベース寸法も安定させることで、画像スワイプ中に背後のチャット画面が一瞬透ける不具合を解消しました。",
