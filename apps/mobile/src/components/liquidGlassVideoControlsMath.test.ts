@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   computeVideoDismissDragState,
+  doesCenteredTransportFit,
   formatPlaybackRateLabel,
   formatSignedSeekDelta,
   formatVideoRemainingTime,
@@ -247,6 +248,56 @@ describe("liquidGlassVideoControlsMath", () => {
       expect(shouldDismissVideoVerticalDrag(40, -900)).toBe(false);
       expect(shouldDismissVideoVerticalDrag(30, 300)).toBe(false);
       expect(shouldDismissVideoVerticalDrag(10, 1200)).toBe(true);
+    });
+  });
+
+  describe("doesCenteredTransportFit", () => {
+    it("allows true geometric centering on standard inline 16:9 and fullscreen videos", () => {
+      // Standard inline 16:9 chat video (~312x176 to 340x191) with compact bottom dock (56dp)
+      expect(
+        doesCenteredTransportFit({
+          containerHeight: 176,
+          heroDiameter: 56,
+          topInset: 0,
+          bottomDockHeight: 56,
+        }),
+      ).toBe(true);
+      // Fullscreen portrait and landscape
+      expect(
+        doesCenteredTransportFit({
+          containerHeight: 840,
+          heroDiameter: 66,
+          topInset: 96,
+          bottomDockHeight: 100,
+        }),
+      ).toBe(true);
+      expect(
+        doesCenteredTransportFit({
+          containerHeight: 390,
+          heroDiameter: 66,
+          topInset: 68,
+          bottomDockHeight: 92,
+        }),
+      ).toBe(true);
+    });
+
+    it("falls back to inline bottom play button on ultra-short panoramic strips", () => {
+      expect(
+        doesCenteredTransportFit({
+          containerHeight: 120,
+          heroDiameter: 56,
+          topInset: 0,
+          bottomDockHeight: 56,
+        }),
+      ).toBe(false);
+      expect(
+        doesCenteredTransportFit({
+          containerHeight: 0,
+          heroDiameter: 56,
+          topInset: 0,
+          bottomDockHeight: 56,
+        }),
+      ).toBe(false);
     });
   });
 });

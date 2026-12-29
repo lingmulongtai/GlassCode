@@ -185,3 +185,31 @@ export function shouldDismissVideoVerticalDrag(translationY: number, velocityY: 
   if (distance < 24) return Math.abs(velocityY) >= VIDEO_DISMISS_VELOCITY * 1.35;
   return (translationY > 0 && velocityY > 0) || (translationY < 0 && velocityY < 0);
 }
+
+/**
+ * Returns whether transport orbs placed at the exact vertical center (`50%`) of the video
+ * clear both the top inset and bottom dock without shifting off-center.
+ */
+export function doesCenteredTransportFit(input: {
+  readonly containerHeight: number;
+  readonly heroDiameter: number;
+  readonly topInset: number;
+  readonly bottomDockHeight: number;
+  readonly minGap?: number;
+}): boolean {
+  const { containerHeight, heroDiameter, topInset, bottomDockHeight, minGap = 2 } = input;
+  if (
+    !Number.isFinite(containerHeight) ||
+    !Number.isFinite(heroDiameter) ||
+    !Number.isFinite(topInset) ||
+    !Number.isFinite(bottomDockHeight) ||
+    containerHeight <= 0 ||
+    heroDiameter <= 0
+  ) {
+    return false;
+  }
+  const clearanceFromCenter = containerHeight / 2 - heroDiameter / 2;
+  return (
+    clearanceFromCenter >= topInset + minGap && clearanceFromCenter >= bottomDockHeight + minGap
+  );
+}

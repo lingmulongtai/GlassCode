@@ -32,6 +32,7 @@ import { scaleAnimationDuration, scaleSpringConfig } from "../lib/liquidGlass";
 import { triggerGlassSegmentTick } from "../native/T3LiquidGlass";
 import {
   computeVideoDismissDragState,
+  doesCenteredTransportFit,
   formatPlaybackRateLabel,
   formatSignedSeekDelta,
   formatVideoRemainingTime,
@@ -67,8 +68,6 @@ const SCRUB_TRACK_ACTIVE_HEIGHT = 8;
 const SCRUB_THUMB_DIAMETER = 15;
 const SCRUB_PILL_WIDTH_SHORT = 112;
 const SCRUB_PILL_WIDTH_LONG = 132;
-const CAPSULE_RESERVED_HEIGHT = 90;
-const MIN_OPEN_CENTER_HEIGHT = 84;
 const CAPSULE_MAX_WIDTH = 700;
 const HAIRLINE_WIDTH = StyleSheet.hairlineWidth || 1;
 
@@ -490,6 +489,7 @@ function LiquidGlassOrbButton(props: {
 function LiquidGlassUtilityButton(props: {
   readonly icon: AppSymbolName;
   readonly iconSize: number;
+  readonly size?: number;
   readonly active?: boolean;
   readonly accessibilityLabel: string;
   readonly onPress: () => void;
@@ -508,6 +508,7 @@ function LiquidGlassUtilityButton(props: {
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pressScale.value }],
   }));
+  const diameter = props.size ?? 34;
 
   return (
     <Pressable
@@ -525,9 +526,9 @@ function LiquidGlassUtilityButton(props: {
       }}
       onPress={props.onPress}
       style={{
-        width: 34,
-        height: 34,
-        borderRadius: 17,
+        width: diameter,
+        height: diameter,
+        borderRadius: diameter / 2,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: props.active ? "rgba(255, 255, 255, 0.24)" : "rgba(255, 255, 255, 0.08)",
@@ -1052,6 +1053,11 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
     transform: [{ translateY: (1 - hudProgressSv.value) * HUD_SLIDE_OFFSET_DP }],
   }));
 
+  const centerOrbsAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: hudProgressSv.value,
+    transform: [{ scale: 0.94 + hudProgressSv.value * 0.06 }],
+  }));
+
   const scrimAnimatedStyle = useAnimatedStyle(() => ({
     opacity: hudProgressSv.value,
   }));
@@ -1109,20 +1115,30 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
 
   const displayTime = isScrubbing ? scrubPreviewTime : currentTime;
   const scrubDelta = scrubPreviewTime - scrubStartTime;
-  const capsuleLeft = (compact ? 12 : 16) + leftInset;
-  const capsuleRight = (compact ? 12 : 16) + rightInset;
-  const capsuleBottomOffset = (compact ? 8 : 14) + bottomInset;
-  const bottomReserve = capsuleBottomOffset + CAPSULE_RESERVED_HEIGHT;
-  const openCenterHeight = containerHeight - topInset - bottomReserve;
+  const capsuleLeft = (compact ? 10 : 16) + leftInset;
+  const capsuleRight = (compact ? 10 : 16) + rightInset;
+  const capsuleBottomOffset = (compact ? 4 : 14) + bottomInset;
+  const scrubberHitHeight = compact ? 22 : 30;
+  const utilityControlSize = compact ? 30 : 34;
+  const utilityRowMinHeight = compact ? 30 : 38;
+  const bottomDockHeight =
+    capsuleBottomOffset + scrubberHitHeight + utilityRowMinHeight + (compact ? 0 : 2);
+  const heroDiameter = compact ? 56 : 66;
+  const heroIconSize = compact ? 24 : 28;
   const showCenterOrbs =
-    containerHeight > 0 ? openCenterHeight >= MIN_OPEN_CENTER_HEIGHT : !compact;
+    containerHeight > 0
+      ? doesCenteredTransportFit({
+          containerHeight,
+          heroDiameter,
+          topInset,
+          bottomDockHeight,
+        })
+      : true;
   const showSideSkipOrbs = (!compact && containerWidth >= 260) || containerWidth >= 290;
   const showSpeedPill = showCenterOrbs
     ? containerWidth >= 230 || (containerWidth === 0 && !compact)
     : containerWidth >= 270;
   const showLoopButton = !compact || containerWidth >= 310;
-  const heroDiameter = compact ? 54 : 66;
-  const heroIconSize = compact ? 23 : 28;
   const primaryIcon: AppSymbolName = ended
     ? "arrow.clockwise"
     : props.isPlaying
@@ -1254,8 +1270,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
           pointerEvents="none"
           style={{
             position: "absolute",
-            top: topInset,
-            bottom: bottomReserve,
+            top: 0,
+            bottom: 0,
             left: leftInset,
             right: rightInset,
             flexDirection: "row",
@@ -1300,7 +1316,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
         </View>
       ) : null}
 
-      {/* Center floating frosted transport orbs */}
+      {/* Center floating frosted transport orbs pinned to true geometric center (50%, 50%) */}
       {showCenterOrbs && !isBuffering && !holdBoostActive ? (
         <Animated.View
           collapsable={false}
@@ -1308,13 +1324,9 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
           importantForAccessibility={controlsVisible ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!controlsVisible}
           style={[
-            hudAnimatedStyle,
+            StyleSheet.absoluteFill,
+            centerOrbsAnimatedStyle,
             {
-              position: "absolute",
-              top: topInset,
-              bottom: bottomReserve,
-              left: capsuleLeft,
-              right: capsuleRight,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
@@ -1515,7 +1527,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                 trackWidthSv.set(event.nativeEvent.layout.width);
               }}
               style={{
-                height: 30,
+                height: scrubberHitHeight,
                 justifyContent: "center",
               }}
             >
@@ -1565,7 +1577,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                   {
                     position: "absolute",
                     left: 0,
-                    top: (30 - SCRUB_THUMB_DIAMETER) / 2,
+                    top: (scrubberHitHeight - SCRUB_THUMB_DIAMETER) / 2,
                     width: SCRUB_THUMB_DIAMETER,
                     height: SCRUB_THUMB_DIAMETER,
                     borderRadius: SCRUB_THUMB_DIAMETER / 2,
@@ -1588,8 +1600,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
               alignItems: "center",
               justifyContent: "space-between",
               gap: 8,
-              minHeight: 38,
-              marginTop: 2,
+              minHeight: utilityRowMinHeight,
+              marginTop: compact ? 0 : 2,
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
@@ -1597,6 +1609,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                 <LiquidGlassUtilityButton
                   icon={primaryIcon}
                   iconSize={15}
+                  size={utilityControlSize}
                   active
                   accessibilityLabel={primaryLabel}
                   onPress={handlePrimaryPlayPress}
@@ -1616,7 +1629,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                   setShowRemaining((value) => !value);
                 }}
                 style={{
-                  minHeight: 34,
+                  minHeight: utilityControlSize,
                   justifyContent: "center",
                   paddingHorizontal: 10,
                   borderRadius: 999,
@@ -1662,7 +1675,7 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                     setSpeedTrayOpen((prev) => !prev);
                   }}
                   style={{
-                    minHeight: 34,
+                    minHeight: utilityControlSize,
                     paddingHorizontal: 11,
                     borderRadius: 999,
                     alignItems: "center",
@@ -1691,7 +1704,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
               {showLoopButton ? (
                 <LiquidGlassUtilityButton
                   icon="repeat"
-                  iconSize={16}
+                  iconSize={15}
+                  size={utilityControlSize}
                   active={looping}
                   accessibilityLabel={looping ? gt`Disable loop` : gt`Loop video`}
                   onPress={() => {
@@ -1705,7 +1719,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
 
               <LiquidGlassUtilityButton
                 icon={muted ? "speaker.slash" : "speaker.wave.2"}
-                iconSize={16}
+                iconSize={15}
+                size={utilityControlSize}
                 active={muted}
                 accessibilityLabel={muted ? gt`Unmute` : gt`Mute`}
                 onPress={() => {
@@ -1723,7 +1738,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                       ? "rectangle.arrowtriangle.2.inward"
                       : "rectangle.arrowtriangle.2.outward"
                   }
-                  iconSize={16}
+                  iconSize={15}
+                  size={utilityControlSize}
                   active={props.contentFit === "cover"}
                   accessibilityLabel={
                     props.contentFit === "cover" ? gt`Fit video to screen` : gt`Fill screen`
@@ -1742,7 +1758,8 @@ export function LiquidGlassVideoControls(props: LiquidGlassVideoControlsProps) {
                       ? "arrow.down.right.and.arrow.up.left"
                       : "arrow.up.left.and.arrow.down.right"
                   }
-                  iconSize={15}
+                  iconSize={14}
+                  size={utilityControlSize}
                   accessibilityLabel={
                     props.onExitFullscreen ? gt`Exit fullscreen` : gt`Enter fullscreen`
                   }
