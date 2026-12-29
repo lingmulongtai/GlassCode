@@ -184,6 +184,7 @@ jobs:
             src/features/github/githubRepositoryApi.test.ts \
             src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
+            src/features/updates/release-notes.test.ts \
             src/dependency-graph.test.ts \
             src/features/voice-input/onDeviceSpeechModels.test.ts \
             src/features/voice-input/VoiceInputProvider.test.ts \
@@ -445,11 +446,13 @@ jobs:
           SUM_PATH="apps/mobile/android/dist/SHA256SUMS.txt"
           SHA256="$(awk '{print $1}' "${SUM_PATH}")"
           WHATS_NEW_FILE="$(mktemp)"
-          VERSION="${VERSION}" node -e '
+          WHATS_NEW_JA_FILE="$(mktemp)"
+          VERSION="${VERSION}" WHATS_NEW_JA_FILE="${WHATS_NEW_JA_FILE}" node -e '
             const fs = require("node:fs");
             const vm = require("node:vm");
             const version = process.env.VERSION;
             let notes = "";
+            let notesJa = "";
             const bundledSrc = fs.readFileSync(
               "apps/mobile/src/features/updates/bundled-release-notes.ts",
               "utf8",
@@ -461,6 +464,15 @@ jobs:
               const map = vm.runInNewContext(`(${match[1]})`);
               if (typeof map[version] === "string") {
                 notes = map[version].trim();
+              }
+            }
+            const matchJa = bundledSrc.match(
+              /export const BUNDLED_RELEASE_NOTES_JA[^=]*=\s*(\{[\s\S]*?\n\});/,
+            );
+            if (matchJa) {
+              const mapJa = vm.runInNewContext(`(${matchJa[1]})`);
+              if (typeof mapJa[version] === "string") {
+                notesJa = mapJa[version].trim();
               }
             }
             if (!notes) {
@@ -479,6 +491,9 @@ jobs:
               notes = `- Release \`v${version}\`.`;
             }
             process.stdout.write(`${notes}\n`);
+            if (notesJa && process.env.WHATS_NEW_JA_FILE) {
+              fs.writeFileSync(process.env.WHATS_NEW_JA_FILE, `${notesJa}\n`, "utf8");
+            }
           ' > "${WHATS_NEW_FILE}"
           NOTES_FILE="$(mktemp)"
           {
@@ -490,6 +505,13 @@ jobs:
           ### What's New in ${TAG}
           EOF
             cat "${WHATS_NEW_FILE}"
+            if [[ -s "${WHATS_NEW_JA_FILE}" ]]; then
+              sed 's/^          //' <<EOF
+
+          ### 主な変更点 (${TAG})
+          EOF
+              cat "${WHATS_NEW_JA_FILE}"
+            fi
             sed 's/^          //' <<'EOF'
 
           ### Earlier Releases
@@ -541,7 +563,7 @@ jobs:
           > **Unofficial Fork Notice**: GlassCode is an independent personal fork derived from the MIT-licensed \`pingdotgg/t3code\` source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
           EOF
           } > "${NOTES_FILE}"
-          rm -f "${WHATS_NEW_FILE}"
+          rm -f "${WHATS_NEW_FILE}" "${WHATS_NEW_JA_FILE}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_PATH}" "${SUM_PATH}" --clobber
             gh release edit "${TAG}" --title "GlassCode ${TAG}" --notes-file "${NOTES_FILE}" --latest

@@ -41,6 +41,7 @@ export type GlassCodeDownloadMode = "install" | "download-only";
 export interface GlassCodeWhatsNewSheetState {
   readonly version: string;
   readonly changelog: string | null;
+  readonly changelogJa?: string | null;
   readonly releasePageUrl: string;
   readonly loading: boolean;
   readonly errorMessage: string | null;
@@ -226,6 +227,7 @@ function presentAutoWhatsNewNotes(notes: GitHubReleaseNotes): void {
     whatsNewSheet: {
       version: notes.version,
       changelog: notes.changelog,
+      ...(notes.changelogJa ? { changelogJa: notes.changelogJa } : {}),
       releasePageUrl: notes.releasePageUrl,
       loading: false,
       errorMessage: null,
@@ -312,6 +314,7 @@ export async function openCurrentVersionWhatsNewSheet(options?: {
       whatsNewSheet: {
         version: cached.version,
         changelog: cached.changelog,
+        ...(cached.changelogJa ? { changelogJa: cached.changelogJa } : {}),
         releasePageUrl: cached.releasePageUrl,
         loading: false,
         errorMessage: null,
@@ -353,6 +356,7 @@ export async function openCurrentVersionWhatsNewSheet(options?: {
     whatsNewSheet: {
       version: result.notes.version,
       changelog: result.notes.changelog,
+      ...(result.notes.changelogJa ? { changelogJa: result.notes.changelogJa } : {}),
       releasePageUrl: result.notes.releasePageUrl,
       loading: false,
       errorMessage: null,

@@ -112,7 +112,7 @@ vi.mock("./github-apk-updates", () => ({
   prepareAndroidApkDownload: mocks.prepareAndroidApkDownload,
 }));
 
-import { BUNDLED_RELEASE_NOTES } from "./bundled-release-notes";
+import { BUNDLED_RELEASE_NOTES, BUNDLED_RELEASE_NOTES_JA } from "./bundled-release-notes";
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
 import { parseReleaseNoteBlocks } from "./release-notes";
 import {
@@ -500,6 +500,7 @@ describe("glasscode-auto-updater", () => {
     expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
       version: "2.4.84",
       changelog: BUNDLED_RELEASE_NOTES["2.4.84"],
+      changelogJa: BUNDLED_RELEASE_NOTES_JA["2.4.84"],
       releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.84",
       loading: false,
       errorMessage: null,
@@ -519,6 +520,7 @@ describe("glasscode-auto-updater", () => {
     expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
       version: "2.4.84",
       changelog: BUNDLED_RELEASE_NOTES["2.4.84"],
+      changelogJa: BUNDLED_RELEASE_NOTES_JA["2.4.84"],
       releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.84",
       loading: false,
       errorMessage: null,
@@ -561,6 +563,7 @@ describe("glasscode-auto-updater", () => {
     expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
       version: "2.4.84",
       changelog: BUNDLED_RELEASE_NOTES["2.4.84"],
+      changelogJa: BUNDLED_RELEASE_NOTES_JA["2.4.84"],
       releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.84",
       loading: false,
       errorMessage: null,
@@ -572,6 +575,7 @@ describe("glasscode-auto-updater", () => {
     expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
       version: "2.4.84",
       changelog: BUNDLED_RELEASE_NOTES["2.4.84"],
+      changelogJa: BUNDLED_RELEASE_NOTES_JA["2.4.84"],
       releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.84",
       loading: false,
       errorMessage: null,
@@ -602,6 +606,7 @@ describe("glasscode-auto-updater", () => {
     expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
       version: "2.4.84",
       changelog: BUNDLED_RELEASE_NOTES["2.4.84"],
+      changelogJa: BUNDLED_RELEASE_NOTES_JA["2.4.84"],
       releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.84",
       loading: false,
       errorMessage: null,

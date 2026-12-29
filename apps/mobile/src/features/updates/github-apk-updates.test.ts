@@ -67,7 +67,13 @@ describe("github-apk-updates", () => {
       {
         tag_name: "v2.5.0",
         html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.5.0",
-        body: "### What's New in v2.5.0\n- **Changelog**: Shown in-app before updating.",
+        body: [
+          "### What's New in v2.5.0",
+          "- **Changelog**: Shown in-app before updating.",
+          "",
+          "### 主な変更点 (v2.5.0)",
+          "- **変更履歴**: 更新前にアプリ内で確認できます。",
+        ].join("\n"),
         draft: false,
         prerelease: false,
         assets: [
@@ -89,6 +95,7 @@ describe("github-apk-updates", () => {
       expect(result.update.artifact?.assetName).toBe("GlassCode-v2.5.0.apk");
       expect(result.update.artifact?.sha256).toBe("a".repeat(64));
       expect(result.update.releaseNotes).toBe("- **Changelog**: Shown in-app before updating.");
+      expect(result.update.releaseNotesJa).toBe("- **変更履歴**: 更新前にアプリ内で確認できます。");
     }
   });
 

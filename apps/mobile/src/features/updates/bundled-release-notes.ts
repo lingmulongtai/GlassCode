@@ -110,6 +110,17 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
   ].join("\n"),
 };
 
+export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.84": [
+    "- **公式 T3 Code サーバーでのチームモード／Agent Board 対応**: `agentBoard.command` を持たない公式 T3 Code サーバーを自動判定し、標準の Orchestration V2 RPC（`launchThread`・`dispatchCommand`・`getThreadProjection`・`run.interrupt`）を使って GlassCode 側から直接マルチエージェント会話や Agent Board を動かせるようにしました。モバイル／Web のローカル永続化や再起動後の復帰にも対応しています。",
+    "- **Hermes 安全性・開始時スナップショット競合・Web プロジェクト表示の修正**: Hermes 対応のタイトル切り詰め処理へ統一し、開始直後のアクティブ座席スナップショット競合を解消。さらに Web 版 Agent Board で `archivedAt: null` のプロジェクトが除外される不具合を修正しました。",
+  ].join("\n"),
+  "2.4.83": [
+    "- **Android スレッド移行時のクラッシュ修正**: 別マシンへスレッドを移行する際に移行先フォルダ未選択でクローン／新規フォルダ確認画面を開くと `RenderThread` がスタックオーバーフローするネイティブクラッシュを修正しました。",
+    "- **Liquid Glass RenderNode 循環参照ガード**: 画面遷移中の描画順チェックを厳格化し、`T3GlassBackdropRegistry`・`T3GlassBackdropScopeView`・Android ガラスサーフェスに循環参照ガードを導入して再帰的なバックドロップ描画ループを防止しました。",
+  ].join("\n"),
+};
+
 export function getBundledReleaseNotes(
   version: string | null | undefined,
 ): GitHubReleaseNotes | null {
@@ -117,10 +128,12 @@ export function getBundledReleaseNotes(
   if (!normalized) return null;
   const changelog = BUNDLED_RELEASE_NOTES[normalized]?.trim();
   if (!changelog) return null;
+  const changelogJa = BUNDLED_RELEASE_NOTES_JA[normalized]?.trim();
   return {
     version: normalized,
     tagName: `v${normalized}`,
     releasePageUrl: glassCodeReleaseTagPageUrl(normalized),
     changelog,
+    ...(changelogJa ? { changelogJa } : {}),
   };
 }

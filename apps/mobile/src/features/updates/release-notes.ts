@@ -1,4 +1,6 @@
 const WHATS_NEW_HEADING_REGEX = /^#{1,6}\s+what['’]s\s+new(?:\s+in\s+.+)?\s*$/i;
+const WHATS_NEW_JA_HEADING_REGEX =
+  /^#{1,6}\s+(?:主な変更点|新機能|変更点|リリースノート|what['’]s\s+new.*(?:\(ja\)|日本語)).*$/i;
 const MARKDOWN_HEADING_REGEX = /^\s*#{1,6}\s+(.+?)\s*#*$/;
 const HORIZONTAL_RULE_REGEX = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
 const BULLET_LINE_REGEX = /^(\s*)[-*•]\s+(.*)$/;
@@ -39,20 +41,14 @@ export function isComparableReleaseVersion(version: string | null | undefined): 
   return STABLE_RELEASE_VERSION_REGEX.test(normalized);
 }
 
-/**
- * Extracts the bullet list / body beneath a `### What's New in vX.Y.Z` heading from a GitHub
- * Release body. Falls back to the full trimmed body when that heading is absent or empty.
- */
-export function extractReleaseChangelog(body: string | null | undefined): string | null {
-  if (typeof body !== "string") return null;
-  const normalized = body.replace(/\r\n?/g, "\n").trim();
-  if (!normalized) return null;
+export function isJapaneseReleaseLocale(locale: string | null | undefined): boolean {
+  if (typeof locale !== "string") return false;
+  return /^ja(?:$|[-_])/i.test(locale.trim());
+}
 
-  const lines = normalized.split("\n");
-  const headingIndex = lines.findIndex((line) => WHATS_NEW_HEADING_REGEX.test(line.trim()));
-  if (headingIndex === -1) {
-    return normalized;
-  }
+function extractSectionAfterHeading(lines: readonly string[], headingRegex: RegExp): string | null {
+  const headingIndex = lines.findIndex((line) => headingRegex.test(line.trim()));
+  if (headingIndex === -1) return null;
 
   const sectionLines: string[] = [];
   for (let index = headingIndex + 1; index < lines.length; index += 1) {
@@ -64,7 +60,60 @@ export function extractReleaseChangelog(body: string | null | undefined): string
   }
 
   const section = sectionLines.join("\n").trim();
-  return section.length > 0 ? section : normalized;
+  return section.length > 0 ? section : null;
+}
+
+/**
+ * Extracts a Japanese changelog section (e.g. `### 主な変更点 (vX.Y.Z)`) from a GitHub Release body.
+ * Returns `null` when no dedicated Japanese section is present.
+ */
+export function extractJapaneseReleaseChangelog(body: string | null | undefined): string | null {
+  if (typeof body !== "string") return null;
+  const normalized = body.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return null;
+  return extractSectionAfterHeading(normalized.split("\n"), WHATS_NEW_JA_HEADING_REGEX);
+}
+
+/**
+ * Picks Japanese release notes when the active app locale is Japanese and Japanese notes exist;
+ * otherwise returns the English release notes.
+ */
+export function resolveLocalizedReleaseNotes(
+  input: {
+    readonly en?: string | null;
+    readonly ja?: string | null;
+  },
+  locale?: string | null,
+): string | null {
+  if (isJapaneseReleaseLocale(locale)) {
+    const ja = input.ja?.trim();
+    if (ja) return ja;
+  }
+  const en = input.en?.trim();
+  return en && en.length > 0 ? en : null;
+}
+
+/**
+ * Extracts the bullet list / body beneath a `### What's New in vX.Y.Z` heading from a GitHub
+ * Release body (or a Japanese section when `locale` is Japanese). Falls back to the English
+ * section or full trimmed body when that heading is absent or empty.
+ */
+export function extractReleaseChangelog(
+  body: string | null | undefined,
+  locale?: string | null,
+): string | null {
+  if (typeof body !== "string") return null;
+  const normalized = body.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return null;
+
+  const lines = normalized.split("\n");
+  if (isJapaneseReleaseLocale(locale)) {
+    const jaSection = extractSectionAfterHeading(lines, WHATS_NEW_JA_HEADING_REGEX);
+    if (jaSection) return jaSection;
+  }
+
+  const enSection = extractSectionAfterHeading(lines, WHATS_NEW_HEADING_REGEX);
+  return enSection ?? normalized;
 }
 
 export function parseReleaseNoteInlineSpans(text: string): readonly ReleaseNoteInlineSpan[] {

@@ -14,6 +14,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
@@ -32,6 +33,7 @@ import {
   useGlassCodeAutoUpdate,
 } from "../updates/glasscode-auto-updater";
 import { ReleaseNotesContent } from "../updates/ReleaseNotesContent";
+import { resolveLocalizedReleaseNotes } from "../updates/release-notes";
 import { GLASSCODE_PROJECT_URL, GLASSCODE_RELEASES_PAGE_URL } from "../updates/github-apk-updates";
 import { getOnDeviceSpeechModel } from "../voice-input/onDeviceSpeechModels";
 import { deviceSpeechModelIdAtom } from "../voice-input/VoiceInputProvider";
@@ -67,10 +69,18 @@ export function SettingsAboutRouteScreen() {
 
 function GlassCodeEditionSection() {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const version = Constants.expoConfig?.version ?? "0.0.0";
   const build = Application.nativeBuildVersion;
   const versionText = build ? `v${version} (${build})` : `v${version}`;
   const autoUpdate = useGlassCodeAutoUpdate();
+  const availableReleaseNotes = resolveLocalizedReleaseNotes(
+    {
+      en: autoUpdate.availableUpdate?.releaseNotes,
+      ja: autoUpdate.availableUpdate?.releaseNotesJa,
+    },
+    locale,
+  );
 
   const checking = autoUpdate.phase === "checking";
   const hasDownloadedAvailableUpdate = Boolean(
@@ -195,7 +205,7 @@ function GlassCodeEditionSection() {
             {statusText}
           </Text>
         ) : null}
-        {(isAndroid || isIos) && autoUpdate.availableUpdate?.releaseNotes ? (
+        {(isAndroid || isIos) && availableReleaseNotes ? (
           <GlassSurface
             tuningGroup="controls"
             backdropChannel="none"
@@ -209,9 +219,9 @@ function GlassCodeEditionSection() {
             className="gap-2.5 p-3.5"
           >
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
-              {gt`What's new in v${{ version: autoUpdate.availableUpdate.version }}`}
+              {gt`What's new in v${{ version: autoUpdate.availableUpdate?.version ?? "" }}`}
             </Text>
-            <ReleaseNotesContent markdown={autoUpdate.availableUpdate.releaseNotes} compact />
+            <ReleaseNotesContent markdown={availableReleaseNotes} compact />
           </GlassSurface>
         ) : null}
         {Platform.OS === "android" &&

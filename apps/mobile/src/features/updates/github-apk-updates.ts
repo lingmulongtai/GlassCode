@@ -7,7 +7,11 @@ import {
   type ApkDownloadNotificationOptions,
   type DownloadedAndroidApk,
 } from "../../native/T3LiquidGlass";
-import { extractReleaseChangelog, normalizeReleaseVersion } from "./release-notes";
+import {
+  extractJapaneseReleaseChangelog,
+  extractReleaseChangelog,
+  normalizeReleaseVersion,
+} from "./release-notes";
 
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
@@ -40,6 +44,7 @@ export interface AvailableGitHubApkUpdate {
   readonly checksumsUrl: string | null;
   readonly artifact: GitHubReleaseApkArtifact | null;
   readonly releaseNotes: string | null;
+  readonly releaseNotesJa?: string | null;
 }
 
 export interface GitHubReleaseNotes {
@@ -47,6 +52,7 @@ export interface GitHubReleaseNotes {
   readonly tagName: string;
   readonly releasePageUrl: string;
   readonly changelog: string | null;
+  readonly changelogJa?: string | null;
 }
 
 export type FetchGitHubReleaseNotesResult =
@@ -247,9 +253,9 @@ export function parseGitHubReleaseUpdate(
     if (selected) break;
   }
 
-  const releaseNotes = extractReleaseChangelog(
-    typeof release.body === "string" ? release.body : null,
-  );
+  const releaseBody = typeof release.body === "string" ? release.body : null;
+  const releaseNotes = extractReleaseChangelog(releaseBody);
+  const releaseNotesJa = extractJapaneseReleaseChangelog(releaseBody);
 
   return {
     kind: "available",
@@ -261,6 +267,7 @@ export function parseGitHubReleaseUpdate(
       checksumsUrl,
       artifact: selected,
       releaseNotes,
+      ...(releaseNotesJa ? { releaseNotesJa } : {}),
     },
   };
 }
@@ -295,7 +302,9 @@ export function parseGitHubReleaseNotes(
   const releasePageUrl =
     trustedGlassCodeReleaseUrl(typeof release.html_url === "string" ? release.html_url : null) ??
     glassCodeReleaseTagPageUrl(version);
-  const changelog = extractReleaseChangelog(typeof release.body === "string" ? release.body : null);
+  const releaseBody = typeof release.body === "string" ? release.body : null;
+  const changelog = extractReleaseChangelog(releaseBody);
+  const changelogJa = extractJapaneseReleaseChangelog(releaseBody);
 
   return {
     kind: "loaded",
@@ -304,6 +313,7 @@ export function parseGitHubReleaseNotes(
       tagName,
       releasePageUrl,
       changelog,
+      ...(changelogJa ? { changelogJa } : {}),
     },
   };
 }

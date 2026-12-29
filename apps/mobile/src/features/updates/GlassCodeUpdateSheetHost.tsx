@@ -21,10 +21,12 @@ import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Sheet } from "../../components/ui/Sheet";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { formatBytes } from "../../lib/formatBytes";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ReleaseNotesContent } from "./ReleaseNotesContent";
+import { resolveLocalizedReleaseNotes } from "./release-notes";
 import {
   GLASSCODE_TESTFLIGHT_APP_URL,
   GLASSCODE_TESTFLIGHT_STORE_URL,
@@ -187,8 +189,13 @@ function GlassCodeUpdateSheet(props: {
   readonly onDismissed: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
   const { state, update } = props;
+  const localizedReleaseNotes = resolveLocalizedReleaseNotes(
+    { en: update.releaseNotes, ja: update.releaseNotesJa },
+    locale,
+  );
   const currentVersion = Constants.expoConfig?.version ?? "0.0.0";
   const percent = Math.max(0, Math.min(100, Math.round(state.progress * 100)));
 
@@ -377,8 +384,8 @@ function GlassCodeUpdateSheet(props: {
             >
               {gt`What's new`}
             </Text>
-            {update.releaseNotes ? (
-              <ReleaseNotesContent markdown={update.releaseNotes} />
+            {localizedReleaseNotes ? (
+              <ReleaseNotesContent markdown={localizedReleaseNotes} />
             ) : (
               <Text textRole="body" className="text-foreground-secondary">
                 {gt`Bug fixes and improvements.`}
@@ -500,8 +507,13 @@ function GlassCodeWhatsNewSheet(props: {
   readonly onDismissed: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
   const { sheet } = props;
+  const localizedChangelog = resolveLocalizedReleaseNotes(
+    { en: sheet.changelog, ja: sheet.changelogJa },
+    locale,
+  );
 
   return (
     <UpdateSheetFrame
@@ -542,9 +554,9 @@ function GlassCodeWhatsNewSheet(props: {
                 />
               </View>
             </View>
-          ) : sheet.changelog ? (
+          ) : localizedChangelog ? (
             <View className="gap-3">
-              <ReleaseNotesContent markdown={sheet.changelog} />
+              <ReleaseNotesContent markdown={localizedChangelog} />
               <Pressable
                 accessibilityRole="link"
                 className="self-start py-1 active:opacity-70"

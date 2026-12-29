@@ -2,9 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   evaluateWhatsNewOnLaunch,
+  extractJapaneseReleaseChangelog,
   extractReleaseChangelog,
+  isJapaneseReleaseLocale,
   parseReleaseNoteBlocks,
   parseReleaseNoteInlineSpans,
+  resolveLocalizedReleaseNotes,
 } from "./release-notes";
 
 describe("release-notes", () => {
@@ -53,6 +56,63 @@ describe("release-notes", () => {
       expect(extractReleaseChangelog(null)).toBeNull();
       expect(extractReleaseChangelog(undefined)).toBeNull();
       expect(extractReleaseChangelog("   \n\t  ")).toBeNull();
+    });
+
+    it("extracts Japanese release notes when locale is Japanese and falls back to English otherwise", () => {
+      const bilingualBody = [
+        "## GlassCode v2.4.85",
+        "",
+        "### What's New in v2.4.85",
+        "- **Realistic Device Photos**: Front-facing hardware portraits.",
+        "",
+        "### 主な変更点 (v2.4.85)",
+        "- **リアルなデバイス画像**: 正面ビューの製品画像に対応しました。",
+        "",
+        "### Earlier Releases",
+        "- Older notes",
+      ].join("\n");
+
+      expect(extractJapaneseReleaseChangelog(bilingualBody)).toBe(
+        "- **リアルなデバイス画像**: 正面ビューの製品画像に対応しました。",
+      );
+      expect(extractReleaseChangelog(bilingualBody, "ja")).toBe(
+        "- **リアルなデバイス画像**: 正面ビューの製品画像に対応しました。",
+      );
+      expect(extractReleaseChangelog(bilingualBody, "ja-JP")).toBe(
+        "- **リアルなデバイス画像**: 正面ビューの製品画像に対応しました。",
+      );
+      expect(extractReleaseChangelog(bilingualBody, "en")).toBe(
+        "- **Realistic Device Photos**: Front-facing hardware portraits.",
+      );
+      expect(extractReleaseChangelog(bilingualBody, "fr")).toBe(
+        "- **Realistic Device Photos**: Front-facing hardware portraits.",
+      );
+
+      const englishOnlyBody = "### What's New in v2.4.80\n- **English only**: Fallback.";
+      expect(extractJapaneseReleaseChangelog(englishOnlyBody)).toBeNull();
+      expect(extractReleaseChangelog(englishOnlyBody, "ja")).toBe("- **English only**: Fallback.");
+    });
+
+    it("selects Japanese release notes only for Japanese locales", () => {
+      expect(isJapaneseReleaseLocale("ja")).toBe(true);
+      expect(isJapaneseReleaseLocale("ja-JP")).toBe(true);
+      expect(isJapaneseReleaseLocale("JA_jp")).toBe(true);
+      expect(isJapaneseReleaseLocale("en")).toBe(false);
+      expect(isJapaneseReleaseLocale("en-US")).toBe(false);
+      expect(isJapaneseReleaseLocale("zh")).toBe(false);
+      expect(isJapaneseReleaseLocale(null)).toBe(false);
+
+      const notes = {
+        en: "- **English**: Release note.",
+        ja: "- **日本語**: リリースノート。",
+      };
+      expect(resolveLocalizedReleaseNotes(notes, "ja")).toBe("- **日本語**: リリースノート。");
+      expect(resolveLocalizedReleaseNotes(notes, "ja-JP")).toBe("- **日本語**: リリースノート。");
+      expect(resolveLocalizedReleaseNotes(notes, "en")).toBe("- **English**: Release note.");
+      expect(resolveLocalizedReleaseNotes(notes, "ko")).toBe("- **English**: Release note.");
+      expect(resolveLocalizedReleaseNotes({ en: notes.en, ja: null }, "ja")).toBe(
+        "- **English**: Release note.",
+      );
     });
   });
 
