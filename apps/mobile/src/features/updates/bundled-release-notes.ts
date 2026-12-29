@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.85": [
+    "- **Realistic Front-Facing Device Portraits & Hardware Auto-Detection**: Replaces flat Machine tile SVGs with crisp 0-degree front-elevation transparent studio product photos covering **MacBook Pro**, **Mac mini**, **Mac Studio**, **iMac**, **ASUS ProArt P16**, **Galaxy S25 Ultra**, **Galaxy Tab S11 Ultra**, Windows laptops, Desktop PCs, Linux servers, iPhone, Android phones, and iPad/Tablets, paired with `expo-device` / Windows SMBIOS chassis detection and full manual selection in **Change icon**.",
+    "- **Android Image Viewer Swipe Flash Fix**: Invalidates `T3GlassBackdropScopeView` whenever deactivation discards its `RenderNode` display list and stabilizes `ViewerPageSlot` base layout bounds so swiping between chat images never flashes the underlying chat screen.",
+    "- **Localized Japanese & English Release Notes**: Displays Japanese release notes automatically in **What's new**, the update prompt sheet, and **Settings -> About** when the app language is Japanese, and English for all other languages, synced directly from bilingual GitHub Releases.",
+  ].join("\n"),
   "2.4.84": [
     "- **Team Mode & Agent Board on Official T3 Code Servers**: Automatically detects official upstream T3 Code servers without `agentBoard.command` and runs multi-agent Team Mode and Agent Board directly from GlassCode over standard Orchestration V2 RPCs (`launchThread`, `dispatchCommand`, `getThreadProjection`, and `run.interrupt`) with local persistence, safe restart recovery, and live seat updates across mobile and web.",
     "- **Hermes Safety, Snapshot Race & Web Project Fixes**: Uses Hermes-safe title truncation, eliminates the start-time active-seat snapshot race, strengthens run lookup across server versions, and fixes Web Agent Board filtering out projects with `archivedAt: null`.",
@@ -111,6 +116,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.85": [
+    "- **正面ビューのリアルデバイス画像＆自動判別強化**: マシンタイルのフラット SVG を正面 0° 対称の透過スタジオ製品画像へ刷新し、**MacBook Pro**・**Mac mini**・**Mac Studio**・**iMac**・**ASUS ProArt P16**・**Galaxy S25 Ultra**・**Galaxy Tab S11 Ultra**・Windows ノート・デスクトップ PC・Linux サーバー・iPhone・Android・iPad／タブレットに対応。`expo-device` や Windows SMBIOS 筐体判定による自動判別と **アイコンを変更** からの手動選択も強化しました。",
+    "- **Android 画像ビューアのスワイプ時チャット画面一瞬戻りバグ修正**: `T3GlassBackdropScopeView` 無効化時に破棄した `RenderNode` を即座に `invalidate()` するよう修正し、ページ切替時のベース寸法も安定させることで、画像スワイプ中に背後のチャット画面が一瞬透ける不具合を解消しました。",
+    "- **リリースノートの日本語／英語自動切替**: アプリの設定言語が日本語のときは **新機能**・アップデート案内シート・**設定 → このアプリについて** のリリースノートを日本語で表示し、それ以外の言語では英語で表示するようにしました（GitHub Releases の日英両記載と自動連携）。",
+  ].join("\n"),
   "2.4.84": [
     "- **公式 T3 Code サーバーでのチームモード／Agent Board 対応**: `agentBoard.command` を持たない公式 T3 Code サーバーを自動判定し、標準の Orchestration V2 RPC（`launchThread`・`dispatchCommand`・`getThreadProjection`・`run.interrupt`）を使って GlassCode 側から直接マルチエージェント会話や Agent Board を動かせるようにしました。モバイル／Web のローカル永続化や再起動後の復帰にも対応しています。",
     "- **Hermes 安全性・開始時スナップショット競合・Web プロジェクト表示の修正**: Hermes 対応のタイトル切り詰め処理へ統一し、開始直後のアクティブ座席スナップショット競合を解消。さらに Web 版 Agent Board で `archivedAt: null` のプロジェクトが除外される不具合を修正しました。",
