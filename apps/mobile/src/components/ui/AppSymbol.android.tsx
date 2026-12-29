@@ -4,6 +4,11 @@ import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustment
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
 import IconAlarmFilled from "@tabler/icons-react-native/IconAlarmFilled";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
+import IconAspectRatio from "@tabler/icons-react-native/IconAspectRatio";
+import IconHeart from "@tabler/icons-react-native/IconHeart";
+import IconPlayerTrackNextFilled from "@tabler/icons-react-native/IconPlayerTrackNextFilled";
+import IconRepeat from "@tabler/icons-react-native/IconRepeat";
+import IconRosetteDiscountCheckFilled from "@tabler/icons-react-native/IconRosetteDiscountCheckFilled";
 import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
 import IconAlertCircleFilled from "@tabler/icons-react-native/IconAlertCircleFilled";
 import IconHelpCircleFilled from "@tabler/icons-react-native/IconHelpCircleFilled";
@@ -445,6 +450,14 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "xmark.circle": IconCircleX,
   "xmark.circle.fill": IconCircleXFilled,
   "arrow.up.arrow.down": IconArrowsSort,
+  "arrow.2.squarepath": IconRepeat,
+  aspectratio: IconAspectRatio,
+  "checkmark.seal.fill": IconRosetteDiscountCheckFilled,
+  "forward.fill": IconPlayerTrackNextFilled,
+  heart: IconHeart,
+  repeat: IconRepeat,
+  "rectangle.arrowtriangle.2.outward": IconArrowsMaximize,
+  "rectangle.arrowtriangle.2.inward": IconArrowsMinimize,
   "rectangle.and.arrow.up.right.and.arrow.down.left": IconArrowsMaximize,
   "rectangle.portrait.and.arrow.right": IconLogout,
   "yensign.circle": IconCurrencyYen,

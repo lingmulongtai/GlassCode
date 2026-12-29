@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
+import { MessageLinkPreviews } from "./MessageLinkPreviews";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -2866,6 +2867,7 @@ type AssistantMessageRowProps = {
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onPressVideo: (source: VideoPreviewSource) => void;
   readonly onPlaybackStart: () => void;
   readonly onCancelPendingWorkRowCopy: () => void;
   readonly formatMessageTime: (input: string) => string;
@@ -2924,6 +2926,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           />
         </MarkdownImageAvailableWidthContext>
       ) : null}
+      <MessageLinkPreviews
+        text={shownMarkdown}
+        streaming={message.streaming}
+        align="start"
+        maxWidth={props.markdownContentWidth}
+        onPressPreview={props.onPressPreview}
+        onPressVideo={props.onPressVideo}
+      />
       <MessageAttachmentList
         attachments={attachments}
         environmentId={props.environmentId}
@@ -3015,6 +3025,7 @@ function renderFeedEntry(
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
+    readonly onPressVideo: (source: VideoPreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
@@ -3753,6 +3764,15 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
+          {bubbleBodyVisible && renderedText.trim().length > 0 ? (
+            <MessageLinkPreviews
+              text={renderedText}
+              align="end"
+              maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+              onPressPreview={props.onPressPreview}
+              onPressVideo={props.onPressVideo}
+            />
+          ) : null}
           {modelSwitchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
@@ -3857,6 +3877,7 @@ function renderFeedEntry(
         onCiteAssistantText={props.onCiteAssistantText}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
         onPressPreview={props.onPressPreview}
+        onPressVideo={props.onPressVideo}
         onPlaybackStart={props.onPlaybackStart}
         onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
         formatMessageTime={props.formatMessageTime}
@@ -4944,6 +4965,12 @@ function useThreadMarkdownActions(input: {
     [withThreadImageGallery],
   );
 
+  const onPressVideo = useCallback((source: VideoPreviewSource) => {
+    markdownLinkRequest.current?.abort();
+    const latest = latestRef.current;
+    latest.openPreview(latest.markdownLinkScope, { video: source });
+  }, []);
+
   const onLinkPress = useCallback(
     (href: string, reply?: MarkdownLinkReply) => onMarkdownLinkPress(href, false, reply),
     [onMarkdownLinkPress],
@@ -5094,6 +5121,7 @@ function useThreadMarkdownActions(input: {
     onCopyThought,
     onMarkdownLinkPress,
     onPressPreview,
+    onPressVideo,
     onLinkPress,
     onImagePress,
     onFileContextMenuAction,
@@ -5134,6 +5162,7 @@ function useThreadMarkdownPresentation(input: {
     onCopyThought,
     onMarkdownLinkPress,
     onPressPreview,
+    onPressVideo,
     onLinkPress,
     onImagePress,
     onFileContextMenuAction,
@@ -5352,6 +5381,7 @@ function useThreadMarkdownPresentation(input: {
     renderViewedImageTile,
     renderReasoning,
     onPressPreview,
+    onPressVideo,
     onInlinePlaybackStart,
     cancelPendingWorkRowCopy,
   };
@@ -5580,6 +5610,7 @@ interface ThreadFeedRenderItemInput {
   readonly hasOnCiteAssistantText: boolean;
   readonly onCancelPendingWorkRowCopy: () => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onPressVideo: (source: VideoPreviewSource) => void;
   readonly onPlaybackStart: () => void;
   readonly markdownLinkHandlers: MarkdownLinkHandlers;
   readonly renderMarkdownImage: MarkdownImageRenderer;
@@ -5686,6 +5717,7 @@ function createThreadFeedRenderItem(input: ThreadFeedRenderItemInput) {
           onToggleUserMessage: input.stableActions.onToggleUserMessage,
           onToggleTurnFold: input.stableActions.onToggleTurnFold,
           onPressPreview: input.onPressPreview,
+          onPressVideo: input.onPressVideo,
           onPlaybackStart: input.onPlaybackStart,
           markdownLinkHandlers: input.markdownLinkHandlers,
           renderMarkdownImage: input.renderMarkdownImage,
@@ -5886,6 +5918,7 @@ function useThreadFeedRenderItem(
     hasOnCiteAssistantText: input.hasOnCiteAssistantText,
     onCancelPendingWorkRowCopy: input.onCancelPendingWorkRowCopy,
     onPressPreview: input.onPressPreview,
+    onPressVideo: input.onPressVideo,
     onPlaybackStart: input.onPlaybackStart,
     markdownLinkHandlers: input.markdownLinkHandlers,
     renderMarkdownImage: input.renderMarkdownImage,
@@ -6265,6 +6298,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     renderViewedImageTile,
     renderReasoning,
     onPressPreview,
+    onPressVideo,
     onInlinePlaybackStart,
     cancelPendingWorkRowCopy,
   } = useThreadMarkdownPresentation({
@@ -7325,6 +7359,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     hasOnCiteAssistantText: props.onCiteAssistantText !== undefined,
     onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
     onPressPreview,
+    onPressVideo,
     onPlaybackStart: onInlinePlaybackStart,
     markdownLinkHandlers,
     renderMarkdownImage,

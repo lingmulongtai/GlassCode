@@ -61,6 +61,14 @@ describe("AppSymbol.android SF Symbol coverage", () => {
       "yensign.circle",
       "iphone",
       "ipad",
+      "heart",
+      "repeat",
+      "arrow.2.squarepath",
+      "checkmark.seal.fill",
+      "forward.fill",
+      "aspectratio",
+      "rectangle.arrowtriangle.2.outward",
+      "rectangle.arrowtriangle.2.inward",
     ] as const;
 
     const missing = requiredSymbols.filter((symbol) => !mappedKeys.has(symbol));
