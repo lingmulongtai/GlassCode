@@ -244,6 +244,8 @@ jobs:
             src/lib/dismissKeyboard.test.ts \
             src/features/settings/settings-search.test.ts \
             src/components/ui/SearchField.test.tsx \
+            src/components/liquidGlassVideoControlsMath.test.ts \
+            src/features/threads/linkPreviewModel.test.ts \
             src/features/layout/workspace/WorkspaceTabPanes.android.test.tsx
 
       - name: Configure Android background push
