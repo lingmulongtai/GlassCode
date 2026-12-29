@@ -369,14 +369,27 @@ function ViewerPageSlot(props: {
       <Animated.View
         collapsable={false}
         style={[
-          { alignItems: "center", justifyContent: "center" },
+          {
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: viewportWidth,
+            height: viewportHeight,
+            alignItems: "center",
+            justifyContent: "center",
+          },
           isActive ? activeClipStyle : inactiveClipStyle,
         ]}
       >
         <Animated.View
           collapsable={false}
           style={[
-            { alignItems: "center", justifyContent: "center" },
+            {
+              width: contentWidth,
+              height: contentHeight,
+              alignItems: "center",
+              justifyContent: "center",
+            },
             isActive ? activeContentStyle : inactiveContentStyle,
           ]}
         >

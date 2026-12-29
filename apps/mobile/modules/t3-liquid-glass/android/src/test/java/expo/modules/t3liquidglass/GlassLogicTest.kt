@@ -2543,4 +2543,36 @@ class GlassLogicTest {
     val destAppBar = destScreen.attach(TransitionNode("destAppBar"))
     assertTrue(order(scopeDest, destAppBar) < 0)
   }
+
+  @Test
+  fun deactivatingRecordedBackdropScopeWhileAttachedInvalidatesView() {
+    assertTrue(
+      shouldInvalidateScopeAfterDeactivate(
+        isAttachedToWindow = true,
+        hadRecordedDisplayList = true,
+        discardedDisplayList = true,
+      ),
+    )
+    assertTrue(
+      shouldInvalidateScopeAfterDeactivate(
+        isAttachedToWindow = true,
+        hadRecordedDisplayList = false,
+        discardedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldInvalidateScopeAfterDeactivate(
+        isAttachedToWindow = false,
+        hadRecordedDisplayList = true,
+        discardedDisplayList = true,
+      ),
+    )
+    assertFalse(
+      shouldInvalidateScopeAfterDeactivate(
+        isAttachedToWindow = true,
+        hadRecordedDisplayList = false,
+        discardedDisplayList = false,
+      ),
+    )
+  }
 }

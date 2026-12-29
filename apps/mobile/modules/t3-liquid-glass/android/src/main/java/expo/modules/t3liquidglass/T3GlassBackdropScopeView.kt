@@ -72,6 +72,12 @@ internal fun shouldRetainDeferredDescendantDirtyAsUnrecorded(
   hasRecordedDisplayList: Boolean,
 ): Boolean = isAttachedToWindow && active && !hostsWebView && hasRecordedDisplayList
 
+internal fun shouldInvalidateScopeAfterDeactivate(
+  isAttachedToWindow: Boolean,
+  hadRecordedDisplayList: Boolean,
+  discardedDisplayList: Boolean,
+): Boolean = isAttachedToWindow && (hadRecordedDisplayList || discardedDisplayList)
+
 internal const val MAX_DESCENDANT_MOTION_SCAN_DEPTH = 4
 internal const val MAX_DESCENDANT_MOTION_SCAN_NODES = 24
 internal const val MAX_DESCENDANT_MOTION_FANOUT = 12
@@ -603,8 +609,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     set(value) {
       if (field == value) return
       field = value
+      val hadRecordedDisplayList = hasRecordedDisplayList
       hasRecordedDisplayList = false
-      syncScopeRegistration()
+      syncScopeRegistration(hadRecordedDisplayList)
     }
 
   var veilColor: Int = Color.TRANSPARENT
@@ -1903,7 +1910,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     }.getOrDefault(false)
   }
 
-  private fun syncScopeRegistration() {
+  private fun syncScopeRegistration(hadRecordedDisplayList: Boolean = hasRecordedDisplayList) {
     val shouldObserve = isAttachedToWindow && active
     if (shouldObserve) {
       webViewTracker.resetAndScan(this)
@@ -1935,8 +1942,24 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       descendantInvalidatePending = false
       hasDescendantMotionSignature = false
       lastDescendantMotionSignature = 0L
+      var discardedDisplayList = false
       if (!localRecording && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        contentNode?.discardDisplayList()
+        val node = contentNode
+        if (node != null && node.hasDisplayList()) {
+          node.discardDisplayList()
+          discardedDisplayList = true
+        }
+      }
+      // Discarding contentNode while attached leaves the cached View RenderNode drawing an
+      // empty child node; invalidate so the same frame falls back to super.dispatchDraw.
+      if (
+        shouldInvalidateScopeAfterDeactivate(
+          isAttachedToWindow = isAttachedToWindow,
+          hadRecordedDisplayList = hadRecordedDisplayList,
+          discardedDisplayList = discardedDisplayList,
+        )
+      ) {
+        invalidate()
       }
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
