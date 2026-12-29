@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  computeVideoDismissDragState,
   formatPlaybackRateLabel,
+  formatSignedSeekDelta,
   formatVideoRemainingTime,
   formatVideoTime,
   nextVideoPlaybackRate,
   resolveClampedSkipTarget,
   resolveDoubleTapZone,
+  resolveFineScrubSensitivity,
+  resolveFineScrubTargetSeconds,
   resolveScrubPillOffset,
   resolveScrubTimeSeconds,
   resolveVideoProgressFraction,
+  shouldDismissVideoVerticalDrag,
   VIDEO_PLAYBACK_RATES,
+  VIDEO_SPEED_PICKER_RATES,
 } from "./liquidGlassVideoControlsMath";
 
 describe("liquidGlassVideoControlsMath", () => {
@@ -142,6 +148,105 @@ describe("liquidGlassVideoControlsMath", () => {
       expect(resolveDoubleTapZone(196, 300)).toBe("forward");
       expect(resolveDoubleTapZone(290, 300)).toBe("forward");
       expect(resolveDoubleTapZone(10, 0)).toBe("center");
+    });
+  });
+
+  describe("VIDEO_SPEED_PICKER_RATES", () => {
+    it("lists ascending speed tray presets from 0.5x to 2x", () => {
+      expect(VIDEO_SPEED_PICKER_RATES).toEqual([0.5, 0.75, 1, 1.25, 1.5, 2]);
+    });
+  });
+
+  describe("formatSignedSeekDelta", () => {
+    it("formats positive, negative, zero, and non-finite seek deltas", () => {
+      expect(formatSignedSeekDelta(0)).toBe("+0:00");
+      expect(formatSignedSeekDelta(12.2)).toBe("+0:12");
+      expect(formatSignedSeekDelta(-75.4)).toBe("-1:15");
+      expect(formatSignedSeekDelta(Number.NaN)).toBe("+0:00");
+    });
+  });
+
+  describe("resolveFineScrubSensitivity", () => {
+    it("steps down scrubbing sensitivity as the finger lifts vertically", () => {
+      expect(resolveFineScrubSensitivity(0)).toBe(1);
+      expect(resolveFineScrubSensitivity(-41)).toBe(1);
+      expect(resolveFineScrubSensitivity(-42)).toBe(0.5);
+      expect(resolveFineScrubSensitivity(95)).toBe(0.5);
+      expect(resolveFineScrubSensitivity(-96)).toBe(0.25);
+      expect(resolveFineScrubSensitivity(Number.NaN)).toBe(1);
+    });
+  });
+
+  describe("resolveFineScrubTargetSeconds", () => {
+    it("scales horizontal drag deltas by sensitivity and clamps to duration", () => {
+      expect(
+        resolveFineScrubTargetSeconds({
+          baseTimeSeconds: 30,
+          deltaX: 50,
+          trackWidth: 200,
+          durationSeconds: 120,
+          sensitivity: 1,
+        }),
+      ).toBe(60);
+      expect(
+        resolveFineScrubTargetSeconds({
+          baseTimeSeconds: 30,
+          deltaX: 50,
+          trackWidth: 200,
+          durationSeconds: 120,
+          sensitivity: 0.5,
+        }),
+      ).toBe(45);
+      expect(
+        resolveFineScrubTargetSeconds({
+          baseTimeSeconds: 30,
+          deltaX: -100,
+          trackWidth: 200,
+          durationSeconds: 120,
+          sensitivity: 0.25,
+        }),
+      ).toBe(15);
+      expect(
+        resolveFineScrubTargetSeconds({
+          baseTimeSeconds: 115,
+          deltaX: 100,
+          trackWidth: 200,
+          durationSeconds: 120,
+          sensitivity: 1,
+        }),
+      ).toBe(120);
+      expect(
+        resolveFineScrubTargetSeconds({
+          baseTimeSeconds: 10,
+          deltaX: 20,
+          trackWidth: 0,
+          durationSeconds: 120,
+          sensitivity: 1,
+        }),
+      ).toBe(0);
+    });
+  });
+
+  describe("vertical dismiss drag math", () => {
+    it("reduces scale and backdrop opacity progressively during vertical drag", () => {
+      expect(computeVideoDismissDragState(0, 800)).toEqual({ scale: 1, backdropOpacity: 1 });
+      const mid = computeVideoDismissDragState(180, 800);
+      expect(mid.scale).toBeLessThan(1);
+      expect(mid.scale).toBeGreaterThan(0.82);
+      expect(mid.backdropOpacity).toBeLessThan(1);
+      expect(mid.backdropOpacity).toBeGreaterThan(0.22);
+      const max = computeVideoDismissDragState(600, 800);
+      expect(max.scale).toBeCloseTo(0.82, 5);
+      expect(max.backdropOpacity).toBeCloseTo(0.22, 5);
+    });
+
+    it("triggers dismiss on sufficient distance or directional flick velocity", () => {
+      expect(shouldDismissVideoVerticalDrag(120, 0)).toBe(true);
+      expect(shouldDismissVideoVerticalDrag(-120, 0)).toBe(true);
+      expect(shouldDismissVideoVerticalDrag(40, 900)).toBe(true);
+      expect(shouldDismissVideoVerticalDrag(40, -900)).toBe(false);
+      expect(shouldDismissVideoVerticalDrag(30, 300)).toBe(false);
+      expect(shouldDismissVideoVerticalDrag(10, 1200)).toBe(true);
     });
   });
 });

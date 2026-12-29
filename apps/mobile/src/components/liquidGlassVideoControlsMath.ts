@@ -1,8 +1,13 @@
 export const VIDEO_PLAYBACK_RATES = [1, 1.25, 1.5, 2, 0.5] as const;
+export const VIDEO_SPEED_PICKER_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export type VideoPlaybackRate = (typeof VIDEO_PLAYBACK_RATES)[number];
-
+export type VideoSpeedPickerRate = (typeof VIDEO_SPEED_PICKER_RATES)[number];
 export type VideoDoubleTapZone = "backward" | "center" | "forward";
+export type VideoFineScrubSensitivity = 1 | 0.5 | 0.25;
+
+export const VIDEO_DISMISS_DISTANCE = 115;
+export const VIDEO_DISMISS_VELOCITY = 850;
 
 function padTwoDigits(value: number): string {
   return value < 10 ? `0${String(value)}` : String(value);
@@ -26,6 +31,46 @@ export function formatVideoRemainingTime(currentSeconds: number, durationSeconds
     ? Math.min(safeDuration, Math.max(0, Math.floor(currentSeconds)))
     : 0;
   return `-${formatVideoTime(Math.max(0, safeDuration - safeCurrent))}`;
+}
+
+export function formatSignedSeekDelta(deltaSeconds: number): string {
+  if (!Number.isFinite(deltaSeconds)) return "+0:00";
+  const rounded = Math.round(deltaSeconds);
+  if (rounded === 0) return "+0:00";
+  const sign = rounded > 0 ? "+" : "-";
+  return `${sign}${formatVideoTime(Math.abs(rounded))}`;
+}
+
+export function resolveFineScrubSensitivity(verticalLiftPx: number): VideoFineScrubSensitivity {
+  "worklet";
+  if (!Number.isFinite(verticalLiftPx)) return 1;
+  const distance = Math.abs(verticalLiftPx);
+  if (distance >= 96) return 0.25;
+  if (distance >= 42) return 0.5;
+  return 1;
+}
+
+export function resolveFineScrubTargetSeconds(input: {
+  readonly baseTimeSeconds: number;
+  readonly deltaX: number;
+  readonly trackWidth: number;
+  readonly durationSeconds: number;
+  readonly sensitivity: VideoFineScrubSensitivity;
+}): number {
+  "worklet";
+  const { baseTimeSeconds, deltaX, trackWidth, durationSeconds, sensitivity } = input;
+  if (
+    !Number.isFinite(baseTimeSeconds) ||
+    !Number.isFinite(deltaX) ||
+    !Number.isFinite(trackWidth) ||
+    !Number.isFinite(durationSeconds) ||
+    trackWidth <= 0 ||
+    durationSeconds <= 0
+  ) {
+    return 0;
+  }
+  const deltaSeconds = (deltaX / trackWidth) * durationSeconds * sensitivity;
+  return Math.min(durationSeconds, Math.max(0, baseTimeSeconds + deltaSeconds));
 }
 
 export function resolveScrubTimeSeconds(
@@ -117,4 +162,26 @@ export function resolveDoubleTapZone(tapX: number, containerWidth: number): Vide
   if (fraction < 0.35) return "backward";
   if (fraction > 0.65) return "forward";
   return "center";
+}
+
+export function computeVideoDismissDragState(
+  translationY: number,
+  viewportHeight: number,
+): { readonly scale: number; readonly backdropOpacity: number } {
+  "worklet";
+  const denom = Math.max(viewportHeight * 0.45, 220);
+  const ratio = Math.min(1, Math.max(0, Math.abs(translationY) / denom));
+  return {
+    scale: 1 - ratio * 0.18,
+    backdropOpacity: 1 - ratio * 0.78,
+  };
+}
+
+export function shouldDismissVideoVerticalDrag(translationY: number, velocityY: number): boolean {
+  "worklet";
+  const distance = Math.abs(translationY);
+  if (distance >= VIDEO_DISMISS_DISTANCE) return true;
+  if (Math.abs(velocityY) < VIDEO_DISMISS_VELOCITY) return false;
+  if (distance < 24) return Math.abs(velocityY) >= VIDEO_DISMISS_VELOCITY * 1.35;
+  return (translationY > 0 && velocityY > 0) || (translationY < 0 && velocityY < 0);
 }

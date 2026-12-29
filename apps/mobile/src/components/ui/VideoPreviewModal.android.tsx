@@ -1,20 +1,28 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { videoMimeType } from "@t3tools/shared/video";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useLayoutEffect, useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Modal, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   Easing,
   ReduceMotion,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { scaleSpringConfig } from "../../lib/liquidGlass";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
+import {
+  computeVideoDismissDragState,
+  shouldDismissVideoVerticalDrag,
+} from "../liquidGlassVideoControlsMath";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
@@ -121,7 +129,15 @@ function LocalPreviewModal(props: {
 
 const HUD_SHOW_DURATION_MS = 180;
 const HUD_HIDE_DURATION_MS = 240;
+const CONTENT_FIT_BADGE_DURATION_MS = 1100;
 const HAIRLINE_WIDTH = StyleSheet.hairlineWidth || 1;
+const DISMISS_SPRING = {
+  damping: 30,
+  stiffness: 320,
+  mass: 0.88,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+} as const;
 
 function OpenVideoPreviewModal(props: {
   readonly name: string;
@@ -133,28 +149,49 @@ function OpenVideoPreviewModal(props: {
   const gt = useGT();
   const { playback } = props;
   const insets = useSafeAreaInsets();
+  const { height: viewportHeight } = useWindowDimensions();
+  const animationSpeed = useAppAnimationSpeed();
   const [controlsVisible, setControlsVisible] = useState(true);
   const [externalInteractionNonce, setExternalInteractionNonce] = useState(0);
+  const [contentFit, setContentFit] = useState<"contain" | "cover">("contain");
+  const [fitBadge, setFitBadge] = useState<"contain" | "cover" | null>(null);
+  const fitBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaActions = useMediaActions(playback.actionsSource, props.onRequestClose, {
     onAttachFile: props.onAttachFile,
   });
   const bumpHudInteraction = () => {
     setExternalInteractionNonce((value) => value + 1);
   };
-  const saveToLibrary = mediaActions.actions.find(({ id }) => id === "save-to-library");
   const effectiveControlsVisible =
     playback.uri === null || playback.unavailable ? true : controlsVisible;
   const hudProgressSv = useSharedValue(1);
+  const dismissX = useSharedValue(0);
+  const dismissY = useSharedValue(0);
+  const pinchHandledSv = useSharedValue(false);
+  const viewportHeightSv = useSharedValue(Math.max(1, viewportHeight));
+  const animationSpeedSv = useSharedValue(animationSpeed);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels chrome fade animation cleanly on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors viewport height and animation speed into UI-thread dismiss gesture
+  useLayoutEffect(() => {
+    viewportHeightSv.set(Math.max(1, viewportHeight));
+    animationSpeedSv.set(animationSpeed);
+  }, [animationSpeed, animationSpeedSv, viewportHeight, viewportHeightSv]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels chrome animations and fit badge timer cleanly on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(hudProgressSv);
+      cancelAnimation(dismissX);
+      cancelAnimation(dismissY);
+      if (fitBadgeTimerRef.current !== null) {
+        clearTimeout(fitBadgeTimerRef.current);
+        fitBadgeTimerRef.current = null;
+      }
     },
-    [hudProgressSv],
+    [dismissX, dismissY, hudProgressSv],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes fullscreen header and action pill fade with the video HUD
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes fullscreen header fade with the video HUD
   useEffect(() => {
     hudProgressSv.set(
       withTiming(effectiveControlsVisible ? 1 : 0, {
@@ -165,57 +202,185 @@ function OpenVideoPreviewModal(props: {
     );
   }, [effectiveControlsVisible, hudProgressSv]);
 
-  const topChromeStyle = useAnimatedStyle(() => ({
-    opacity: hudProgressSv.value,
-    transform: [{ translateY: (1 - hudProgressSv.value) * -6 }],
-  }));
+  const applyContentFit = useEffectEvent((nextFit: "contain" | "cover") => {
+    setContentFit((current) => {
+      if (current === nextFit) return current;
+      triggerGlassSegmentTick();
+      return nextFit;
+    });
+    setFitBadge(nextFit);
+    if (fitBadgeTimerRef.current !== null) {
+      clearTimeout(fitBadgeTimerRef.current);
+    }
+    fitBadgeTimerRef.current = setTimeout(() => {
+      fitBadgeTimerRef.current = null;
+      setFitBadge(null);
+    }, CONTENT_FIT_BADGE_DURATION_MS);
+  });
 
-  const bottomChromeStyle = useAnimatedStyle(() => ({
-    opacity: hudProgressSv.value,
-    transform: [{ translateY: (1 - hudProgressSv.value) * 6 }],
-  }));
+  const handleToggleContentFit = () => {
+    applyContentFit(contentFit === "contain" ? "cover" : "contain");
+  };
 
-  const bottomPillOffset = Math.max(insets.bottom, 12) + 8;
-  const videoControlsBottomInset = bottomPillOffset + 54;
+  const handleClose = useEffectEvent(props.onRequestClose);
+
+  const [stageGesture] = useState(() => {
+    const dismissPan = Gesture.Pan()
+      .activeOffsetY([-18, 18])
+      .failOffsetX([-20, 20])
+      .maxPointers(1)
+      .onUpdate((event) => {
+        "worklet";
+        dismissY.set(event.translationY);
+        dismissX.set(event.translationX * 0.35);
+      })
+      .onFinalize((event) => {
+        "worklet";
+        if (shouldDismissVideoVerticalDrag(dismissY.get(), event.velocityY)) {
+          runOnJS(handleClose)();
+          return;
+        }
+        const spring = scaleSpringConfig(DISMISS_SPRING, animationSpeedSv.get());
+        dismissX.set(withSpring(0, spring));
+        dismissY.set(withSpring(0, spring));
+      });
+
+    const pinchFit = Gesture.Pinch()
+      .onBegin(() => {
+        "worklet";
+        pinchHandledSv.set(false);
+      })
+      .onUpdate((event) => {
+        "worklet";
+        if (pinchHandledSv.get()) return;
+        if (event.scale >= 1.16) {
+          pinchHandledSv.set(true);
+          runOnJS(applyContentFit)("cover");
+        } else if (event.scale <= 0.86) {
+          pinchHandledSv.set(true);
+          runOnJS(applyContentFit)("contain");
+        }
+      });
+
+    return Gesture.Simultaneous(dismissPan, pinchFit);
+  });
+
+  const backdropStyle = useAnimatedStyle(() => {
+    const drag = computeVideoDismissDragState(dismissY.get(), viewportHeightSv.get());
+    return { opacity: drag.backdropOpacity };
+  });
+
+  const stageStyle = useAnimatedStyle(() => {
+    const drag = computeVideoDismissDragState(dismissY.get(), viewportHeightSv.get());
+    return {
+      transform: [
+        { translateX: dismissX.get() },
+        { translateY: dismissY.get() },
+        { scale: drag.scale },
+      ],
+    };
+  });
+
+  const topChromeStyle = useAnimatedStyle(() => {
+    const dragFade = Math.max(0, 1 - Math.abs(dismissY.get()) / 48);
+    return {
+      opacity: hudProgressSv.value * dragFade,
+      transform: [{ translateY: (1 - hudProgressSv.value) * -6 }],
+    };
+  });
+
+  const videoControlsBottomInset = Math.max(insets.bottom, 10);
 
   return (
     <Modal
       visible
+      transparent
       animationType="fade"
-      presentationStyle="fullScreen"
+      presentationStyle="overFullScreen"
       onRequestClose={props.onRequestClose}
       statusBarTranslucent
       navigationBarTranslucent
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <View collapsable={false} className="flex-1 bg-black">
-          {playback.uri === null && !playback.unavailable ? (
-            <View className="flex-1 items-center justify-center gap-3 px-6">
-              <AppActivityIndicator color="#ffffff" />
-              <AppText className="text-sm text-white">
-                <T>Loading video...</T>
-              </AppText>
+        <View collapsable={false} style={{ flex: 1 }}>
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, backdropStyle]}
+          />
+          <GestureDetector gesture={stageGesture}>
+            <Animated.View collapsable={false} style={[{ flex: 1 }, stageStyle]}>
+              {playback.uri === null && !playback.unavailable ? (
+                <View className="flex-1 items-center justify-center gap-3 px-6">
+                  <AppActivityIndicator color="#ffffff" />
+                  <AppText className="text-sm text-white">
+                    <T>Loading video...</T>
+                  </AppText>
+                </View>
+              ) : (
+                <MediaVideoPlayer
+                  uri={playback.uri}
+                  resolvePlaybackUri={playback.resolvePlaybackUri}
+                  name={props.name}
+                  thumbnailKey={props.thumbnailKey}
+                  unavailable={playback.unavailable}
+                  unavailableDetail={playback.unavailableDetail}
+                  paused={mediaActions.sharing}
+                  borderRadius={0}
+                  contentFit={contentFit}
+                  onToggleContentFit={handleToggleContentFit}
+                  controlsTopInset={insets.top + 60}
+                  controlsLeftInset={insets.left}
+                  controlsRightInset={insets.right}
+                  controlsBottomInset={videoControlsBottomInset}
+                  externalInteractionNonce={externalInteractionNonce}
+                  onControlsVisibilityChange={setControlsVisible}
+                  expanded
+                  autoPlay
+                />
+              )}
+            </Animated.View>
+          </GestureDetector>
+
+          {fitBadge !== null ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: insets.top + 64,
+                left: 0,
+                right: 0,
+                alignItems: "center",
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  borderRadius: 999,
+                  paddingHorizontal: 13,
+                  paddingVertical: 6,
+                  backgroundColor: "rgba(12, 16, 26, 0.78)",
+                  borderWidth: HAIRLINE_WIDTH,
+                  borderColor: "rgba(255, 255, 255, 0.26)",
+                }}
+              >
+                <SymbolView
+                  name={
+                    fitBadge === "cover"
+                      ? "rectangle.arrowtriangle.2.outward"
+                      : "rectangle.arrowtriangle.2.inward"
+                  }
+                  size={13}
+                  tintColor="#ffffff"
+                  type="monochrome"
+                />
+                <AppText className="font-t3-medium text-xs text-white">
+                  {fitBadge === "cover" ? gt`Fill screen` : gt`Fit to screen`}
+                </AppText>
+              </View>
             </View>
-          ) : (
-            <MediaVideoPlayer
-              uri={playback.uri}
-              resolvePlaybackUri={playback.resolvePlaybackUri}
-              name={props.name}
-              thumbnailKey={props.thumbnailKey}
-              unavailable={playback.unavailable}
-              unavailableDetail={playback.unavailableDetail}
-              paused={mediaActions.sharing}
-              borderRadius={0}
-              controlsTopInset={insets.top + 60}
-              controlsLeftInset={insets.left}
-              controlsRightInset={insets.right}
-              controlsBottomInset={videoControlsBottomInset}
-              externalInteractionNonce={externalInteractionNonce}
-              onControlsVisibilityChange={setControlsVisible}
-              expanded
-              autoPlay
-            />
-          )}
+          ) : null}
 
           <Animated.View
             collapsable={false}
@@ -243,148 +408,34 @@ function OpenVideoPreviewModal(props: {
             />
           </Animated.View>
 
-          <Animated.View
-            collapsable={false}
-            pointerEvents={effectiveControlsVisible ? "box-none" : "none"}
-            importantForAccessibility={effectiveControlsVisible ? "auto" : "no-hide-descendants"}
-            accessibilityElementsHidden={!effectiveControlsVisible}
-            onTouchStart={bumpHudInteraction}
-            style={[
-              bottomChromeStyle,
-              {
+          {playback.error ? (
+            <View
+              pointerEvents="none"
+              style={{
                 position: "absolute",
                 left: 16 + insets.left,
                 right: 16 + insets.right,
-                bottom: bottomPillOffset,
+                bottom: videoControlsBottomInset + 96,
                 alignItems: "center",
-                gap: 8,
-              },
-            ]}
-          >
-            {playback.error ? (
+              }}
+            >
               <View
                 style={{
                   maxWidth: "100%",
                   borderRadius: 999,
                   paddingHorizontal: 14,
                   paddingVertical: 6,
-                  backgroundColor: "rgba(18, 22, 34, 0.72)",
+                  backgroundColor: "rgba(18, 22, 34, 0.8)",
                   borderWidth: HAIRLINE_WIDTH,
-                  borderColor: "rgba(255, 255, 255, 0.2)",
+                  borderColor: "rgba(255, 255, 255, 0.22)",
                 }}
               >
                 <AppText accessibilityRole="alert" className="text-center text-xs text-white">
                   {playback.error}
                 </AppText>
               </View>
-            ) : null}
-
-            {saveToLibrary ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={saveToLibrary.title}
-                accessibilityState={{
-                  disabled: playback.uri === null || Boolean(saveToLibrary.disabled),
-                  busy: mediaActions.saving,
-                }}
-                disabled={playback.uri === null || saveToLibrary.disabled}
-                onPressIn={() => {
-                  bumpHudInteraction();
-                  triggerGlassSegmentTick();
-                }}
-                onPress={() => {
-                  bumpHudInteraction();
-                  saveToLibrary.run();
-                }}
-                className="active:opacity-80"
-                style={{
-                  minHeight: 40,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  paddingHorizontal: 18,
-                  paddingVertical: 9,
-                  borderRadius: 999,
-                  backgroundColor: "rgba(18, 22, 34, 0.64)",
-                  borderWidth: HAIRLINE_WIDTH,
-                  borderColor: "rgba(255, 255, 255, 0.22)",
-                  elevation: 4,
-                  shadowColor: "#000000",
-                  shadowOpacity: 0.28,
-                  shadowRadius: 10,
-                  shadowOffset: { width: 0, height: 4 },
-                  opacity: playback.uri === null || saveToLibrary.disabled ? 0.5 : 1,
-                }}
-              >
-                {mediaActions.saving ? (
-                  <AppActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <SymbolView
-                    name={mediaActions.saved ? "checkmark" : "tray.and.arrow.down"}
-                    size={16}
-                    tintColor="#ffffff"
-                    type="monochrome"
-                  />
-                )}
-                <AppText numberOfLines={1} className="font-t3-medium text-sm text-white">
-                  {saveToLibrary.title}
-                </AppText>
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Save or share video`}
-                accessibilityState={{
-                  disabled: playback.uri === null || mediaActions.sharing,
-                  busy: mediaActions.sharing,
-                }}
-                disabled={playback.uri === null || mediaActions.sharing}
-                onPressIn={() => {
-                  bumpHudInteraction();
-                  triggerGlassSegmentTick();
-                }}
-                onPress={() => {
-                  bumpHudInteraction();
-                  mediaActions.share();
-                }}
-                className="active:opacity-80"
-                style={{
-                  minHeight: 40,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  paddingHorizontal: 18,
-                  paddingVertical: 9,
-                  borderRadius: 999,
-                  backgroundColor: "rgba(18, 22, 34, 0.64)",
-                  borderWidth: HAIRLINE_WIDTH,
-                  borderColor: "rgba(255, 255, 255, 0.22)",
-                  elevation: 4,
-                  shadowColor: "#000000",
-                  shadowOpacity: 0.28,
-                  shadowRadius: 10,
-                  shadowOffset: { width: 0, height: 4 },
-                  opacity: playback.uri === null || mediaActions.sharing ? 0.5 : 1,
-                }}
-              >
-                {mediaActions.sharing ? (
-                  <AppActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <SymbolView
-                    name="square.and.arrow.up"
-                    size={16}
-                    tintColor="#ffffff"
-                    type="monochrome"
-                  />
-                )}
-                <AppText numberOfLines={1} className="font-t3-medium text-sm text-white">
-                  {mediaActions.sharing ? gt`Opening share sheet...` : gt`Save or share video`}
-                </AppText>
-              </Pressable>
-            )}
-          </Animated.View>
+            </View>
+          ) : null}
         </View>
       </GestureHandlerRootView>
     </Modal>

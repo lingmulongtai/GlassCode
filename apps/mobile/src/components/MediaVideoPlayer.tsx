@@ -57,6 +57,8 @@ function LoadedMediaVideo(props: {
   readonly paused: boolean;
   readonly visible: boolean;
   readonly expanded?: boolean;
+  readonly contentFit?: "contain" | "cover";
+  readonly onToggleContentFit?: () => void;
   readonly controlsTopInset?: number;
   readonly controlsLeftInset?: number;
   readonly controlsRightInset?: number;
@@ -73,6 +75,7 @@ function LoadedMediaVideo(props: {
   const [ended, setEnded] = useState(false);
   const [inlineFullscreen, setInlineFullscreen] = useState(false);
   const [fullscreenHudVisible, setFullscreenHudVisible] = useState(true);
+  const [fullscreenContentFit, setFullscreenContentFit] = useState<"contain" | "cover">("contain");
   if (inlineFullscreen && (!props.visible || !isFocused)) {
     setInlineFullscreen(false);
   }
@@ -179,11 +182,16 @@ function LoadedMediaVideo(props: {
 
   const enterInlineFullscreen = () => {
     setFullscreenHudVisible(true);
+    setFullscreenContentFit("contain");
     setInlineFullscreen(true);
   };
 
   const exitInlineFullscreen = () => {
     setInlineFullscreen(false);
+  };
+
+  const toggleInlineFullscreenContentFit = () => {
+    setFullscreenContentFit((current) => (current === "contain" ? "cover" : "contain"));
   };
 
   const statusOverlay = hasError ? (
@@ -223,6 +231,7 @@ function LoadedMediaVideo(props: {
           <AndroidFullscreenModal
             visible
             closeButtonVisible={hasError || fullscreenHudVisible}
+            onPinchContentFit={setFullscreenContentFit}
             onRequestClose={exitInlineFullscreen}
           >
             {(modalInsets) => (
@@ -232,7 +241,7 @@ function LoadedMediaVideo(props: {
                   style={{ width: "100%", height: "100%" }}
                   surfaceType="textureView"
                   nativeControls={false}
-                  contentFit="contain"
+                  contentFit={fullscreenContentFit}
                   fullscreenOptions={{ enable: false }}
                   allowsPictureInPicture={false}
                 />
@@ -243,6 +252,7 @@ function LoadedMediaVideo(props: {
                     isBuffering={isBuffering}
                     ended={ended}
                     compact={false}
+                    contentFit={fullscreenContentFit}
                     topInset={modalInsets.top + 60}
                     leftInset={modalInsets.left}
                     rightInset={modalInsets.right}
@@ -250,6 +260,7 @@ function LoadedMediaVideo(props: {
                     onPlayPausePress={handlePlayPausePress}
                     onReplayPress={handleReplayPress}
                     onSeek={handleSeek}
+                    onToggleContentFit={toggleInlineFullscreenContentFit}
                     onExitFullscreen={exitInlineFullscreen}
                     onControlsVisibilityChange={setFullscreenHudVisible}
                   />
@@ -266,7 +277,7 @@ function LoadedMediaVideo(props: {
             style={{ width: "100%", height: "100%" }}
             surfaceType="textureView"
             nativeControls={!useAndroidLiquidGlass}
-            contentFit="contain"
+            contentFit={props.contentFit ?? "contain"}
             fullscreenOptions={{ enable: !useAndroidLiquidGlass }}
             onFullscreenEnter={onFullscreenEnter}
             onFullscreenExit={onFullscreenExit}
@@ -279,6 +290,7 @@ function LoadedMediaVideo(props: {
               isBuffering={isBuffering}
               ended={ended}
               compact={!props.expanded}
+              contentFit={props.contentFit}
               topInset={props.controlsTopInset}
               leftInset={props.controlsLeftInset}
               rightInset={props.controlsRightInset}
@@ -287,6 +299,7 @@ function LoadedMediaVideo(props: {
               onPlayPausePress={handlePlayPausePress}
               onReplayPress={handleReplayPress}
               onSeek={handleSeek}
+              onToggleContentFit={props.onToggleContentFit}
               onRequestFullscreen={!props.expanded ? enterInlineFullscreen : undefined}
               onControlsVisibilityChange={props.onControlsVisibilityChange}
             />
@@ -316,6 +329,8 @@ interface MediaVideoPlayerProps {
   readonly actionsSource?: MediaActionsSource;
   readonly hideMoreActions?: boolean;
   readonly borderRadius?: number;
+  readonly contentFit?: "contain" | "cover";
+  readonly onToggleContentFit?: () => void;
   readonly controlsTopInset?: number;
   readonly controlsLeftInset?: number;
   readonly controlsRightInset?: number;
@@ -522,7 +537,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const frame = (
     <View
       collapsable={false}
-      className={cn("overflow-hidden rounded-[10px]", (!loneFrame || playbackUri) && "bg-black")}
+      className={cn("overflow-hidden rounded-2xl", (!loneFrame || playbackUri) && "bg-black")}
       style={[
         props.expanded
           ? { flex: 1 }
@@ -540,6 +555,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
           expanded={props.expanded}
+          contentFit={props.contentFit}
+          onToggleContentFit={props.onToggleContentFit}
           controlsTopInset={props.controlsTopInset}
           controlsLeftInset={props.controlsLeftInset}
           controlsRightInset={props.controlsRightInset}
@@ -577,6 +594,10 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
                   source={props.thumbnailVisible === false ? null : props.uri}
                   contentFit="contain"
                 />
+                <View
+                  pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(6, 9, 16, 0.22)" }]}
+                />
               </View>
             ) : null}
             {props.unavailable ? (
@@ -587,12 +608,17 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               <View
                 className="size-14 items-center justify-center rounded-full"
                 style={{
-                  backgroundColor: "rgba(16, 20, 32, 0.58)",
+                  backgroundColor: "rgba(14, 18, 28, 0.64)",
                   borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.28)",
+                  borderColor: "rgba(255, 255, 255, 0.34)",
+                  shadowColor: "#000000",
+                  shadowOpacity: 0.35,
+                  shadowRadius: 12,
+                  shadowOffset: { width: 0, height: 4 },
+                  elevation: 6,
                 }}
               >
-                <View style={{ marginLeft: 2 }}>
+                <View style={{ marginLeft: 3 }}>
                   <SymbolView name="play.fill" size={24} tintColor="#ffffff" type="monochrome" />
                 </View>
               </View>
@@ -603,9 +629,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               <View
                 className="absolute right-2.5 bottom-2.5 max-w-[75%] rounded-full px-2.5 py-1"
                 style={{
-                  backgroundColor: "rgba(16, 20, 32, 0.62)",
-                  borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.22)",
+                  backgroundColor: "rgba(12, 16, 26, 0.68)",
+                  borderWidth: StyleSheet.hairlineWidth || 1,
+                  borderColor: "rgba(255, 255, 255, 0.24)",
                 }}
               >
                 <AppText className="font-t3-medium text-right text-xs text-white" numberOfLines={1}>
@@ -620,7 +646,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
         <View
           pointerEvents="none"
           className="absolute inset-0 border border-border"
-          style={{ borderRadius: props.borderRadius }}
+          style={{ borderRadius: props.borderRadius ?? 16 }}
         />
       ) : null}
     </View>
