@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
+import { extractPreviewableUrls } from "./linkPreviewModel";
 import { MessageLinkPreviews } from "./MessageLinkPreviews";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -2907,6 +2908,15 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
+      <MessageLinkPreviews
+        text={shownMarkdown}
+        streaming={message.streaming}
+        variant="assistant"
+        align="start"
+        maxWidth={props.markdownContentWidth}
+        onPressPreview={props.onPressPreview}
+        onPressVideo={props.onPressVideo}
+      />
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
@@ -2926,14 +2936,6 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           />
         </MarkdownImageAvailableWidthContext>
       ) : null}
-      <MessageLinkPreviews
-        text={shownMarkdown}
-        streaming={message.streaming}
-        align="start"
-        maxWidth={props.markdownContentWidth}
-        onPressPreview={props.onPressPreview}
-        onPressVideo={props.onPressVideo}
-      />
       <MessageAttachmentList
         attachments={attachments}
         environmentId={props.environmentId}
@@ -3553,6 +3555,10 @@ function renderFeedEntry(
         !renderedText.trim() &&
         visibleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null) &&
         pendingBubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+      const hasLinkPreview =
+        bubbleBodyVisible &&
+        renderedText.trim().length > 0 &&
+        extractPreviewableUrls(renderedText, 1).length > 0;
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
@@ -3627,7 +3633,7 @@ function renderFeedEntry(
                   ? null
                   : hasReviewCommentContext
                     ? { width: props.reviewCommentBubbleWidth }
-                    : hasWideBlock || foldExpanded
+                    : hasWideBlock || foldExpanded || hasLinkPreview
                       ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
                       : null),
               }}
@@ -3726,6 +3732,14 @@ function renderFeedEntry(
                       })}
                     </View>
                   ) : null}
+                  {hasLinkPreview ? (
+                    <MessageLinkPreviews
+                      text={renderedText}
+                      variant="user-bubble"
+                      onPressPreview={props.onPressPreview}
+                      onPressVideo={props.onPressVideo}
+                    />
+                  ) : null}
                   {renderedText.trim().length > 0 ? (
                     <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
                       <CollapsibleUserMessageBody
@@ -3764,15 +3778,6 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
-          {bubbleBodyVisible && renderedText.trim().length > 0 ? (
-            <MessageLinkPreviews
-              text={renderedText}
-              align="end"
-              maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-              onPressPreview={props.onPressPreview}
-              onPressVideo={props.onPressVideo}
-            />
-          ) : null}
           {modelSwitchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">

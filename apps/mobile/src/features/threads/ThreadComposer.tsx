@@ -146,6 +146,8 @@ import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
+import { extractPreviewableUrls } from "./linkPreviewModel";
+import { ComposerLinkPreviewCard } from "./MessageLinkPreviews";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
@@ -335,6 +337,15 @@ const threadComposerShellDraftAtom = Atom.family((draftKey: string) =>
         sameComposerShellDraft(a, b) && a.attachments === b.attachments && a.context === b.context,
     ),
   ),
+);
+
+// Projects draft text to only the first previewable URL so normal keystrokes never re-render ThreadComposer.
+const threadComposerPreviewUrlAtom = Atom.family((draftKey: string) =>
+  Atom.make((get): string | null => {
+    const text = get(composerDraftsAtom)[draftKey]?.text ?? "";
+    if (!text.includes("http")) return null;
+    return extractPreviewableUrls(text, 1)[0]?.originalUrl ?? null;
+  }),
 );
 
 const ANDROID_COMPOSER_GRADIENT_DARK_STYLE = {
@@ -1458,6 +1469,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const shellDraft = useAtomValue(threadComposerShellDraftAtom(composerDraftKey));
+  const draftPreviewUrl = useAtomValue(threadComposerPreviewUrlAtom(composerDraftKey));
+  const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string | null>(null);
+  const [emptyPreviewUrl, setEmptyPreviewUrl] = useState<string | null>(null);
+  if (draftPreviewUrl === null && (dismissedPreviewUrl !== null || emptyPreviewUrl !== null)) {
+    setDismissedPreviewUrl(null);
+    setEmptyPreviewUrl(null);
+  }
   const draftAttachments = shellDraft.attachments;
   const draftContext = shellDraft.context;
   const queuedEdit = props.queuedEdit ?? null;
@@ -2161,9 +2179,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       job.phase === "error",
   );
   const showDictationLiveDraft = isVoiceInputPresented && !voiceInput.rawAudio;
+  const activeComposerPreviewUrl =
+    !isVoiceInputPresented &&
+    queuedEdit === null &&
+    draftPreviewUrl !== null &&
+    draftPreviewUrl !== dismissedPreviewUrl &&
+    draftPreviewUrl !== emptyPreviewUrl
+      ? draftPreviewUrl
+      : null;
   const hasActiveTopAccessory =
     dictationErrorText !== null ||
     hasBackgroundVoiceJobs ||
+    activeComposerPreviewUrl !== null ||
     showAttachmentStrip ||
     showDictationLiveDraft ||
     attachmentBlockReason !== null;
@@ -3124,6 +3151,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onDismiss={voiceInput.dismissJob}
                   />
                   {dictationError}
+                  {activeComposerPreviewUrl !== null ? (
+                    <ComposerLinkPreviewCard
+                      url={activeComposerPreviewUrl}
+                      onDismiss={() => setDismissedPreviewUrl(activeComposerPreviewUrl)}
+                      onEmpty={(url) => setEmptyPreviewUrl(url)}
+                    />
+                  ) : null}
                   {showAttachmentStrip ? editingAttachments : null}
                   {showDictationLiveDraft ? (
                     <ThreadComposerDictationLiveDraftSlot
@@ -3162,6 +3196,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 onDismiss={voiceInput.dismissJob}
               />
               {dictationError}
+              {activeComposerPreviewUrl !== null ? (
+                <ComposerLinkPreviewCard
+                  url={activeComposerPreviewUrl}
+                  onDismiss={() => setDismissedPreviewUrl(activeComposerPreviewUrl)}
+                  onEmpty={(url) => setEmptyPreviewUrl(url)}
+                />
+              ) : null}
               {showAttachmentStrip ? editingAttachments : null}
               {showDictationLiveDraft ? (
                 <ThreadComposerDictationLiveDraftSlot
