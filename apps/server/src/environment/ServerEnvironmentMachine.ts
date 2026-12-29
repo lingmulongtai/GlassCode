@@ -148,6 +148,39 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
+export function machineKindFromWindowsProbe(raw: string): EnvironmentMachineKind | null {
+  const [chassisLine, pcSystemTypeLine, manufacturer, model] = raw.split(/\r?\n/);
+  if (namesVirtualMachine(manufacturer ?? null, model ?? null)) {
+    return "cloud";
+  }
+  const chassisTypes = (chassisLine ?? "")
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  for (const chassisType of chassisTypes) {
+    const kind = DMI_CHASSIS_KINDS[chassisType];
+    if (kind !== undefined) return kind;
+  }
+  const pcSystemType = pcSystemTypeLine?.trim();
+  if (pcSystemType === "2" || pcSystemType === "8") return "laptop";
+  if (pcSystemType === "4" || pcSystemType === "5" || pcSystemType === "7") return "server";
+  if (pcSystemType === "1" || pcSystemType === "3" || pcSystemType === "6") return "desktop";
+  return null;
+}
+
+const detectWindowsMachineKind = Effect.fn("detectWindowsMachineKind")(function* () {
+  const output = yield* runProbe({
+    command: "powershell.exe",
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$e=Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue | Select-Object -First 1; $c=Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1; Write-Output (($e.ChassisTypes -join ',')); Write-Output $c.PCSystemType; Write-Output $c.Manufacturer; Write-Output $c.Model",
+    ],
+  });
+  return output === null ? null : machineKindFromWindowsProbe(output);
+});
+
 /**
  * Whether this is a Linux virtual machine. Unlike the machine kind, no setting overrides it, because
  * it decides what the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
@@ -189,6 +222,8 @@ export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnviron
         return yield* detectDarwinMachineKind();
       case "linux":
         return yield* detectLinuxMachineKind();
+      case "win32":
+        return yield* detectWindowsMachineKind();
       default:
         return null;
     }
