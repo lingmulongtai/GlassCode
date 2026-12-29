@@ -20,11 +20,14 @@ export const DEVICE_HARDWARE_ICON_IDS = [
   "macStudio",
   "macMini",
   "imac",
+  "proArtP16",
   "windowsLaptop",
   "windowsDesktop",
   "linuxServer",
   "iphone",
+  "galaxyS25Ultra",
   "androidPhone",
+  "galaxyTabS11Ultra",
   "tablet",
 ] as const;
 
@@ -53,70 +56,162 @@ export function sanitizeEnvironmentDeviceIcons(
   return count > 0 ? result : {};
 }
 
+function isGalaxyTabUltraHint(hint: string): boolean {
+  return (
+    /\bsm-x9[1-4][06][a-z0-9]?\b/.test(hint) ||
+    /\bgts(?:9|10|11)u(?:wifi|5g)?\b/.test(hint) ||
+    /tab\s*s(?:9|10|11|12)\s*ultra/.test(hint) ||
+    /tab\s*s11\b/.test(hint) ||
+    /\bs(?:10|11)\s*u(?:ltra)?\b/.test(hint) ||
+    /galaxy\s*tab.*ultra/.test(hint)
+  );
+}
+
+function isGalaxySUltraHint(hint: string): boolean {
+  return (
+    /\bsm-s9[1-5]8[a-z0-9]?\b/.test(hint) ||
+    /galaxy\s*s2[2-6]\s*ultra/.test(hint) ||
+    /\bs2[2-6]\s*ultra\b/.test(hint) ||
+    /\bs2[2-6]u\b/.test(hint) ||
+    /\b(?:pa3q|e3q|dm3q)\b/.test(hint)
+  );
+}
+
+function isProArtLaptopHint(hint: string): boolean {
+  return (
+    /pro\s*art/.test(hint) ||
+    /\bh7606[a-z0-9]?\b/.test(hint) ||
+    /\bhn7306[a-z0-9]?\b/.test(hint) ||
+    /\bht5306[a-z0-9]?\b/.test(hint) ||
+    /\bpx13\b/.test(hint) ||
+    /\bpz13\b/.test(hint) ||
+    /(?:^|[^0-9])p16(?:\b|$)/.test(hint)
+  );
+}
+
+function isWindowsLaptopHint(hint: string): boolean {
+  return /laptop|notebook|zephyrus|\bg14\b|\bg16\b|thinkpad|surface|blade|\bxps\b|zenbook|vivobook|legion|\bgram\b|spectre|envy|yoga|ideapad|precision|latitude|elitebook|framework|rog\s*flow|strix|tuf\s*gaming/.test(
+    hint,
+  );
+}
+
+function isMacStudioHint(hint: string): boolean {
+  return /mac\s*studio|\bstudio\b/.test(hint);
+}
+
+function isMacMiniHint(hint: string): boolean {
+  return /mac\s*mini|macmini|\bmini\b/.test(hint);
+}
+
+function isImacHint(hint: string): boolean {
+  return /\bimac\b/.test(hint);
+}
+
+function isMacBookHint(hint: string): boolean {
+  return /macbook|mac\s*air|(?:^|[^0-9])mbp\b|(?:^|[^0-9])mba\b/.test(hint);
+}
+
 export function resolveDeviceHardwareIcon(input: {
   readonly override?: DeviceHardwareIconId | null;
   readonly isLocalMobileHost?: boolean;
   readonly mobileHostDeviceKind?: "phone" | "tablet";
   readonly mobilePlatformOs?: string;
+  readonly deviceModelName?: string | null;
+  readonly deviceModelId?: string | null;
+  readonly deviceDesignName?: string | null;
+  readonly deviceBrand?: string | null;
+  readonly deviceManufacturer?: string | null;
   readonly serverConfig?: Pick<ServerConfig, "environment" | "settings"> | null;
   readonly environmentLabel?: string;
 }): ResolvedDeviceHardwareIconId {
   if (input.override && input.override !== "auto") {
     return input.override;
   }
+
+  const hint = [
+    input.deviceModelName,
+    input.deviceModelId,
+    input.deviceDesignName,
+    input.deviceBrand,
+    input.deviceManufacturer,
+    input.environmentLabel,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ")
+    .toLowerCase();
+
   if (input.isLocalMobileHost) {
+    if (input.mobilePlatformOs === "ios") {
+      return input.mobileHostDeviceKind === "tablet" ? "tablet" : "iphone";
+    }
+    if (isGalaxyTabUltraHint(hint)) return "galaxyTabS11Ultra";
     if (input.mobileHostDeviceKind === "tablet") return "tablet";
-    return input.mobilePlatformOs === "ios" ? "iphone" : "androidPhone";
+    if (isGalaxySUltraHint(hint)) return "galaxyS25Ultra";
+    return "androidPhone";
   }
 
-  const label = (input.environmentLabel ?? "").toLowerCase();
   const os = input.serverConfig?.environment.platform.os;
   const machine = input.serverConfig ? resolveEnvironmentMachineKind(input.serverConfig) : null;
+
+  // Match distinct flagship product families before generic desktop/phone fallbacks.
+  if (os !== "ios" && os !== "darwin") {
+    if (isGalaxyTabUltraHint(hint)) return "galaxyTabS11Ultra";
+    if (isGalaxySUltraHint(hint)) return "galaxyS25Ultra";
+  }
+  if ((os === "windows" || os === undefined || os === "unknown") && isProArtLaptopHint(hint)) {
+    return "proArtP16";
+  }
 
   if (machine === "mac-studio") return "macStudio";
   if (machine === "mac-mini") return "macMini";
   if (machine === "tablet") return "tablet";
   if (machine === "phone") {
-    return os === "ios" || /iphone/.test(label) ? "iphone" : "androidPhone";
+    return os === "ios" || /iphone/.test(hint) ? "iphone" : "androidPhone";
   }
   if (machine === "laptop") {
-    if (os === "darwin" || /\bmacbook\b|\bmbp\b|mac\s*air/.test(label)) return "macbook";
+    if (os === "darwin" || isMacBookHint(hint)) return "macbook";
+    if (isProArtLaptopHint(hint)) return "proArtP16";
     return "windowsLaptop";
   }
   if (machine === "desktop") {
     if (os === "darwin") {
-      if (/\bimac\b/.test(label)) return "imac";
+      if (isMacMiniHint(hint)) return "macMini";
+      if (isImacHint(hint)) return "imac";
+      if (isMacBookHint(hint)) return "macbook";
       return "macStudio";
+    }
+    if (os === "windows" && isWindowsLaptopHint(hint)) {
+      return "windowsLaptop";
     }
     return "windowsDesktop";
   }
   if (machine === "linux" || machine === "server" || machine === "cloud") {
     if (os === "darwin") {
-      if (/studio/.test(label)) return "macStudio";
-      if (/mini/.test(label)) return "macMini";
-      if (/imac/.test(label)) return "imac";
+      if (isMacStudioHint(hint)) return "macStudio";
+      if (isMacMiniHint(hint)) return "macMini";
+      if (isImacHint(hint)) return "imac";
       return "macbook";
     }
     if (os === "windows") {
-      if (/laptop|book|g14|zephyrus|thinkpad|surface|blade|xps/.test(label)) {
-        return "windowsLaptop";
-      }
+      if (isProArtLaptopHint(hint)) return "proArtP16";
+      if (isWindowsLaptopHint(hint)) return "windowsLaptop";
       return "windowsDesktop";
     }
     return "linuxServer";
   }
 
-  if (/mac\s*studio|\bstudio\b/.test(label)) return "macStudio";
-  if (/mac\s*mini|\bmini\b/.test(label)) return "macMini";
-  if (/\bimac\b/.test(label)) return "imac";
-  if (/macbook|\bmbp\b|\bmac\b/.test(label)) return "macbook";
-  if (/ipad|\btablet\b/.test(label)) return "tablet";
-  if (/iphone/.test(label)) return "iphone";
-  if (/pixel|galaxy|android|phone/.test(label)) return "androidPhone";
-  if (/g14|zephyrus|thinkpad|laptop|surface|notebook|blade|xps/.test(label)) {
-    return "windowsLaptop";
-  }
-  if (/\bwin|windows|\bpc\b|desktop|workstation/.test(label)) return "windowsDesktop";
+  if (isMacStudioHint(hint)) return "macStudio";
+  if (isMacMiniHint(hint)) return "macMini";
+  if (isImacHint(hint)) return "imac";
+  if (isMacBookHint(hint) || /\bmac\b/.test(hint)) return "macbook";
+  if (isGalaxyTabUltraHint(hint)) return "galaxyTabS11Ultra";
+  if (/ipad|\btablet\b/.test(hint)) return "tablet";
+  if (/iphone/.test(hint)) return "iphone";
+  if (isGalaxySUltraHint(hint)) return "galaxyS25Ultra";
+  if (/pixel|galaxy|android|phone/.test(hint)) return "androidPhone";
+  if (isProArtLaptopHint(hint)) return "proArtP16";
+  if (isWindowsLaptopHint(hint)) return "windowsLaptop";
+  if (/\bwin|windows|\bpc\b|desktop|workstation/.test(hint)) return "windowsDesktop";
   return "linuxServer";
 }
 

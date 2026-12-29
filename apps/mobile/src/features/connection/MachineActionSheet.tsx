@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
+import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
@@ -145,16 +146,19 @@ function HardwareIconPicker(props: {
   const gt = useGT();
   const labels: Readonly<Record<DeviceHardwareIconId, string>> = {
     auto: gt`Auto`,
-    macbook: gt`MacBook`,
+    macbook: gt`MacBook Pro`,
     macStudio: gt`Mac Studio`,
     macMini: gt`Mac mini`,
     imac: gt`iMac`,
+    proArtP16: gt`ProArt P16`,
     windowsLaptop: gt`Win Laptop`,
     windowsDesktop: gt`Desktop PC`,
     linuxServer: gt`Server`,
     iphone: gt`iPhone`,
+    galaxyS25Ultra: gt`S25 Ultra`,
     androidPhone: gt`Android`,
-    tablet: gt`Tablet`,
+    galaxyTabS11Ultra: gt`Tab S11 Ultra`,
+    tablet: gt`iPad / Tablet`,
   };
 
   return (
@@ -203,7 +207,7 @@ function HardwareIconPicker(props: {
                 />
               </View>
             ) : (
-              <DeviceHardwareIllustration kind={iconId} size={36} connected isDark={props.isDark} />
+              <DeviceHardwareIllustration kind={iconId} size={42} connected isDark={props.isDark} />
             )}
             <Text
               className={cn(
@@ -376,6 +380,12 @@ function ThisDeviceSheetContent(props: {
     isLocalMobileHost: true,
     mobileHostDeviceKind: host.config.deviceKind,
     mobilePlatformOs: Platform.OS,
+    deviceModelName: Device.modelName,
+    deviceModelId: Device.modelId,
+    deviceDesignName: Device.designName,
+    deviceBrand: Device.brand,
+    deviceManufacturer: Device.manufacturer,
+    environmentLabel: host.config.deviceName,
   });
 
   return (
@@ -392,7 +402,7 @@ function ThisDeviceSheetContent(props: {
         <View className="flex-row items-center gap-4 px-4 py-4">
           <DeviceHardwareIllustration
             kind={hardwareKind}
-            size={76}
+            size={84}
             connected={host.config.enabled}
             isDark={isDark}
           />
@@ -584,7 +594,7 @@ function RemoteMachineSheetContent(props: {
         <View className="flex-row items-center gap-4 px-4 py-4">
           <DeviceHardwareIllustration
             kind={hardwareKind}
-            size={78}
+            size={84}
             connected={connected}
             isDark={isDark}
           />

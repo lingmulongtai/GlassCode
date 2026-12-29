@@ -61,6 +61,9 @@ describe("machineFleetModel", () => {
     expect(isEnvironmentsViewMode("cards")).toBe(false);
 
     expect(isDeviceHardwareIconId("macStudio")).toBe(true);
+    expect(isDeviceHardwareIconId("proArtP16")).toBe(true);
+    expect(isDeviceHardwareIconId("galaxyS25Ultra")).toBe(true);
+    expect(isDeviceHardwareIconId("galaxyTabS11Ultra")).toBe(true);
     expect(isDeviceHardwareIconId("invalid")).toBe(false);
 
     expect(
@@ -158,6 +161,93 @@ describe("machineFleetModel", () => {
         environmentLabel: "Mac mini M4",
       }),
     ).toBe("macMini");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("windows", "desktop"),
+        environmentLabel: "ASUS ProArt P16",
+      }),
+    ).toBe("proArtP16");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("windows", "desktop"),
+        environmentLabel: "Studio-P16",
+      }),
+    ).toBe("proArtP16");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("windows", "desktop"),
+        environmentLabel: "Creator H7606",
+      }),
+    ).toBe("proArtP16");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("windows", "desktop"),
+        environmentLabel: "ThinkPad X1",
+      }),
+    ).toBe("windowsLaptop");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("darwin", "desktop"),
+        environmentLabel: "Dev-MBP",
+      }),
+    ).toBe("macbook");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        isLocalMobileHost: true,
+        mobileHostDeviceKind: "phone",
+        mobilePlatformOs: "android",
+        deviceModelName: "SM-S938Q",
+        deviceManufacturer: "samsung",
+      }),
+    ).toBe("galaxyS25Ultra");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        isLocalMobileHost: true,
+        mobileHostDeviceKind: "phone",
+        mobilePlatformOs: "android",
+        environmentLabel: "S25U",
+      }),
+    ).toBe("galaxyS25Ultra");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        isLocalMobileHost: true,
+        mobileHostDeviceKind: "tablet",
+        mobilePlatformOs: "android",
+        deviceModelName: "SM-X930",
+        deviceManufacturer: "samsung",
+      }),
+    ).toBe("galaxyTabS11Ultra");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        isLocalMobileHost: true,
+        mobileHostDeviceKind: "tablet",
+        mobilePlatformOs: "android",
+        environmentLabel: "Galaxy Tab S11 Ultra",
+      }),
+    ).toBe("galaxyTabS11Ultra");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("android", "tablet"),
+        environmentLabel: "SM-X936B",
+      }),
+    ).toBe("galaxyTabS11Ultra");
+
+    expect(
+      resolveDeviceHardwareIcon({
+        serverConfig: makeServerConfig("android", "phone"),
+        environmentLabel: "Galaxy S25 Ultra",
+      }),
+    ).toBe("galaxyS25Ultra");
   });
 
   it("summarizes route priorities and reorders Tailscale vs Local cleanly", () => {

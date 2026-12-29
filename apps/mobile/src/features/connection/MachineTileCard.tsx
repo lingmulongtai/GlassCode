@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
+import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, View } from "react-native";
@@ -163,10 +164,10 @@ export function RemoteMachineTileCard(props: {
           )}
         </View>
 
-        <View className="items-center justify-center py-1">
+        <View className="items-center justify-center py-0.5">
           <DeviceHardwareIllustration
             kind={hardwareKind}
-            size={82}
+            size={92}
             connected={connected}
             isDark={isDark}
           />
@@ -306,6 +307,12 @@ export function ThisDeviceTileCard(props: {
     isLocalMobileHost: true,
     mobileHostDeviceKind: host.config.deviceKind,
     mobilePlatformOs: Platform.OS,
+    deviceModelName: Device.modelName,
+    deviceModelId: Device.modelId,
+    deviceDesignName: Device.designName,
+    deviceBrand: Device.brand,
+    deviceManufacturer: Device.manufacturer,
+    environmentLabel: host.config.deviceName,
   });
 
   const subtitle = enabled
@@ -363,10 +370,10 @@ export function ThisDeviceTileCard(props: {
           </View>
         </View>
 
-        <View className="items-center justify-center py-1">
+        <View className="items-center justify-center py-0.5">
           <DeviceHardwareIllustration
             kind={hardwareKind}
-            size={82}
+            size={92}
             connected={enabled}
             isDark={isDark}
           />
