@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.87": [
+    "- **WhatsApp-Style Composer Link Preview**: Shows a compact horizontal link preview (76x76 thumbnail with video play badge, title, 1-line summary, domain, and dismiss `x` button) nestled inside the top of the composer as you paste or type a URL, warming the LRU cache so sent messages display instantaneously.",
+    "- **Compact Above-Message Previews & Clear Sender Ownership**: Redesigns website and YouTube embeds into sleek horizontal cards, tightens X/Instagram embed heights, moves previews **above** message text, and embeds user-sent previews cleanly inside the top of the user's colored message bubble while AI previews stay left-aligned in Liquid Glass.",
+    "- **Dead-Center Video Transport Controls Fix**: Pins the play/pause and +/-10s orbs (and double-tap skip badges) to the exact geometric center `(50%, 50%)` of the video frame with compact inline dock geometry so controls never jump upward when playback starts.",
+  ].join("\n"),
   "2.4.86": [
     "- **Rich Liquid Glass Link Previews in Chat**: Automatically renders native Liquid Glass embed cards for **X (Twitter)** (expandable post text, 1-4 photo lightbox gallery, direct in-app video/GIF playback, quote tweets, and engagement metrics), **Instagram** (signature magenta avatar ring, Reels/Posts/Profiles, carousel photos, and in-app video playback), **YouTube** / Shorts, and general OpenGraph websites with 1-tap Copy Link and Open actions.",
     "- **Overhauled Cinema Video Player HUD & Gestures**: Replaces the boxed player controls with open cinema gradients and adds press-and-hold **2x speed boost**, double-tap **+/-10s** stacked seeking on both inline and fullscreen video, a morphing tactile scrubber with vertical **0.5x / 0.25x fine scrubbing** and live seek-delta pill, a 1-tap **Speed Picker Tray** (`0.5x`-`2x`), **Loop** toggle, **Fit / Fill** screen toggle with pinch-to-fill, and smooth **swipe-down-to-dismiss**.",
@@ -121,6 +126,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.87": [
+    "- **チャット入力中の WhatsApp 風リンクプレビュー**: URL を貼る／入力すると、入力欄の内側上部にコンパクトな横型プレビュー（左サムネイル＋動画再生アイコン・タイトル・1行要約・ドメイン・右上の `×` 閉じるボタン）をリアルタイム表示します。送信時はキャッシュから遅延ゼロでそのまま表示されます。",
+    "- **プレビューのコンパクト化＆上側配置・送信者の明確化**: 一般サイト・YouTube のカードを横型コンパクトデザインへスリム化し、X / Instagram カードの高さも引き締めました。さらにプレビューをテキストの**上側**へ移動し、自分が送ったリンクはユーザーバブル内側上部に一体化して表示することで、AI の返信とひと目で区別できるようにしました。",
+    "- **動画再生開始時のボタン中央ズレを修正**: 再生/一時停止や `±10秒` ボタン・ダブルタップ演出を動画フレームの完全中央（50%, 50%）へ固定し、再生を始めた瞬間にボタン群が上方向へズレる不具合を解消しました。",
+  ].join("\n"),
   "2.4.86": [
     "- **チャット内のリッチリンクプレビュー（X / Instagram / YouTube / 一般Web）**: チャットに貼られた URL から Liquid Glass 埋め込みカードを自動表示します。**X (Twitter)** は本文展開・1〜4枚画像ギャラリー・動画/GIFのアプリ内直接再生・引用ポスト・各種メトリクスに対応し、**Instagram** はマゼンタリング付きアバター・リール/投稿/プロフィール・カルーセル画像＆動画再生に対応。**YouTube** や一般サイトの OpenGraph プレビューもリンクコピー＆外部オープン付きで表示します。",
     "- **動画プレイヤーの UI/UX をシネマ仕様に全面刷新**: 重たい箱型コントロールを廃して開放感のある上下グラデーション HUD へ刷新し、画面**長押しで 2 倍速再生**、左右**ダブルタップで ±10 秒連続シーク**、指を上に持ち上げて微調整できる**精密シーク（0.5× / 0.25×）＆移動量ピル**、1タップ**速度ピッカートレイ（0.5×〜2×）**、**ループ再生**、**ピンチ拡大による Fit/Fill 切替**、そして**上下スワイプで閉じる**ジェスチャーを追加しました。",

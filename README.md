@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.86)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.87)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **WhatsApp-Style Composer Link Preview, Compact Above-Message Cards & Dead-Center Video Controls (`v2.4.87`)**: Adds a live WhatsApp-style horizontal link preview banner inside the top of the composer pill when typing or pasting URLs (with video play overlay, 3-line summary, and 1-tap dismiss); shrinks website and YouTube cards into compact horizontal previews, tightens X/Instagram card proportions, and places previews **above** message text (embedded inside the top of the user's colored bubble vs left-aligned Liquid Glass for AI replies so sender ownership is unmistakable); and fixes Android video transport orbs jumping off-center when playback starts.
 - **Rich Link Embed Previews & Overhauled Cinema Video Player (`v2.4.86`)**: Renders Liquid Glass link preview cards inside chat for **X (Twitter)** (expandable posts, 1-4 photo gallery lightbox, direct in-app video/GIF playback, quote tweets, and metrics), **Instagram** (magenta avatar ring, reels/posts/profiles, carousel photos and in-app video playback), **YouTube**, and general OpenGraph websites; overhauls the mobile video player with open cinema gradients, press-and-hold **2x speed boost**, double-tap **+/-10s** stacking seek, morphing tactile scrubber with vertical **0.5x / 0.25x fine scrubbing**, 1-tap **speed picker tray**, **loop** toggle, **pinch-to-fill** (`contain` / `cover`), and smooth **swipe-down-to-dismiss**.
 - **Front-Facing Device Portraits, Android Image Swipe Flash Fix & Bilingual Release Notes (`v2.4.85`)**: Replaces flat Machine tile SVGs with crisp 0-degree front-elevation transparent studio product photos (including **MacBook Pro**, **Mac mini**, **ASUS ProArt P16**, **Galaxy S25 Ultra**, and **Galaxy Tab S11 Ultra**) with `expo-device` and Windows SMBIOS chassis detection; fixes Android image viewer swipe flashes back to chat by invalidating `T3GlassBackdropScopeView` on display-list discard; and adds automatic Japanese / English release notes matching the app language setting across bundled and GitHub Releases changelogs.
 - **Team Mode & Agent Board on Official T3 Code Servers (`v2.4.84`)**: Automatically falls back to client-side orchestration over standard Orchestration V2 RPCs (`launchThread`, `dispatchCommand`, `getThreadProjection`, `run.interrupt`) whenever a connected server does not expose `agentBoard.command`, with local persistence on mobile (`expo-file-system`) and web (`localStorage`), safe restart recovery, Hermes-safe title truncation, start-snapshot race protection, and Web Agent Board `archivedAt: null` project visibility fix.
@@ -301,7 +302,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.86.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.87.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
