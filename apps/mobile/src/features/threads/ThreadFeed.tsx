@@ -22,6 +22,12 @@ import {
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
+import { extractNoteDraftFromMarkdown, splitStudyBlocks } from "../study/studyBlocks";
+import { StudyModeFeedContext } from "../study/studyFeedContext";
+import { StudyBlockPendingCard } from "../study/StudyInteractiveCards";
+import { StudyInteractiveBlockView } from "../study/StudyInteractiveCardsExtra";
+import { stripStudyModeDirective } from "../study/studyPrompts";
+import { StudyMessageActionRow } from "../study/StudyStudioComponents";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -2306,6 +2312,7 @@ function AssistantMarkdownBlocks(props: {
     | undefined;
 }) {
   const m = useMessages();
+  const studyFeed = use(StudyModeFeedContext);
   const { blocks, definitions } = useMemo(() => {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
@@ -2349,33 +2356,61 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
-      const markdownProps = {
-        markdown: renderCodexInlineDirectivesAsMarkdown(
-          withReferenceDefinitions(segment.markdown, definitions),
-        ),
-        skills: props.skills,
-        models: props.models,
-        textStyle: props.markdownStyles.nativeTextStyle,
-        onCopyThought: props.onCopyThought,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
-        ...props.linkHandlers,
-        renderImage: props.renderImage,
-      };
-      return props.readAloud ? (
-        <ReadAloudMarkdownText
-          key={`markdown:${offset}`}
-          {...markdownProps}
-          streaming={props.streaming}
-          readAloud={props.readAloud}
-        />
-      ) : (
-        <MarkdownStreamingContext key={`markdown:${offset}`} value={props.streaming ?? false}>
-          <SelectableMarkdownText {...markdownProps} />
-        </MarkdownStreamingContext>
-      );
+      const studySegments = splitStudyBlocks(segment.markdown, { streaming: props.streaming });
+      return studySegments.map((studySegment, studyIdx) => {
+        const subOffset = offset + studySegment.sourceOffset;
+        if (studySegment.kind === "study-pending") {
+          return (
+            <StudyBlockPendingCard
+              key={`study-pending:${subOffset}:${studyIdx}`}
+              blockKind={studySegment.blockKind}
+            />
+          );
+        }
+        if (studySegment.kind === "study-block") {
+          return (
+            <StudyInteractiveBlockView
+              key={`study-block:${studySegment.blockId}:${subOffset}`}
+              block={studySegment.block}
+              blockId={studySegment.blockId}
+              threadKey={studyFeed?.threadKey ?? null}
+              onSaveNote={studyFeed?.onSaveNote}
+              onSendStudyPrompt={studyFeed?.onSendStudyPrompt}
+            />
+          );
+        }
+        if (studySegment.markdown.trim().length === 0) return null;
+        const markdownProps = {
+          markdown: renderCodexInlineDirectivesAsMarkdown(
+            withReferenceDefinitions(studySegment.markdown, definitions),
+          ),
+          skills: props.skills,
+          models: props.models,
+          textStyle: props.markdownStyles.nativeTextStyle,
+          onCopyThought: props.onCopyThought,
+          onCiteText: props.onCiteText
+            ? (text: string) =>
+                props.onCiteText?.(
+                  text,
+                  `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}:${studyIdx}`,
+                )
+            : undefined,
+          ...props.linkHandlers,
+          renderImage: props.renderImage,
+        };
+        return props.readAloud ? (
+          <ReadAloudMarkdownText
+            key={`markdown:${subOffset}`}
+            {...markdownProps}
+            streaming={props.streaming}
+            readAloud={props.readAloud}
+          />
+        ) : (
+          <MarkdownStreamingContext key={`markdown:${subOffset}`} value={props.streaming ?? false}>
+            <SelectableMarkdownText {...markdownProps} />
+          </MarkdownStreamingContext>
+        );
+      });
     });
   });
 }
@@ -2883,6 +2918,7 @@ type AssistantMessageRowProps = {
 const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMessageRowProps) {
   const m = useMessages();
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
+  const studyFeed = use(StudyModeFeedContext);
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2978,6 +3014,23 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
           />
         </View>
+      ) : null}
+      {showAssistantMeta && studyFeed?.enabled && renderedText.trim().length > 0 ? (
+        <StudyMessageActionRow
+          messageId={String(message.id)}
+          saved={studyFeed.savedMessageIds.has(String(message.id))}
+          disabled={studyFeed.busy}
+          onCreateQuiz={() => studyFeed.onRunMessageAction("quiz", renderedText)}
+          onCreateFlashcards={() => studyFeed.onRunMessageAction("flashcards", renderedText)}
+          onCreateLesson={() => studyFeed.onRunMessageAction("lesson", renderedText)}
+          onSaveNote={() => {
+            const draft = extractNoteDraftFromMarkdown(renderedText);
+            studyFeed.onSaveNote({
+              ...draft,
+              sourceMessageId: String(message.id),
+            });
+          }}
+        />
       ) : null}
     </Animated.View>
   );
@@ -3377,11 +3430,13 @@ function renderFeedEntry(
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
     const renderedText = isUser
-      ? withoutVoiceReferences(
-          presentation.text,
-          message.context,
-          attachments.length > 0 ? attachments : pendingAttachments,
-        )
+      ? stripStudyModeDirective(
+          withoutVoiceReferences(
+            presentation.text,
+            message.context,
+            attachments.length > 0 ? attachments : pendingAttachments,
+          ),
+        ).visibleText
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.

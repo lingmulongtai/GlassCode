@@ -221,6 +221,13 @@ import {
   type ThreadContextSnippet,
 } from "../agent-board/threadTeamMode";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
+import { dispatchThreadDraftToOutbox } from "../../state/thread-draft-dispatch";
+import { StudyModeFeedContext, type StudyModeFeedContextValue } from "../study/studyFeedContext";
+import type { StudyStudioAction, ThreadChatMode } from "../study/studyMode.types";
+import { buildStudyStudioActionPrompt, wrapStudyModePrompt } from "../study/studyPrompts";
+import { computeThreadStudyStats, studyStore, useThreadStudyState } from "../study/studyStore";
+import { ThreadStudyStudioBar } from "../study/StudyStudioComponents";
+import { StudyStudioSheet } from "../study/StudyStudioSheet";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
@@ -387,6 +394,8 @@ export interface ThreadDetailScreenProps {
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
     readonly placeholder?: string;
+    readonly chatMode?: ThreadChatMode;
+    readonly onSelectChatMode?: ((mode: ThreadChatMode) => void) | undefined;
     readonly onSelectModel?: (option: ModelOption) => void;
     readonly onUpdateModelOptions?: (
       options: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -2362,11 +2371,16 @@ function ThreadDetailBody(
     readonly enabled: boolean;
   } | null>(null);
   const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
+  const [studyStudioSheetOpen, setStudyStudioSheetOpen] = useState(false);
+  const locale = useLocale();
   const manualTeamMode =
     manualTeamModeState !== null && manualTeamModeState.key === selectedThreadKey
       ? manualTeamModeState.enabled
       : null;
   const canUseTeamMode = !props.draftMode && !isProviderSubagent;
+  const canUseStudyMode = !props.draftMode && !isProviderSubagent;
+  const studyState = useThreadStudyState(canUseStudyMode ? selectedThreadKey : null);
+  const studyStats = useMemo(() => computeThreadStudyStats(studyState), [studyState]);
   const teamBoardEnv = useAgentBoardEnvironmentData({
     environmentId: canUseTeamMode && showContent ? props.environmentId : null,
     active: canUseTeamMode && showContent,
@@ -2377,15 +2391,118 @@ function ThreadDetailBody(
     : null;
   const teamModeActive =
     canUseTeamMode &&
+    !studyState.enabled &&
     (manualTeamMode ??
       (linkedBoard !== null &&
         (linkedBoard.status === "running" || linkedBoard.status === "paused")));
-  const handleToggleTeamMode = () => {
-    setManualTeamModeState({
-      key: selectedThreadKey,
-      enabled: !teamModeActive,
+  const studyModeActive = canUseStudyMode && studyState.enabled && !teamModeActive;
+  const activeChatMode: ThreadChatMode = props.draftMode
+    ? (props.draftMode.chatMode ?? "standard")
+    : teamModeActive
+      ? "team"
+      : studyModeActive
+        ? "study"
+        : "standard";
+  const handleSelectChatMode = (nextMode: ThreadChatMode) => {
+    if (props.draftMode) {
+      props.draftMode.onSelectChatMode?.(nextMode);
+      return;
+    }
+    if (nextMode === "team") {
+      void studyStore.setEnabled(selectedThreadKey, false);
+      setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+      return;
+    }
+    if (nextMode === "study") {
+      setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+      void studyStore.setEnabled(selectedThreadKey, true);
+      return;
+    }
+    setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+    void studyStore.setEnabled(selectedThreadKey, false);
+  };
+  const sendStudyPromptDirectly = (rawPrompt: string) => {
+    if (props.draftMode || isProviderSubagent) return;
+    if (props.connectionStateLabel !== "connected") {
+      Dialog.alert(gt`Machine offline`, gt`Connect to this machine to run Study Studio actions.`);
+      return;
+    }
+    if (!props.canOperateThread) {
+      Dialog.alert(
+        gt`Permission required`,
+        gt`This connection cannot send messages in this thread.`,
+      );
+      return;
+    }
+    const draft =
+      props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
+    const wrapped = wrapStudyModePrompt(rawPrompt, {
+      style: studyState.style,
+      level: studyState.level,
+    });
+    dispatchThreadDraftToOutbox({
+      threadKey: selectedThreadKey,
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+      text: wrapped,
+      restoreText: rawPrompt,
+      attachments: [],
+      context: undefined,
+      modelSelection: draft?.modelSelection ?? props.selectedThread.modelSelection,
+      runtimeMode: draft?.runtimeMode ?? props.selectedThread.runtimeMode,
+      followUpDispatchMode: props.activeThreadBusy ? "queue" : null,
+      freshContext: false,
+      compactBeforeSend: false,
+      clearDraft: false,
+      resolve: messages,
     });
   };
+  const handleRunStudyStudioAction = (action: StudyStudioAction, focusSnippet?: string) => {
+    const prompt = buildStudyStudioActionPrompt({
+      action,
+      locale,
+      focusSnippet,
+      weakSpots: studyStats.weakSpotLabels,
+    });
+    sendStudyPromptDirectly(prompt);
+  };
+  const savedStudyNoteMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const note of studyState.notes) {
+      if (note.sourceMessageId) ids.add(note.sourceMessageId);
+    }
+    return ids;
+  }, [studyState.notes]);
+  const studyFeedContextValue = useMemo<StudyModeFeedContextValue>(
+    () => ({
+      enabled: studyModeActive,
+      threadKey: canUseStudyMode ? selectedThreadKey : null,
+      busy: props.activeThreadBusy,
+      savedMessageIds: savedStudyNoteMessageIds,
+      onSaveNote: (note) => {
+        if (!canUseStudyMode) return;
+        void studyStore.addNote(selectedThreadKey, note);
+      },
+      onSendStudyPrompt: sendStudyPromptDirectly,
+      onRunMessageAction: (action, messageText) => {
+        handleRunStudyStudioAction(action, messageText);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      studyModeActive,
+      canUseStudyMode,
+      selectedThreadKey,
+      props.activeThreadBusy,
+      savedStudyNoteMessageIds,
+      studyState.style,
+      studyState.level,
+      locale,
+      studyStats.weakSpotLabels,
+      props.connectionStateLabel,
+      props.canOperateThread,
+    ],
+  );
   const handleTeamBoardAction = async (
     action: Parameters<typeof teamBoardEnv.send>[0],
     errorTitle: string,
@@ -2971,7 +3088,9 @@ function ThreadDetailBody(
     pendingHandoff: props.pendingHandoff,
     statusLines,
     footer:
-      props.missingWorkspace || (canUseTeamMode && (linkedBoard !== null || teamModeActive)) ? (
+      props.missingWorkspace ||
+      studyModeActive ||
+      (canUseTeamMode && (linkedBoard !== null || teamModeActive)) ? (
         <>
           {props.missingWorkspace ? (
             <MissingWorkspaceCard
@@ -2979,7 +3098,22 @@ function ThreadDetailBody(
               workspace={props.missingWorkspace}
             />
           ) : null}
-          {canUseTeamMode && (linkedBoard !== null || teamModeActive) ? (
+          {studyModeActive ? (
+            <ThreadStudyStudioBar
+              state={studyState}
+              busy={props.activeThreadBusy}
+              onSelectStyle={(style) =>
+                void studyStore.updateSettings(selectedThreadKey, { style })
+              }
+              onSelectLevel={(level) =>
+                void studyStore.updateSettings(selectedThreadKey, { level })
+              }
+              onRunStudioAction={(action) => handleRunStudyStudioAction(action)}
+              onOpenStudioSheet={() => setStudyStudioSheetOpen(true)}
+              onExitStudyMode={() => handleSelectChatMode("standard")}
+            />
+          ) : null}
+          {canUseTeamMode && !studyModeActive && (linkedBoard !== null || teamModeActive) ? (
             <ThreadInlineTeamBoard
               environmentId={props.environmentId}
               board={linkedBoard}
@@ -3539,7 +3673,9 @@ function ThreadDetailBody(
                             (linkedBoard.status === "running" || linkedBoard.status === "paused")
                             ? gt`Interject or @mention an agent…`
                             : gt`Message the team to start group chat…`
-                          : gt`Ask anything`
+                          : studyModeActive
+                            ? gt`Ask a question, upload notes, or explore a concept…`
+                            : gt`Ask anything`
                   }
                   contentMaxWidth={contentMaxWidth}
                   draftControls={props.draftMode?.controls(draftViewportHeight)}
@@ -3556,11 +3692,13 @@ function ThreadDetailBody(
                       }
                     : {})}
                   offersSideChat={props.offersSideChat && canRunThreadCommand}
-                  {...(canUseTeamMode
+                  {...(canUseTeamMode || props.draftMode?.onSelectChatMode
                     ? {
-                        teamModeActive,
+                        chatMode: activeChatMode,
+                        teamModeAvailable: true,
                         teamModeRunning: linkedBoard?.status === "running",
-                        onToggleTeamMode: handleToggleTeamMode,
+                        studyNotesCount: studyStats.notesCount,
+                        onSelectChatMode: handleSelectChatMode,
                       }
                     : {})}
                   serverConfig={props.serverConfig}
@@ -3673,14 +3811,16 @@ function ThreadDetailBody(
               <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
                 <ColumnWidth width={columnWidth}>
                   <McpServerIconsProvider environmentId={props.environmentId}>
-                    {props.selectedThreadFeed !== undefined ? (
-                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                    ) : (
-                      <ThreadTimelineFeed
-                        {...feedProps}
-                        pendingCreationMessage={props.pendingCreationMessage ?? null}
-                      />
-                    )}
+                    <StudyModeFeedContext value={studyFeedContextValue}>
+                      {props.selectedThreadFeed !== undefined ? (
+                        <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                      ) : (
+                        <ThreadTimelineFeed
+                          {...feedProps}
+                          pendingCreationMessage={props.pendingCreationMessage ?? null}
+                        />
+                      )}
+                    </StudyModeFeedContext>
                   </McpServerIconsProvider>
                 </ColumnWidth>
               </WorkspaceMutationIdProvider>
@@ -3806,6 +3946,16 @@ function ThreadDetailBody(
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
           {...(!canClearGoal ? { onStopPursuingGoal: () => void stopPursuingGoal() } : {})}
+        />
+      ) : null}
+      {canUseStudyMode ? (
+        <StudyStudioSheet
+          open={studyStudioSheetOpen}
+          threadKey={selectedThreadKey}
+          state={studyState}
+          onClose={() => setStudyStudioSheetOpen(false)}
+          onAskFromStudio={(prompt) => sendStudyPromptDirectly(prompt)}
+          onStartWeakSpotsReview={() => handleRunStudyStudioAction("weak_spots")}
         />
       ) : null}
     </View>

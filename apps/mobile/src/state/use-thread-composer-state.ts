@@ -178,6 +178,8 @@ import {
 } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { studyStore } from "../features/study/studyStore";
+import { wrapStudyModePrompt } from "../features/study/studyPrompts";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -1120,11 +1122,17 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+    const studyState = studyStore.getThreadState(threadKey);
+    const outgoingText =
+      studyState.enabled && text.length > 0 && !text.startsWith("/")
+        ? wrapStudyModePrompt(text, { style: studyState.style, level: studyState.level })
+        : text;
     const { messageId } = dispatchThreadDraftToOutbox({
       threadKey,
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
-      text,
+      text: outgoingText,
+      restoreText: text,
       attachments,
       context: draft.context,
       modelSelection,

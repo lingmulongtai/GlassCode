@@ -71,6 +71,8 @@ export function dispatchThreadDraftToOutbox(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly text: string;
+  /** Optional un-wrapped draft text restored if outbox enqueue fails. */
+  readonly restoreText?: string;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly context: QueuedThreadMessage["context"];
   readonly modelSelection: ModelSelection;
@@ -124,7 +126,8 @@ export function dispatchThreadDraftToOutbox(input: {
     if (input.freshContext) setFreshSessionPending(input.threadKey, false);
   }
   const keptFullHistory =
-    input.keptFullHistory ?? appAtomRegistry.get(fullHistoryThreadKeysAtom)[input.threadKey] === true;
+    input.keptFullHistory ??
+    appAtomRegistry.get(fullHistoryThreadKeysAtom)[input.threadKey] === true;
   const settled = enqueuePromise.then(
     () => {
       // A toggle made while this send was in flight belongs to the next message.
@@ -139,7 +142,7 @@ export function dispatchThreadDraftToOutbox(input: {
     (error: unknown) => {
       // Restore with uncapped append; capped merge could drop attachments added during the failed write.
       void mergeComposerDraftContent(input.threadKey, {
-        text: input.text,
+        text: input.restoreText ?? input.text,
         context: input.context,
         attachments: [],
       });

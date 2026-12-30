@@ -134,6 +134,22 @@ import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import { ThreadTeamModeSetupStrip } from "../agent-board/ThreadInlineTeamBoard";
 import { buildQuickTeamBoardConfig, buildThreadTeamTitle } from "../agent-board/threadTeamMode";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
+import {
+  DEFAULT_STUDY_LEVEL,
+  DEFAULT_STUDY_STYLE,
+  type StudyLevel,
+  type StudyStyle,
+  type ThreadChatMode,
+} from "../study/studyMode.types";
+import { wrapStudyModePrompt } from "../study/studyPrompts";
+import { studyStore } from "../study/studyStore";
+import { StudyModeSetupStrip } from "../study/StudyStudioComponents";
+import {
+  threadModeIcon,
+  ThreadModePickerSheet,
+  useThreadModeLabel,
+  useThreadModeShortLabel,
+} from "../study/ThreadModeSwitcher";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import {
@@ -267,8 +283,11 @@ export function NewTaskDraftScreen(props: {
   const safeInsets = useSafeAreaInsets();
   const barInset = useBarInset();
   const [fallbackComposerHeight, setFallbackComposerHeight] = useState<number | null>(null);
-  const [teamModeEnabled, setTeamModeEnabled] = useState(false);
+  const [chatMode, setChatMode] = useState<ThreadChatMode>("standard");
+  const [modePickerOpen, setModePickerOpen] = useState(false);
   const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
+  const [studyStyle, setStudyStyle] = useState<StudyStyle>(DEFAULT_STUDY_STYLE);
+  const [studyLevel, setStudyLevel] = useState<StudyLevel>(DEFAULT_STUDY_LEVEL);
   const isMountedRef = useRef(true);
   const isFocusedRef = useRef(isFocused);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and focus so detached voice sends avoid navigating after leaving the draft screen
@@ -344,13 +363,20 @@ export function NewTaskDraftScreen(props: {
   const createThreadCmd = useAtomCommand(threadEnvironment.create, {
     reportFailure: false,
   });
-  const effectiveTeamMode = teamModeEnabled && !flow.isTemporaryChatDraft;
+  const effectiveChatMode: ThreadChatMode = flow.isTemporaryChatDraft ? "standard" : chatMode;
+  const effectiveTeamMode = effectiveChatMode === "team";
+  const effectiveStudyMode = effectiveChatMode === "study";
+  const activeModeLabel = useThreadModeLabel(effectiveChatMode);
+  const activeModeShortLabel = useThreadModeShortLabel(effectiveChatMode);
   const teamBoardEnv = useAgentBoardEnvironmentData({
     environmentId: effectiveTeamMode ? (selectedProject?.environmentId ?? null) : null,
     active: effectiveTeamMode && isFocused,
   });
-  const toggleTeamMode = () => {
-    setTeamModeEnabled((current) => !current);
+  const openModePicker = () => {
+    setModePickerOpen(true);
+  };
+  const exitSpecialMode = () => {
+    setChatMode("standard");
   };
   const retryProjectClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
     reportFailure: false,
@@ -969,11 +995,31 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    const studyDraftOverride =
+      effectiveStudyMode && draftKey !== null
+        ? (() => {
+            const currentDraft = getComposerDraftSnapshot(draftKey);
+            const trimmed = trimMessageText(currentDraft.text);
+            if (trimmed.length === 0 || trimmed.startsWith("/")) return undefined;
+            return {
+              ...currentDraft,
+              text: wrapStudyModePrompt(trimmed, { style: studyStyle, level: studyLevel }),
+            };
+          })()
+        : undefined;
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
+      ...(studyDraftOverride ? { draftOverride: studyDraftOverride } : {}),
     });
     if (!message) {
       return null;
+    }
+    if (effectiveStudyMode) {
+      void studyStore.setEnabled(
+        `${String(message.environmentId)}:${String(message.threadId)}`,
+        true,
+        { style: studyStyle, level: studyLevel },
+      );
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
@@ -1614,13 +1660,13 @@ export function NewTaskDraftScreen(props: {
           showChevron={false}
         />
         <ComposerInlineControl
-          accessibilityLabel={gt`Team mode`}
+          accessibilityLabel={gt`Switch chat mode: ${{ mode: activeModeLabel }}`}
           disabled={isComposerInteractionLocked}
-          icon="bubble.left.and.bubble.right"
-          label={gt`Team mode`}
-          onPress={toggleTeamMode}
-          selected={effectiveTeamMode}
-          showChevron={false}
+          icon={threadModeIcon(effectiveChatMode)}
+          label={activeModeLabel}
+          onPress={openModePicker}
+          selected={effectiveChatMode !== "standard"}
+          showChevron
         />
       </View>
       {effectiveTeamMode ? (
@@ -1637,7 +1683,17 @@ export function NewTaskDraftScreen(props: {
                 }),
               )
             }
-            onDismiss={toggleTeamMode}
+            onDismiss={exitSpecialMode}
+          />
+        </View>
+      ) : effectiveStudyMode ? (
+        <View className="mt-2 w-full max-w-[440px]">
+          <StudyModeSetupStrip
+            style={studyStyle}
+            level={studyLevel}
+            onSelectStyle={setStudyStyle}
+            onSelectLevel={setStudyLevel}
+            onDismiss={exitSpecialMode}
           />
         </View>
       ) : null}
@@ -1686,13 +1742,13 @@ export function NewTaskDraftScreen(props: {
           showChevron={false}
         />
         <ComposerInlineControl
-          accessibilityLabel={gt`Team mode`}
+          accessibilityLabel={gt`Switch chat mode: ${{ mode: activeModeLabel }}`}
           disabled={isComposerInteractionLocked}
-          icon="bubble.left.and.bubble.right"
-          label={gt`Team mode`}
-          onPress={toggleTeamMode}
-          selected={effectiveTeamMode}
-          showChevron={false}
+          icon={threadModeIcon(effectiveChatMode)}
+          label={activeModeLabel}
+          onPress={openModePicker}
+          selected={effectiveChatMode !== "standard"}
+          showChevron
         />
       </View>
       {effectiveTeamMode ? (
@@ -1709,7 +1765,17 @@ export function NewTaskDraftScreen(props: {
                 }),
               )
             }
-            onDismiss={toggleTeamMode}
+            onDismiss={exitSpecialMode}
+          />
+        </View>
+      ) : effectiveStudyMode ? (
+        <View className="w-full max-w-[440px]">
+          <StudyModeSetupStrip
+            style={studyStyle}
+            level={studyLevel}
+            onSelectStyle={setStudyStyle}
+            onSelectLevel={setStudyLevel}
+            onDismiss={exitSpecialMode}
           />
         </View>
       ) : null}
@@ -1826,13 +1892,13 @@ export function NewTaskDraftScreen(props: {
           </View>
           <View className="shrink-0">
             <ComposerInlineControl
-              accessibilityLabel={gt`Team mode`}
+              accessibilityLabel={gt`Switch chat mode: ${{ mode: activeModeLabel }}`}
               disabled={isComposerInteractionLocked}
-              icon="bubble.left.and.bubble.right"
-              label={gt`Team`}
-              onPress={toggleTeamMode}
-              selected={effectiveTeamMode}
-              showChevron={false}
+              icon={threadModeIcon(effectiveChatMode)}
+              label={activeModeShortLabel}
+              onPress={openModePicker}
+              selected={effectiveChatMode !== "standard"}
+              showChevron
             />
           </View>
         </>
@@ -1952,7 +2018,18 @@ export function NewTaskDraftScreen(props: {
                 }),
               )
             }
-            onDismiss={toggleTeamMode}
+            onDismiss={exitSpecialMode}
+          />
+        </View>
+      ) : viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT && effectiveStudyMode ? (
+        <View className="px-2 pb-1.5 pt-1">
+          <StudyModeSetupStrip
+            compact
+            style={studyStyle}
+            level={studyLevel}
+            onSelectStyle={setStudyStyle}
+            onSelectLevel={setStudyLevel}
+            onDismiss={exitSpecialMode}
           />
         </View>
       ) : null}
@@ -2057,8 +2134,8 @@ export function NewTaskDraftScreen(props: {
             isTemporaryChat={flow.isTemporaryChatDraft}
             togglingTemporaryChat={flow.togglingTemporaryChat}
             onToggleTemporaryChat={() => void flow.toggleTemporaryChat()}
-            teamModeEnabled={effectiveTeamMode}
-            onToggleTeamMode={flow.isTemporaryChatDraft ? undefined : toggleTeamMode}
+            chatMode={effectiveChatMode}
+            onOpenModePicker={flow.isTemporaryChatDraft ? undefined : openModePicker}
           />
         }
         draftMode={{
@@ -2067,7 +2144,13 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
-          placeholder: effectiveTeamMode ? gt`Describe the task or topic for the team…` : undefined,
+          placeholder: effectiveTeamMode
+            ? gt`Describe the task or topic for the team…`
+            : effectiveStudyMode
+              ? gt`Ask a question, attach notes/PDFs, or name a topic to study…`
+              : undefined,
+          chatMode: effectiveChatMode,
+          onSelectChatMode: flow.isTemporaryChatDraft ? undefined : setChatMode,
           onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
           onUpdateModelOptions: flow.setSelectedModelOptions,
           onSendDetachedDraft: handleStartDetached,
@@ -2137,6 +2220,13 @@ export function NewTaskDraftScreen(props: {
         onChangeUserInputCustomAnswer={() => {}}
         onSubmitUserInput={async () => {}}
         onDismissUserInput={async () => {}}
+      />
+      <ThreadModePickerSheet
+        open={modePickerOpen && !flow.isTemporaryChatDraft}
+        mode={effectiveChatMode}
+        teamAvailable
+        onSelectMode={setChatMode}
+        onClose={() => setModePickerOpen(false)}
       />
     </>
   );

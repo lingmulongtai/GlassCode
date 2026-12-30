@@ -239,7 +239,8 @@ import {
   AntigravityPermissionsPopover,
   ComposerCommandsButton,
 } from "./AntigravityPermissionsSheet";
-import { ThreadTeamModeButton } from "../agent-board/ThreadInlineTeamBoard";
+import { ThreadModeSwitcherButton, ThreadModeSwitcherPopover } from "../study/ThreadModeSwitcher";
+import type { ThreadChatMode } from "../study/studyMode.types";
 import {
   applyQuickSlashCommand,
   isAntigravityProvider,
@@ -899,9 +900,11 @@ export interface ThreadComposerProps {
   readonly onFreshSession?: () => void;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
-  readonly teamModeActive?: boolean;
+  readonly chatMode?: ThreadChatMode;
+  readonly teamModeAvailable?: boolean;
   readonly teamModeRunning?: boolean;
-  readonly onToggleTeamMode?: () => void;
+  readonly studyNotesCount?: number;
+  readonly onSelectChatMode?: (mode: ThreadChatMode) => void;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
@@ -1549,7 +1552,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     antigravityRuntimeChoices,
   );
   const [activeComposerPopover, setActiveComposerPopover] = useState<
-    "actions" | "permissions" | null
+    "actions" | "permissions" | "mode" | null
   >(null);
   const [immediatePopoverClose, setImmediatePopoverClose] = useState(false);
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
@@ -2551,7 +2554,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     previewKeyboard.cancelPendingRestore();
     setIsFocused(true);
     setHasInteracted(true);
-    if (activeComposerPopover === "permissions") {
+    if (activeComposerPopover === "permissions" || activeComposerPopover === "mode") {
       setImmediatePopoverClose(false);
       setActiveComposerPopover(null);
     }
@@ -2858,8 +2861,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !isVoiceInputPresented &&
     queuedEdit === null;
   const showCommandsButton = !isVoiceInputPresented && queuedEdit === null;
+  const showModeSwitcherButton =
+    props.onSelectChatMode !== undefined && !isVoiceInputPresented && queuedEdit === null;
   const permissionsPopoverActive =
     showPermissionsButton && activeComposerPopover === "permissions" && !isEditorLocked;
+  const modePopoverActive =
+    showModeSwitcherButton && activeComposerPopover === "mode" && !isEditorLocked;
   const handleDismissActivePopover = () => {
     setImmediatePopoverClose(false);
     setActiveComposerPopover(null);
@@ -2915,6 +2922,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     setImmediatePopoverClose(false);
     setActiveComposerPopover((current) => (current === "permissions" ? null : "permissions"));
   };
+  const handleToggleModePopover = () => {
+    if (isEditorLocked) return;
+    setImmediatePopoverClose(false);
+    setActiveComposerPopover((current) => (current === "mode" ? null : "mode"));
+  };
   const handleOpenActionsFromMenu = () => {
     if (isEditorLocked) return;
     setImmediatePopoverClose(false);
@@ -2923,7 +2935,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const extraToolbarControlsWidth =
     (showPermissionsButton ? (usesLargeControls ? 40 : 36) : 0) +
-    (showCommandsButton ? (usesLargeControls ? 40 : 36) : 0);
+    (showCommandsButton ? (usesLargeControls ? 40 : 36) : 0) +
+    (showModeSwitcherButton ? (usesLargeControls ? 40 : 36) : 0);
 
   const modelControlLayout = resolveCompactModelControlLayout({
     isExpanded: compactEditor.isExpanded,
@@ -2973,6 +2986,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       onSelectRuntimeMode={(mode) =>
         updateComposerDraftSettings(composerDraftKey, { runtimeMode: mode })
       }
+      onClose={handleDismissActivePopover}
+    />
+  ) : modePopoverActive && props.onSelectChatMode ? (
+    <ThreadModeSwitcherPopover
+      mode={props.chatMode ?? "standard"}
+      teamAvailable={props.teamModeAvailable !== false}
+      teamRunning={props.teamModeRunning === true}
+      notesCount={props.studyNotesCount}
+      disabled={isEditorLocked}
+      onSelectMode={props.onSelectChatMode}
       onClose={handleDismissActivePopover}
     />
   ) : null;
@@ -3386,9 +3409,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   >
                     {compactControl}
                     {modelControl}
-                    {showPermissionsButton ||
-                    showCommandsButton ||
-                    props.onToggleTeamMode !== undefined ? (
+                    {showPermissionsButton || showCommandsButton || showModeSwitcherButton ? (
                       <View className="ml-1 shrink-0 flex-row items-center gap-1.5">
                         {showPermissionsButton ? (
                           <AntigravityPermissionsButton
@@ -3407,13 +3428,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                             onPress={handleToggleActionsPopover}
                           />
                         ) : null}
-                        {props.onToggleTeamMode !== undefined ? (
-                          <ThreadTeamModeButton
-                            active={props.teamModeActive === true}
-                            running={props.teamModeRunning === true}
+                        {showModeSwitcherButton ? (
+                          <ThreadModeSwitcherButton
+                            mode={props.chatMode ?? "standard"}
+                            popoverOpen={modePopoverActive}
+                            teamRunning={props.teamModeRunning === true}
                             disabled={isEditorLocked}
                             size={usesLargeControls ? "large" : "regular"}
-                            onPress={props.onToggleTeamMode}
+                            onPress={handleToggleModePopover}
                           />
                         ) : null}
                       </View>

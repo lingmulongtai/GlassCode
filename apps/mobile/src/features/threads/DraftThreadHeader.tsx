@@ -34,6 +34,8 @@ import {
 } from "./MachinePerformancePopover";
 import { deriveMachineHealthStatus, machineHealthDotColor } from "./machinePerformancePopoverModel";
 import { ThreadHeader } from "./ThreadHeader";
+import { threadModeIcon, useThreadModeLabel } from "../study/ThreadModeSwitcher";
+import type { ThreadChatMode } from "../study/studyMode.types";
 
 function useDraftMachineUpdatePill(input: {
   readonly environmentId: EnvironmentId;
@@ -132,8 +134,8 @@ export function DraftThreadHeader(props: {
   readonly isTemporaryChat?: boolean;
   readonly togglingTemporaryChat?: boolean;
   readonly onToggleTemporaryChat?: () => void;
-  readonly teamModeEnabled?: boolean;
-  readonly onToggleTeamMode?: () => void;
+  readonly chatMode?: ThreadChatMode;
+  readonly onOpenModePicker?: () => void;
 }) {
   if (props.isScratch || props.isTemporaryChat) {
     return (
@@ -143,8 +145,8 @@ export function DraftThreadHeader(props: {
         isTemporaryChat={props.isTemporaryChat}
         togglingTemporaryChat={props.togglingTemporaryChat}
         onToggleTemporaryChat={props.onToggleTemporaryChat}
-        teamModeEnabled={props.teamModeEnabled}
-        onToggleTeamMode={props.onToggleTeamMode}
+        chatMode={props.chatMode}
+        onOpenModePicker={props.onOpenModePicker}
       />
     );
   }
@@ -164,12 +166,14 @@ function ScratchDraftThreadHeader(props: {
   readonly isTemporaryChat?: boolean;
   readonly togglingTemporaryChat?: boolean;
   readonly onToggleTemporaryChat?: () => void;
-  readonly teamModeEnabled?: boolean;
-  readonly onToggleTeamMode?: () => void;
+  readonly chatMode?: ThreadChatMode;
+  readonly onOpenModePicker?: () => void;
 }) {
   const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
   const { machineSwitch, popoverNode } = useDraftMachineUpdatePill(props);
+  const activeMode = props.chatMode ?? "standard";
+  const activeModeLabel = useThreadModeLabel(activeMode);
   const actions: Array<AppBarAction> = [];
   if (machineSwitch) {
     actions.push({
@@ -186,18 +190,16 @@ function ScratchDraftThreadHeader(props: {
       onPress: machineSwitch.onPress,
     });
   }
-  if (props.onToggleTeamMode && !props.isTemporaryChat) {
+  if (props.onOpenModePicker && !props.isTemporaryChat) {
     actions.push({
-      id: "team-mode-toggle",
-      accessibilityLabel: props.teamModeEnabled
-        ? gt`Disable team group chat mode`
-        : gt`Enable team group chat mode`,
-      icon: "bubble.left.and.bubble.right",
-      selected: props.teamModeEnabled === true,
+      id: "chat-mode-switcher",
+      accessibilityLabel: gt`Switch chat mode: ${{ mode: activeModeLabel }}`,
+      icon: threadModeIcon(activeMode),
+      selected: activeMode !== "standard",
       separateBackground: true,
       onPress: () => {
         Keyboard.dismiss();
-        props.onToggleTeamMode?.();
+        props.onOpenModePicker?.();
       },
     });
   }
