@@ -125,6 +125,8 @@ describe("agentBoard.logic", () => {
       isLocalMobileHost: false,
       nowMs,
     });
+    expect(remoteDraft.runtimeMode).toBe("full-access");
+    expect(localDraft.runtimeMode).toBe("full-access");
     expect(remoteDraft.seats.filter((seat) => seat.writer)).toHaveLength(1);
     const switched = setSeatWriter(remoteDraft.seats, 2, true, false);
     expect(switched.map((seat) => seat.writer)).toEqual([false, false, true]);
@@ -239,9 +241,15 @@ describe("agentBoard.logic", () => {
     expect(nextClock).not.toBeNull();
     expect(nextClock!).toBeGreaterThan(nowMs);
 
-    const built = buildBoardConfigFromDraft(draft, [resetOption], nowMs, true);
+    const built = buildBoardConfigFromDraft(
+      { ...draft, runtimeMode: "auto-accept-edits" },
+      [resetOption],
+      nowMs,
+      true,
+    );
     expect(built?.deadline).toBe(resetOption.resetsAtMs);
     expect(built?.seats.every((seat) => !seat.writer)).toBe(true);
+    expect(built?.runtimeMode).toBe("auto-accept-edits");
 
     const hydrated = createDraftFromBoard(
       {
@@ -258,6 +266,7 @@ describe("agentBoard.logic", () => {
       true,
       nowMs,
     );
+    expect(hydrated.runtimeMode).toBe("auto-accept-edits");
     expect(hydrated.deadlineMode).toBe("provider_reset");
     expect(
       resolveDraftDeadlineEpochMs(
@@ -267,6 +276,24 @@ describe("agentBoard.logic", () => {
       ),
     ).toBe(resetOption.resetsAtMs);
     expect(hydrated.deadlineResetKey).toBe(resetOption.key);
+
+    const { runtimeMode: _omittedRuntimeMode, ...legacyConfig } = built!;
+    const hydratedLegacy = createDraftFromBoard(
+      {
+        id: "b-legacy",
+        config: legacyConfig,
+        posts: [],
+        status: "done",
+        reason: "",
+        queue: [],
+        active: null,
+        updatedAt: nowMs,
+      },
+      [resetOption],
+      true,
+      nowMs,
+    );
+    expect(hydratedLegacy.runtimeMode).toBe("full-access");
   });
 
   it("computes real seat track records matching project, role, model, and options", () => {

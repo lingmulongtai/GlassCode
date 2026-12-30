@@ -43,6 +43,7 @@ import {
   formatBoardTokenCount,
   useBoardValidationText,
 } from "./AgentBoardPrimitives";
+import { TeamPermissionPicker } from "./ThreadInlineTeamBoard";
 
 function NumericStepper(props: {
   readonly label: string;
@@ -385,6 +386,19 @@ export function AgentBoardAutoTab(props: {
               </Text>
             </BoardInsetBox>
           )}
+        </View>
+
+        <View className="gap-2">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            <T>Team permissions</T>
+          </Text>
+          <TeamPermissionPicker
+            value={props.draft.runtimeMode}
+            disabled={!editable}
+            onChange={(runtimeMode) =>
+              props.onUpdateDraft((current) => ({ ...current, runtimeMode }))
+            }
+          />
         </View>
 
         <View className="gap-1.5">

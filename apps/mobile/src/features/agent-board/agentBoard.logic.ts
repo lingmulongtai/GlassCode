@@ -1,5 +1,6 @@
 import {
   AGENT_BOARD_PRESETS,
+  DEFAULT_BOARD_RUNTIME_MODE,
   boardAccountPool,
   buildPresetBoardSeats,
   getAgentBoardPreset,
@@ -15,6 +16,7 @@ import type {
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import {
   poolWindowEstimateKey,
@@ -88,6 +90,7 @@ export interface BoardDraft {
   readonly maxTurns: number;
   readonly reservePercent: number;
   readonly autoAssign: boolean;
+  readonly runtimeMode: RuntimeMode;
 }
 
 export interface ProviderResetOption {
@@ -353,6 +356,7 @@ export function createInitialBoardDraft(input: {
     maxTurns: 12,
     reservePercent: 20,
     autoAssign: true,
+    runtimeMode: DEFAULT_BOARD_RUNTIME_MODE,
   };
 }
 
@@ -427,6 +431,7 @@ export function createDraftFromBoard(
     maxTurns: board.config.maxTurns,
     reservePercent: board.config.reservePercent,
     autoAssign: board.config.autoAssign,
+    runtimeMode: board.config.runtimeMode ?? DEFAULT_BOARD_RUNTIME_MODE,
   };
 }
 
@@ -582,6 +587,7 @@ export function buildBoardConfigFromDraft(
       Math.min(AGENT_BOARD_MAX_RESERVE_PERCENT, Math.round(draft.reservePercent)),
     ),
     autoAssign: draft.autoAssign,
+    runtimeMode: draft.runtimeMode,
   };
 }
 

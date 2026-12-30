@@ -4,10 +4,13 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  boardTimelineTimestampMs,
   buildQuickTeamBoardConfig,
   buildThreadTeamGoal,
   buildThreadTeamTitle,
+  collectBoardSeatThreadIds,
   findThreadLinkedBoards,
+  isBoardSessionActive,
 } from "./threadTeamMode";
 
 const PROJECT_ID = ProjectId.make("project-1");
@@ -110,6 +113,25 @@ describe("threadTeamMode", () => {
     expect(pcConfig.maxTurns).toBe(24);
     expect(pcConfig.deadline).toBe(nowMs + 7_200_000);
     expect(pcConfig.seats.filter((seat) => seat.writer)).toHaveLength(1);
+    expect(pcConfig.runtimeMode).toBe("full-access");
+    expect(pcConfig.createdAt).toBe(nowMs);
+
+    const supervisedConfig = buildQuickTeamBoardConfig({
+      projectId: PROJECT_ID,
+      sourceThreadId: THREAD_A,
+      goal: "Careful production migration",
+      presetId: "architecture_review",
+      runtimeMode: "approval-required",
+      primarySelection: MODEL,
+      isLocalMobileHost: false,
+      poolInsights: [],
+      resetOptions: [],
+      serverConfig: null,
+      boards: [],
+      nowMs,
+    });
+    expect(supervisedConfig.runtimeMode).toBe("approval-required");
+    expect(supervisedConfig.createdAt).toBe(nowMs);
 
     const phoneConfig = buildQuickTeamBoardConfig({
       projectId: PROJECT_ID,
@@ -126,5 +148,85 @@ describe("threadTeamMode", () => {
     });
     expect(phoneConfig.seats.every((seat) => !seat.writer)).toBe(true);
     expect(phoneConfig.maxTurns).toBe(10);
+    expect(phoneConfig.runtimeMode).toBe("full-access");
+    expect(phoneConfig.createdAt).toBe(nowMs);
+  });
+
+  it("classifies active sessions, computes timeline anchors, and collects unique seat thread IDs", () => {
+    const seatThread1 = ThreadId.make("seat-thread-1");
+    const seatThread2 = ThreadId.make("seat-thread-2");
+    const activeSeatThread = ThreadId.make("seat-thread-active");
+
+    const baseBoard = (overrides: Partial<BoardState>): BoardState => ({
+      id: "board-timeline",
+      config: {
+        projectId: PROJECT_ID,
+        sourceThreadId: THREAD_A,
+        goal: "Ship redesign",
+        seats: [
+          { id: "Kai", role: "build", modelSelection: MODEL, writer: true, enabled: true },
+          { id: "Mio", role: "review", modelSelection: MODEL, writer: false, enabled: true },
+        ],
+        budgets: [],
+        deadline: 0,
+        maxTurns: 12,
+        reservePercent: 20,
+        autoAssign: true,
+        runtimeMode: "full-access",
+        createdAt: 1_000,
+      },
+      posts: [
+        { id: "1", author: "user", text: "Start", at: 1_100 },
+        { id: "2", author: "Kai", text: "Built", at: 2_500, threadId: seatThread1 },
+        { id: "3", author: "Mio", text: "Reviewed", at: 2_200, threadId: seatThread2 },
+        { id: "4", author: "Kai", text: "Follow-up", at: 2_600, threadId: seatThread1 },
+      ],
+      status: "done",
+      reason: "",
+      queue: [],
+      active: null,
+      updatedAt: 2_400,
+      ...overrides,
+    });
+
+    expect(isBoardSessionActive({ status: "running" })).toBe(true);
+    expect(isBoardSessionActive({ status: "paused" })).toBe(true);
+    expect(isBoardSessionActive({ status: "stopped" })).toBe(false);
+    expect(isBoardSessionActive({ status: "done" })).toBe(false);
+    expect(isBoardSessionActive({ status: "failed" })).toBe(false);
+
+    expect(boardTimelineTimestampMs(baseBoard({ status: "running" }))).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(boardTimelineTimestampMs(baseBoard({ status: "done", updatedAt: 2_400 }))).toBe(2_600);
+    expect(boardTimelineTimestampMs(baseBoard({ status: "stopped", updatedAt: 3_100 }))).toBe(
+      3_100,
+    );
+    expect(
+      boardTimelineTimestampMs(
+        baseBoard({
+          status: "failed",
+          posts: [],
+          updatedAt: 500,
+          config: { ...baseBoard({}).config, createdAt: 1_800 },
+        }),
+      ),
+    ).toBe(1_800);
+    expect(boardTimelineTimestampMs(baseBoard({ status: "paused", updatedAt: 2_900 }))).toBe(2_900);
+
+    expect(
+      collectBoardSeatThreadIds(
+        baseBoard({
+          activeThreadId: activeSeatThread,
+          posts: [
+            { id: "1", author: "user", text: "Go", at: 100 },
+            { id: "2", author: "Kai", text: "Hi", at: 200, threadId: seatThread1 },
+            { id: "3", author: "Mio", text: "Dup active", at: 300, threadId: activeSeatThread },
+            { id: "4", author: "Kai", text: "Dup seat", at: 400, threadId: seatThread1 },
+            { id: "5", author: "Mio", text: "Second", at: 500, threadId: seatThread2 },
+          ],
+        }),
+      ),
+    ).toEqual([activeSeatThread, seatThread1, seatThread2]);
   });
 });

@@ -1,8 +1,10 @@
 import type { BoardConfig, BoardState } from "@t3tools/contracts/agentBoard";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import {
+  DEFAULT_BOARD_RUNTIME_MODE,
   buildPresetBoardSeats,
   getAgentBoardPreset,
   type AgentBoardPresetId,
@@ -75,11 +77,36 @@ export function buildThreadTeamGoal(
   return combined.slice(0, AGENT_BOARD_MAX_GOAL_LENGTH);
 }
 
+export function isBoardSessionActive(board: Pick<BoardState, "status">): boolean {
+  return board.status === "running" || board.status === "paused";
+}
+
+export function boardTimelineTimestampMs(board: BoardState): number {
+  if (board.status === "running") {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.max(board.updatedAt, board.posts.at(-1)?.at ?? 0, board.config.createdAt ?? 0);
+}
+
+export function collectBoardSeatThreadIds(board: BoardState): readonly ThreadId[] {
+  const seen = new Set<ThreadId>();
+  if (board.activeThreadId) {
+    seen.add(board.activeThreadId);
+  }
+  for (const post of board.posts) {
+    if (post.threadId) {
+      seen.add(post.threadId);
+    }
+  }
+  return [...seen];
+}
+
 export function buildQuickTeamBoardConfig(input: {
   readonly projectId: ProjectId;
   readonly sourceThreadId: ThreadId;
   readonly goal: string;
   readonly presetId: AgentBoardPresetId;
+  readonly runtimeMode?: RuntimeMode;
   readonly primarySelection: ModelSelection;
   readonly isLocalMobileHost: boolean;
   readonly poolInsights: readonly EnvironmentPoolInsight[];
@@ -124,5 +151,7 @@ export function buildQuickTeamBoardConfig(input: {
     maxTurns: preset.maxTurns,
     reservePercent: preset.reservePercent,
     autoAssign: preset.autoAssign,
+    runtimeMode: input.runtimeMode ?? DEFAULT_BOARD_RUNTIME_MODE,
+    createdAt: input.nowMs,
   };
 }
