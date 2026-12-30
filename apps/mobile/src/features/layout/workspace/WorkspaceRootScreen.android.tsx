@@ -85,7 +85,7 @@ function WorkspaceRoot() {
     const bottomClearance = layout.usesSplitView
       ? controls.bottomClearance
       : floatingTabsEnabled
-        ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+        ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + Math.max(60, fabSize) + 12
         : fabClearance + 16;
     return { ...controls, bottomClearance };
   }, [controls, layout.usesSplitView, floatingTabsEnabled, insets.bottom, fabClearance, fabSize]);

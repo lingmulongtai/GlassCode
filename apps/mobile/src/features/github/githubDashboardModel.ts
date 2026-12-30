@@ -61,6 +61,27 @@ const CALENDAR_MIN_SCALE = 0.42;
 const CALENDAR_MAX_SCALE = 1.6;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+export function resolveGitHubDashboardBottomPadding(input: {
+  readonly platform: string;
+  readonly bottomInset: number;
+  readonly usesSidebarSections: boolean;
+  readonly deviceType: string;
+  readonly compactTabs: boolean;
+  readonly androidFloatingTabs: boolean;
+  readonly workspaceBottomClearance: number | null | undefined;
+}): number {
+  const safeBottom = Math.max(input.bottomInset, 18);
+  if (input.usesSidebarSections && input.platform === "ios") {
+    return safeBottom + 24;
+  }
+  const hasFloatingBottomBar =
+    input.deviceType === "pad" ||
+    input.compactTabs ||
+    (input.platform === "android" && input.androidFloatingTabs && !input.usesSidebarSections);
+  const basePadding = safeBottom + (hasFloatingBottomBar ? 96 : 24);
+  return Math.max(basePadding, input.workspaceBottomClearance ?? 0);
+}
+
 export function githubWidgetKey(widget: Pick<GitHubWidget, "kind" | "repositoryId">): string {
   return widget.kind === "REPOSITORY" ? `repo:${widget.repositoryId ?? 0}` : widget.kind;
 }

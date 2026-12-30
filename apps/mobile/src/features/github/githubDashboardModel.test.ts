@@ -14,6 +14,7 @@ import {
   derivePublicYearCommits,
   normalizeGitHubDashboardLayout,
   parsePublicContributionCalendar,
+  resolveGitHubDashboardBottomPadding,
   sortGitHubRepositories,
 } from "./githubDashboardModel";
 import { resolveGitHubTechStyle } from "./githubTechCatalog";
@@ -325,5 +326,59 @@ describe("githubDashboardModel", () => {
     const custom = resolveGitHubTechStyle("My Custom Engine");
     expect(custom.color).toMatch(/^#[0-9A-F]{6}$/i);
     expect(custom.monogram).toBe("MCE");
+  });
+
+  it("clears the Android floating bottom tab bar on phone GitHub screens", () => {
+    // Regression: useCompactWorkspaceTabs() is iOS-only, so Android phones previously received only +24dp.
+    expect(
+      resolveGitHubDashboardBottomPadding({
+        platform: "android",
+        bottomInset: 24,
+        usesSidebarSections: false,
+        deviceType: "phone",
+        compactTabs: false,
+        androidFloatingTabs: true,
+        workspaceBottomClearance: 118,
+      }),
+    ).toBe(120);
+
+    // Respects larger workspace bottomClearance when provided.
+    expect(
+      resolveGitHubDashboardBottomPadding({
+        platform: "android",
+        bottomInset: 24,
+        usesSidebarSections: false,
+        deviceType: "phone",
+        compactTabs: false,
+        androidFloatingTabs: true,
+        workspaceBottomClearance: 140,
+      }),
+    ).toBe(140);
+
+    // Non-floating Android docked tab bar stays compact unless workspace clearance demands more.
+    expect(
+      resolveGitHubDashboardBottomPadding({
+        platform: "android",
+        bottomInset: 16,
+        usesSidebarSections: false,
+        deviceType: "phone",
+        compactTabs: false,
+        androidFloatingTabs: false,
+        workspaceBottomClearance: 0,
+      }),
+    ).toBe(42);
+
+    // iOS split-view sidebar uses compact bottom padding.
+    expect(
+      resolveGitHubDashboardBottomPadding({
+        platform: "ios",
+        bottomInset: 20,
+        usesSidebarSections: true,
+        deviceType: "pad",
+        compactTabs: false,
+        androidFloatingTabs: false,
+        workspaceBottomClearance: 0,
+      }),
+    ).toBe(44);
   });
 });

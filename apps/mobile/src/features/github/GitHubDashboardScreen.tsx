@@ -44,8 +44,12 @@ import {
   useRegisterWorkspaceSectionNavigation,
 } from "../layout/workspace/workspace-section-navigation";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import {
   GitHubActivityCard,
   GitHubCalendarCard,
@@ -63,6 +67,7 @@ import {
 import {
   githubWidgetKey,
   repositoryActivityCounts,
+  resolveGitHubDashboardBottomPadding,
   sortGitHubRepositories,
   type GitHubRepositorySort,
   type GitHubWidget,
@@ -96,6 +101,8 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const insets = useSafeAreaInsets();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
+  const androidFloatingTabs = useAndroidFloatingTabs();
+  const workspaceControls = useWorkspaceTabControls();
   const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
@@ -522,13 +529,15 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           : Math.max(insets.top, 12) + 84
       : 0;
 
-  const bottomPadding =
-    Math.max(insets.bottom, 18) +
-    (usesSidebarSections && Platform.OS === "ios"
-      ? 24
-      : deviceType === "pad" || compactTabs
-        ? 92
-        : 24);
+  const bottomPadding = resolveGitHubDashboardBottomPadding({
+    platform: Platform.OS,
+    bottomInset: insets.bottom,
+    usesSidebarSections,
+    deviceType,
+    compactTabs,
+    androidFloatingTabs,
+    workspaceBottomClearance: workspaceControls?.bottomClearance,
+  });
 
   const sortOptions: ReadonlyArray<{ readonly id: GitHubRepositorySort; readonly label: string }> =
     [

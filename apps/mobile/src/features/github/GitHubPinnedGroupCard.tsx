@@ -131,10 +131,10 @@ export function GitHubPinnedGroupCard({
                   paddingHorizontal: 5,
                 }}
               >
-                <Pressable onPress={() => openRepo(repo)} className="flex-1 active:opacity-75">
+                <Pressable onPress={() => openRepo(repo)} className="flex-grow active:opacity-75">
                   <GlassSurface
                     cornerRadius={18}
-                    className="flex-1 justify-between gap-2.5 p-3.5"
+                    className="flex-grow justify-between gap-2.5 p-3.5"
                     style={{ minHeight: 132 }}
                   >
                     <View className="gap-1.5">
