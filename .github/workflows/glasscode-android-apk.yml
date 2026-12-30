@@ -167,6 +167,7 @@ jobs:
             src/features/agent-board/threadTeamMode.test.ts \
             src/features/compare/compareLogic.test.ts \
             src/features/compare/compareStore.test.ts \
+            src/features/threads/composerSeasons.test.ts \
             src/features/threads/threadFeedInlineSections.test.ts \
             src/features/study/studyBlocks.test.ts \
             src/features/study/studyPrompts.test.ts \
