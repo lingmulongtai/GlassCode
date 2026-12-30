@@ -59,4 +59,15 @@ describe("filterVisibleThreadListThreads", () => {
 
     expect(visible.map((thread) => thread.id)).toEqual(["normal-1", "normal-2"]);
   });
+
+  it("excludes parallel compare worker threads while keeping normal threads visible", () => {
+    const visible = filterVisibleThreadListThreads([
+      shell("normal-1", null, "Fix login"),
+      shell("compare-claude", null, "Compare [Claude]: Fix login"),
+      shell("compare-bare", null, "Compare [GPT-5.4]"),
+      shell("normal-2", null, "Compare auth options"),
+    ]);
+
+    expect(visible.map((thread) => thread.id)).toEqual(["normal-1", "normal-2"]);
+  });
 });

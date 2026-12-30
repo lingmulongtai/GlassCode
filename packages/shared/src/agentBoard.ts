@@ -15,15 +15,25 @@ export const DEFAULT_BOARD_RUNTIME_MODE: RuntimeMode = "full-access";
 
 const PRIOR_THREAD_CONTEXT_MARKER = /\r?\n\s*\[Prior thread context\][\s\S]*$/i;
 const BOARD_SEAT_THREAD_TITLE_PATTERN = /^Board @[a-zA-Z0-9_-]{1,40}(?::|$)/;
+const PARALLEL_COMPARE_THREAD_TITLE_PATTERN = /^Compare \[[^\]]{1,60}\](?::|$)/;
 
 /** Strips appended parent-thread context snippets before deriving short seat thread titles. */
 export function stripBoardGoalContext(goal: string): string {
   return goal.replace(PRIOR_THREAD_CONTEXT_MARKER, "").replace(/\s+/g, " ").trim();
 }
 
-/** Matches server/fallback seat threads (`Board @Kai: ...`) so they stay nested like subagents. */
+/** Matches parallel compare worker threads (`Compare [Claude]: ...`) so they stay nested like subagents. */
+export function isParallelCompareThreadTitle(title: string): boolean {
+  return PARALLEL_COMPARE_THREAD_TITLE_PATTERN.test(title.trim());
+}
+
+/** Matches server/fallback seat threads (`Board @Kai: ...`) and parallel compare workers so they stay nested like subagents. */
 export function isAgentBoardSeatThreadTitle(title: string): boolean {
-  return BOARD_SEAT_THREAD_TITLE_PATTERN.test(title.trim());
+  const trimmed = title.trim();
+  return (
+    BOARD_SEAT_THREAD_TITLE_PATTERN.test(trimmed) ||
+    PARALLEL_COMPARE_THREAD_TITLE_PATTERN.test(trimmed)
+  );
 }
 
 export function boardAccountPool(driver: string, family: string, ids: readonly string[]) {
