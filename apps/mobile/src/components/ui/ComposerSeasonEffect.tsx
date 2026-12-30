@@ -1,16 +1,12 @@
-import { useEffect, useId, useState } from "react";
-import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
-import Animated, {
-  cancelAnimation,
+import { useEffect, useId, useMemo, useState } from "react";
+import {
+  Animated,
   Easing,
-  ReduceMotion,
-  type SharedValue,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+  StyleSheet,
+  useAnimatedValue,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -38,6 +34,7 @@ import {
   type SummerMinnowSpec,
   type WinterSnowflakeSpec,
 } from "../../features/threads/composerSeasons";
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { useActivityPillVisible } from "./ActivityPillFill";
 
 export interface ComposerSeasonLayerProps {
@@ -281,37 +278,134 @@ function clampComposerWidth(width: number): number {
   return Math.min(Math.max(width, MIN_COMPOSER_WIDTH), MAX_COMPOSER_WIDTH);
 }
 
-function useSeasonClock(running: boolean, durationMs: number): SharedValue<number> {
+function useSeasonAnimateFlag(running: boolean): boolean {
   const visible = useActivityPillVisible();
-  const reducedMotion = Boolean(useReducedMotion());
-  const shouldAnimate = running && visible && !reducedMotion;
-  const cycle = useSharedValue(STATIC_FROZEN_PROGRESS);
+  const reducedMotion = useReduceMotionEnabled();
+  return running && visible && !reducedMotion;
+}
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs one shared Reanimated clock while visible and holds a composed midpoint when paused
+function sampleUnitCurve(
+  steps: number,
+  fn: (t: number) => number,
+): { readonly inputRange: number[]; readonly outputRange: number[] } {
+  const inputRange: number[] = [];
+  const outputRange: number[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    inputRange.push(t);
+    outputRange.push(fn(t));
+  }
+  return { inputRange, outputRange };
+}
+
+function sampleAngleCurve(
+  steps: number,
+  fn: (t: number) => number,
+): { readonly inputRange: number[]; readonly outputRange: string[] } {
+  const inputRange: number[] = [];
+  const outputRange: string[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    inputRange.push(t);
+    outputRange.push(`${fn(t).toFixed(2)}deg`);
+  }
+  return { inputRange, outputRange };
+}
+
+// Uses RN native Animated.loop instead of Reanimated withRepeat, whose per-frame
+// shadow-tree commits starve React JS commits under DISABLE_COMMIT_PAUSING_MECHANISM.
+function useNativeSeasonCycle(animate: boolean, durationMs: number): Animated.Value {
+  const cycle = useAnimatedValue(STATIC_FROZEN_PROGRESS, { useNativeDriver: true });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs one native-driver loop while visible and holds a composed midpoint when paused
   useEffect(() => {
-    if (!shouldAnimate) {
-      cancelAnimation(cycle);
-      cycle.set(STATIC_FROZEN_PROGRESS);
+    if (!animate) {
+      cycle.stopAnimation();
+      cycle.setValue(STATIC_FROZEN_PROGRESS);
       return;
     }
-    cycle.set(0);
-    cycle.set(
-      withRepeat(
-        withTiming(1, {
-          duration: durationMs,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.System,
-        }),
-        -1,
-        false,
-      ),
+    cycle.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(cycle, {
+        toValue: 1,
+        duration: durationMs,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
     );
+    loop.start();
     return () => {
-      cancelAnimation(cycle);
+      loop.stop();
+      cycle.stopAnimation();
     };
-  }, [cycle, durationMs, shouldAnimate]);
+  }, [animate, cycle, durationMs]);
 
   return cycle;
+}
+
+function useNativeParticleProgress(
+  animate: boolean,
+  baseLoopMs: number,
+  speed: number,
+  phaseOffset: number,
+): Animated.Value {
+  const normalizedSpeed = Math.max(speed, 0.1);
+  const durationMs = Math.max(400, Math.round(baseLoopMs / normalizedSpeed));
+  const staticT = (((STATIC_FROZEN_PROGRESS * normalizedSpeed + phaseOffset) % 1) + 1) % 1;
+  const startT = ((phaseOffset % 1) + 1) % 1;
+  const progress = useAnimatedValue(staticT, { useNativeDriver: true });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a phased native-driver loop from phaseOffset without shadow-tree commits
+  useEffect(() => {
+    if (!animate) {
+      progress.stopAnimation();
+      progress.setValue(staticT);
+      return;
+    }
+    let cancelled = false;
+    let firstLeg: Animated.CompositeAnimation | null = null;
+    let loop: Animated.CompositeAnimation | null = null;
+
+    const startInfiniteLoop = () => {
+      if (cancelled) return;
+      progress.setValue(0);
+      loop = Animated.loop(
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: durationMs,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      );
+      loop.start();
+    };
+
+    if (startT <= 0.001 || startT >= 0.999) {
+      startInfiniteLoop();
+    } else {
+      progress.setValue(startT);
+      firstLeg = Animated.timing(progress, {
+        toValue: 1,
+        duration: Math.max(16, Math.round((1 - startT) * durationMs)),
+        easing: Easing.linear,
+        useNativeDriver: true,
+      });
+      firstLeg.start(({ finished }) => {
+        if (finished && !cancelled) {
+          startInfiniteLoop();
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      firstLeg?.stop();
+      loop?.stop();
+      progress.stopAnimation();
+    };
+  }, [animate, durationMs, progress, startT, staticT]);
+
+  return progress;
 }
 
 function useMeasuredBox(defaultHeight: number) {
@@ -455,24 +549,43 @@ function buildWinterDriftGeometry(
 
 function WinterSnowflake(props: {
   readonly spec: WinterSnowflakeSpec;
-  readonly cycle: SharedValue<number>;
+  readonly animate: boolean;
   readonly containerWidth: number;
   readonly fallDistance: number;
   readonly isDark: boolean;
 }) {
-  const { cycle, fallDistance, spec } = props;
+  const { animate, fallDistance, spec } = props;
   const { phaseOffset, speed, swayPx, opacity: peakOpacity, size, xPct } = spec;
+  const progress = useNativeParticleProgress(animate, WINTER_LOOP_MS, speed, phaseOffset);
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = (cycle.value * speed + phaseOffset) % 1;
-    const sway = Math.sin(t * TWO_PI + phaseOffset * TWO_PI) * swayPx;
-    const fadeIn = t < 0.16 ? t / 0.16 : 1;
-    const fadeOut = t > 0.78 ? (1 - t) / 0.22 : 1;
+  const animatedStyle = useMemo(() => {
+    const swayCurve = sampleUnitCurve(
+      16,
+      (t) => Math.sin(t * TWO_PI + phaseOffset * TWO_PI) * swayPx,
+    );
     return {
-      opacity: peakOpacity * fadeIn * fadeOut,
-      transform: [{ translateX: sway }, { translateY: t * fallDistance }],
+      opacity: progress.interpolate({
+        inputRange: [0, 0.16, 0.78, 1],
+        outputRange: [0, peakOpacity, peakOpacity, 0],
+        extrapolate: "clamp" as const,
+      }),
+      transform: [
+        {
+          translateX: progress.interpolate({
+            ...swayCurve,
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateY: progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, fallDistance],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
     };
-  });
+  }, [fallDistance, peakOpacity, phaseOffset, progress, swayPx]);
 
   const left = Math.round(xPct * props.containerWidth - size * 0.5);
   const color = props.isDark ? spec.color : "#7BA8D6";
@@ -503,7 +616,7 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const crestHeight = compact ? 11 : 14;
   const snowSvgHeight = crestHeight + rimOverlap;
   const idPrefix = `season-winter-top-${useId().replaceAll(":", "")}`;
-  const cycle = useSeasonClock(props.running, WINTER_LOOP_MS);
+  const animate = useSeasonAnimateFlag(props.running);
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const drift = buildWinterDriftGeometry(width, props.cornerRadius, crestHeight, rimOverlap);
 
@@ -524,7 +637,7 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         <WinterSnowflake
           key={spec.id}
           spec={spec}
-          cycle={cycle}
+          animate={animate}
           containerWidth={width}
           fallDistance={topOverhang - 1}
           isDark={props.isDark}
@@ -766,7 +879,7 @@ function WinterInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
 
 function SpringCritter(props: {
   readonly spec: SpringButterflySpec;
-  readonly cycle: SharedValue<number>;
+  readonly cycle: Animated.Value;
   readonly containerWidth: number;
   readonly topOverhang: number;
   readonly compact: boolean;
@@ -774,23 +887,40 @@ function SpringCritter(props: {
   const { cycle, spec } = props;
   const { orbitX, orbitY, phaseOffset, scale, kind } = spec;
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = (cycle.value + phaseOffset) % 1;
-    const tx = Math.sin(t * TWO_PI) * orbitX;
-    const ty =
-      kind === "butterfly" ? Math.sin(t * TWO_PI * 2) * orbitY : Math.cos(t * TWO_PI * 2) * orbitY;
-    const tilt = Math.cos(t * TWO_PI) * (kind === "butterfly" ? 9 : 11);
-    const wingScaleX = kind === "butterfly" ? 0.36 + 0.64 * Math.abs(Math.cos(t * TWO_PI * 10)) : 1;
+  const animatedStyle = useMemo(() => {
+    const txCurve = sampleUnitCurve(20, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return Math.sin(t * TWO_PI) * orbitX;
+    });
+    const tyCurve = sampleUnitCurve(24, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return (kind === "butterfly" ? Math.sin(t * TWO_PI * 2) : Math.cos(t * TWO_PI * 2)) * orbitY;
+    });
+    const tiltCurve = sampleAngleCurve(20, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return Math.cos(t * TWO_PI) * (kind === "butterfly" ? 9 : 11);
+    });
+    const wingScaleXCurve =
+      kind === "butterfly"
+        ? sampleUnitCurve(40, (u) => {
+            const t = (u + phaseOffset) % 1;
+            return (0.36 + 0.64 * Math.abs(Math.cos(t * TWO_PI * 10))) * scale;
+          })
+        : null;
     return {
       transform: [
-        { translateX: tx },
-        { translateY: ty },
-        { rotate: `${tilt}deg` },
-        { scaleX: wingScaleX * scale },
+        { translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+        { translateY: cycle.interpolate({ ...tyCurve, extrapolate: "clamp" as const }) },
+        { rotate: cycle.interpolate({ ...tiltCurve, extrapolate: "clamp" as const }) },
+        {
+          scaleX: wingScaleXCurve
+            ? cycle.interpolate({ ...wingScaleXCurve, extrapolate: "clamp" as const })
+            : scale,
+        },
         { scaleY: scale },
       ],
     };
-  });
+  }, [cycle, kind, orbitX, orbitY, phaseOffset, scale]);
 
   const left = Math.round(spec.xPct * props.containerWidth - 8);
   const top = Math.round(props.topOverhang - spec.yAbovePx * (props.compact ? 0.74 : 1) - 6);
@@ -868,7 +998,7 @@ function SpringCritter(props: {
 
 function SpringPollenMote(props: {
   readonly spec: SpringPollenSpec;
-  readonly cycle: SharedValue<number>;
+  readonly cycle: Animated.Value;
   readonly containerWidth: number;
   readonly topOverhang: number;
   readonly compact: boolean;
@@ -877,16 +1007,27 @@ function SpringPollenMote(props: {
   const { cycle, spec } = props;
   const { phaseOffset, size } = spec;
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = (cycle.value + phaseOffset) % 1;
-    const tx = Math.sin(t * TWO_PI) * 6;
-    const ty = Math.cos(t * TWO_PI * 2) * 3.5;
-    const pulse = 0.24 + 0.52 * (0.5 + 0.5 * Math.sin(t * TWO_PI * 2));
+  const animatedStyle = useMemo(() => {
+    const txCurve = sampleUnitCurve(20, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return Math.sin(t * TWO_PI) * 6;
+    });
+    const tyCurve = sampleUnitCurve(24, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return Math.cos(t * TWO_PI * 2) * 3.5;
+    });
+    const opacityCurve = sampleUnitCurve(24, (u) => {
+      const t = (u + phaseOffset) % 1;
+      return 0.24 + 0.52 * (0.5 + 0.5 * Math.sin(t * TWO_PI * 2));
+    });
     return {
-      opacity: pulse,
-      transform: [{ translateX: tx }, { translateY: ty }],
+      opacity: cycle.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+      transform: [
+        { translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+        { translateY: cycle.interpolate({ ...tyCurve, extrapolate: "clamp" as const }) },
+      ],
     };
-  });
+  }, [cycle, phaseOffset]);
 
   const left = Math.round(spec.xPct * props.containerWidth - size * 0.5);
   const top = Math.round(props.topOverhang - spec.yAbovePx * (props.compact ? 0.74 : 1));
@@ -916,24 +1057,38 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const rimOverlap = compact ? 10 : 14;
   const mossAboveRim = compact ? 8 : 10;
   const mossHeight = mossAboveRim + rimOverlap;
-  const cycle = useSeasonClock(props.running, SPRING_LOOP_MS);
+  const animate = useSeasonAnimateFlag(props.running);
+  const cycle = useNativeSeasonCycle(animate, SPRING_LOOP_MS);
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const insetX = Math.min(Math.round(props.cornerRadius * 0.34), 10);
   const meadowWidth = Math.max(140, width - insetX * 2);
+  const pivotHalfH = topOverhang * 0.5;
 
-  const backSwayStyle = useAnimatedStyle(() => {
-    const wave = Math.sin(cycle.value * TWO_PI);
+  const backSwayStyle = useMemo(() => {
+    const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI) * 1.2);
+    const rotCurve = sampleAngleCurve(16, (u) => Math.sin(u * TWO_PI) * 1.6);
     return {
-      transform: [{ translateX: wave * 1.2 }, { rotate: `${wave * 1.6}deg` }],
+      transform: [
+        { translateY: pivotHalfH },
+        { translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+        { rotate: cycle.interpolate({ ...rotCurve, extrapolate: "clamp" as const }) },
+        { translateY: -pivotHalfH },
+      ],
     };
-  });
+  }, [cycle, pivotHalfH]);
 
-  const frontSwayStyle = useAnimatedStyle(() => {
-    const wave = Math.sin(cycle.value * TWO_PI + 1.15);
+  const frontSwayStyle = useMemo(() => {
+    const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI + 1.15) * 1.0);
+    const rotCurve = sampleAngleCurve(16, (u) => Math.sin(u * TWO_PI + 1.15) * 1.45);
     return {
-      transform: [{ translateX: wave * 1.0 }, { rotate: `${wave * 1.45}deg` }],
+      transform: [
+        { translateY: pivotHalfH },
+        { translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+        { rotate: cycle.interpolate({ ...rotCurve, extrapolate: "clamp" as const }) },
+        { translateY: -pivotHalfH },
+      ],
     };
-  });
+  }, [cycle, pivotHalfH]);
 
   return (
     <View
@@ -958,7 +1113,6 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             top: 0,
             width: meadowWidth,
             height: topOverhang,
-            transformOrigin: "50% 100%",
           },
           backSwayStyle,
         ]}
@@ -997,7 +1151,6 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             top: 0,
             width: meadowWidth,
             height: topOverhang,
-            transformOrigin: "50% 100%",
           },
           frontSwayStyle,
         ]}
@@ -1236,32 +1389,63 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const meniscusHeight = meniscusLift + rimOverlap;
   const beamHeight = topOverhang + 4;
   const idPrefix = `season-summer-top-${useId().replaceAll(":", "")}`;
-  const cycle = useSeasonClock(props.running, SUMMER_TOP_LOOP_MS);
+  const animate = useSeasonAnimateFlag(props.running);
+  const cycle = useNativeSeasonCycle(animate, SUMMER_TOP_LOOP_MS);
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
 
-  const beamStyle = useAnimatedStyle(() => {
-    const breath = 0.5 + 0.5 * Math.sin(cycle.value * TWO_PI);
+  const beamStyle = useMemo(() => {
+    const opacityCurve = sampleUnitCurve(
+      16,
+      (u) => 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(u * TWO_PI)),
+    );
+    const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI) * 3.5);
     return {
-      opacity: 0.78 + 0.22 * breath,
-      transform: [{ translateX: Math.sin(cycle.value * TWO_PI) * 3.5 }],
+      opacity: cycle.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+      transform: [{ translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) }],
     };
-  });
+  }, [cycle]);
 
-  const backWaveStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -cycle.value * width }],
-  }));
+  const backWaveStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: cycle.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, -width],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [cycle, width],
+  );
 
-  const frontWaveStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -(1 - cycle.value) * width }],
-  }));
+  const frontWaveStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: cycle.interpolate({
+            inputRange: [0, 1],
+            outputRange: [-width, 0],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [cycle, width],
+  );
 
-  const crestHighlightStyle = useAnimatedStyle(() => {
-    const shimmer = 0.5 + 0.5 * Math.sin(cycle.value * TWO_PI * 2 + 0.6);
+  const crestHighlightStyle = useMemo(() => {
+    const opacityCurve = sampleUnitCurve(
+      24,
+      (u) => 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(u * TWO_PI * 2 + 0.6)),
+    );
+    const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI) * 5);
     return {
-      opacity: 0.72 + 0.28 * shimmer,
-      transform: [{ translateX: Math.sin(cycle.value * TWO_PI) * 5 }],
+      opacity: cycle.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+      transform: [{ translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) }],
     };
-  });
+  }, [cycle]);
 
   const beamWarmColor = props.isDark ? "#F6CE86" : "#DFA442";
   const beamCoreColor = props.isDark ? "#FFE8A8" : "#F0C362";
@@ -1480,30 +1664,42 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
 
 function SummerMinnow(props: {
   readonly spec: SummerMinnowSpec;
-  readonly cycle: SharedValue<number>;
+  readonly animate: boolean;
   readonly containerWidth: number;
   readonly containerHeight: number;
   readonly isDark: boolean;
 }) {
-  const { containerWidth, cycle, spec } = props;
+  const { animate, containerWidth, spec } = props;
   const { bobPx, direction, opacity, phaseOffset, scale, speed, yPct } = spec;
-  const travelWidth = containerWidth + 28;
+  const progress = useNativeParticleProgress(animate, SUMMER_INTERIOR_LOOP_MS, speed, phaseOffset);
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = (cycle.value * speed + phaseOffset) % 1;
-    const tx = direction === 1 ? -14 + t * travelWidth : containerWidth + 14 - t * travelWidth;
-    const bobY = Math.sin(t * TWO_PI * 3 + phaseOffset * TWO_PI) * bobPx;
-    const edgeFade = t < 0.05 ? t / 0.05 : t > 0.95 ? (1 - t) / 0.05 : 1;
+  const animatedStyle = useMemo(() => {
+    const startX = direction === 1 ? -14 : containerWidth + 14;
+    const endX = direction === 1 ? containerWidth + 14 : -14;
+    const bobCurve = sampleUnitCurve(
+      24,
+      (t) => Math.sin(t * TWO_PI * 3 + phaseOffset * TWO_PI) * bobPx,
+    );
     return {
-      opacity: opacity * edgeFade,
+      opacity: progress.interpolate({
+        inputRange: [0, 0.05, 0.95, 1],
+        outputRange: [0, opacity, opacity, 0],
+        extrapolate: "clamp" as const,
+      }),
       transform: [
-        { translateX: tx },
-        { translateY: bobY },
+        {
+          translateX: progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [startX, endX],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: progress.interpolate({ ...bobCurve, extrapolate: "clamp" as const }) },
         { scaleX: direction * scale },
         { scaleY: scale },
       ],
     };
-  });
+  }, [bobPx, containerWidth, direction, opacity, phaseOffset, progress, scale]);
 
   const top = Math.round(props.containerHeight * yPct - 4);
   const bodyFill = props.isDark ? "#BEEAF0" : "#2D7E8F";
@@ -1545,17 +1741,22 @@ function SummerInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const defaultHeight = compact ? COMPACT_INTERIOR_HEIGHT : DEFAULT_INTERIOR_HEIGHT;
   const idPrefix = `season-summer-int-${useId().replaceAll(":", "")}`;
-  const cycle = useSeasonClock(props.running, SUMMER_INTERIOR_LOOP_MS);
+  const animate = useSeasonAnimateFlag(props.running);
+  const cycle = useNativeSeasonCycle(animate, SUMMER_INTERIOR_LOOP_MS);
   const { width, height, onLayout } = useMeasuredBox(defaultHeight);
   const waterBandHeight = Math.min(height, compact ? 58 : 80);
 
-  const causticsStyle = useAnimatedStyle(() => {
-    const shimmer = 0.5 + 0.5 * Math.sin(cycle.value * TWO_PI * 2);
+  const causticsStyle = useMemo(() => {
+    const opacityCurve = sampleUnitCurve(
+      24,
+      (u) => 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(u * TWO_PI * 2)),
+    );
+    const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI) * 5);
     return {
-      opacity: 0.7 + 0.3 * shimmer,
-      transform: [{ translateX: Math.sin(cycle.value * TWO_PI) * 5 }],
+      opacity: cycle.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+      transform: [{ translateX: cycle.interpolate({ ...txCurve, extrapolate: "clamp" as const }) }],
     };
-  });
+  }, [cycle]);
 
   return (
     <View
@@ -1670,7 +1871,7 @@ function SummerInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
         <SummerMinnow
           key={spec.id}
           spec={spec}
-          cycle={cycle}
+          animate={animate}
           containerWidth={width}
           containerHeight={height}
           isDark={props.isDark}
@@ -1682,33 +1883,54 @@ function SummerInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
 
 function AutumnFallingLeaf(props: {
   readonly spec: AutumnFallingLeafSpec;
-  readonly cycle: SharedValue<number>;
+  readonly animate: boolean;
   readonly containerWidth: number;
   readonly fallDistance: number;
 }) {
-  const { cycle, fallDistance, spec } = props;
+  const { animate, fallDistance, spec } = props;
   const { phaseOffset, scale: leafScale, speed, spinDeg, swayPx } = spec;
+  const progress = useNativeParticleProgress(animate, AUTUMN_LOOP_MS, speed, phaseOffset);
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = (cycle.value * speed + phaseOffset) % 1;
-    const swayX =
-      Math.sin(t * TWO_PI + phaseOffset * TWO_PI) * swayPx +
-      Math.sin(t * TWO_PI * 2 + phaseOffset * Math.PI) * (swayPx * 0.26);
-    const rot = t * spinDeg + phaseOffset * 360;
-    const flipX = 0.26 + 0.74 * Math.abs(Math.cos(t * TWO_PI * 2 + phaseOffset * TWO_PI));
-    const fadeIn = t < 0.14 ? t / 0.14 : 1;
-    const fadeOut = t > 0.84 ? (1 - t) / 0.16 : 1;
+  const animatedStyle = useMemo(() => {
+    const swayCurve = sampleUnitCurve(
+      24,
+      (t) =>
+        Math.sin(t * TWO_PI + phaseOffset * TWO_PI) * swayPx +
+        Math.sin(t * TWO_PI * 2 + phaseOffset * Math.PI) * (swayPx * 0.26),
+    );
+    const flipXCurve = sampleUnitCurve(
+      24,
+      (t) => (0.26 + 0.74 * Math.abs(Math.cos(t * TWO_PI * 2 + phaseOffset * TWO_PI))) * leafScale,
+    );
+    const startDeg = phaseOffset * 360;
+    const endDeg = spinDeg + startDeg;
     return {
-      opacity: 0.94 * fadeIn * fadeOut,
+      opacity: progress.interpolate({
+        inputRange: [0, 0.14, 0.84, 1],
+        outputRange: [0, 0.94, 0.94, 0],
+        extrapolate: "clamp" as const,
+      }),
       transform: [
-        { translateX: swayX },
-        { translateY: t * fallDistance },
-        { rotate: `${rot}deg` },
-        { scaleX: flipX * leafScale },
+        { translateX: progress.interpolate({ ...swayCurve, extrapolate: "clamp" as const }) },
+        {
+          translateY: progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, fallDistance],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          rotate: progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [`${startDeg.toFixed(1)}deg`, `${endDeg.toFixed(1)}deg`],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { scaleX: progress.interpolate({ ...flipXCurve, extrapolate: "clamp" as const }) },
         { scaleY: leafScale },
       ],
     };
-  });
+  }, [fallDistance, leafScale, phaseOffset, progress, spinDeg, swayPx]);
 
   const left = Math.round(spec.xPct * props.containerWidth - 8);
 
@@ -1753,7 +1975,7 @@ function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   // ViewBox height 33 (y: 10..43) maps y=32 exactly to 2/3 down, aligning the pile rim with topOverhang.
   const pileAboveRim = compact ? 18 : 24;
   const pileSvgHeight = pileAboveRim + rimOverlap;
-  const cycle = useSeasonClock(props.running, AUTUMN_LOOP_MS);
+  const animate = useSeasonAnimateFlag(props.running);
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const insetX = Math.min(Math.round(props.cornerRadius * 0.22), 7);
   const pileWidth = Math.max(146, width - insetX * 2);
@@ -1775,7 +1997,7 @@ function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         <AutumnFallingLeaf
           key={spec.id}
           spec={spec}
-          cycle={cycle}
+          animate={animate}
           containerWidth={width}
           fallDistance={topOverhang - 2}
         />
