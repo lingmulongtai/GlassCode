@@ -2737,20 +2737,22 @@ function ThreadDetailBody(
     }
     return ids;
   }, [studyState.notes]);
-  const studyFeedContextValue: StudyModeFeedContextValue = {
-    enabled: studyModeActive,
-    threadKey: canUseStudyMode ? selectedThreadKey : null,
-    busy: props.activeThreadBusy,
-    savedMessageIds: savedStudyNoteMessageIds,
-    onSaveNote: (note) => {
-      if (!canUseStudyMode) return;
-      void studyStore.addNote(selectedThreadKey, note);
-    },
-    onSendStudyPrompt: sendStudyPromptDirectly,
-    onRunMessageAction: (action, messageText) => {
-      handleRunStudyStudioAction(action, messageText);
-    },
-  };
+  const studyFeedContextValue: StudyModeFeedContextValue | null = studyModeActive
+    ? {
+        enabled: true,
+        threadKey: canUseStudyMode ? selectedThreadKey : null,
+        busy: props.activeThreadBusy,
+        savedMessageIds: savedStudyNoteMessageIds,
+        onSaveNote: (note) => {
+          if (!canUseStudyMode) return;
+          void studyStore.addNote(selectedThreadKey, note);
+        },
+        onSendStudyPrompt: sendStudyPromptDirectly,
+        onRunMessageAction: (action, messageText) => {
+          handleRunStudyStudioAction(action, messageText);
+        },
+      }
+    : null;
   const handleTeamBoardAction = async (
     action: Parameters<typeof teamBoardEnv.send>[0],
     errorTitle: string,

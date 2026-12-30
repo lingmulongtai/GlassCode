@@ -632,41 +632,53 @@ export function MobileEnrichedMarkdownText(
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
-  const renderers = {
-    image: renderImage
-      ? (block: MarkdownImageBlock) => {
-          const element = renderImage({
-            href: block.url,
-            alt: block.altText || null,
-            title: block.title || null,
-          });
-          if (!isValidElement(element)) return undefined;
-          if (
-            outerImageAvailableWidth > 0 &&
-            (block.placement === "blockquote" || block.placement === "admonition")
-          ) {
-            return (
-              <MarkdownImageAvailableWidthContext
-                value={Math.max(0, outerImageAvailableWidth - 14)}
-              >
-                {element}
-              </MarkdownImageAvailableWidthContext>
-            );
+  const renderers = useMemo(
+    () => ({
+      image: renderImage
+        ? (block: MarkdownImageBlock) => {
+            const element = renderImage({
+              href: block.url,
+              alt: block.altText || null,
+              title: block.title || null,
+            });
+            if (!isValidElement(element)) return undefined;
+            if (
+              outerImageAvailableWidth > 0 &&
+              (block.placement === "blockquote" || block.placement === "admonition")
+            ) {
+              return (
+                <MarkdownImageAvailableWidthContext
+                  value={Math.max(0, outerImageAvailableWidth - 14)}
+                >
+                  {element}
+                </MarkdownImageAvailableWidthContext>
+              );
+            }
+            return element;
           }
-          return element;
-        }
-      : undefined,
-    code: (block: MarkdownCodeBlock) =>
-      codeBlockElement(
-        block,
-        props.textStyle,
-        baseMarkdownStyle,
-        mathEnabled,
-        themeAppearance,
-        accessibilityLabels,
-        selectionMenuConfig,
-      ),
-  };
+        : undefined,
+      code: (block: MarkdownCodeBlock) =>
+        codeBlockElement(
+          block,
+          props.textStyle,
+          baseMarkdownStyle,
+          mathEnabled,
+          themeAppearance,
+          accessibilityLabels,
+          selectionMenuConfig,
+        ),
+    }),
+    [
+      accessibilityLabels,
+      baseMarkdownStyle,
+      mathEnabled,
+      outerImageAvailableWidth,
+      props.textStyle,
+      renderImage,
+      selectionMenuConfig,
+      themeAppearance,
+    ],
+  );
   // Slot-replaced standalone images are rendered by `renderers.image`; skip native image
   // source resolution entirely when no inline/list/table/link image needs it.
   const resolveNativeImageSource = useRetryingImageSource(

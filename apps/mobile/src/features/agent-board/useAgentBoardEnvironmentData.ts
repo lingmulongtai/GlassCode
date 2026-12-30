@@ -13,6 +13,11 @@ import { useRefreshLimits } from "../usage/UsageLimitsSection";
 import { useUsageLimitEstimates } from "../usage/useUsageLimitEstimates";
 import { buildEnvironmentLimitInsights } from "./agentBoard.logic";
 
+const EMPTY_LIMIT_INSIGHTS = {
+  poolInsights: [],
+  resetOptions: [],
+} as const;
+
 /**
  * Mounts `useAgentBoard` and real usage-limit / token-estimate hooks for a single active
  * environment. Only render components calling this hook while Agent Board is open.
@@ -32,7 +37,7 @@ export function useAgentBoardEnvironmentData(input: {
   const allProjects = useProjects();
   const environmentProjects = useMemo(
     () =>
-      environmentId === null
+      !active || environmentId === null
         ? []
         : allProjects.filter(
             (project) =>
@@ -40,25 +45,34 @@ export function useAgentBoardEnvironmentData(input: {
               project.archivedAt == null &&
               !isTemporaryChatProject(project),
           ),
-    [allProjects, environmentId],
+    [active, allProjects, environmentId],
   );
 
   const selectedIds = useMemo(
     () =>
-      environmentId === null ? new Set<EnvironmentId>() : new Set<EnvironmentId>([environmentId]),
-    [environmentId],
+      !limitsActive || environmentId === null
+        ? new Set<EnvironmentId>()
+        : new Set<EnvironmentId>([environmentId]),
+    [environmentId, limitsActive],
   );
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const scopedPresentations = useMemo(() => {
-    if (environmentId === null) return new Map();
+    if (!limitsActive || environmentId === null) return new Map();
     const match = presentations.get(environmentId);
     return match ? new Map([[environmentId, match]]) : new Map();
-  }, [environmentId, presentations]);
+  }, [environmentId, limitsActive, presentations]);
 
-  const nowMs = useNowMinuteMs(active);
+  const clockActive = active && (limitsActive || board.boards.length > 0);
+  const nowMs = useNowMinuteMs(clockActive);
   const limitsRefresh = useRefreshLimits(selectedIds, limitsActive && environmentId !== null);
-  const accounts = useMemo(() => collectLimitAccounts(scopedPresentations), [scopedPresentations]);
-  const pools = useMemo(() => collectLimitPools(accounts, nowMs), [accounts, nowMs]);
+  const accounts = useMemo(
+    () => (limitsActive ? collectLimitAccounts(scopedPresentations) : []),
+    [limitsActive, scopedPresentations],
+  );
+  const pools = useMemo(
+    () => (limitsActive ? collectLimitPools(accounts, nowMs) : []),
+    [accounts, limitsActive, nowMs],
+  );
   const { poolWindowEstimates, accountWindowEstimates } = useUsageLimitEstimates({
     pools,
     selectedEnvironmentIds: selectedIds,
@@ -68,14 +82,16 @@ export function useAgentBoardEnvironmentData(input: {
 
   const { poolInsights, resetOptions } = useMemo(
     () =>
-      buildEnvironmentLimitInsights({
-        pools,
-        poolWindowEstimates,
-        accountWindowEstimates,
-        serverConfig,
-        nowMs,
-      }),
-    [nowMs, accountWindowEstimates, poolWindowEstimates, pools, serverConfig],
+      limitsActive
+        ? buildEnvironmentLimitInsights({
+            pools,
+            poolWindowEstimates,
+            accountWindowEstimates,
+            serverConfig,
+            nowMs,
+          })
+        : EMPTY_LIMIT_INSIGHTS,
+    [accountWindowEstimates, limitsActive, nowMs, poolWindowEstimates, pools, serverConfig],
   );
 
   return {
