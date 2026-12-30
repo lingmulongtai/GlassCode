@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.88": [
+    "- **Unified Chat Mode Switcher (Standard / Study / Team)**: Replaces the Team button in New Chat, the draft header, and the composer toolbar with a Liquid Glass mode switcher so you can jump between Standard chat, Study mode, and Team mode anytime.",
+    "- **NotebookLM-Grade Study Mode & Study Studio**: Adds a clean, distraction-free learning workspace with 4 teaching styles (**Explain**, **Socratic**, **Exam prep**, **Deep dive**), 3 depth levels, 1-tap Studio generators (**Study guide**, **Quiz**, **Flashcards**, **Lesson**, **Concept map**, and automatic **Weak spots** review), per-reply study shortcuts, and a persistent **Study Studio** sheet uniting searchable Notes, Review Deck, and Progress tracking.",
+    "- **Interactive In-Chat Study Cards & Audio Lessons**: Renders live native cards directly inside chat for multiple-choice quizzes (hints, instant grading, explanations, retry missed), flip flashcards with spaced re-queuing, `expo-speech` narrated step-by-step visual lessons (`0.85x`-`1.5x`), structured study guides with mastery checklists, and expandable concept maps—working across every provider with transparent prompt wrapping.",
+  ].join("\n"),
   "2.4.87": [
     "- **WhatsApp-Style Composer Link Preview**: Shows a compact horizontal link preview (76x76 thumbnail with video play badge, title, 1-line summary, domain, and dismiss `x` button) nestled inside the top of the composer as you paste or type a URL, warming the LRU cache so sent messages display instantaneously.",
     "- **Compact Above-Message Previews & Clear Sender Ownership**: Redesigns website and YouTube embeds into sleek horizontal cards, tightens X/Instagram embed heights, moves previews **above** message text, and embeds user-sent previews cleanly inside the top of the user's colored message bubble while AI previews stay left-aligned in Liquid Glass.",
@@ -126,6 +131,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.88": [
+    "- **チャットモード切替ボタン（通常 / 勉強 / チーム）**: 新規チャット・ヘッダー・コンポーザー下部ツールバーのチームボタンを Liquid Glass のモード切替UIへ刷新し、通常チャット・勉強モード・チームモードをいつでもワンタップで切り替えられるようにしました。",
+    "- **NotebookLM 級の勉強モード & 学習スタジオ**: 学習スタイル4種（**丁寧解説**・**ソクラテス式**・**試験対策**・**深掘り**）と難易度3段階、ワンタップ生成バー（**学習ガイド**・**クイズ**・**暗記カード**・**ステップ講義**・**概念マップ**・**弱点復習**）、各回答直下の学習アクション、さらに検索付きノート・復習デッキ・進捗管理を備えた **学習スタジオ** シートを搭載しました。",
+    "- **チャット内インタラクティブ学習カード & 音声ステップ講義**: ヒント・即時採点・間違い解き直し対応の4択クイズ、タップでめくれる暗記カード、読み上げ音声付きステップ講義（`0.85x`〜`1.5x`）、チェックリスト付き学習ガイド、展開式概念マップをチャット内にネイティブ描画。サーバー改修不要で全プロバイダに対応します。",
+  ].join("\n"),
   "2.4.87": [
     "- **チャット入力中の WhatsApp 風リンクプレビュー**: URL を貼る／入力すると、入力欄の内側上部にコンパクトな横型プレビュー（左サムネイル＋動画再生アイコン・タイトル・1行要約・ドメイン・右上の `×` 閉じるボタン）をリアルタイム表示します。送信時はキャッシュから遅延ゼロでそのまま表示されます。",
     "- **プレビューのコンパクト化＆上側配置・送信者の明確化**: 一般サイト・YouTube のカードを横型コンパクトデザインへスリム化し、X / Instagram カードの高さも引き締めました。さらにプレビューをテキストの**上側**へ移動し、自分が送ったリンクはユーザーバブル内側上部に一体化して表示することで、AI の返信とひと目で区別できるようにしました。",
