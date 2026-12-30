@@ -376,6 +376,59 @@ describe("mobile voice preferences persistence", () => {
     }),
   );
 
+  it.effect("persists, reloads, and sanitizes composerEffectStyle and composerSeason", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+
+      for (const composerEffectStyle of ["energy", "seasons", "none"] as const) {
+        yield* store.savePatch({ composerEffectStyle });
+        expect((yield* store.load).composerEffectStyle).toBe(composerEffectStyle);
+      }
+
+      for (const composerSeason of ["auto", "winter", "spring", "summer", "autumn"] as const) {
+        yield* store.savePatch({ composerSeason });
+        expect((yield* store.load).composerSeason).toBe(composerSeason);
+      }
+
+      yield* store.savePatch({
+        composerEffectStyle: "seasons",
+        composerSeason: "autumn",
+        composerEffortColorsEnabled: false,
+      });
+      expect(yield* store.load).toEqual({
+        composerEffectStyle: "seasons",
+        composerSeason: "autumn",
+        composerEffortColorsEnabled: false,
+      });
+
+      const reloadedStore = yield* makeStore(
+        JSON.stringify({
+          composerEffectStyle: "seasons",
+          composerSeason: "winter",
+          composerEffortColorsEnabled: false,
+        }),
+      );
+      expect(yield* reloadedStore.load).toEqual({
+        composerEffectStyle: "seasons",
+        composerSeason: "winter",
+        composerEffortColorsEnabled: false,
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          composerEffectStyle: "aurora",
+          composerSeason: "fall",
+          composerEffortColorsEnabled: false,
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({
+        composerEffortColorsEnabled: false,
+        baseFontSize: 16,
+      });
+    }),
+  );
+
   it.effect("persists expanded UI and monospace font IDs and strips invalid ones on load", () =>
     Effect.gen(function* () {
       const store = yield* makeStore();

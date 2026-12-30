@@ -44,6 +44,12 @@ import {
 import { normalizeCustomAccentHex } from "../lib/liquidGlassTheme";
 import { normalizeEffortColorStops, type EffortColorStops } from "../features/threads/effortEnergy";
 import {
+  normalizeComposerEffectStyle,
+  normalizeComposerSeasonPreference,
+  type ComposerEffectStyle,
+  type ComposerSeasonPreference,
+} from "../features/threads/composerSeasons";
+import {
   isWallpaperTheme,
   isWallpaperUpdateInterval,
   isWallpaperUrl,
@@ -268,6 +274,8 @@ export interface Preferences {
   readonly composerEffortColorsEnabled?: boolean;
   /** Four custom #RRGGBB hex stops mapped to t = 0, 0.5, 0.75, 1. Unset uses the GlassCode palette. */
   readonly effortColors?: EffortColorStops;
+  readonly composerEffectStyle?: ComposerEffectStyle;
+  readonly composerSeason?: ComposerSeasonPreference;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
   readonly tabletPaneWidths?: TabletPaneWidths;
@@ -538,6 +546,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     accentColor?: string | null;
     composerEffortColorsEnabled?: boolean;
     effortColors?: EffortColorStops;
+    composerEffectStyle?: ComposerEffectStyle;
+    composerSeason?: ComposerSeasonPreference;
     hapticsEnabled?: boolean;
     headerCornerRadius?: number;
     wallpaperEnabled?: boolean;
@@ -1005,6 +1015,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const normalizedEffortColors = normalizeEffortColorStops(parsed.effortColors);
   if (normalizedEffortColors !== null) {
     preferences.effortColors = normalizedEffortColors;
+  }
+  const normalizedComposerEffectStyle = normalizeComposerEffectStyle(parsed.composerEffectStyle);
+  if (normalizedComposerEffectStyle !== undefined) {
+    preferences.composerEffectStyle = normalizedComposerEffectStyle;
+  }
+  const normalizedComposerSeason = normalizeComposerSeasonPreference(parsed.composerSeason);
+  if (normalizedComposerSeason !== undefined) {
+    preferences.composerSeason = normalizedComposerSeason;
   }
   if (typeof parsed.hapticsEnabled === "boolean") {
     preferences.hapticsEnabled = parsed.hapticsEnabled;

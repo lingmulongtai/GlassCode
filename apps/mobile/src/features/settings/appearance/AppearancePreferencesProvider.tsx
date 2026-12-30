@@ -45,6 +45,12 @@ import {
   normalizeEffortColorStops,
   type EffortColorStops,
 } from "../../threads/effortEnergy";
+import {
+  normalizeComposerSeasonPreference,
+  resolveComposerEffectStyle,
+  type ComposerEffectStyle,
+  type ComposerSeasonPreference,
+} from "../../threads/composerSeasons";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
@@ -75,6 +81,10 @@ interface AppearancePreferencesContextValue {
   readonly setAccentColor: (value: string | null) => void;
   readonly composerEffortColorsEnabled: boolean;
   readonly setComposerEffortColorsEnabled: (value: boolean) => void;
+  readonly composerEffectStyle: ComposerEffectStyle;
+  readonly setComposerEffectStyle: (value: ComposerEffectStyle) => void;
+  readonly composerSeason: ComposerSeasonPreference;
+  readonly setComposerSeason: (value: ComposerSeasonPreference) => void;
   readonly effortColors: EffortColorStops;
   readonly customEffortColors: EffortColorStops | null;
   readonly setEffortColors: (value: EffortColorStops | null) => void;
@@ -372,9 +382,25 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled !== false;
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
-  const composerEffortColorsEnabled = storedPreferences?.composerEffortColorsEnabled !== false;
+  const composerEffectStyle = resolveComposerEffectStyle(
+    storedPreferences?.composerEffectStyle,
+    storedPreferences?.composerEffortColorsEnabled,
+  );
+  const composerEffortColorsEnabled = composerEffectStyle === "energy";
   const setComposerEffortColorsEnabled = (value: boolean) =>
-    updatePreferences({ composerEffortColorsEnabled: value });
+    updatePreferences({
+      composerEffortColorsEnabled: value,
+      composerEffectStyle: value ? "energy" : "none",
+    });
+  const setComposerEffectStyle = (value: ComposerEffectStyle) =>
+    updatePreferences({
+      composerEffectStyle: value,
+      composerEffortColorsEnabled: value === "energy",
+    });
+  const composerSeason: ComposerSeasonPreference =
+    normalizeComposerSeasonPreference(storedPreferences?.composerSeason) ?? "auto";
+  const setComposerSeason = (value: ComposerSeasonPreference) =>
+    updatePreferences({ composerSeason: value });
   const storedEffortColors = normalizeEffortColorStops(storedPreferences?.effortColors);
   const storedStop0 = storedEffortColors?.[0];
   const storedStop1 = storedEffortColors?.[1];
@@ -405,6 +431,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setAccentColor,
       composerEffortColorsEnabled,
       setComposerEffortColorsEnabled,
+      composerEffectStyle,
+      setComposerEffectStyle,
+      composerSeason,
+      setComposerSeason,
       effortColors,
       customEffortColors,
       setEffortColors,
@@ -443,6 +473,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setAccentColor,
       composerEffortColorsEnabled,
       setComposerEffortColorsEnabled,
+      composerEffectStyle,
+      setComposerEffectStyle,
+      composerSeason,
+      setComposerSeason,
       effortColors,
       customEffortColors,
       setEffortColors,
