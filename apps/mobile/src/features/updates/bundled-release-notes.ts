@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.91": [
+    "- **Four-Season Composer Effects (Winter, Spring, Summer, Autumn + Auto)**: Dresses the Android and iOS composer with animated falling snow, sculpted snowdrifts, icicles, and crystalline corner frost in **Winter**; a swaying wildflower meadow with daisies, trailing vines, and fluttering butterflies in **Spring**; sunlit ocean waves, slanted golden god-rays, underwater caustics, and swimming minnows in **Summer**; and layered palmate maple-leaf mounds with swirling falling leaves in **Autumn**.",
+    "- **Switchable Composer Effects & Live Settings Preview**: Upgrades **Settings -> Appearance -> Composer** with a 3-way **Composer effect** selector (**Effort glow**, **Seasons**, or **Off**) preserving all existing effort gradient stops and presets alongside a live animated mini-composer preview and **Auto / Winter / Spring / Summer / Autumn** picker.",
+    '- **Battery-Conscious GPU Animation & Accessibility**: Runs each seasonal layer on a single shared UI-thread Reanimated clock with bounded SVG overlays and `pointerEvents="none"` pass-through, automatically pausing when offscreen, backgrounded, or when Reduced Motion is enabled.',
+  ].join("\n"),
   "2.4.90": [
     "- **Multi-Model Parallel Selection & Saved Combos**: Tap `+` next to any model in the model picker to run up to 4 models simultaneously across providers (displaying stacked provider icons and `N models`), and bookmark favorite combinations under **Saved combos** for 1-tap recall.",
     "- **Live Liquid Glass Parallel Compare & Worktree Isolation**: Streams each model's reply concurrently in a chronological Liquid Glass compare card with per-model tabs, elapsed timers, approval alerts, **Adopt & continue**, and an optional **Isolate in worktrees** toggle so parallel coding runs never collide on files.",
@@ -141,6 +146,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.91": [
+    "- **四季のコンポーザーエフェクト（冬・春・夏・秋＋自動）**: 入力欄を4つの季節アニメーションで彩る新エフェクトを追加しました。**冬**は舞い落ちる雪・角丸に沿った雪だまりとつらら・四隅の霜、**春**は風に揺れる草花とデイジー・垂れる苔と蝶やミツバチ、**夏**は差し込む太陽光線・うねる水面と入力欄内部を泳ぐ小魚、**秋**は積もる楓の落ち葉とひらひら舞い散る紅葉を Android / iOS 両方で描画します。",
+    "- **設定画面での切替 & ライブプレビュー**: **設定 → 外観 → コンポーザー** に 3 モード切替（**エフォート発光** / **四季** / **オフ**）を追加。既存のエフォート発光・カラープリセットはそのまま残しつつ、四季モードでは動くミニ入力欄プレビューを見ながら **自動 / 冬 / 春 / 夏 / 秋** を即座に選べます。",
+    "- **省電力な GPU 駆動とアクセシビリティ配慮**: 各季節レイヤーを共有 Reanimated クロック1本で軽量に駆動し、すべて透過タップで操作を妨げません。画面非表示・バックグラウンド・視差効果を減らす ON 時は自動で停止してバッテリー消費を抑えます。",
+  ].join("\n"),
   "2.4.90": [
     "- **複数モデル同時選択 & お気に入りコンボ登録**: モデルピッカー各行の `+` ボタンで最大4モデルまでプロバイダ横断で同時選択でき（重ねアイコン＋`N models` 表示）、よく使う組み合わせを **お気に入りコンボ** に保存して1タップで呼び出せます。",
     "- **Liquid Glass 並列比較カード & Worktree 自動分離**: 選んだモデルへ同じタスクを同時並列実行し、リアルタイムストリーミング比較カード（モデルタブ切替・所要時間・承認待ちアラート・**採用して続行**）をチャット内に時系列表示。コード編集時は **Worktree 分離** を ON にすることで各モデルが専用作業ツリーで安全に並列実装できます。",
