@@ -83,6 +83,8 @@ import {
 } from "../../lib/providerOptions";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import { comboMatchesSelections, compareModelKey } from "../compare/compareLogic";
+import { MAX_PARALLEL_COMPARE_MODELS, type SavedModelCombo } from "../compare/compareMode.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   classifyOptionPillEffect,
@@ -115,6 +117,30 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
 }> = [];
+const EMPTY_COMPARE_MODELS: ReadonlyArray<ModelSelection> = [];
+const EMPTY_SAVED_COMBOS: ReadonlyArray<SavedModelCombo> = [];
+
+function mergeActiveCompareOptions(
+  models: ReadonlyArray<ModelOption>,
+  allOptions: ReadonlyArray<ModelOption>,
+  activeCompareModels: ReadonlyArray<ModelSelection>,
+): ReadonlyArray<ModelOption> {
+  if (activeCompareModels.length < 2) {
+    return models;
+  }
+  const seenKeys = new Set(models.map((option) => compareModelKey(option.selection)));
+  const extras: ModelOption[] = [];
+  for (const selection of activeCompareModels) {
+    const key = compareModelKey(selection);
+    if (seenKeys.has(key)) continue;
+    const match = allOptions.find((option) => compareModelKey(option.selection) === key);
+    if (match) {
+      seenKeys.add(key);
+      extras.push(match);
+    }
+  }
+  return extras.length > 0 ? [...models, ...extras] : models;
+}
 
 let nextPopoverSessionId = 0;
 
@@ -796,6 +822,16 @@ export type ComposerModelQuickPopoverProps = {
   ) => void;
   readonly onOpenFullSettings: () => void;
   readonly onOpenChange?: (open: boolean) => void;
+  readonly compareModels?: ReadonlyArray<ModelSelection>;
+  readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onClearCompareModels?: () => void;
+  readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
+  readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
+  readonly onSaveCurrentCombo?: () => void;
+  readonly onDeleteSavedCombo?: (comboId: string) => void;
+  readonly compareWorktreeIsolated?: boolean;
+  readonly canIsolateCompareWorktrees?: boolean;
+  readonly onToggleCompareWorktreeIsolated?: () => void;
   readonly className?: string;
   readonly children: (open: () => void) => ReactNode;
 };
@@ -1061,17 +1097,50 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     props.onUpdateModelOptions(resolved.options);
   };
 
+  const activeCompareModels =
+    props.compareModels && props.compareModels.length >= 2
+      ? props.compareModels
+      : EMPTY_COMPARE_MODELS;
+  const isCompareActive = activeCompareModels.length >= 2;
+  const activeCompareKeys = new Set(
+    activeCompareModels.map((selection) => compareModelKey(selection)),
+  );
+  const atMaxCompareModels = activeCompareModels.length >= MAX_PARALLEL_COMPARE_MODELS;
+  const displayedModels = mergeActiveCompareOptions(models, allOptions, activeCompareModels);
+  const visibleSavedCombos =
+    props.savedCombos && props.savedCombos.length > 0 && props.onSelectSavedCombo
+      ? props.savedCombos
+      : EMPTY_SAVED_COMBOS;
+  const matchingSavedCombo =
+    isCompareActive && props.savedCombos
+      ? (props.savedCombos.find((combo) => comboMatchesSelections(combo, activeCompareModels)) ??
+        null)
+      : null;
+
   const handlePressModel = (option: ModelOption) => {
     if (menu.phase !== "open") return;
     const isSelected =
       option.selection.instanceId === props.currentModelSelection.instanceId &&
       option.selection.model === props.currentModelSelection.model;
-    if (isSelected) {
+    if (isSelected && !isCompareActive) {
       close("select", option.key);
       return;
     }
     void Haptics.selectionAsync();
     props.onSelectModel(option);
+  };
+
+  const handleToggleCompareModel = (option: ModelOption) => {
+    if (menu.phase !== "open" || !props.onToggleCompareModel) return;
+    void Haptics.selectionAsync();
+    props.onToggleCompareModel(option);
+  };
+
+  const handleSelectSavedCombo = (combo: SavedModelCombo) => {
+    if (menu.phase !== "open" || !props.onSelectSavedCombo) return;
+    void Haptics.selectionAsync();
+    props.onSelectSavedCombo(combo);
+    close("select", `__saved_combo__:${combo.id}`);
   };
 
   const handleOpenFullSettings = () => {
@@ -1128,19 +1197,320 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
   const primaryColor = colors["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const primaryTextColor = colors["--color-primary-text"] ?? primaryColor;
+  const popoverSurfaceColor = colors["--color-card"] ?? (isDark ? "#121826" : "#FFFFFF");
+  const compareButtonBorderColor = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.14)";
+  const compareButtonFillColor = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.03)";
+  const compareCheckedFillColor = themeColorWithAlpha(primaryColor, isDark ? 0.28 : 0.18);
+  const compareCheckedBorderColor = themeColorWithAlpha(primaryColor, isDark ? 0.55 : 0.42);
   const pressedFill = isDark ? "rgba(3, 6, 14, 0.48)" : "rgba(0, 0, 0, 0.06)";
   const highlightFill = isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.09)";
   const selectedFill = themeColorWithAlpha(primaryColor, isDark ? 0.22 : 0.14);
   const dividerColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.10)";
   const rowMinHeight = Math.max(40, Math.round(menuItemHeight * 0.84));
   const modelsMaxHeight = verticalPlacement
-    ? Math.min(220, Math.floor(verticalPlacement.maxHeight * 0.48))
-    : 220;
+    ? Math.min(
+        visibleSavedCombos.length > 0 ? 190 : 220,
+        Math.floor(verticalPlacement.maxHeight * (visibleSavedCombos.length > 0 ? 0.4 : 0.48)),
+      )
+    : visibleSavedCombos.length > 0
+      ? 190
+      : 220;
   const highlightedKey =
     menu.phase === "open" || menu.phase === "closing" ? menu.highlightedKey : null;
+  const canToggleFavoriteCombo =
+    matchingSavedCombo !== null
+      ? props.onDeleteSavedCombo !== undefined
+      : props.onSaveCurrentCombo !== undefined;
 
   const popoverBody = (
     <View style={{ width: menuWidth, paddingVertical: 6 }}>
+      {visibleSavedCombos.length > 0 ? (
+        <>
+          <View className="px-3 pb-1 pt-1.5">
+            <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
+              {gt`Saved combos`}
+            </Text>
+          </View>
+          <ScrollView
+            style={{ maxHeight: 112 }}
+            bounces={false}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="always"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 6, paddingBottom: 4 }}
+          >
+            {visibleSavedCombos.map((combo) => {
+              const comboHighlightKey = `__saved_combo__:${combo.id}`;
+              const isComboSelected =
+                isCompareActive && comboMatchesSelections(combo, activeCompareModels);
+              const isComboHighlighted = highlightedKey === comboHighlightKey;
+              const stackedEntries = combo.models.slice(0, 3);
+              return (
+                <View
+                  key={combo.id}
+                  style={{
+                    minHeight: 36,
+                    borderRadius: 12,
+                    borderCurve: "continuous",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    backgroundColor: isComboHighlighted
+                      ? highlightFill
+                      : isComboSelected
+                        ? selectedFill
+                        : "transparent",
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={combo.name}
+                    accessibilityState={{ selected: isComboSelected }}
+                    onPress={() => handleSelectSavedCombo(combo)}
+                    style={({ pressed }) => ({
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: 36,
+                      borderRadius: 12,
+                      borderCurve: "continuous",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      paddingLeft: 10,
+                      paddingRight: props.onDeleteSavedCombo ? 4 : 10,
+                      paddingVertical: 6,
+                      backgroundColor: pressed ? pressedFill : "transparent",
+                    })}
+                  >
+                    <View className="shrink-0 flex-row items-center">
+                      {stackedEntries.map((entry, index) => (
+                        <View
+                          key={`${combo.id}:${compareModelKey(entry.selection)}:${index}`}
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 999,
+                            borderWidth: 1.5,
+                            borderColor: popoverSurfaceColor,
+                            backgroundColor: popoverSurfaceColor,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            marginLeft: index > 0 ? -5 : 0,
+                            zIndex: stackedEntries.length - index,
+                          }}
+                        >
+                          <ProviderIcon
+                            iconUrl={entry.providerIconUrl}
+                            provider={entry.providerDriver}
+                            size={12}
+                          />
+                        </View>
+                      ))}
+                    </View>
+                    <Text
+                      className={cn(
+                        "min-w-0 flex-1 text-xs font-t3-medium",
+                        isComboSelected ? "text-primary-text" : "text-foreground",
+                      )}
+                      numberOfLines={1}
+                    >
+                      {combo.name}
+                    </Text>
+                    {combo.worktreeIsolated ? (
+                      <SymbolView
+                        name="arrow.triangle.branch"
+                        size={12}
+                        tintColor={isComboSelected ? primaryTextColor : undefined}
+                        tintColorClassName={isComboSelected ? undefined : "accent-icon-muted"}
+                        type="monochrome"
+                      />
+                    ) : null}
+                    <View className="shrink-0 rounded-full bg-subtle/80 px-1.5 py-0.5">
+                      <Text
+                        className="text-2xs font-t3-semibold text-foreground-muted"
+                        numberOfLines={1}
+                      >
+                        {gt`${{ count: combo.models.length }}x`}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  {props.onDeleteSavedCombo ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Delete saved combo ${{ name: combo.name }}`}
+                      hitSlop={6}
+                      onPress={() => {
+                        if (menu.phase !== "open") return;
+                        void Haptics.selectionAsync();
+                        props.onDeleteSavedCombo?.(combo.id);
+                      }}
+                      style={({ pressed }) => ({
+                        width: 28,
+                        height: 28,
+                        marginRight: 4,
+                        borderRadius: 999,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        opacity: pressed ? 0.55 : 0.78,
+                      })}
+                    >
+                      <SymbolView
+                        name="xmark"
+                        size={11}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                        weight="semibold"
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })}
+          </ScrollView>
+          <View
+            style={{
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: dividerColor,
+              marginVertical: 4,
+              marginHorizontal: 12,
+            }}
+          />
+        </>
+      ) : null}
+
+      {isCompareActive ? (
+        <View
+          className="mx-2 mb-1.5 mt-1 gap-1.5 rounded-xl px-2.5 py-2"
+          style={{
+            borderWidth: 1,
+            borderColor: compareCheckedBorderColor,
+            backgroundColor: selectedFill,
+          }}
+        >
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+              <SymbolView
+                name="square.split.2x1"
+                size={13}
+                tintColor={primaryTextColor}
+                type="monochrome"
+              />
+              <Text
+                className="min-w-0 flex-1 text-xs font-t3-semibold text-primary-text"
+                numberOfLines={1}
+              >
+                {gt`Parallel compare (${{ count: activeCompareModels.length }}/${{ max: MAX_PARALLEL_COMPARE_MODELS }})`}
+              </Text>
+            </View>
+            <View className="shrink-0 flex-row items-center gap-1.5">
+              {canToggleFavoriteCombo ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    matchingSavedCombo !== null ? gt`Remove saved combo` : gt`Save model combo`
+                  }
+                  accessibilityState={{ selected: matchingSavedCombo !== null }}
+                  hitSlop={4}
+                  onPress={() => {
+                    if (menu.phase !== "open") return;
+                    void Haptics.selectionAsync();
+                    if (matchingSavedCombo !== null) {
+                      props.onDeleteSavedCombo?.(matchingSavedCombo.id);
+                    } else {
+                      props.onSaveCurrentCombo?.();
+                    }
+                  }}
+                  style={({ pressed }) => ({
+                    width: 26,
+                    height: 26,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor:
+                      matchingSavedCombo !== null
+                        ? compareCheckedBorderColor
+                        : compareButtonBorderColor,
+                    backgroundColor:
+                      matchingSavedCombo !== null
+                        ? compareCheckedFillColor
+                        : compareButtonFillColor,
+                    opacity: pressed ? 0.68 : 1,
+                  })}
+                >
+                  <SymbolView
+                    name={matchingSavedCombo !== null ? "star.fill" : "star"}
+                    size={12}
+                    tintColor={matchingSavedCombo !== null ? primaryTextColor : undefined}
+                    tintColorClassName={
+                      matchingSavedCombo !== null ? undefined : "accent-icon-muted"
+                    }
+                    type="monochrome"
+                  />
+                </Pressable>
+              ) : null}
+              {props.onClearCompareModels ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt({
+                    context: "verb, clear parallel compare selection",
+                  })`Clear`}
+                  hitSlop={4}
+                  onPress={() => {
+                    if (menu.phase !== "open") return;
+                    void Haptics.selectionAsync();
+                    props.onClearCompareModels?.();
+                  }}
+                  className="rounded-full bg-subtle/80 px-2 py-1 active:opacity-70"
+                >
+                  <Text
+                    className="text-2xs font-t3-semibold text-foreground-muted"
+                    numberOfLines={1}
+                  >
+                    {gt({ context: "verb, clear parallel compare selection" })`Clear`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+          {props.canIsolateCompareWorktrees && props.onToggleCompareWorktreeIsolated ? (
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel={gt`Worktrees`}
+              accessibilityState={{ checked: props.compareWorktreeIsolated === true }}
+              onPress={() => {
+                if (menu.phase !== "open") return;
+                void Haptics.selectionAsync();
+                props.onToggleCompareWorktreeIsolated?.();
+              }}
+              style={{ borderWidth: 1 }}
+              className={cn(
+                "min-h-[26px] flex-row items-center gap-1.5 self-start rounded-full px-2.5 py-0.5 active:opacity-75",
+                props.compareWorktreeIsolated
+                  ? "border-primary/50 bg-primary/20"
+                  : "border-border/40 bg-subtle/60",
+              )}
+            >
+              <SymbolView
+                name="arrow.triangle.branch"
+                size={12}
+                tintColor={props.compareWorktreeIsolated ? primaryTextColor : undefined}
+                tintColorClassName={props.compareWorktreeIsolated ? undefined : "accent-icon-muted"}
+                type="monochrome"
+              />
+              <Text
+                className={cn(
+                  "text-xs font-t3-medium",
+                  props.compareWorktreeIsolated ? "text-primary-text" : "text-foreground-muted",
+                )}
+                numberOfLines={1}
+              >
+                {gt`Worktrees`}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       <View className="px-3 pb-1 pt-1.5">
         <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
           {hasFavorites
@@ -1157,57 +1527,176 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 6, paddingBottom: 4 }}
       >
-        {models.map((option) => {
+        {displayedModels.map((option) => {
           const selected =
             option.selection.instanceId === props.currentModelSelection.instanceId &&
             option.selection.model === props.currentModelSelection.model;
           const disabled = option.isUnavailable === true || option.isHidden === true;
           const highlighted = highlightedKey === option.key;
+          const optionCompareKey = compareModelKey(option.selection);
+          const inCompare =
+            isCompareActive && (activeCompareKeys.has(optionCompareKey) || selected);
+          const rowHighlighted = inCompare || selected;
+          const showsCompareToggle = props.onToggleCompareModel !== undefined && !disabled;
+          const compareToggleChecked = inCompare;
+          const compareAddDisabled = !compareToggleChecked && atMaxCompareModels;
+
+          if (!showsCompareToggle) {
+            return (
+              <Pressable
+                key={option.key}
+                accessibilityRole="menuitem"
+                accessibilityLabel={option.label}
+                accessibilityState={{ selected, disabled }}
+                disabled={disabled}
+                onPress={() => handlePressModel(option)}
+                style={({ pressed }) => ({
+                  minHeight: rowMinHeight,
+                  borderRadius: 14,
+                  borderCurve: "continuous",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  opacity: disabled ? 0.45 : 1,
+                  backgroundColor: highlighted
+                    ? highlightFill
+                    : pressed
+                      ? pressedFill
+                      : selected
+                        ? selectedFill
+                        : "transparent",
+                })}
+              >
+                <View className="shrink-0">
+                  <ProviderMark option={option} size={16} />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                    {option.label}
+                  </Text>
+                </View>
+                {selected ? (
+                  <SymbolView
+                    name="checkmark"
+                    size={15}
+                    tintColor={primaryTextColor}
+                    type="monochrome"
+                    weight="semibold"
+                  />
+                ) : null}
+              </Pressable>
+            );
+          }
+
           return (
-            <Pressable
+            <View
               key={option.key}
-              accessibilityRole="menuitem"
-              accessibilityLabel={option.label}
-              accessibilityState={{ selected, disabled }}
-              disabled={disabled}
-              onPress={() => handlePressModel(option)}
-              style={({ pressed }) => ({
+              style={{
                 minHeight: rowMinHeight,
                 borderRadius: 14,
                 borderCurve: "continuous",
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 10,
-                paddingHorizontal: 10,
-                paddingVertical: 7,
-                opacity: disabled ? 0.45 : 1,
                 backgroundColor: highlighted
                   ? highlightFill
-                  : pressed
-                    ? pressedFill
-                    : selected
-                      ? selectedFill
-                      : "transparent",
-              })}
+                  : rowHighlighted
+                    ? selectedFill
+                    : "transparent",
+              }}
             >
-              <View className="shrink-0">
-                <ProviderMark option={option} size={16} />
+              <Pressable
+                accessibilityRole="menuitem"
+                accessibilityLabel={option.label}
+                accessibilityState={{ selected: rowHighlighted, disabled }}
+                disabled={disabled}
+                onPress={() => handlePressModel(option)}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: rowMinHeight,
+                  borderRadius: 14,
+                  borderCurve: "continuous",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingLeft: 10,
+                  paddingRight: 6,
+                  paddingVertical: 7,
+                  backgroundColor: pressed ? pressedFill : "transparent",
+                })}
+              >
+                <View className="shrink-0">
+                  <ProviderMark option={option} size={16} />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                    {option.label}
+                  </Text>
+                </View>
+              </Pressable>
+              <View className="shrink-0 pr-2">
+                {selected && !isCompareActive ? (
+                  <View
+                    style={{
+                      width: 28,
+                      height: 28,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <SymbolView
+                      name="checkmark"
+                      size={15}
+                      tintColor={primaryTextColor}
+                      type="monochrome"
+                      weight="semibold"
+                    />
+                  </View>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      compareToggleChecked
+                        ? gt`Remove ${{ model: option.label }} from parallel compare`
+                        : gt`Add ${{ model: option.label }} to parallel compare`
+                    }
+                    accessibilityState={{
+                      selected: compareToggleChecked,
+                      disabled: compareAddDisabled,
+                    }}
+                    disabled={compareAddDisabled}
+                    hitSlop={4}
+                    onPress={() => handleToggleCompareModel(option)}
+                    style={({ pressed }) => ({
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: compareToggleChecked
+                        ? compareCheckedBorderColor
+                        : compareButtonBorderColor,
+                      backgroundColor: compareToggleChecked
+                        ? compareCheckedFillColor
+                        : compareButtonFillColor,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: compareAddDisabled ? 0.35 : pressed ? 0.68 : 1,
+                    })}
+                  >
+                    <SymbolView
+                      name={compareToggleChecked ? "checkmark" : "plus"}
+                      size={13}
+                      tintColor={compareToggleChecked ? primaryTextColor : undefined}
+                      tintColorClassName={compareToggleChecked ? undefined : "accent-icon-muted"}
+                      type="monochrome"
+                      weight="semibold"
+                    />
+                  </Pressable>
+                )}
               </View>
-              <View className="min-w-0 flex-1">
-                <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
-                  {option.label}
-                </Text>
-              </View>
-              {selected ? (
-                <SymbolView
-                  name="checkmark"
-                  size={15}
-                  tintColor={primaryTextColor}
-                  type="monochrome"
-                  weight="semibold"
-                />
-              ) : null}
-            </Pressable>
+            </View>
           );
         })}
       </ScrollView>

@@ -241,6 +241,8 @@ import {
 } from "./AntigravityPermissionsSheet";
 import { ThreadModeSwitcherButton, ThreadModeSwitcherPopover } from "../study/ThreadModeSwitcher";
 import type { ThreadChatMode } from "../study/studyMode.types";
+import { compareModelKey } from "../compare/compareLogic";
+import type { SavedModelCombo } from "../compare/compareMode.types";
 import {
   applyQuickSlashCommand,
   isAntigravityProvider,
@@ -384,6 +386,77 @@ function ThreadComposerDictationLiveDraftSlot(props: {
   );
 }
 
+function resolveCompareModelOptions(input: {
+  readonly compareModels: ReadonlyArray<ModelSelection> | undefined;
+  readonly serverConfig: ThreadComposerProps["serverConfig"];
+  readonly cwd: string | null;
+  readonly currentModelSelection: ModelSelection;
+  readonly lockedProviderInstanceId: ModelSelection["instanceId"] | undefined;
+  readonly projectId: ThreadComposerProps["selectedThread"]["projectId"];
+}): ReadonlyArray<ModelOption> | undefined {
+  if (!input.compareModels || input.compareModels.length < 2) {
+    return undefined;
+  }
+  const scopedConfig = serverConfigForCwd(input.serverConfig, input.cwd);
+  const primaryOptions = buildModelOptions(
+    scopedConfig,
+    input.currentModelSelection,
+    input.lockedProviderInstanceId,
+    input.projectId,
+  );
+  const byKey = new Map(
+    primaryOptions.map((option) => [compareModelKey(option.selection), option]),
+  );
+  if (
+    input.lockedProviderInstanceId !== undefined &&
+    input.compareModels.some((selection) => !byKey.has(compareModelKey(selection)))
+  ) {
+    const unlockedOptions = buildModelOptions(
+      scopedConfig,
+      input.currentModelSelection,
+      undefined,
+      input.projectId,
+    );
+    for (const option of unlockedOptions) {
+      const key = compareModelKey(option.selection);
+      if (!byKey.has(key)) {
+        byKey.set(key, option);
+      }
+    }
+  }
+  const resolved: ModelOption[] = [];
+  for (const selection of input.compareModels) {
+    const key = compareModelKey(selection);
+    const found = byKey.get(key);
+    if (found) {
+      resolved.push(found);
+      continue;
+    }
+    const provider = scopedConfig?.providers.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    const driver =
+      provider?.driver ??
+      scopedConfig?.settings?.providerInstances[selection.instanceId]?.driver ??
+      selection.instanceId;
+    resolved.push({
+      key,
+      slug: selection.model,
+      label: selection.model,
+      subtitle: "",
+      providerKey: selection.instanceId,
+      providerLabel: provider?.displayName ?? selection.instanceId,
+      providerDriver: driver,
+      ...(provider?.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
+      isDefault: false,
+      isLegacy: false,
+      capabilities: null,
+      selection,
+    });
+  }
+  return resolved.length >= 2 ? resolved : undefined;
+}
+
 const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlSlot(props: {
   readonly draftKey: string;
   readonly ultrathinkPrompt: string;
@@ -404,6 +477,16 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   readonly surfaceColor: string;
   readonly usesLargeControls: boolean;
   readonly revealProgress: SharedValue<number> | undefined;
+  readonly compareModels?: ReadonlyArray<ModelSelection>;
+  readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onClearCompareModels?: () => void;
+  readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
+  readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
+  readonly onSaveCurrentCombo?: () => void;
+  readonly onDeleteSavedCombo?: (comboId: string) => void;
+  readonly compareWorktreeIsolated?: boolean;
+  readonly canIsolateCompareWorktrees?: boolean;
+  readonly onToggleCompareWorktreeIsolated?: () => void;
   readonly onChangePrompt: (value: string) => void;
   readonly onSelectModel: (option: ModelOption) => void;
   readonly onUpdateModelOptions: (
@@ -415,6 +498,14 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   const [popoverOpen, setPopoverOpen] = useState(false);
   const liveDraft = useComposerDraft(popoverOpen ? props.draftKey : null);
   const popoverPrompt = popoverOpen ? liveDraft.text : props.ultrathinkPrompt;
+  const compareModelOptions = resolveCompareModelOptions({
+    compareModels: props.compareModels,
+    serverConfig: props.serverConfig,
+    cwd: props.cwd,
+    currentModelSelection: props.currentModelSelection,
+    lockedProviderInstanceId: props.lockedProviderInstanceId,
+    projectId: props.projectId,
+  });
   const handleOpenChange = (open: boolean) => {
     setPopoverOpen(open);
     props.onPopoverOpenChange?.(open);
@@ -431,6 +522,16 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
       reportedModelSelection={props.reportedModelSelection}
       lockedProviderInstanceId={props.lockedProviderInstanceId}
       prompt={popoverPrompt}
+      compareModels={props.compareModels}
+      onToggleCompareModel={props.onToggleCompareModel}
+      onClearCompareModels={props.onClearCompareModels}
+      savedCombos={props.savedCombos}
+      onSelectSavedCombo={props.onSelectSavedCombo}
+      onSaveCurrentCombo={props.onSaveCurrentCombo}
+      onDeleteSavedCombo={props.onDeleteSavedCombo}
+      compareWorktreeIsolated={props.compareWorktreeIsolated}
+      canIsolateCompareWorktrees={props.canIsolateCompareWorktrees}
+      onToggleCompareWorktreeIsolated={props.onToggleCompareWorktreeIsolated}
       onChangePrompt={props.onChangePrompt}
       onSelectModel={props.onSelectModel}
       onUpdateModelOptions={props.onUpdateModelOptions}
@@ -444,6 +545,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
           selection={props.currentModelSelection}
           provider={props.provider}
           reportedSelection={props.reportedModelSelection}
+          compareModels={compareModelOptions}
           prompt={props.ultrathinkPrompt}
           surfaceColor={props.surfaceColor}
           labelColor={props.labelColor}
@@ -872,7 +974,7 @@ const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
-  readonly placeholder: string;
+  readonly placeholder?: string;
   /** Tap to insert a follow-up. Long-press opens Prompt Suggestion settings. Space accepts lead provider predictions. */
   readonly promptSuggestions?: ReadonlyArray<MobilePromptSuggestion>;
   /** Legacy single-suggestion prop kept for backwards compatibility. */
@@ -949,6 +1051,16 @@ export interface ThreadComposerProps {
   readonly onUpdateModelOptions?: (
     options: ReadonlyArray<ProviderOptionSelection> | undefined,
   ) => void;
+  readonly compareModels?: ReadonlyArray<ModelSelection>;
+  readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onClearCompareModels?: () => void;
+  readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
+  readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
+  readonly onSaveCurrentCombo?: () => void;
+  readonly onDeleteSavedCombo?: (comboId: string) => void;
+  readonly compareWorktreeIsolated?: boolean;
+  readonly canIsolateCompareWorktrees?: boolean;
+  readonly onToggleCompareWorktreeIsolated?: () => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
   readonly liveSurfaceHeight?: SharedValue<number>;
@@ -2969,6 +3081,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       surfaceColor={composerPanel}
       usesLargeControls={usesLargeControls}
       revealProgress={undefined}
+      compareModels={props.compareModels}
+      onToggleCompareModel={props.onToggleCompareModel}
+      onClearCompareModels={props.onClearCompareModels}
+      savedCombos={props.savedCombos}
+      onSelectSavedCombo={props.onSelectSavedCombo}
+      onSaveCurrentCombo={props.onSaveCurrentCombo}
+      onDeleteSavedCombo={props.onDeleteSavedCombo}
+      compareWorktreeIsolated={props.compareWorktreeIsolated}
+      canIsolateCompareWorktrees={props.canIsolateCompareWorktrees}
+      onToggleCompareWorktreeIsolated={props.onToggleCompareWorktreeIsolated}
       onChangePrompt={props.onChangeDraftMessage}
       onSelectModel={handleQuickSelectModel}
       onUpdateModelOptions={handleQuickUpdateModelOptions}
@@ -2976,6 +3098,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       onPopoverOpenChange={handleModelPopoverOpenChange}
     />
   );
+
+  const defaultPlaceholder = gt`Ask anything`;
+  const compareModelCount =
+    props.compareModels && props.compareModels.length >= 2 ? props.compareModels.length : 0;
+  const resolvedPlaceholder =
+    compareModelCount >= 2 && (!props.placeholder || props.placeholder === defaultPlaceholder)
+      ? gt`Ask ${{ count: compareModelCount }} models…`
+      : (props.placeholder ?? defaultPlaceholder);
 
   const permissionsPopoverNode = permissionsPopoverActive ? (
     <AntigravityPermissionsPopover
@@ -3342,7 +3472,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onNativePasteText={props.onNativePasteText}
                   onBeginTextPaste={nativePasteSubmit.beginTextPaste}
-                  placeholder={props.placeholder}
+                  placeholder={resolvedPlaceholder}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>

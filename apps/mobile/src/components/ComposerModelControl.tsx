@@ -1,7 +1,7 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { useGT, useMessages } from "gt-react-native";
-import type { ViewStyle } from "react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
+import { View, type ViewStyle } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import {
   buildTraitsTriggerDisplay,
@@ -92,6 +92,7 @@ export function ComposerModelControl(props: {
   readonly selection: ModelSelection | null;
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
+  readonly compareModels?: ReadonlyArray<ModelOption>;
   readonly prompt: string;
   readonly surfaceColor: string;
   readonly labelColor?: string;
@@ -107,6 +108,8 @@ export function ComposerModelControl(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const activeCompareModels =
+    props.compareModels && props.compareModels.length >= 2 ? props.compareModels : null;
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,
@@ -135,21 +138,73 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const compareCount = activeCompareModels?.length ?? 0;
+  const compareLabel = activeCompareModels
+    ? gt`${plural(
+        { count: compareCount },
+        {
+          one: part`${{ count: compareCount }} model`,
+          other: part`${{ count: compareCount }} models`,
+        },
+      )}`
+    : null;
+  const stackedCompareModels = activeCompareModels ? activeCompareModels.slice(0, 3) : null;
   return (
     <ComposerInlineControl
-      accessibilityLabel={[
-        gt`Model and reasoning settings`,
-        label,
-        badge?.showBadge ? badge.displayName : null,
-        summary,
-      ]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={
+        activeCompareModels && compareLabel
+          ? [
+              gt`Model and reasoning settings`,
+              compareLabel,
+              activeCompareModels.map((option) => option.label).join(", "),
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : [
+              gt`Model and reasoning settings`,
+              label,
+              badge?.showBadge ? badge.displayName : null,
+              summary,
+            ]
+              .filter(Boolean)
+              .join(", ")
+      }
       size={props.size}
       disabled={props.disabled}
       emphasized
-      renderIcon={(size) =>
-        badge?.showBadge ? (
+      renderIcon={(size) => {
+        if (stackedCompareModels) {
+          const innerSize = Math.max(12, size - 2);
+          const ringSize = innerSize + 4;
+          return (
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              {stackedCompareModels.map((option, index) => (
+                <View
+                  key={option.key}
+                  style={{
+                    width: ringSize,
+                    height: ringSize,
+                    borderRadius: 999,
+                    borderWidth: 1.5,
+                    borderColor: props.surfaceColor,
+                    backgroundColor: props.surfaceColor,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginLeft: index > 0 ? -5 : 0,
+                    zIndex: stackedCompareModels.length - index,
+                  }}
+                >
+                  <ProviderIcon
+                    iconUrl={option.providerIconUrl}
+                    provider={option.providerDriver}
+                    size={innerSize}
+                  />
+                </View>
+              ))}
+            </View>
+          );
+        }
+        return badge?.showBadge ? (
           <ProviderInstanceIcon
             iconUrl={props.modelOption?.providerIconUrl}
             provider={props.modelOption?.providerDriver}
@@ -166,19 +221,19 @@ export function ComposerModelControl(props: {
             provider={props.modelOption?.providerDriver}
             size={size}
           />
-        )
-      }
-      label={providerNameLabel ?? shortLabel}
+        );
+      }}
+      label={compareLabel ?? providerNameLabel ?? shortLabel}
       labelColor={props.labelColor}
-      labelEllipsizeMode={providerNameLabel ? "middle" : "tail"}
+      labelEllipsizeMode={compareLabel ? "tail" : providerNameLabel ? "middle" : "tail"}
       iconOnly={props.iconOnly}
       showSuffix={props.showSuffix}
       revealLabel={props.revealLabel}
       showChevron={props.showChevron}
       revealProgress={props.revealProgress}
-      suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixWidth={compareLabel ? undefined : providerNameLabel ? 96 : undefined}
       suffix={
-        providerNameLabel ? (
+        compareLabel ? undefined : providerNameLabel ? (
           <Text
             className={
               props.size === "large"

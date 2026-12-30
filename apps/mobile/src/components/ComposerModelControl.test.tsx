@@ -8,21 +8,28 @@ const harness = vi.hoisted(() => ({
   inlineProps: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("gt-react-native", () => ({
-  useGT: () => (text: string) => text,
-  useMessages: () => (msg: unknown) => String(msg),
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
+});
+vi.mock("react-native", () => ({
+  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
 vi.mock("./ui/AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
 vi.mock("./ProviderIcon", () => ({
-  ProviderIcon: () => <span data-provider-icon="true" />,
+  ProviderIcon: (props: { readonly provider?: string | null }) => (
+    <span data-provider-icon={String(props.provider ?? "true")} />
+  ),
   ProviderInstanceIcon: () => <span data-provider-instance-icon="true" />,
   providerInstanceNameLabel: () => null,
 }));
 vi.mock("./ComposerToolbar", () => ({
   ComposerInlineControl: (props: Record<string, unknown>) => {
     harness.inlineProps.push(props);
+    const renderIcon = props.renderIcon as ((size: number) => ReactNode) | undefined;
     return (
       <div
         data-label={String(props.label ?? "")}
@@ -31,6 +38,7 @@ vi.mock("./ComposerToolbar", () => ({
         data-show-chevron={String(props.showChevron !== false)}
         data-accessibility-label={String(props.accessibilityLabel ?? "")}
       >
+        {renderIcon ? renderIcon(16) : null}
         {props.iconOnly ? null : <span>{String(props.label ?? "")}</span>}
         {!props.iconOnly && props.showSuffix !== false ? (props.suffix as ReactNode) : null}
       </div>
@@ -236,5 +244,47 @@ describe("ComposerModelControl", () => {
     expect(expandedMarkup.match(/<span>Opus 5\.5<\/span>/g)).toHaveLength(1);
     expect(expandedMarkup).toContain("<span>High</span>");
     expect(expandedProps.accessibilityLabel).toBe(compactProps.accessibilityLabel);
+  });
+
+  it("renders stacked provider icons and N models label when comparing multiple models", () => {
+    const secondModelOption: ModelOption = {
+      key: "codex:gpt-5.4",
+      label: "GPT-5.4",
+      shortName: "GPT-5.4",
+      providerKey: "codex",
+      providerDriver: "codex",
+      selection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      },
+      capabilities: null,
+    } as unknown as ModelOption;
+
+    const compareMarkup = renderToStaticMarkup(
+      <ComposerModelControl
+        modelOption={modelOption}
+        selection={selection}
+        provider={ProviderDriverKind.make("claudeAgent")}
+        compareModels={[modelOption, secondModelOption]}
+        prompt=""
+        surfaceColor="#121826"
+        iconOnly={false}
+        showSuffix={true}
+        revealLabel={false}
+        showChevron={true}
+        maxWidth="100%"
+        onPress={() => {}}
+      />,
+    );
+    const compareProps = harness.inlineProps.at(-1)!;
+    expect(compareProps.label).toBe("2 models");
+    expect(compareProps.suffix).toBeUndefined();
+    expect(compareMarkup).toContain("<span>2 models</span>");
+    expect(compareMarkup).not.toContain("<span>High</span>");
+    expect(compareMarkup).toContain('data-provider-icon="claudeAgent"');
+    expect(compareMarkup).toContain('data-provider-icon="codex"');
+    expect(compareMarkup.match(/data-provider-icon="/g)).toHaveLength(2);
+    expect(String(compareProps.accessibilityLabel)).toContain("Claude Opus 5.5");
+    expect(String(compareProps.accessibilityLabel)).toContain("GPT-5.4");
   });
 });
