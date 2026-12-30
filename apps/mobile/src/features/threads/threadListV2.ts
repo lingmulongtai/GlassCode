@@ -23,6 +23,7 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
+import { isAgentBoardSeatThreadTitle } from "@t3tools/shared/agentBoard";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
   createInboxReturnTracker,
@@ -459,7 +460,13 @@ export function getThreadListV2OrderedSection(input: {
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
-    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
+    if (
+      thread.archivedAt !== null ||
+      !isListedThreadLineage(thread.lineage) ||
+      isAgentBoardSeatThreadTitle(thread.title)
+    ) {
+      return false;
+    }
     if (
       (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
@@ -935,6 +942,7 @@ export function buildThreadListV2Items(input: {
     (thread) =>
       thread.archivedAt === null &&
       isListedThreadLineage(thread.lineage) &&
+      !isAgentBoardSeatThreadTitle(thread.title) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
       (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );

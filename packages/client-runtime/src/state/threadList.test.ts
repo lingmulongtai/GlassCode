@@ -2,14 +2,18 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { partitionThreadList } from "./threadList.ts";
+import { filterVisibleThreadListThreads, partitionThreadList } from "./threadList.ts";
 
-function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
+function shell(
+  id: string,
+  snoozedUntil: string | null,
+  title: string = id,
+): EnvironmentThreadShell {
   const thread: Partial<EnvironmentThreadShell> = {
     id: ThreadId.make(id),
     environmentId: EnvironmentId.make("env-a"),
     projectId: ProjectId.make("project-a"),
-    title: id,
+    title,
     updatedAt: "2026-04-10T00:00:00.000Z",
     archivedAt: null,
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
@@ -41,5 +45,18 @@ describe("partitionThreadList", () => {
       "tie-b",
       "late",
     ]);
+  });
+});
+
+describe("filterVisibleThreadListThreads", () => {
+  it("excludes Agent Board seat threads while keeping normal threads visible", () => {
+    const visible = filterVisibleThreadListThreads([
+      shell("normal-1", null, "Fix layout"),
+      shell("board-seat-kai", null, "Board @Kai: Fix layout"),
+      shell("board-seat-mio", null, "Board @Mio"),
+      shell("normal-2", null, "Board meeting notes"),
+    ]);
+
+    expect(visible.map((thread) => thread.id)).toEqual(["normal-1", "normal-2"]);
   });
 });

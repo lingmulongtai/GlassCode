@@ -1,4 +1,5 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isAgentBoardSeatThreadTitle } from "@t3tools/shared/agentBoard";
 import {
   foldSearchQuery,
   isMessageWordMatch,
@@ -43,6 +44,7 @@ export type VisibleThreadListThread = Pick<
   "archivedAt" | "environmentId" | "id" | "lineage"
 > & {
   readonly projectId: string;
+  readonly title?: string | undefined;
   readonly handoff?: EnvironmentThreadShell["handoff"];
 };
 
@@ -132,6 +134,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      !(thread.title !== undefined && isAgentBoardSeatThreadTitle(thread.title)) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,

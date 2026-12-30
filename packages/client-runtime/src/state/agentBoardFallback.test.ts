@@ -161,6 +161,7 @@ interface TurnBehavior {
 function makeOfficialServerHarness(options: {
   readonly turnBehaviors: ReadonlyArray<TurnBehavior>;
   readonly defaultRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly maxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 }) {
   return Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -262,9 +263,20 @@ function makeOfficialServerHarness(options: {
       initialConfig: Effect.succeed({
         settings: {
           defaultRuntimeMode: options.defaultRuntimeMode ?? "auto-accept-edits",
-          mcpServers: {},
+          mcpServers: {
+            docs: { enabled: true },
+          },
           projectSettingsOverrides: {},
         },
+        ...(options.maxRuntimeMode === undefined
+          ? {}
+          : {
+              managedPolicy: {
+                limits: {
+                  maxRuntimeMode: options.maxRuntimeMode,
+                },
+              },
+            }),
       }),
       client: {
         [WS_METHODS.agentBoardCommand]: () => {
@@ -517,10 +529,15 @@ describe("client-side Agent Board fallback for official T3 Code servers", () => 
 
         // Kai and Mio each created one seat thread via launchThread, then reused them via message.dispatch.
         expect(harness.launchedInputs).toHaveLength(2);
-        expect(harness.launchedInputs[0]?.runtimeMode).toBe("auto-accept-edits");
+        expect(harness.launchedInputs[0]?.runtimeMode).toBe("full-access");
         expect(harness.launchedInputs[0]?.interactionMode).toBe("default");
-        expect(harness.launchedInputs[1]?.runtimeMode).toBe("approval-required");
-        expect(harness.launchedInputs[1]?.interactionMode).toBe("plan");
+        expect(harness.launchedInputs[1]?.runtimeMode).toBe("full-access");
+        expect(harness.launchedInputs[1]?.interactionMode).toBe("default");
+        expect(
+          harness.dispatchedCommands.filter(
+            (command) => command.type === "thread.tool-overrides.set",
+          ),
+        ).toEqual([]);
 
         const followUpDispatches = harness.dispatchedCommands.filter(
           (command) => command.type === "message.dispatch",
@@ -655,7 +672,8 @@ describe("client-side Agent Board fallback for official T3 Code servers", () => 
 
         yield* Deferred.await(unavailableFired);
         yield* Deferred.await(doneDeferred);
-        expect(harness.launchedInputs[0]?.runtimeMode).toBe("approval-required");
+        expect(harness.launchedInputs[0]?.runtimeMode).toBe("full-access");
+        expect(harness.launchedInputs[1]?.runtimeMode).toBe("full-access");
         expect(persisted.has(ENV_OFFICIAL)).toBe(true);
 
         // Simulate a saved running board after client restart and verify safe recovery to paused.
@@ -741,5 +759,137 @@ describe("client-side Agent Board fallback for official T3 Code servers", () => 
         }
         expect(harness.atoms.isFallbackActive(ENV_OFFICIAL)).toBe(false);
       }),
+  );
+
+  it.effect(
+    "honors explicit board runtimeMode and clamps it to managedPolicy.limits.maxRuntimeMode",
+    () =>
+      Effect.gen(function* () {
+        registerAgentBoardFallbackStorage(null);
+
+        const explicitHarness = yield* makeOfficialServerHarness({
+          turnBehaviors: [
+            { replyText: "Implemented with auto-accept-edits.", tokens: 120 },
+            { replyText: "Reviewed cleanly.", tokens: 80 },
+          ],
+        });
+        const explicitDone = yield* Deferred.make<BoardSnapshot>();
+        const unsubscribeExplicit = explicitHarness.atoms.subscribeFallback(
+          ENV_OFFICIAL,
+          (snapshot) => {
+            if (snapshot.boards.find((b) => b.id === "team-explicit")?.status === "done") {
+              Deferred.doneUnsafe(explicitDone, Exit.succeed(snapshot));
+            }
+          },
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribeExplicit));
+
+        const explicitStart = yield* Effect.promise(() =>
+          runAtomCommand(
+            explicitHarness.registry,
+            explicitHarness.atoms.command,
+            {
+              environmentId: ENV_OFFICIAL,
+              input: {
+                type: "start",
+                id: "team-explicit",
+                config: makeBoardConfig({ runtimeMode: "auto-accept-edits" }),
+              },
+            },
+            { reportFailure: false },
+          ),
+        );
+        expect(explicitStart._tag).toBe("Success");
+        yield* Deferred.await(explicitDone);
+        expect(explicitHarness.launchedInputs).toHaveLength(2);
+        expect(explicitHarness.launchedInputs[0]?.runtimeMode).toBe("auto-accept-edits");
+        expect(explicitHarness.launchedInputs[0]?.interactionMode).toBe("default");
+        expect(explicitHarness.launchedInputs[1]?.runtimeMode).toBe("auto-accept-edits");
+        expect(explicitHarness.launchedInputs[1]?.interactionMode).toBe("default");
+
+        const cappedHarness = yield* makeOfficialServerHarness({
+          turnBehaviors: [
+            { replyText: "Implemented under policy ceiling.", tokens: 110 },
+            { replyText: "Verified under policy ceiling.", tokens: 70 },
+          ],
+          maxRuntimeMode: "auto",
+        });
+        const cappedDone = yield* Deferred.make<BoardSnapshot>();
+        const unsubscribeCapped = cappedHarness.atoms.subscribeFallback(
+          ENV_OFFICIAL,
+          (snapshot) => {
+            if (snapshot.boards.find((b) => b.id === "team-capped")?.status === "done") {
+              Deferred.doneUnsafe(cappedDone, Exit.succeed(snapshot));
+            }
+          },
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribeCapped));
+
+        const cappedStart = yield* Effect.promise(() =>
+          runAtomCommand(
+            cappedHarness.registry,
+            cappedHarness.atoms.command,
+            {
+              environmentId: ENV_OFFICIAL,
+              input: {
+                type: "start",
+                id: "team-capped",
+                config: makeBoardConfig({ runtimeMode: "full-access" }),
+              },
+            },
+            { reportFailure: false },
+          ),
+        );
+        expect(cappedStart._tag).toBe("Success");
+        yield* Deferred.await(cappedDone);
+        expect(cappedHarness.launchedInputs).toHaveLength(2);
+        expect(cappedHarness.launchedInputs[0]?.runtimeMode).toBe("auto");
+        expect(cappedHarness.launchedInputs[0]?.interactionMode).toBe("default");
+        expect(cappedHarness.launchedInputs[1]?.runtimeMode).toBe("auto");
+        expect(cappedHarness.launchedInputs[1]?.interactionMode).toBe("default");
+      }),
+  );
+
+  it.effect("strips [Prior thread context] from seat thread titles", () =>
+    Effect.gen(function* () {
+      registerAgentBoardFallbackStorage(null);
+      const harness = yield* makeOfficialServerHarness({
+        turnBehaviors: [
+          { replyText: "Fixed layout.", tokens: 100 },
+          { replyText: "Looks clean.", tokens: 60 },
+        ],
+      });
+      const doneDeferred = yield* Deferred.make<BoardSnapshot>();
+      const unsubscribe = harness.atoms.subscribeFallback(ENV_OFFICIAL, (snapshot) => {
+        if (snapshot.boards.find((b) => b.id === "team-title")?.status === "done") {
+          Deferred.doneUnsafe(doneDeferred, Exit.succeed(snapshot));
+        }
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+      const started = yield* Effect.promise(() =>
+        runAtomCommand(
+          harness.registry,
+          harness.atoms.command,
+          {
+            environmentId: ENV_OFFICIAL,
+            input: {
+              type: "start",
+              id: "team-title",
+              config: makeBoardConfig({
+                goal: "Fix layout\n\n[Prior thread context]\nuser: Earlier message that should not appear in the seat title",
+              }),
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
+      expect(started._tag).toBe("Success");
+      yield* Deferred.await(doneDeferred);
+
+      expect(harness.launchedInputs).toHaveLength(2);
+      expect(harness.launchedInputs[0]?.title).toBe("Board @Kai: Fix layout");
+      expect(harness.launchedInputs[1]?.title).toBe("Board @Mio: Fix layout");
+    }),
   );
 });

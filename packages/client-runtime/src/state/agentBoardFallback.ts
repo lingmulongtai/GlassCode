@@ -10,7 +10,6 @@ import {
   CommandId,
   MessageId,
   type EnvironmentId,
-  type ProjectId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -32,13 +31,14 @@ import {
 import {
   applyBoardAction,
   boardPrompt,
+  DEFAULT_BOARD_RUNTIME_MODE,
   finishBoardTurn,
   prepareBoardTurn,
   replaceBoard,
+  stripBoardGoalContext,
 } from "@t3tools/shared/agentBoard";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { truncate } from "@t3tools/shared/String";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -154,7 +154,7 @@ function isTransientTransportFailure(cause: Cause.Cause<unknown>): boolean {
 
 function seatThreadTitle(board: BoardState, seat: BoardSeat): string {
   const prefix = `Board @${seat.id}`;
-  const goal = board.config.goal.replace(/\s+/g, " ").trim();
+  const goal = stripBoardGoalContext(board.config.goal);
   if (goal.length === 0) return prefix;
   const full = `${prefix}: ${goal}`;
   return full.length <= MAX_TITLE_GRAPHEMES ? full : truncate(full, MAX_TITLE_GRAPHEMES - 3);
@@ -246,41 +246,16 @@ function extractTurnTokens(
 }
 
 const resolveSeatPermissions = Effect.fn("AgentBoardFallback.resolveSeatPermissions")(function* (
-  projectId: ProjectId,
-  seat: BoardSeat,
+  board: BoardState,
+  _seat: BoardSeat,
 ): Effect.fn.Return<SeatPermissions, never, EnvironmentSupervisor> {
   const initialConfig = yield* getInitialServerConfig().pipe(Effect.result);
-  const projectSettings = Result.isSuccess(initialConfig)
-    ? resolveProjectSettings(initialConfig.success.settings, projectId).settings
-    : null;
-
-  if (!seat.writer) {
-    const disabledMcpServers =
-      projectSettings === null
-        ? {}
-        : Object.fromEntries(
-            Object.entries(projectSettings.mcpServers)
-              .filter(([, server]) => server.enabled)
-              .map(([name]) => [name, false] as const),
-          );
-    const toolOverrides: ThreadToolOverrides | undefined =
-      Object.keys(disabledMcpServers).length > 0 ? { mcpServers: disabledMcpServers } : undefined;
-    return {
-      runtimeMode: "approval-required" as const,
-      interactionMode: "plan" as const,
-      ...(toolOverrides === undefined ? {} : { toolOverrides }),
-    } satisfies SeatPermissions;
-  }
-
-  let runtimeMode: RuntimeMode =
-    projectSettings === null || projectSettings.defaultRuntimeMode === "full-access"
-      ? "approval-required"
-      : projectSettings.defaultRuntimeMode;
+  let runtimeMode: RuntimeMode = board.config.runtimeMode ?? DEFAULT_BOARD_RUNTIME_MODE;
   const maxRuntimeMode = Result.isSuccess(initialConfig)
     ? initialConfig.success.managedPolicy?.limits?.maxRuntimeMode
     : undefined;
   if (maxRuntimeMode !== undefined && isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
-    runtimeMode = maxRuntimeMode === "full-access" ? "approval-required" : maxRuntimeMode;
+    runtimeMode = maxRuntimeMode;
   }
   return {
     runtimeMode,
@@ -330,7 +305,7 @@ const syncThreadPermissions = Effect.fn("AgentBoardFallback.syncThreadPermission
     if (
       !threadToolOverridesEqual(input.currentThread.toolOverrides, input.permissions.toolOverrides)
     ) {
-      // Older official servers may not support tool overrides; reviewers stay guarded by plan + approval-required.
+      // Older official servers may not support thread.tool-overrides.set.
       yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
         type: "thread.tool-overrides.set",
         commandId: CommandId.make(`agent-board:tool-overrides:${yield* nextNonce()}`),
@@ -731,7 +706,7 @@ export function createAgentBoardFallbackManager(
     readonly onThread: (threadId: ThreadId) => Effect.Effect<void, BoardError>;
   }) {
     const { board, seat, prompt, onThread } = input;
-    const permissions = yield* resolveSeatPermissions(board.config.projectId, seat);
+    const permissions = yield* resolveSeatPermissions(board, seat);
 
     let activeTurn: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
     let runSettled = false;
