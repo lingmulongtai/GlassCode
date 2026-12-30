@@ -17,6 +17,7 @@ import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
+import IconCalendar from "@tabler/icons-react-native/IconCalendar";
 import IconCalendarClock from "@tabler/icons-react-native/IconCalendarClock";
 import IconArrowBackUp from "@tabler/icons-react-native/IconArrowBackUp";
 import IconArrowDown from "@tabler/icons-react-native/IconArrowDown";
@@ -116,6 +117,8 @@ import IconKey from "@tabler/icons-react-native/IconKey";
 import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
 import IconKeyboardHide from "@tabler/icons-react-native/IconKeyboardHide";
 import IconLanguage from "@tabler/icons-react-native/IconLanguage";
+import IconLeaf from "@tabler/icons-react-native/IconLeaf";
+import IconLeafMaple from "@tabler/icons-react-native/IconLeafMaple";
 import IconLock from "@tabler/icons-react-native/IconLock";
 import IconLockFilled from "@tabler/icons-react-native/IconLockFilled";
 import IconLogout from "@tabler/icons-react-native/IconLogout";
@@ -183,6 +186,7 @@ import IconSettings from "@tabler/icons-react-native/IconSettings";
 import IconShield from "@tabler/icons-react-native/IconShield";
 import IconShieldCheck from "@tabler/icons-react-native/IconShieldCheck";
 import IconShieldLock from "@tabler/icons-react-native/IconShieldLock";
+import IconSnowflake from "@tabler/icons-react-native/IconSnowflake";
 import IconStack2 from "@tabler/icons-react-native/IconStack2";
 import IconStar from "@tabler/icons-react-native/IconStar";
 import IconStarFilled from "@tabler/icons-react-native/IconStarFilled";
@@ -278,6 +282,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "circle.inset.filled": IconCircleDot,
   "circle.dashed.inset.filled": IconCircleDot,
   "circle.lefthalf.filled": IconContrast,
+  calendar: IconCalendar,
   "calendar.badge.clock": IconCalendarClock,
   alarm: IconAlarm,
   "alarm.fill": IconAlarmFilled,
@@ -340,6 +345,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "keyboard.chevron.compact.down": IconKeyboardHide,
   ladybug: IconBug,
   laptopcomputer: IconDeviceLaptop,
+  leaf: IconLeaf,
+  "leaf.fill": IconLeafMaple,
   lightbulb: IconBulb,
   link: IconLink,
   lock: IconLock,
@@ -401,6 +408,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   shield: IconShield,
   shippingbox: IconPackage,
   "slider.horizontal.3": IconAdjustmentsHorizontal,
+  snowflake: IconSnowflake,
   sparkles: IconStar,
   "square.and.arrow.up": IconShare,
   "square.and.pencil": IconEdit,
