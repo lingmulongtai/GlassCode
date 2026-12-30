@@ -111,6 +111,9 @@ jobs:
             app.config.test.ts \
             src/features/agent-board/agentBoard.logic.test.ts \
             src/features/agent-board/threadTeamMode.test.ts \
+            src/features/study/studyBlocks.test.ts \
+            src/features/study/studyPrompts.test.ts \
+            src/features/study/studyStore.test.ts \
             src/features/github/githubDashboardCache.test.ts \
             src/features/github/githubRepositoryApi.test.ts \
             src/features/mobile-host/mobileHostAgentBoard.test.ts \

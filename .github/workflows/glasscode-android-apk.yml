@@ -165,6 +165,9 @@ jobs:
             app.config.test.ts \
             src/features/agent-board/agentBoard.logic.test.ts \
             src/features/agent-board/threadTeamMode.test.ts \
+            src/features/study/studyBlocks.test.ts \
+            src/features/study/studyPrompts.test.ts \
+            src/features/study/studyStore.test.ts \
             src/features/mobile-host/mobileHostAgentBoard.test.ts \
             src/features/home/home-list-filter-menu.test.ts \
             src/lib/liquidGlass.test.ts \
