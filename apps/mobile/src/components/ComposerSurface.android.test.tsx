@@ -10,6 +10,8 @@ const harness = vi.hoisted(() => ({
   reducedMotion: false,
   glassPropsList: [] as Array<Record<string, unknown>>,
   glowPropsList: [] as Array<Record<string, unknown>>,
+  seasonTopCapPropsList: [] as Array<Record<string, unknown>>,
+  seasonInteriorPropsList: [] as Array<Record<string, unknown>>,
   activityPillFillPropsList: [] as Array<Record<string, unknown>>,
   activityPillCatPropsList: [] as Array<Record<string, unknown>>,
   fabPropsList: [] as Array<Record<string, unknown>>,
@@ -163,6 +165,29 @@ vi.mock("uniwind", () => ({
   withUniwind: <T,>(component: T) => component,
 }));
 
+vi.mock("./ui/ComposerSeasonEffect", () => ({
+  ComposerSeasonTopCap: (props: Record<string, unknown>) => {
+    harness.seasonTopCapPropsList.push(props);
+    return (
+      <div
+        data-season-top-cap="true"
+        data-season={String(props.season ?? "")}
+        data-running={String(Boolean(props.running))}
+      />
+    );
+  },
+  ComposerSeasonInterior: (props: Record<string, unknown>) => {
+    harness.seasonInteriorPropsList.push(props);
+    return (
+      <div
+        data-season-interior="true"
+        data-season={String(props.season ?? "")}
+        data-running={String(Boolean(props.running))}
+      />
+    );
+  },
+}));
+
 vi.mock("./ui/EnergyGlow", () => ({
   EnergyGlow: (props: Record<string, unknown>) => {
     harness.glowPropsList.push(props);
@@ -307,6 +332,8 @@ afterEach(() => {
   harness.reducedMotion = false;
   harness.glassPropsList.length = 0;
   harness.glowPropsList.length = 0;
+  harness.seasonTopCapPropsList.length = 0;
+  harness.seasonInteriorPropsList.length = 0;
   harness.activityPillFillPropsList.length = 0;
   harness.activityPillCatPropsList.length = 0;
   harness.fabPropsList.length = 0;
@@ -352,6 +379,57 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     const [outerStyle, innerStyle] = harness.animatedViewStyles as Array<Record<string, unknown>>;
     expect(outerStyle).toMatchObject({ height: 132, borderRadius: 22, overflow: "hidden" });
     expect(innerStyle).toMatchObject({ flex: 1, borderRadius: 0, overflow: "visible" });
+    expect(harness.seasonTopCapPropsList).toHaveLength(0);
+    expect(harness.seasonInteriorPropsList).toHaveLength(0);
+  });
+
+  it("mounts seasonal interior inside the clipped pill and top cap on the unclipped host on Android and iOS", () => {
+    const androidMarkup = renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        seasonEffect={{ season: "summer", running: true }}
+      >
+        <span>Composer content</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.seasonInteriorPropsList).toHaveLength(1);
+    expect(harness.seasonTopCapPropsList).toHaveLength(1);
+    expect(harness.seasonInteriorPropsList[0]).toMatchObject({ season: "summer", running: true });
+    expect(harness.seasonTopCapPropsList[0]).toMatchObject({ season: "summer", running: true });
+    expect(androidMarkup.indexOf('data-season-interior="true"')).toBeLessThan(
+      androidMarkup.indexOf("Composer content"),
+    );
+    expect(androidMarkup.indexOf("Composer content")).toBeLessThan(
+      androidMarkup.indexOf('data-season-top-cap="true"'),
+    );
+
+    harness.os = "ios";
+    harness.reducedMotion = true;
+    harness.seasonInteriorPropsList.length = 0;
+    harness.seasonTopCapPropsList.length = 0;
+
+    renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        seasonEffect={{ season: "winter", running: true, compact: true }}
+      >
+        <span>Composer content</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.seasonInteriorPropsList).toHaveLength(1);
+    expect(harness.seasonTopCapPropsList).toHaveLength(1);
+    expect(harness.seasonInteriorPropsList[0]).toMatchObject({
+      season: "winter",
+      running: false,
+      compact: true,
+    });
+    expect(harness.seasonTopCapPropsList[0]).toMatchObject({
+      season: "winter",
+      running: false,
+      compact: true,
+    });
   });
 
   it("keeps compact pill geometry synchronized when collapsed on Android", () => {

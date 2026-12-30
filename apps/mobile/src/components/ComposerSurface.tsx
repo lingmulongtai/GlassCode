@@ -38,6 +38,7 @@ import {
   computeVoiceGlowLevel,
   type ComposerEnergySpec,
 } from "../features/threads/effortEnergy";
+import type { ComposerSeason } from "../features/threads/composerSeasons";
 import {
   useDeviceType,
   useDuoBottomBarInset,
@@ -57,6 +58,7 @@ import {
   computeExpandedEditorFrame,
   shouldCommitComposerContentSize,
 } from "./composerMotion";
+import { ComposerSeasonInterior, ComposerSeasonTopCap } from "./ui/ComposerSeasonEffect";
 import { EnergyGlow } from "./ui/EnergyGlow";
 import { GlassSurface } from "./ui/GlassSurface";
 
@@ -529,12 +531,19 @@ function useComposerEnergyFade(
   };
 }
 
+export interface ComposerSeasonEffectSpec {
+  readonly season: ComposerSeason;
+  readonly running: boolean;
+  readonly compact?: boolean;
+}
+
 interface ComposerSurfaceProps {
   readonly children: ReactNode;
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
   readonly tone?: "warning";
   readonly energy?: ComposerEnergySpec | null;
+  readonly seasonEffect?: ComposerSeasonEffectSpec | null;
   readonly voiceRecording?: boolean;
   readonly voiceAudioLevels?: SharedValue<ReadonlyArray<number>>;
   /** Android: single UI-thread height driving clip, glass lens, and inner content together. */
@@ -653,6 +662,15 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
           fallbackColor={colors["--color-composer-surface"]}
           animatedBorderRadius={animatedBorderRadius}
         />
+        {props.seasonEffect ? (
+          <ComposerSeasonInterior
+            season={props.seasonEffect.season}
+            running={props.seasonEffect.running && !reducedMotion}
+            cornerRadius={compactRadius}
+            isDark={isDark}
+            compact={props.seasonEffect.compact}
+          />
+        ) : null}
         {energyFade.glow ? (
           <Animated.View
             pointerEvents="none"
@@ -712,6 +730,15 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
           {props.children}
         </Animated.View>
       </Animated.View>
+      {props.seasonEffect ? (
+        <ComposerSeasonTopCap
+          season={props.seasonEffect.season}
+          running={props.seasonEffect.running && !reducedMotion}
+          cornerRadius={compactRadius}
+          isDark={isDark}
+          compact={props.seasonEffect.compact}
+        />
+      ) : null}
     </View>
   );
 }
@@ -815,6 +842,15 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
         >
           {null}
         </AnimatedGlassSurface>
+        {props.seasonEffect ? (
+          <ComposerSeasonInterior
+            season={props.seasonEffect.season}
+            running={props.seasonEffect.running && !reducedMotion}
+            cornerRadius={targetBorderRadius || 27}
+            isDark={isDark}
+            compact={props.seasonEffect.compact}
+          />
+        ) : null}
         {energyFade.glow ? (
           <Animated.View
             pointerEvents="none"
@@ -860,6 +896,15 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
           {props.children}
         </View>
       </Animated.View>
+      {props.seasonEffect ? (
+        <ComposerSeasonTopCap
+          season={props.seasonEffect.season}
+          running={props.seasonEffect.running && !reducedMotion}
+          cornerRadius={targetBorderRadius || 27}
+          isDark={isDark}
+          compact={props.seasonEffect.compact}
+        />
+      ) : null}
     </Animated.View>
   );
 }

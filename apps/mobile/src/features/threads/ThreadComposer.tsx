@@ -253,6 +253,7 @@ import {
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
+import { resolveComposerSeason } from "./composerSeasons";
 import {
   COMPOSER_ENERGY_REVEAL_BURST_MS,
   resolveComposerEnergy,
@@ -1535,6 +1536,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const {
     themeAppearance,
     themeVariables: materialTheme,
+    composerEffectStyle,
+    composerSeason,
     composerEffortColorsEnabled,
     effortColors,
   } = useAppearancePreferences();
@@ -2926,6 +2929,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       revealBurstActive: composerEnergyRevealActive,
     }),
   });
+  const activeComposerSeason =
+    composerEffectStyle === "seasons" ? resolveComposerSeason(composerSeason) : null;
+  const composerSeasonEffect =
+    activeComposerSeason !== null
+      ? {
+          season: activeComposerSeason,
+          running: !props.hidden && isFocusedScreen && !reducedMotion,
+          compact: offers.length > 0,
+        }
+      : null;
 
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
@@ -3249,6 +3262,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerSurface
           animateLayout={isAndroid ? androidAnimate : false}
           energy={composerEnergy}
+          seasonEffect={composerSeasonEffect}
           voiceRecording={voiceInput.state.phase === "recording"}
           voiceAudioLevels={voiceInput.audioLevels}
           animatedHeight={isAndroid ? totalSurfaceHeight : undefined}
