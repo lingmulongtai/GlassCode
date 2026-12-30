@@ -105,6 +105,21 @@ describe("linkPreviewModel", () => {
     ]);
   });
 
+  it("stops bare URLs before directly attached Japanese prose", () => {
+    const urls = extractPreviewableUrls(
+      "予定はこちら https://yotei-kun.jp/s/spluodv?v=ba45f79981f2リンクからなので確認お願いします",
+      3,
+    );
+    expect(urls).toEqual([
+      {
+        kind: "website",
+        host: "yotei-kun.jp",
+        canonicalUrl: "https://yotei-kun.jp/s/spluodv?v=ba45f79981f2",
+        originalUrl: "https://yotei-kun.jp/s/spluodv?v=ba45f79981f2",
+      },
+    ]);
+  });
+
   it("parses fxtwitter posts with photos, videos, quote tweets, and metrics", () => {
     const parsed = parseFxTwitterResponse(
       {

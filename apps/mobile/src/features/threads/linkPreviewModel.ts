@@ -391,8 +391,9 @@ export function extractPreviewableUrls(
     return " ";
   });
 
-  // Then collect bare http(s):// URLs.
-  const bareUrlRegex = /https?:\/\/[^\s<>"{}|\\^`]+/gi;
+  // Then collect bare http(s):// URLs, stopping before CJK/fullwidth prose glued to a URL.
+  const bareUrlRegex =
+    /https?:\/\/[^\s<>"{}|\\^`\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]+/gi;
   for (const match of withoutMdLinks.matchAll(bareUrlRegex)) {
     if (match[0]) rawUrls.push(match[0]);
   }
