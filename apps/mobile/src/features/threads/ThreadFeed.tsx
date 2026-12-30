@@ -419,6 +419,7 @@ import {
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
+import { interleaveInlineSections, type ThreadFeedInlineSection } from "./threadFeedInlineSections";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
@@ -707,6 +708,8 @@ export interface ThreadFeedProps {
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
   readonly footer?: ReactNode;
+  readonly inlineSections?: ReadonlyArray<ThreadFeedInlineSection>;
+  readonly inlineSectionsKey?: string;
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
@@ -1912,6 +1915,9 @@ function attachmentIsPlayableMedia(attachment: {
 
 /** Whether a feed row can mount a video/audio player needing viewability tracking. */
 export function rowMayContainPlayableMedia(entry: GroupedThreadFeedRow): boolean {
+  if (entry.type === "inline-section") {
+    return false;
+  }
   if (entry.type === "message") {
     if (entry.message.streaming) return true;
     if (entry.message.attachments.some(attachmentIsPlayableMedia)) return true;
@@ -3106,6 +3112,10 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+
+  if (entry.type === "inline-section") {
+    return <View className="w-full">{entry.render()}</View>;
+  }
 
   if (entry.type === "guest-pending") {
     return (
@@ -5468,6 +5478,7 @@ function useThreadFeedRows(input: {
   readonly failedRunIds: ReadonlySet<RunId>;
   readonly feed: ThreadFeedProps["feed"];
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
+  readonly inlineSections: ThreadFeedProps["inlineSections"];
   readonly toolCallVisibility: ToolCallVisibility | undefined;
   readonly worktreeSetup: ThreadFeedProps["worktreeSetup"];
   readonly preparingWorktree: ThreadFeedProps["preparingWorktree"];
@@ -5481,13 +5492,16 @@ function useThreadFeedRows(input: {
   );
   const [groupFeed] = useState(createThreadFeedGrouping);
 
-  const presentedFeed = chunkViewedImagesFeedRows(
-    appendGuestPendingMessages(
-      appendPendingTurn(input.basePresentedFeed, { zen: input.toolCallVisibility === "zen" }, m),
-      input.guestShare,
-      m,
+  const presentedFeed = interleaveInlineSections(
+    chunkViewedImagesFeedRows(
+      appendGuestPendingMessages(
+        appendPendingTurn(input.basePresentedFeed, { zen: input.toolCallVisibility === "zen" }, m),
+        input.guestShare,
+        m,
+      ),
+      viewedImagesChunkCache,
     ),
-    viewedImagesChunkCache,
+    input.inlineSections,
   );
   const skipAutoPrefetchForHeavyImages = hasHeavyLoadedFeedImages(input.basePresentedFeed);
   const pendingFoldMessageId =
@@ -5522,7 +5536,7 @@ function useThreadFeedRows(input: {
     input.historyGaps,
     groupedFeed,
     (row) =>
-      row.type === "guest-pending" || row.type === "pending-fold"
+      row.type === "guest-pending" || row.type === "pending-fold" || row.type === "inline-section"
         ? undefined
         : feedEntryHistoryEndOrdinal(row),
     (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
@@ -5595,6 +5609,7 @@ function buildThreadFeedListExtraData(
   setupFoldRowId: string | null,
   gapRowsKey: string,
   gapLoading: boolean,
+  inlineSectionsKey: string,
 ) {
   return {
     appearance,
@@ -5603,6 +5618,7 @@ function buildThreadFeedListExtraData(
     setupFoldRowId,
     gapRowsKey,
     gapLoading,
+    inlineSectionsKey,
   };
 }
 
@@ -5613,6 +5629,7 @@ function useThreadFeedListExtraData(
   setupFoldRowId: string | null,
   gapRowsKey: string,
   gapLoading: boolean,
+  inlineSectionsKey: string,
 ) {
   // Rows hold translated text, so a language switch has to invalidate them.
   const locale = useLocale();
@@ -5627,6 +5644,7 @@ function useThreadFeedListExtraData(
     setupFoldRowId,
     gapRowsKey,
     gapLoading,
+    inlineSectionsKey,
   );
 }
 
@@ -5825,6 +5843,7 @@ function createThreadFeedRenderItem(input: ThreadFeedRenderItemInput) {
           input.syncing === true &&
           info.item.type !== "guest-pending" &&
           info.item.type !== "pending-fold" &&
+          info.item.type !== "inline-section" &&
           info.item.pendingMessage === undefined
         }
       >
@@ -6567,6 +6586,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     failedRunIds,
     feed: props.feed,
     guestShare,
+    inlineSections: props.inlineSections,
     toolCallVisibility: props.toolCallVisibility,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -6721,6 +6741,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setupFoldRowId,
     gapRowsKey,
     gapSeamsByRow.size > 0 && historyLoading,
+    props.inlineSectionsKey ?? "",
   );
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
@@ -7261,7 +7282,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // corrects each row's height as it mounts — the feed visibly jumps.
   const getFixedItemSize = (entry: ThreadFeedRow, index: number) => {
     if (gapSeamsByRow.has(entry.id)) return undefined;
-    if (entry.type === "guest-pending") return undefined;
+    if (entry.type === "guest-pending" || entry.type === "inline-section") return undefined;
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined

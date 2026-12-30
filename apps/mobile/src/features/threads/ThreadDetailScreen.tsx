@@ -212,14 +212,23 @@ import {
   insertComposerCitation,
 } from "../../state/use-composer-drafts";
 import { uuidv4 } from "../../lib/uuid";
-import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
-import { ThreadInlineTeamBoard } from "../agent-board/ThreadInlineTeamBoard";
+import type { BoardState } from "@t3tools/contracts/agentBoard";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_BOARD_RUNTIME_MODE, type AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import {
+  ThreadInlineTeamBoard,
+  ThreadTeamModeSetupStrip,
+} from "../agent-board/ThreadInlineTeamBoard";
+import {
+  boardTimelineTimestampMs,
   buildQuickTeamBoardConfig,
   buildThreadTeamGoal,
+  collectBoardSeatThreadIds,
   findThreadLinkedBoards,
+  isBoardSessionActive,
   type ThreadContextSnippet,
 } from "../agent-board/threadTeamMode";
+import type { ThreadFeedInlineSection } from "./threadFeedInlineSections";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
 import { dispatchThreadDraftToOutbox } from "../../state/thread-draft-dispatch";
 import { StudyModeFeedContext, type StudyModeFeedContextValue } from "../study/studyFeedContext";
@@ -836,6 +845,94 @@ function ThreadTimelineFeed(
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
+const boardPendingApprovalThreadsAtomFamily = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const separator = key.indexOf("|");
+    if (separator < 0) return [];
+    const environmentId = key.slice(0, separator) as EnvironmentId;
+    const rawIds = key.slice(separator + 1);
+    if (rawIds.length === 0) return [];
+    const waiting: Array<{ readonly threadId: ThreadId; readonly title: string }> = [];
+    for (const rawId of rawIds.split(",")) {
+      if (rawId.length === 0) continue;
+      const threadId = rawId as ThreadId;
+      const shell = get(
+        environmentThreadShells.threadShellAtom({
+          environmentId,
+          threadId,
+        }),
+      );
+      if (shell?.hasPendingApprovals) {
+        waiting.push({ threadId, title: shell.title });
+      }
+    }
+    return waiting;
+  }),
+);
+
+function TeamBoardTimelineCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly board: BoardState;
+  readonly serverConfig: T3ServerConfig | null;
+  readonly isLocalMobileHost: boolean;
+  readonly teamModeActive: boolean;
+  readonly presetId: AgentBoardPresetId;
+  readonly runtimeMode: RuntimeMode;
+  readonly pending: boolean;
+  readonly canManage: boolean;
+  readonly nowMs: number;
+  readonly collapsed: boolean;
+  readonly onSelectPreset: (presetId: AgentBoardPresetId) => void;
+  readonly onSelectRuntimeMode: (mode: RuntimeMode) => void;
+  readonly onPause: () => void;
+  readonly onResume: () => void;
+  readonly onStop: () => void;
+  readonly onRatePost: (postId: string, rating: boolean | null) => void;
+  readonly onInsertMention: (handle: string) => void;
+  readonly onOpenAgentThread: (threadId: ThreadId) => void;
+  readonly onOpenBoardSettings: (boardId?: string) => void;
+  readonly onDismissSetup: () => void;
+  readonly onToggleCollapsed: () => void;
+  readonly onDismissEnded: () => void;
+  readonly onStartNewTeam: () => void;
+}) {
+  const seatThreadIds = collectBoardSeatThreadIds(props.board);
+  const approvalLookupKey = `${String(props.environmentId)}|${seatThreadIds.join(",")}`;
+  const pendingApprovalThreads = useAtomValue(
+    boardPendingApprovalThreadsAtomFamily(approvalLookupKey),
+  );
+
+  return (
+    <ThreadInlineTeamBoard
+      environmentId={props.environmentId}
+      board={props.board}
+      serverConfig={props.serverConfig}
+      isLocalMobileHost={props.isLocalMobileHost}
+      teamModeActive={props.teamModeActive}
+      presetId={props.presetId}
+      runtimeMode={props.runtimeMode}
+      pending={props.pending}
+      canManage={props.canManage}
+      nowMs={props.nowMs}
+      collapsed={props.collapsed}
+      pendingApprovalThreads={pendingApprovalThreads}
+      onSelectPreset={props.onSelectPreset}
+      onSelectRuntimeMode={props.onSelectRuntimeMode}
+      onPause={props.onPause}
+      onResume={props.onResume}
+      onStop={props.onStop}
+      onRatePost={props.onRatePost}
+      onInsertMention={props.onInsertMention}
+      onOpenAgentThread={props.onOpenAgentThread}
+      onOpenBoardSettings={props.onOpenBoardSettings}
+      onDismissSetup={props.onDismissSetup}
+      onToggleCollapsed={props.onToggleCollapsed}
+      onDismissEnded={props.onDismissEnded}
+      onStartNewTeam={props.onStartNewTeam}
+    />
+  );
+}
+
 export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
@@ -2371,6 +2468,9 @@ function ThreadDetailBody(
     readonly enabled: boolean;
   } | null>(null);
   const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
+  const [teamRuntimeMode, setTeamRuntimeMode] = useState<RuntimeMode>(DEFAULT_BOARD_RUNTIME_MODE);
+  const [collapsedBoardIds, setCollapsedBoardIds] = useState<Readonly<Record<string, boolean>>>({});
+  const [dismissedBoardIds, setDismissedBoardIds] = useState<Readonly<Record<string, boolean>>>({});
   const [studyStudioSheetOpen, setStudyStudioSheetOpen] = useState(false);
   const locale = useLocale();
   const manualTeamMode =
@@ -2386,16 +2486,16 @@ function ThreadDetailBody(
     active: canUseTeamMode && showContent,
     limitsActive: canUseTeamMode && showContent && manualTeamMode === true,
   });
-  const linkedBoard = canUseTeamMode
-    ? (findThreadLinkedBoards(teamBoardEnv.boards, props.selectedThread.id)[0] ?? null)
-    : null;
+  const linkedBoards = canUseTeamMode
+    ? findThreadLinkedBoards(teamBoardEnv.boards, props.selectedThread.id)
+    : [];
+  const activeLiveBoard = linkedBoards.find(isBoardSessionActive) ?? null;
+  const visibleLinkedBoards = linkedBoards.filter((board) => !dismissedBoardIds[board.id]);
   const teamModeActive =
-    canUseTeamMode &&
-    !studyState.enabled &&
-    (manualTeamMode ??
-      (linkedBoard !== null &&
-        (linkedBoard.status === "running" || linkedBoard.status === "paused")));
+    canUseTeamMode && !studyState.enabled && (manualTeamMode ?? activeLiveBoard !== null);
   const studyModeActive = canUseStudyMode && studyState.enabled && !teamModeActive;
+  const showTeamSetupDock =
+    canUseTeamMode && !studyModeActive && teamModeActive && activeLiveBoard === null;
   const activeChatMode: ThreadChatMode = props.draftMode
     ? (props.draftMode.chatMode ?? "standard")
     : teamModeActive
@@ -2473,36 +2573,20 @@ function ThreadDetailBody(
     }
     return ids;
   }, [studyState.notes]);
-  const studyFeedContextValue = useMemo<StudyModeFeedContextValue>(
-    () => ({
-      enabled: studyModeActive,
-      threadKey: canUseStudyMode ? selectedThreadKey : null,
-      busy: props.activeThreadBusy,
-      savedMessageIds: savedStudyNoteMessageIds,
-      onSaveNote: (note) => {
-        if (!canUseStudyMode) return;
-        void studyStore.addNote(selectedThreadKey, note);
-      },
-      onSendStudyPrompt: sendStudyPromptDirectly,
-      onRunMessageAction: (action, messageText) => {
-        handleRunStudyStudioAction(action, messageText);
-      },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      studyModeActive,
-      canUseStudyMode,
-      selectedThreadKey,
-      props.activeThreadBusy,
-      savedStudyNoteMessageIds,
-      studyState.style,
-      studyState.level,
-      locale,
-      studyStats.weakSpotLabels,
-      props.connectionStateLabel,
-      props.canOperateThread,
-    ],
-  );
+  const studyFeedContextValue: StudyModeFeedContextValue = {
+    enabled: studyModeActive,
+    threadKey: canUseStudyMode ? selectedThreadKey : null,
+    busy: props.activeThreadBusy,
+    savedMessageIds: savedStudyNoteMessageIds,
+    onSaveNote: (note) => {
+      if (!canUseStudyMode) return;
+      void studyStore.addNote(selectedThreadKey, note);
+    },
+    onSendStudyPrompt: sendStudyPromptDirectly,
+    onRunMessageAction: (action, messageText) => {
+      handleRunStudyStudioAction(action, messageText);
+    },
+  };
   const handleTeamBoardAction = async (
     action: Parameters<typeof teamBoardEnv.send>[0],
     errorTitle: string,
@@ -2621,10 +2705,9 @@ function ThreadDetailBody(
         return null;
       }
       const ok =
-        linkedBoard !== null &&
-        (linkedBoard.status === "running" || linkedBoard.status === "paused")
+        activeLiveBoard !== null
           ? await handleTeamBoardAction(
-              { type: "post", id: linkedBoard.id, text },
+              { type: "post", id: activeLiveBoard.id, text },
               gt`Could not send team message`,
             )
           : await (async () => {
@@ -2658,6 +2741,7 @@ function ThreadDetailBody(
                 sourceThreadId: props.selectedThread.id,
                 goal: buildThreadTeamGoal(text, recentMessages),
                 presetId: teamPresetId,
+                runtimeMode: teamRuntimeMode,
                 primarySelection: draft.modelSelection ?? props.selectedThread.modelSelection,
                 isLocalMobileHost: teamBoardEnv.isLocalMobileHost,
                 poolInsights: teamBoardEnv.poolInsights,
@@ -2673,7 +2757,7 @@ function ThreadDetailBody(
             })();
       if (ok) {
         clearComposerDraftContent(props.composerDraftKey);
-        setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+        setManualTeamModeState(null);
       }
       return null;
     }
@@ -3087,102 +3171,110 @@ function ThreadDetailBody(
       : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
-    footer:
-      props.missingWorkspace ||
-      studyModeActive ||
-      (canUseTeamMode && (linkedBoard !== null || teamModeActive)) ? (
-        <>
-          {props.missingWorkspace ? (
-            <MissingWorkspaceCard
-              thread={props.selectedThread}
-              workspace={props.missingWorkspace}
-            />
-          ) : null}
-          {studyModeActive ? (
-            <ThreadStudyStudioBar
-              state={studyState}
-              busy={props.activeThreadBusy}
-              onSelectStyle={(style) =>
-                void studyStore.updateSettings(selectedThreadKey, { style })
-              }
-              onSelectLevel={(level) =>
-                void studyStore.updateSettings(selectedThreadKey, { level })
-              }
-              onRunStudioAction={(action) => handleRunStudyStudioAction(action)}
-              onOpenStudioSheet={() => setStudyStudioSheetOpen(true)}
-              onExitStudyMode={() => handleSelectChatMode("standard")}
-            />
-          ) : null}
-          {canUseTeamMode && !studyModeActive && (linkedBoard !== null || teamModeActive) ? (
-            <ThreadInlineTeamBoard
-              environmentId={props.environmentId}
-              board={linkedBoard}
-              serverConfig={props.serverConfig}
-              isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
-              teamModeActive={teamModeActive}
-              presetId={teamPresetId}
-              pending={teamBoardEnv.pending}
-              canManage={teamBoardEnv.canManage}
-              nowMs={teamBoardEnv.nowMs}
-              onSelectPreset={setTeamPresetId}
-              onPause={() => {
-                if (!linkedBoard) return;
-                void handleTeamBoardAction(
-                  { type: "pause", id: linkedBoard.id },
-                  gt`Could not pause team chat`,
-                );
-              }}
-              onResume={() => {
-                if (!linkedBoard) return;
-                void handleTeamBoardAction(
-                  { type: "resume", id: linkedBoard.id },
-                  gt`Could not resume team chat`,
-                );
-              }}
-              onStop={() => {
-                if (!linkedBoard) return;
-                void handleTeamBoardAction(
-                  { type: "stop", id: linkedBoard.id },
-                  gt`Could not stop team chat`,
-                );
-              }}
-              onRatePost={(postId, rating) => {
-                if (!linkedBoard) return;
-                void handleTeamBoardAction(
-                  { type: "rate", id: linkedBoard.id, postId, rating },
-                  gt`Could not save feedback`,
-                );
-              }}
-              onInsertMention={(handle) => {
-                if (props.composerDraftKey === null) return;
-                const currentText = getComposerDraftSnapshot(props.composerDraftKey).text;
-                const prefix = currentText.length > 0 && !/\s$/.test(currentText) ? " " : "";
-                appendComposerDraftText(props.composerDraftKey, `${prefix}@${handle} `);
-                setManualTeamModeState({ key: selectedThreadKey, enabled: true });
-                composerEditorRef.current?.focus();
-              }}
-              onOpenAgentThread={(agentThreadId) => {
-                openLinkedThread({
-                  environmentId: String(props.environmentId),
-                  threadId: String(agentThreadId),
-                });
-              }}
-              onOpenBoardSettings={(boardId) => {
-                navigation.dispatch(
-                  StackActions.push("AgentBoard", {
+    inlineSections:
+      visibleLinkedBoards.length > 0
+        ? visibleLinkedBoards.map((board): ThreadFeedInlineSection => ({
+            id: `inline-team-board:${board.id}`,
+            timestampMs: boardTimelineTimestampMs(board),
+            render: () => (
+              <TeamBoardTimelineCard
+                environmentId={props.environmentId}
+                board={board}
+                serverConfig={props.serverConfig}
+                isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+                teamModeActive={teamModeActive}
+                presetId={teamPresetId}
+                runtimeMode={teamRuntimeMode}
+                pending={teamBoardEnv.pending}
+                canManage={teamBoardEnv.canManage}
+                nowMs={teamBoardEnv.nowMs}
+                collapsed={collapsedBoardIds[board.id] === true}
+                onSelectPreset={setTeamPresetId}
+                onSelectRuntimeMode={setTeamRuntimeMode}
+                onPause={() => {
+                  void handleTeamBoardAction(
+                    { type: "pause", id: board.id },
+                    gt`Could not pause team chat`,
+                  );
+                }}
+                onResume={() => {
+                  void handleTeamBoardAction(
+                    { type: "resume", id: board.id },
+                    gt`Could not resume team chat`,
+                  );
+                }}
+                onStop={() => {
+                  setManualTeamModeState(null);
+                  void handleTeamBoardAction(
+                    { type: "stop", id: board.id },
+                    gt`Could not stop team chat`,
+                  );
+                }}
+                onRatePost={(postId, rating) => {
+                  void handleTeamBoardAction(
+                    { type: "rate", id: board.id, postId, rating },
+                    gt`Could not save feedback`,
+                  );
+                }}
+                onInsertMention={(handle) => {
+                  if (props.composerDraftKey === null) return;
+                  const currentText = getComposerDraftSnapshot(props.composerDraftKey).text;
+                  const prefix = currentText.length > 0 && !/\s$/.test(currentText) ? " " : "";
+                  appendComposerDraftText(props.composerDraftKey, `${prefix}@${handle} `);
+                  setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+                  composerEditorRef.current?.focus();
+                }}
+                onOpenAgentThread={(agentThreadId) => {
+                  openLinkedThread({
                     environmentId: String(props.environmentId),
-                    projectId: String(props.selectedThread.projectId),
-                    ...(boardId ? { boardId } : {}),
-                  }),
-                );
-              }}
-              onDismissSetup={() => {
-                setManualTeamModeState({ key: selectedThreadKey, enabled: false });
-              }}
-            />
-          ) : null}
-        </>
-      ) : null,
+                    threadId: String(agentThreadId),
+                  });
+                }}
+                onOpenBoardSettings={(boardId) => {
+                  navigation.dispatch(
+                    StackActions.push("AgentBoard", {
+                      environmentId: String(props.environmentId),
+                      projectId: String(props.selectedThread.projectId),
+                      ...(boardId ? { boardId } : {}),
+                    }),
+                  );
+                }}
+                onDismissSetup={() => {
+                  setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+                }}
+                onToggleCollapsed={() => {
+                  setCollapsedBoardIds((current) => ({
+                    ...current,
+                    [board.id]: !(current[board.id] === true),
+                  }));
+                }}
+                onDismissEnded={() => {
+                  setDismissedBoardIds((current) => ({
+                    ...current,
+                    [board.id]: true,
+                  }));
+                }}
+                onStartNewTeam={() => {
+                  void studyStore.setEnabled(selectedThreadKey, false);
+                  setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+                  composerEditorRef.current?.focus();
+                }}
+              />
+            ),
+          }))
+        : undefined,
+    inlineSectionsKey:
+      visibleLinkedBoards.length > 0
+        ? visibleLinkedBoards
+            .map(
+              (board) =>
+                `${board.id}:${board.status}:${board.updatedAt}:${board.posts.length}:${board.active ?? ""}:${board.config.runtimeMode ?? ""}:${collapsedBoardIds[board.id] === true ? 1 : 0}:${teamBoardEnv.pending ? 1 : 0}:${board.config.deadline > teamBoardEnv.nowMs ? teamBoardEnv.nowMs : 0}`,
+            )
+            .join("|")
+        : "",
+    footer: props.missingWorkspace ? (
+      <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
+    ) : null,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree:
       props.creationState?.kind === "preparing" &&
@@ -3484,6 +3576,96 @@ function ThreadDetailBody(
                 threadId={props.selectedThread.id}
               />
               {Platform.OS === "android" ? (
+                <AndroidGlassDockReveal visible={showTeamSetupDock} className="shrink-0 px-4 pb-2">
+                  {showTeamSetupDock ? (
+                    <ThreadTeamModeSetupStrip
+                      compact
+                      presetId={teamPresetId}
+                      runtimeMode={teamRuntimeMode}
+                      isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+                      onSelectPreset={setTeamPresetId}
+                      onSelectRuntimeMode={setTeamRuntimeMode}
+                      onOpenAdvanced={() => {
+                        navigation.dispatch(
+                          StackActions.push("AgentBoard", {
+                            environmentId: String(props.environmentId),
+                            projectId: String(props.selectedThread.projectId),
+                          }),
+                        );
+                      }}
+                      onDismiss={() => {
+                        setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+                      }}
+                    />
+                  ) : null}
+                </AndroidGlassDockReveal>
+              ) : showTeamSetupDock ? (
+                <Animated.View
+                  className="shrink-0 px-4 pb-2"
+                  entering={FadeInDown.duration(220)}
+                  exiting={FadeOut.duration(140)}
+                >
+                  <ThreadTeamModeSetupStrip
+                    compact
+                    presetId={teamPresetId}
+                    runtimeMode={teamRuntimeMode}
+                    isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+                    onSelectPreset={setTeamPresetId}
+                    onSelectRuntimeMode={setTeamRuntimeMode}
+                    onOpenAdvanced={() => {
+                      navigation.dispatch(
+                        StackActions.push("AgentBoard", {
+                          environmentId: String(props.environmentId),
+                          projectId: String(props.selectedThread.projectId),
+                        }),
+                      );
+                    }}
+                    onDismiss={() => {
+                      setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+                    }}
+                  />
+                </Animated.View>
+              ) : null}
+              {Platform.OS === "android" ? (
+                <AndroidGlassDockReveal visible={studyModeActive} className="shrink-0 px-4 pb-2">
+                  {studyModeActive ? (
+                    <ThreadStudyStudioBar
+                      state={studyState}
+                      busy={props.activeThreadBusy}
+                      onSelectStyle={(style) =>
+                        void studyStore.updateSettings(selectedThreadKey, { style })
+                      }
+                      onSelectLevel={(level) =>
+                        void studyStore.updateSettings(selectedThreadKey, { level })
+                      }
+                      onRunStudioAction={(action) => handleRunStudyStudioAction(action)}
+                      onOpenStudioSheet={() => setStudyStudioSheetOpen(true)}
+                      onExitStudyMode={() => handleSelectChatMode("standard")}
+                    />
+                  ) : null}
+                </AndroidGlassDockReveal>
+              ) : studyModeActive ? (
+                <Animated.View
+                  className="shrink-0 px-4 pb-2"
+                  entering={FadeInDown.duration(220)}
+                  exiting={FadeOut.duration(140)}
+                >
+                  <ThreadStudyStudioBar
+                    state={studyState}
+                    busy={props.activeThreadBusy}
+                    onSelectStyle={(style) =>
+                      void studyStore.updateSettings(selectedThreadKey, { style })
+                    }
+                    onSelectLevel={(level) =>
+                      void studyStore.updateSettings(selectedThreadKey, { level })
+                    }
+                    onRunStudioAction={(action) => handleRunStudyStudioAction(action)}
+                    onOpenStudioSheet={() => setStudyStudioSheetOpen(true)}
+                    onExitStudyMode={() => handleSelectChatMode("standard")}
+                  />
+                </Animated.View>
+              ) : null}
+              {Platform.OS === "android" ? (
                 <AndroidGlassDockReveal
                   visible={Boolean(props.activePendingApproval || props.activePendingUserInput)}
                   className="shrink-0 gap-3 px-4 pb-3"
@@ -3669,8 +3851,7 @@ function ThreadDetailBody(
                           ? gt`Send feedback to decline this request`
                           : gt`Send a message to decline and redirect the agent`
                         : teamModeActive
-                          ? linkedBoard &&
-                            (linkedBoard.status === "running" || linkedBoard.status === "paused")
+                          ? activeLiveBoard !== null
                             ? gt`Interject or @mention an agent…`
                             : gt`Message the team to start group chat…`
                           : studyModeActive
@@ -3696,7 +3877,7 @@ function ThreadDetailBody(
                     ? {
                         chatMode: activeChatMode,
                         teamModeAvailable: true,
-                        teamModeRunning: linkedBoard?.status === "running",
+                        teamModeRunning: activeLiveBoard?.status === "running",
                         studyNotesCount: studyStats.notesCount,
                         onSelectChatMode: handleSelectChatMode,
                       }

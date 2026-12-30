@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
@@ -67,8 +68,19 @@ export interface PendingFoldFeedEntry {
   readonly messageId: string;
 }
 
+export interface InlineSectionFeedEntry {
+  readonly type: "inline-section";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly render: () => ReactNode;
+}
+
 /** A row of the thread feed's list. */
-export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
+export type ThreadFeedRow =
+  | PendingThreadFeedEntry
+  | GuestPendingFeedEntry
+  | PendingFoldFeedEntry
+  | InlineSectionFeedEntry;
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly terminalAssistant: boolean;

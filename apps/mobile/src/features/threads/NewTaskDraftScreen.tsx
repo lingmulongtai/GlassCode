@@ -18,7 +18,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { trimMessageText } from "@t3tools/shared/model";
 
@@ -130,7 +133,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { uuidv4 } from "../../lib/uuid";
-import type { AgentBoardPresetId } from "@t3tools/shared/agentBoard";
+import { DEFAULT_BOARD_RUNTIME_MODE, type AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import { ThreadTeamModeSetupStrip } from "../agent-board/ThreadInlineTeamBoard";
 import { buildQuickTeamBoardConfig, buildThreadTeamTitle } from "../agent-board/threadTeamMode";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
@@ -286,6 +289,7 @@ export function NewTaskDraftScreen(props: {
   const [chatMode, setChatMode] = useState<ThreadChatMode>("standard");
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
+  const [teamRuntimeMode, setTeamRuntimeMode] = useState<RuntimeMode>(DEFAULT_BOARD_RUNTIME_MODE);
   const [studyStyle, setStudyStyle] = useState<StudyStyle>(DEFAULT_STUDY_STYLE);
   const [studyLevel, setStudyLevel] = useState<StudyLevel>(DEFAULT_STUDY_LEVEL);
   const isMountedRef = useRef(true);
@@ -927,6 +931,7 @@ export function NewTaskDraftScreen(props: {
         sourceThreadId: newThreadId,
         goal: initialMessageText,
         presetId: teamPresetId,
+        runtimeMode: teamRuntimeMode,
         primarySelection: modelSelection,
         isLocalMobileHost: teamBoardEnv.isLocalMobileHost,
         poolInsights: teamBoardEnv.poolInsights,
@@ -935,45 +940,65 @@ export function NewTaskDraftScreen(props: {
         boards: teamBoardEnv.boards,
         nowMs: teamBoardEnv.nowMs,
       });
+      const threadTitle = buildThreadTeamTitle(initialMessageText);
+      const selectedBranch = flow.selectedBranchName ?? null;
+      const selectedWorktree = flow.selectedWorktreePath ?? null;
+      const createFallbackMsg = gt`The thread could not be created.`;
+      const startFallbackMsg = gt`Team session could not be started.`;
+      const alertTitle = gt`Could not start team chat`;
+      const startBoardId = uuidv4();
       flow.setSubmitting(true);
+      let createdResult: Awaited<ReturnType<typeof createThreadCmd>> | null = null;
+      let createThrew: unknown = null;
       try {
-        const created = await createThreadCmd({
+        createdResult = await createThreadCmd({
           environmentId: selectedProject.environmentId,
           input: {
             threadId: newThreadId,
             projectId: selectedProject.id,
-            title: buildThreadTeamTitle(initialMessageText),
+            title: threadTitle,
             modelSelection,
             runtimeMode: flow.runtimeMode,
             interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-            branch: flow.selectedBranchName ?? null,
-            worktreePath: flow.selectedWorktreePath ?? null,
+            branch: selectedBranch,
+            worktreePath: selectedWorktree,
             creationSource: "mobile",
           },
         });
-        if (AsyncResult.isFailure(created)) {
-          const error = squashAtomCommandFailure(created);
-          Dialog.alert(
-            gt`Could not start team chat`,
-            errorDisplayMessage(error, m) ?? gt`The thread could not be created.`,
-          );
-          return null;
-        }
-        try {
-          await teamBoardEnv.send({
-            type: "start",
-            id: uuidv4(),
-            config: boardConfig,
-          });
-        } catch (error) {
-          Dialog.alert(
-            gt`Could not start team chat`,
-            error instanceof Error ? error.message : gt`Team session could not be started.`,
-          );
-          return null;
-        }
-      } finally {
+      } catch (error) {
+        createThrew = error;
+      }
+      if (createThrew !== null) {
         flow.setSubmitting(false);
+        Dialog.alert(
+          alertTitle,
+          createThrew instanceof Error ? createThrew.message : createFallbackMsg,
+        );
+        return null;
+      }
+      if (createdResult === null || AsyncResult.isFailure(createdResult)) {
+        flow.setSubmitting(false);
+        const error = createdResult === null ? null : squashAtomCommandFailure(createdResult);
+        Dialog.alert(alertTitle, errorDisplayMessage(error, m) ?? createFallbackMsg);
+        return null;
+      }
+      let startThrew: unknown = null;
+      try {
+        await teamBoardEnv.send({
+          type: "start",
+          id: startBoardId,
+          config: boardConfig,
+        });
+      } catch (error) {
+        startThrew = error;
+      }
+      flow.setSubmitting(false);
+      if (startThrew !== null) {
+        Dialog.alert(
+          alertTitle,
+          startThrew instanceof Error ? startThrew.message : startFallbackMsg,
+        );
+        return null;
       }
       promptInputRef.current?.blur();
       navigation.dispatch(
@@ -1673,8 +1698,10 @@ export function NewTaskDraftScreen(props: {
         <View className="mt-2 w-full max-w-[440px]">
           <ThreadTeamModeSetupStrip
             presetId={teamPresetId}
+            runtimeMode={teamRuntimeMode}
             isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
             onSelectPreset={setTeamPresetId}
+            onSelectRuntimeMode={setTeamRuntimeMode}
             onOpenAdvanced={() =>
               navigation.dispatch(
                 StackActions.push("AgentBoard", {
@@ -1755,8 +1782,10 @@ export function NewTaskDraftScreen(props: {
         <View className="w-full max-w-[440px]">
           <ThreadTeamModeSetupStrip
             presetId={teamPresetId}
+            runtimeMode={teamRuntimeMode}
             isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
             onSelectPreset={setTeamPresetId}
+            onSelectRuntimeMode={setTeamRuntimeMode}
             onOpenAdvanced={() =>
               navigation.dispatch(
                 StackActions.push("AgentBoard", {
@@ -2008,8 +2037,10 @@ export function NewTaskDraftScreen(props: {
           <ThreadTeamModeSetupStrip
             compact
             presetId={teamPresetId}
+            runtimeMode={teamRuntimeMode}
             isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
             onSelectPreset={setTeamPresetId}
+            onSelectRuntimeMode={setTeamRuntimeMode}
             onOpenAdvanced={() =>
               navigation.dispatch(
                 StackActions.push("AgentBoard", {
