@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { View, type ViewStyle } from "react-native";
-import type { SharedValue } from "react-native-reanimated";
+import { View, type Animated, type ViewStyle } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 export interface SkeletonShimmerClock {
-  readonly cycle: SharedValue<number> | null;
+  readonly cycle: Animated.Value | null;
+  readonly amplitude?: Animated.Value | null;
   readonly reduceMotion: boolean;
 }
 

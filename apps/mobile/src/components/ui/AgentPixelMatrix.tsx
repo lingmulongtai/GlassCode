@@ -1,18 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useMemo } from "react";
-import { View, type StyleProp, type ViewStyle } from "react-native";
-import Animated, {
-  cancelAnimation,
+import {
+  Animated,
   Easing,
-  ReduceMotion,
-  type SharedValue,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+  useAnimatedValue,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { useActivityPillVisible } from "./ActivityPillFill";
 import {
   AGENT_PIXEL_TWINKLE_DURATION_MS,
@@ -158,84 +154,98 @@ function StaticPixelGrid(props: {
   );
 }
 
+const TWINKLE_CURVE_STEPS = 16;
+
 function TwinklePixelDot(props: {
-  readonly phase: SharedValue<number>;
-  readonly amplitude: SharedValue<number>;
+  readonly phase: Animated.Value;
+  readonly amplitude: Animated.Value;
   readonly diagonalOffset: number;
   readonly dotSize: number;
   readonly dotRadius: number;
   readonly color: string;
 }) {
   const { phase, amplitude, diagonalOffset } = props;
-  const animatedStyle = useAnimatedStyle(() => {
-    const wave = 0.5 + 0.5 * Math.cos(TWO_PI * (phase.value - diagonalOffset));
-    const waveOpacity = AGENT_PIXEL_TWINKLE_MIN_OPACITY + OPACITY_RANGE * wave;
-    return {
-      opacity: 1 - amplitude.value * (1 - waveOpacity),
-    };
-  });
+  const opacity = useMemo(() => {
+    const inputRange: number[] = [];
+    const dropOutputRange: number[] = [];
+    for (let i = 0; i <= TWINKLE_CURVE_STEPS; i += 1) {
+      const u = i / TWINKLE_CURVE_STEPS;
+      const wave = 0.5 + 0.5 * Math.cos(TWO_PI * (u - diagonalOffset));
+      const waveOpacity = AGENT_PIXEL_TWINKLE_MIN_OPACITY + OPACITY_RANGE * wave;
+      inputRange.push(u);
+      dropOutputRange.push(1 - waveOpacity);
+    }
+    const waveDrop = phase.interpolate({
+      inputRange,
+      outputRange: dropOutputRange,
+      extrapolate: "clamp",
+    });
+    return Animated.subtract(1, Animated.multiply(amplitude, waveDrop));
+  }, [amplitude, diagonalOffset, phase]);
+
   return (
     <Animated.View
-      style={[
-        {
-          width: props.dotSize,
-          height: props.dotSize,
-          borderRadius: props.dotRadius,
-          backgroundColor: props.color,
-        },
-        animatedStyle,
-      ]}
+      style={{
+        width: props.dotSize,
+        height: props.dotSize,
+        borderRadius: props.dotRadius,
+        backgroundColor: props.color,
+        opacity,
+      }}
     />
   );
 }
 
+// Uses RN native Animated.loop instead of Reanimated withRepeat, whose per-frame
+// shadow-tree commits starve React JS commits under DISABLE_COMMIT_PAUSING_MECHANISM.
 function AnimatedPixelGrid(props: {
   readonly cells: ReadonlyArray<AgentPixelCell>;
   readonly geometry: GridGeometry;
   readonly palette: TonePalette;
 }) {
   const { cells, geometry, palette } = props;
-  const phase = useSharedValue(0);
-  const amplitude = useSharedValue(1);
+  const phase = useAnimatedValue(0, { useNativeDriver: true });
+  const amplitude = useAnimatedValue(1, { useNativeDriver: true });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a bounded diagonal twinkle burst while active and settles calmly at static opacity
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a bounded diagonal twinkle burst via native driver and settles calmly at static opacity
   useEffect(() => {
-    phase.set(0);
-    amplitude.set(1);
-    phase.set(
-      withRepeat(
-        withTiming(1, {
-          duration: AGENT_PIXEL_TWINKLE_DURATION_MS,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.System,
-        }),
-        AGENT_PIXEL_TWINKLE_MAX_CYCLES,
-        false,
-      ),
+    phase.setValue(0);
+    amplitude.setValue(1);
+    const waveLoop = Animated.loop(
+      Animated.timing(phase, {
+        toValue: 1,
+        duration: AGENT_PIXEL_TWINKLE_DURATION_MS,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+      { iterations: AGENT_PIXEL_TWINKLE_MAX_CYCLES },
     );
-    amplitude.set(
-      withDelay(
-        AGENT_PIXEL_TWINKLE_DURATION_MS * AGENT_PIXEL_TWINKLE_MAX_CYCLES,
-        withTiming(0, {
-          duration: AGENT_PIXEL_TWINKLE_SETTLE_MS,
-          easing: Easing.out(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
-      ),
-    );
+    const settle = Animated.sequence([
+      Animated.delay(AGENT_PIXEL_TWINKLE_DURATION_MS * AGENT_PIXEL_TWINKLE_MAX_CYCLES),
+      Animated.timing(amplitude, {
+        toValue: 0,
+        duration: AGENT_PIXEL_TWINKLE_SETTLE_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    waveLoop.start();
+    settle.start();
     return () => {
-      cancelAnimation(phase);
-      cancelAnimation(amplitude);
-      phase.set(0);
-      amplitude.set(0);
+      waveLoop.stop();
+      settle.stop();
+      phase.stopAnimation();
+      amplitude.stopAnimation();
+      phase.setValue(0);
+      amplitude.setValue(0);
     };
   }, [amplitude, phase]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the twinkle animation cancels synchronously on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the twinkle animation stops synchronously on unmount
   useLayoutEffect(
     () => () => {
-      cancelAnimation(phase);
-      cancelAnimation(amplitude);
+      phase.stopAnimation();
+      amplitude.stopAnimation();
     },
     [amplitude, phase],
   );
@@ -279,7 +289,7 @@ export const AgentPixelMatrix = memo(function AgentPixelMatrix(props: AgentPixel
   const active = props.active === true;
   const colorScheme = useControlTheme().colorScheme;
   const resolvedAppearance = props.themeAppearance ?? colorScheme;
-  const reducedMotion = Boolean(useReducedMotion());
+  const reducedMotion = useReduceMotionEnabled();
   const visible = useActivityPillVisible();
   const shouldAnimate = active && props.animate !== false && visible && !reducedMotion;
 

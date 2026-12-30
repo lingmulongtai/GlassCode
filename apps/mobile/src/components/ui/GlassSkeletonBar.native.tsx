@@ -1,70 +1,63 @@
-import { useEffect } from "react";
-import type { ViewStyle } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
+import { useEffect, useMemo } from "react";
+import { Animated, Easing, useAnimatedValue, type ViewStyle } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { SKELETON_SHIMMER_CYCLE_MS, computeSkeletonShimmerOpacity } from "./controlMotion";
 
 const SKELETON_SHIMMER_MAX_CYCLES = 4;
 const SKELETON_SHIMMER_SETTLE_MS = 320;
+const SHIMMER_CURVE_STEPS = 16;
 
 export interface SkeletonShimmerClock {
-  readonly cycle: SharedValue<number> | null;
-  readonly amplitude?: SharedValue<number> | null;
+  readonly cycle: Animated.Value | null;
+  readonly amplitude?: Animated.Value | null;
   readonly reduceMotion: boolean;
 }
 
+// Uses RN native Animated.loop instead of Reanimated withRepeat, whose per-frame
+// shadow-tree commits starve React JS commits while heavy thread feeds mount.
 export function useSkeletonShimmer(): SkeletonShimmerClock {
-  const reduceMotion = Boolean(useReducedMotion());
-  const cycle = useSharedValue(0);
-  const amplitude = useSharedValue(0);
+  const reduceMotion = useReduceMotionEnabled();
+  const cycle = useAnimatedValue(0, { useNativeDriver: true });
+  const amplitude = useAnimatedValue(0, { useNativeDriver: true });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a bounded UI-thread opacity wave per mounted skeleton group and settles to static opacity
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a bounded native-driver opacity wave per mounted skeleton group and settles to static opacity
   useEffect(() => {
     if (reduceMotion) {
-      cancelAnimation(cycle);
-      cancelAnimation(amplitude);
-      cycle.set(0);
-      amplitude.set(0);
+      cycle.stopAnimation();
+      amplitude.stopAnimation();
+      cycle.setValue(0);
+      amplitude.setValue(0);
       return;
     }
-    cycle.set(0);
-    amplitude.set(1);
-    cycle.set(
-      withRepeat(
-        withTiming(1, {
-          duration: SKELETON_SHIMMER_CYCLE_MS,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.System,
-        }),
-        SKELETON_SHIMMER_MAX_CYCLES,
-        false,
-      ),
+    cycle.setValue(0);
+    amplitude.setValue(1);
+    const waveLoop = Animated.loop(
+      Animated.timing(cycle, {
+        toValue: 1,
+        duration: SKELETON_SHIMMER_CYCLE_MS,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+      { iterations: SKELETON_SHIMMER_MAX_CYCLES },
     );
-    amplitude.set(
-      withDelay(
-        SKELETON_SHIMMER_CYCLE_MS * SKELETON_SHIMMER_MAX_CYCLES,
-        withTiming(0, {
-          duration: SKELETON_SHIMMER_SETTLE_MS,
-          easing: Easing.out(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
-      ),
-    );
+    const settle = Animated.sequence([
+      Animated.delay(SKELETON_SHIMMER_CYCLE_MS * SKELETON_SHIMMER_MAX_CYCLES),
+      Animated.timing(amplitude, {
+        toValue: 0,
+        duration: SKELETON_SHIMMER_SETTLE_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    waveLoop.start();
+    settle.start();
     return () => {
-      cancelAnimation(cycle);
-      cancelAnimation(amplitude);
+      waveLoop.stop();
+      settle.stop();
+      cycle.stopAnimation();
+      amplitude.stopAnimation();
     };
   }, [amplitude, cycle, reduceMotion]);
 
@@ -98,16 +91,35 @@ export function SkeletonBar({
 }) {
   const backgroundColor = useSkeletonBarColor(strong);
   const { cycle, amplitude, reduceMotion } = shimmer;
-  const animatedStyle = useAnimatedStyle(() => {
+  const opacity = useMemo(() => {
     if (!cycle || reduceMotion) {
-      return { opacity: 1 };
+      return 1;
     }
-    const waveOpacity = computeSkeletonShimmerOpacity(cycle.value, phase, reduceMotion);
-    const weight = amplitude ? amplitude.value : 1;
-    return {
-      opacity: 1 - weight * (1 - waveOpacity),
-    };
-  });
+    const inputRange: number[] = [];
+    const dropOutputRange: number[] = [];
+    const directOutputRange: number[] = [];
+    for (let i = 0; i <= SHIMMER_CURVE_STEPS; i += 1) {
+      const t = i / SHIMMER_CURVE_STEPS;
+      const waveOpacity = computeSkeletonShimmerOpacity(t, phase, false);
+      inputRange.push(t);
+      directOutputRange.push(waveOpacity);
+      dropOutputRange.push(1 - waveOpacity);
+    }
+    if (!amplitude) {
+      return cycle.interpolate({
+        inputRange,
+        outputRange: directOutputRange,
+        extrapolate: "clamp",
+      });
+    }
+    const waveDrop = cycle.interpolate({
+      inputRange,
+      outputRange: dropOutputRange,
+      extrapolate: "clamp",
+    });
+    return Animated.subtract(1, Animated.multiply(amplitude, waveDrop));
+  }, [amplitude, cycle, phase, reduceMotion]);
+
   return (
     <Animated.View
       className={className}
@@ -118,8 +130,8 @@ export function SkeletonBar({
           borderRadius: radius,
           borderCurve: "continuous",
           backgroundColor,
+          opacity,
         },
-        animatedStyle,
       ]}
     />
   );
