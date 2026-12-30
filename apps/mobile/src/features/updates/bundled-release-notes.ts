@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.90": [
+    "- **Multi-Model Parallel Selection & Saved Combos**: Tap `+` next to any model in the model picker to run up to 4 models simultaneously across providers (displaying stacked provider icons and `N models`), and bookmark favorite combinations under **Saved combos** for 1-tap recall.",
+    "- **Live Liquid Glass Parallel Compare & Worktree Isolation**: Streams each model's reply concurrently in a chronological Liquid Glass compare card with per-model tabs, elapsed timers, approval alerts, **Adopt & continue**, and an optional **Isolate in worktrees** toggle so parallel coding runs never collide on files.",
+    "- **Clean Subagent-Style Thread Management**: Keeps parallel compare worker threads nested out of the top-level Chats list while remaining 1 tap away via **Open thread**, and lets completed compare cards scroll up naturally into chat history with collapse and hide controls.",
+  ].join("\n"),
   "2.4.89": [
     "- **Full-Access Team Mode & Clear Permission Picker**: Defaults all Team Mode agents (writer and reviewers) to **Full access** instead of silently stalling on hidden approvals, adds a clear Liquid Glass **Permissions** picker (**Full access**, **Auto**, **Auto-edit**, **Supervised**) in setup and board settings, and surfaces a direct approval banner if a supervised seat ever pauses.",
     "- **Subagent-Style Team Threads & Chronological Timeline**: Nests Team seat threads under their parent thread like subagents so `Board @...` sessions no longer clutter the Chats list, interleaves Team sessions chronologically in chat so ended sessions scroll up above new messages with collapse/hide controls, and docks mid-chat Team & Study setup strips cleanly above the composer with full Liquid Glass surfaces.",
@@ -136,6 +141,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.90": [
+    "- **複数モデル同時選択 & お気に入りコンボ登録**: モデルピッカー各行の `+` ボタンで最大4モデルまでプロバイダ横断で同時選択でき（重ねアイコン＋`N models` 表示）、よく使う組み合わせを **お気に入りコンボ** に保存して1タップで呼び出せます。",
+    "- **Liquid Glass 並列比較カード & Worktree 自動分離**: 選んだモデルへ同じタスクを同時並列実行し、リアルタイムストリーミング比較カード（モデルタブ切替・所要時間・承認待ちアラート・**採用して続行**）をチャット内に時系列表示。コード編集時は **Worktree 分離** を ON にすることで各モデルが専用作業ツリーで安全に並列実装できます。",
+    "- **サブエージェント同様の一覧整理**: 並列比較ワーカーのスレッドはトップレベルの Chats 一覧を汚さず非表示にしつつ、カードの **スレッドを開く** からいつでも詳細確認が可能。完了した比較カードは新しいメッセージの上へ自然にスクロールし、折りたたみ／非表示にも対応します。",
+  ].join("\n"),
   "2.4.89": [
     "- **Team モードのフルアクセス標準化 & 権限ピッカー**: Team モードの書き込み担当・レビュー担当ともに標準で **フルアクセス** で動作するよう修正し、裏で承認待ちフリーズする問題を解消。チャット内セットアップとボード設定に分かりやすい Liquid Glass の権限切替（**フルアクセス** / **自動** / **編集のみ自動** / **確認あり**）を追加し、承認が必要な場合も親チャットから直接開けるようにしました。",
     "- **サブエージェント同様の一覧整理・時系列スクロール・Liquid Glass 刷新**: Team メンバーのスレッドを親スレッド配下のサブエージェント扱いにし、Chats 一覧に `Board @...` が溢れないよう改善。終了済み Team セッションは新しい通常メッセージの上へ自然にスクロールして折りたたみ／非表示にでき、会話途中の Team / 勉強セットアップも入力欄の上に被らずドック表示。ステータスバー・自分バブル・メンバーチップまで Liquid Glass に統一しました。",

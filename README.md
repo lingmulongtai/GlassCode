@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.89)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.90)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Multi-Model Parallel Compare, Saved Combos & Optional Worktree Isolation (`v2.4.90`)**: Adds a `+` multi-select button on every model row in the model picker (up to 4 models across any provider) with stacked overlapping provider icons (`N models`) and 1-tap **Saved combos** bookmarking/recall; launches all chosen models concurrently with live streaming side-by-side tabs in a chronological Liquid Glass compare card (**Adopt & continue** / **Open thread** / **Stop all** / collapse & hide) plus an optional **Isolate in worktrees** toggle for safe parallel coding, keeping worker threads hidden from the top-level Chats list just like subagents.
 - **Team Mode Overhaul (Full-Access Default, Subagent Nesting, Liquid Glass & Timeline Flow) + GitHub Scroll Fix (`v2.4.89`)**: Defaults all Team Mode seats (writer and reviewers) to **Full access** without forced `approval-required` downgrades and adds an inline Liquid Glass **Permissions** picker (**Full access** / **Auto** / **Auto-edit** / **Supervised**) across New Chat, mid-chat setup, and Agent Board settings; nests Team seat threads under their parent thread as subagents and hides `Board @...` rows from the top-level Chats list; interleaves Team sessions chronologically in the chat timeline so ended sessions scroll up above newer regular messages (with 1-tap collapse, hide, and approval alerts) and docks mid-chat Team/Study setup strips cleanly above the composer; and fixes Android GitHub Dashboard bottom scroll clearance above the floating tab bar.
 - **Unified Chat Mode Switcher & NotebookLM-Grade Study Mode (`v2.4.88`)**: Replaces the Team toggle across New Chat, header, and the composer toolbar with a unified Liquid Glass **Chat Mode Switcher** (**Standard** / **Study** / **Team**); introduces a character-free **Study Mode & Study Studio** featuring 4 teaching styles (**Explain**, **Socratic**, **Exam prep**, **Deep dive**), 3 depth levels, 1-tap studio generators (**Study guide**, **Quiz**, **Flashcards**, **Lesson**, **Concept map**, **Weak spots**), a full **Study Studio** sheet (searchable Notes, Review Deck, Progress & weak-spot drill), and per-reply quick study actions; and renders interactive in-chat cards (instant-graded multiple-choice quizzes, spaced-repetition flip flashcards, `expo-speech` narrated step-by-step lessons, structured study guides with persistent mastery checklists, and expandable concept maps) with transparent prompt grounding that works on every provider without server changes.
 - **WhatsApp-Style Composer Link Preview, Compact Above-Message Cards & Dead-Center Video Controls (`v2.4.87`)**: Adds a live WhatsApp-style horizontal link preview banner inside the top of the composer pill when typing or pasting URLs (with video play overlay, 3-line summary, and 1-tap dismiss); shrinks website and YouTube cards into compact horizontal previews, tightens X/Instagram card proportions, and places previews **above** message text (embedded inside the top of the user's colored bubble vs left-aligned Liquid Glass for AI replies so sender ownership is unmistakable); and fixes Android video transport orbs jumping off-center when playback starts.
@@ -304,7 +305,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.89.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.90.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
