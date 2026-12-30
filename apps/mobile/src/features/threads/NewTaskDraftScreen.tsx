@@ -89,12 +89,20 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import { m as resolveMessage } from "../../i18n/messages";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  buildModelOptions,
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
   resolveSelectableModelSelection,
   serverConfigForCwd,
+  type ModelOption,
 } from "../../lib/modelOptions";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { compareModelKey, toggleCompareModelSelection } from "../compare/compareLogic";
+import type { CompareModelEntry, SavedModelCombo } from "../compare/compareMode.types";
+import { launchParallelCompareRun } from "../compare/compareRunner";
+import { compareStore, useSavedModelCombos } from "../compare/compareStore";
 import {
   notifyBackgroundDraftDispatched,
   subscribeBackgroundDraftDispatched,
@@ -290,6 +298,9 @@ export function NewTaskDraftScreen(props: {
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [teamPresetId, setTeamPresetId] = useState<AgentBoardPresetId>("architecture_review");
   const [teamRuntimeMode, setTeamRuntimeMode] = useState<RuntimeMode>(DEFAULT_BOARD_RUNTIME_MODE);
+  const [compareModels, setCompareModels] = useState<ReadonlyArray<ModelSelection>>([]);
+  const [compareWorktreeIsolated, setCompareWorktreeIsolated] = useState(false);
+  const savedCompareCombos = useSavedModelCombos();
   const [studyStyle, setStudyStyle] = useState<StudyStyle>(DEFAULT_STUDY_STYLE);
   const [studyLevel, setStudyLevel] = useState<StudyLevel>(DEFAULT_STUDY_LEVEL);
   const isMountedRef = useRef(true);
@@ -370,6 +381,57 @@ export function NewTaskDraftScreen(props: {
   const effectiveChatMode: ThreadChatMode = flow.isTemporaryChatDraft ? "standard" : chatMode;
   const effectiveTeamMode = effectiveChatMode === "team";
   const effectiveStudyMode = effectiveChatMode === "study";
+  const effectiveCompareModels: ReadonlyArray<ModelSelection> =
+    flow.isTemporaryChatDraft || effectiveTeamMode || effectiveStudyMode ? [] : compareModels;
+  const effectiveCompareMode = effectiveCompareModels.length >= 2;
+  const handleSelectDraftChatMode = (nextMode: ThreadChatMode) => {
+    setChatMode(nextMode);
+    if (nextMode !== "standard") {
+      setCompareModels([]);
+    }
+  };
+  const handleToggleDraftCompareModel = (option: ModelOption) => {
+    if (flow.isTemporaryChatDraft) return;
+    const primary = flow.selectedModel ?? option.selection;
+    const next = toggleCompareModelSelection(compareModels, primary, option.selection);
+    setCompareModels(next);
+    if (next.length >= 2) {
+      setChatMode("standard");
+    }
+  };
+  const handleSelectDraftSavedCombo = (combo: SavedModelCombo) => {
+    if (flow.isTemporaryChatDraft) return;
+    setChatMode("standard");
+    setCompareModels(combo.models.map((entry) => entry.selection));
+    setCompareWorktreeIsolated(combo.worktreeIsolated && flow.isGitRepo);
+  };
+  const handleSaveDraftCombo = () => {
+    if (effectiveCompareModels.length < 2 || !selectedProject) return;
+    const options = buildModelOptions(
+      serverConfigForCwd(selectedEnvironmentServerConfig, flow.workspaceCwd),
+      flow.selectedModel,
+      undefined,
+      selectedProject.id,
+    );
+    const byKey = new Map<string, ModelOption>();
+    for (const opt of options) {
+      byKey.set(compareModelKey(opt.selection), opt);
+    }
+    const entries: CompareModelEntry[] = effectiveCompareModels.map((selection) => {
+      const matched = byKey.get(compareModelKey(selection));
+      return {
+        selection,
+        label: matched?.label ?? selection.model,
+        shortName: matched?.shortName ?? matched?.label ?? selection.model,
+        providerDriver: matched?.providerDriver,
+        providerIconUrl: matched?.providerIconUrl,
+      };
+    });
+    void compareStore.saveCombo({
+      models: entries,
+      worktreeIsolated: compareWorktreeIsolated && flow.isGitRepo,
+    });
+  };
   const activeModeLabel = useThreadModeLabel(effectiveChatMode);
   const activeModeShortLabel = useThreadModeShortLabel(effectiveChatMode);
   const teamBoardEnv = useAgentBoardEnvironmentData({
@@ -907,6 +969,115 @@ export function NewTaskDraftScreen(props: {
           ? gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`
           : gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
       );
+      return null;
+    }
+
+    if (effectiveCompareMode) {
+      if (!environmentConnected) {
+        Dialog.alert(gt`Machine offline`, gt`Connect to this machine to run models in parallel.`);
+        return null;
+      }
+      if (!canOperate) {
+        Dialog.alert(
+          gt`Permission required`,
+          gt`This connection cannot launch parallel tasks here.`,
+        );
+        return null;
+      }
+      if (initialMessageText.length === 0) {
+        return null;
+      }
+      const newThreadId = ThreadId.make(creationMetadata.threadId);
+      const threadTitle = buildThreadTeamTitle(initialMessageText);
+      const selectedBranch = flow.selectedBranchName ?? null;
+      const selectedWorktree = flow.selectedWorktreePath ?? null;
+      const createFallbackMsg = gt`The thread could not be created.`;
+      const alertTitle = gt`Could not start parallel compare`;
+      const options = buildModelOptions(
+        serverConfigForCwd(selectedEnvironmentServerConfig, flow.workspaceCwd),
+        modelSelection,
+        undefined,
+        selectedProject.id,
+      );
+      const byKey = new Map<string, ModelOption>();
+      for (const opt of options) {
+        byKey.set(compareModelKey(opt.selection), opt);
+      }
+      const entries: CompareModelEntry[] = effectiveCompareModels.map((selection) => {
+        const matched = byKey.get(compareModelKey(selection));
+        return {
+          selection,
+          label: matched?.label ?? selection.model,
+          shortName: matched?.shortName ?? matched?.label ?? selection.model,
+          providerDriver: matched?.providerDriver,
+          providerIconUrl: matched?.providerIconUrl,
+        };
+      });
+      flow.setSubmitting(true);
+      let createdResult: Awaited<ReturnType<typeof createThreadCmd>> | null = null;
+      let createThrew: unknown = null;
+      try {
+        createdResult = await createThreadCmd({
+          environmentId: selectedProject.environmentId,
+          input: {
+            threadId: newThreadId,
+            projectId: selectedProject.id,
+            title: threadTitle,
+            modelSelection,
+            runtimeMode: flow.runtimeMode,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            branch: selectedBranch,
+            worktreePath: selectedWorktree,
+            creationSource: "mobile",
+          },
+        });
+      } catch (error) {
+        createThrew = error;
+      }
+      flow.setSubmitting(false);
+      if (createThrew !== null) {
+        Dialog.alert(
+          alertTitle,
+          createThrew instanceof Error ? createThrew.message : createFallbackMsg,
+        );
+        return null;
+      }
+      if (createdResult === null || AsyncResult.isFailure(createdResult)) {
+        const error = createdResult === null ? null : squashAtomCommandFailure(createdResult);
+        Dialog.alert(alertTitle, errorDisplayMessage(error, m) ?? createFallbackMsg);
+        return null;
+      }
+      void launchParallelCompareRun({
+        environmentId: selectedProject.environmentId,
+        projectId: selectedProject.id,
+        sourceThreadId: newThreadId,
+        threadKey: scopedThreadKey(selectedProject.environmentId, newThreadId),
+        prompt: initialMessageText,
+        priorMessages: [],
+        models: entries,
+        runtimeMode: flow.runtimeMode,
+        worktreeIsolated: compareWorktreeIsolated && flow.isGitRepo,
+        baseBranch: selectedBranch,
+        currentBranch: selectedBranch,
+        currentWorktreePath: selectedWorktree,
+      });
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(
+          submittedThreadParams(String(selectedProject.environmentId), String(newThreadId)),
+        ),
+      );
+      abortComposerDraftOperations(draftKey);
+      const draftSnapshot = getComposerDraftSnapshot(draftKey);
+      clearComposerDraftContent(draftKey, {
+        clearModelSelection: true,
+        clearWorkspaceSelection: true,
+        deferAttachmentCleanup: false,
+      });
+      void flushComposerDrafts().catch((error) => {
+        console.warn("[composer-drafts] failed to persist a sent draft", error);
+      });
+      scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
       return null;
     }
 
@@ -2181,9 +2352,24 @@ export function NewTaskDraftScreen(props: {
               ? gt`Ask a question, attach notes/PDFs, or name a topic to study…`
               : undefined,
           chatMode: effectiveChatMode,
-          onSelectChatMode: flow.isTemporaryChatDraft ? undefined : setChatMode,
-          onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
+          onSelectChatMode: flow.isTemporaryChatDraft ? undefined : handleSelectDraftChatMode,
+          onSelectModel: (option) => {
+            setCompareModels([]);
+            flow.setSelectedModelKey(option.key, option.selection.options);
+          },
           onUpdateModelOptions: flow.setSelectedModelOptions,
+          compareModels: effectiveCompareModels,
+          onToggleCompareModel: flow.isTemporaryChatDraft
+            ? undefined
+            : handleToggleDraftCompareModel,
+          onClearCompareModels: () => setCompareModels([]),
+          savedCombos: savedCompareCombos,
+          onSelectSavedCombo: flow.isTemporaryChatDraft ? undefined : handleSelectDraftSavedCombo,
+          onSaveCurrentCombo: flow.isTemporaryChatDraft ? undefined : handleSaveDraftCombo,
+          onDeleteSavedCombo: (comboId) => void compareStore.deleteCombo(comboId),
+          compareWorktreeIsolated: compareWorktreeIsolated && flow.isGitRepo,
+          canIsolateCompareWorktrees: flow.isGitRepo,
+          onToggleCompareWorktreeIsolated: () => setCompareWorktreeIsolated((current) => !current),
           onSendDetachedDraft: handleStartDetached,
           prepareBackgroundSend,
         }}

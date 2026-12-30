@@ -213,6 +213,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { uuidv4 } from "../../lib/uuid";
 import type { BoardState } from "@t3tools/contracts/agentBoard";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_BOARD_RUNTIME_MODE, type AgentBoardPresetId } from "@t3tools/shared/agentBoard";
 import {
@@ -228,6 +229,19 @@ import {
   isBoardSessionActive,
   type ThreadContextSnippet,
 } from "../agent-board/threadTeamMode";
+import {
+  buildAdoptedCompareContextPrompt,
+  comboMatchesSelections,
+  compareModelKey,
+  compareRunTimelineTimestampMs,
+  toggleCompareModelSelection,
+  type ComparePriorMessage,
+} from "../compare/compareLogic";
+import type { CompareModelEntry, SavedModelCombo } from "../compare/compareMode.types";
+import { launchParallelCompareRun, stopParallelCompareRun } from "../compare/compareRunner";
+import { compareStore, useSavedModelCombos, useThreadCompareRuns } from "../compare/compareStore";
+import { ParallelCompareDockStrip, ThreadInlineCompareCard } from "../compare/ParallelCompareViews";
+import { buildModelOptions, serverConfigForCwd } from "../../lib/modelOptions";
 import type { ThreadFeedInlineSection } from "./threadFeedInlineSections";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
 import { dispatchThreadDraftToOutbox } from "../../state/thread-draft-dispatch";
@@ -409,6 +423,16 @@ export interface ThreadDetailScreenProps {
     readonly onUpdateModelOptions?: (
       options: ReadonlyArray<ProviderOptionSelection> | undefined,
     ) => void;
+    readonly compareModels?: ReadonlyArray<ModelSelection>;
+    readonly onToggleCompareModel?: (option: ModelOption) => void;
+    readonly onClearCompareModels?: () => void;
+    readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
+    readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
+    readonly onSaveCurrentCombo?: () => void;
+    readonly onDeleteSavedCombo?: (comboId: string) => void;
+    readonly compareWorktreeIsolated?: boolean;
+    readonly canIsolateCompareWorktrees?: boolean;
+    readonly onToggleCompareWorktreeIsolated?: () => void;
     readonly onSendDetachedDraft?: ThreadComposerProps["onSendDetachedDraft"];
     readonly prepareBackgroundSend?: () => (() => Promise<PreSendBackgroundDispatchResult>) | null;
   };
@@ -845,6 +869,36 @@ function ThreadTimelineFeed(
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
+function resolveCompareEntries(input: {
+  readonly selections: ReadonlyArray<ModelSelection>;
+  readonly serverConfig: T3ServerConfig | null;
+  readonly cwd: string | null;
+  readonly primarySelection: ModelSelection;
+  readonly projectId: EnvironmentThreadShell["projectId"];
+}): ReadonlyArray<CompareModelEntry> {
+  if (input.selections.length < 2) return [];
+  const options = buildModelOptions(
+    serverConfigForCwd(input.serverConfig, input.cwd),
+    input.primarySelection,
+    undefined,
+    input.projectId,
+  );
+  const byKey = new Map<string, ModelOption>();
+  for (const option of options) {
+    byKey.set(compareModelKey(option.selection), option);
+  }
+  return input.selections.map((selection): CompareModelEntry => {
+    const matched = byKey.get(compareModelKey(selection));
+    return {
+      selection,
+      label: matched?.label ?? selection.model,
+      shortName: matched?.shortName ?? matched?.label ?? selection.model,
+      providerDriver: matched?.providerDriver,
+      providerIconUrl: matched?.providerIconUrl,
+    };
+  });
+}
+
 const boardPendingApprovalThreadsAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => {
     const separator = key.indexOf("|");
@@ -2471,6 +2525,14 @@ function ThreadDetailBody(
   const [teamRuntimeMode, setTeamRuntimeMode] = useState<RuntimeMode>(DEFAULT_BOARD_RUNTIME_MODE);
   const [collapsedBoardIds, setCollapsedBoardIds] = useState<Readonly<Record<string, boolean>>>({});
   const [dismissedBoardIds, setDismissedBoardIds] = useState<Readonly<Record<string, boolean>>>({});
+  const [compareModelsState, setCompareModelsState] = useState<{
+    readonly key: string;
+    readonly models: ReadonlyArray<ModelSelection>;
+  } | null>(null);
+  const [compareWorktreeIsolated, setCompareWorktreeIsolated] = useState(false);
+  const [collapsedCompareRunIds, setCollapsedCompareRunIds] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
   const [studyStudioSheetOpen, setStudyStudioSheetOpen] = useState(false);
   const locale = useLocale();
   const manualTeamMode =
@@ -2479,6 +2541,9 @@ function ThreadDetailBody(
       : null;
   const canUseTeamMode = !props.draftMode && !isProviderSubagent;
   const canUseStudyMode = !props.draftMode && !isProviderSubagent;
+  const canUseCompareMode = !props.draftMode && !isProviderSubagent;
+  const savedCompareCombos = useSavedModelCombos();
+  const threadCompareRuns = useThreadCompareRuns(canUseCompareMode ? selectedThreadKey : null);
   const studyState = useThreadStudyState(canUseStudyMode ? selectedThreadKey : null);
   const studyStats = useMemo(() => computeThreadStudyStats(studyState), [studyState]);
   const teamBoardEnv = useAgentBoardEnvironmentData({
@@ -2496,6 +2561,103 @@ function ThreadDetailBody(
   const studyModeActive = canUseStudyMode && studyState.enabled && !teamModeActive;
   const showTeamSetupDock =
     canUseTeamMode && !studyModeActive && teamModeActive && activeLiveBoard === null;
+  const ownCompareModels: ReadonlyArray<ModelSelection> =
+    canUseCompareMode && compareModelsState !== null && compareModelsState.key === selectedThreadKey
+      ? compareModelsState.models
+      : [];
+  const activeCompareModels = props.draftMode
+    ? (props.draftMode.compareModels ?? [])
+    : ownCompareModels;
+  const compareModeActive = activeCompareModels.length >= 2 && !teamModeActive && !studyModeActive;
+  const canIsolateCompareWorktrees = props.draftMode
+    ? props.draftMode.canIsolateCompareWorktrees === true
+    : Boolean(props.selectedThread.branch || props.selectedThread.worktreePath);
+  const effectiveCompareWorktreeIsolated = props.draftMode
+    ? props.draftMode.compareWorktreeIsolated === true
+    : compareWorktreeIsolated && canIsolateCompareWorktrees;
+  const activeCompareEntries = resolveCompareEntries({
+    selections: activeCompareModels,
+    serverConfig: props.serverConfig,
+    cwd: props.threadCwd ?? props.projectWorkspaceRoot,
+    primarySelection: props.selectedThread.modelSelection,
+    projectId: props.selectedThread.projectId,
+  });
+  const effectiveSavedCombos = props.draftMode
+    ? (props.draftMode.savedCombos ?? savedCompareCombos)
+    : savedCompareCombos;
+  const matchingSavedCombo =
+    activeCompareModels.length >= 2
+      ? (effectiveSavedCombos.find((combo) => comboMatchesSelections(combo, activeCompareModels)) ??
+        null)
+      : null;
+  const handleToggleOwnCompareModel = (option: ModelOption) => {
+    if (!canUseCompareMode) return;
+    const draft =
+      props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
+    const primary = draft?.modelSelection ?? props.selectedThread.modelSelection;
+    const next = toggleCompareModelSelection(ownCompareModels, primary, option.selection);
+    setCompareModelsState({ key: selectedThreadKey, models: next });
+    if (next.length >= 2) {
+      setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+      void studyStore.setEnabled(selectedThreadKey, false);
+    }
+  };
+  const handleClearOwnCompareModels = () => {
+    setCompareModelsState({ key: selectedThreadKey, models: [] });
+  };
+  const handleSelectOwnSavedCombo = (combo: SavedModelCombo) => {
+    if (!canUseCompareMode) return;
+    setCompareModelsState({
+      key: selectedThreadKey,
+      models: combo.models.map((entry) => entry.selection),
+    });
+    setCompareWorktreeIsolated(combo.worktreeIsolated && canIsolateCompareWorktrees);
+    setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+    void studyStore.setEnabled(selectedThreadKey, false);
+  };
+  const handleSaveOwnCombo = () => {
+    if (activeCompareEntries.length < 2) return;
+    void compareStore.saveCombo({
+      models: activeCompareEntries,
+      worktreeIsolated: effectiveCompareWorktreeIsolated,
+    });
+  };
+  const handleDeleteOwnCombo = (comboId: string) => {
+    void compareStore.deleteCombo(comboId);
+  };
+  const handleToggleOwnWorktreeIsolated = () => {
+    setCompareWorktreeIsolated((current) => !current);
+  };
+  const resolvedOnToggleCompareModel = props.draftMode
+    ? props.draftMode.onToggleCompareModel
+    : canUseCompareMode
+      ? handleToggleOwnCompareModel
+      : undefined;
+  const resolvedOnClearCompareModels = props.draftMode
+    ? props.draftMode.onClearCompareModels
+    : canUseCompareMode
+      ? handleClearOwnCompareModels
+      : undefined;
+  const resolvedOnSelectSavedCombo = props.draftMode
+    ? props.draftMode.onSelectSavedCombo
+    : canUseCompareMode
+      ? handleSelectOwnSavedCombo
+      : undefined;
+  const resolvedOnSaveCurrentCombo = props.draftMode
+    ? props.draftMode.onSaveCurrentCombo
+    : canUseCompareMode
+      ? handleSaveOwnCombo
+      : undefined;
+  const resolvedOnDeleteSavedCombo = props.draftMode
+    ? props.draftMode.onDeleteSavedCombo
+    : canUseCompareMode
+      ? handleDeleteOwnCombo
+      : undefined;
+  const resolvedOnToggleWorktreeIsolated = props.draftMode
+    ? props.draftMode.onToggleCompareWorktreeIsolated
+    : canUseCompareMode
+      ? handleToggleOwnWorktreeIsolated
+      : undefined;
   const activeChatMode: ThreadChatMode = props.draftMode
     ? (props.draftMode.chatMode ?? "standard")
     : teamModeActive
@@ -2509,11 +2671,13 @@ function ThreadDetailBody(
       return;
     }
     if (nextMode === "team") {
+      setCompareModelsState({ key: selectedThreadKey, models: [] });
       void studyStore.setEnabled(selectedThreadKey, false);
       setManualTeamModeState({ key: selectedThreadKey, enabled: true });
       return;
     }
     if (nextMode === "study") {
+      setCompareModelsState({ key: selectedThreadKey, models: [] });
       setManualTeamModeState({ key: selectedThreadKey, enabled: false });
       void studyStore.setEnabled(selectedThreadKey, true);
       return;
@@ -2686,6 +2850,60 @@ function ThreadDetailBody(
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ): Promise<MessageId | "cancelled" | null> => {
+    if (compareModeActive && !props.draftMode && props.composerDraftKey !== null) {
+      const draft = getComposerDraftSnapshot(props.composerDraftKey);
+      const text = draft.text.trim();
+      if (!text) return null;
+      if (props.connectionStateLabel !== "connected") {
+        Dialog.alert(gt`Machine offline`, gt`Connect to this machine to run models in parallel.`);
+        return null;
+      }
+      if (!props.canOperateThread) {
+        Dialog.alert(gt`Permission required`, gt`This connection cannot run tasks in this thread.`);
+        return null;
+      }
+      const priorMessages: ComparePriorMessage[] = [];
+      if (selectedThreadFeed !== undefined) {
+        for (const entry of selectedThreadFeed) {
+          if (
+            entry.type === "message" &&
+            (entry.message.role === "user" || entry.message.role === "assistant")
+          ) {
+            priorMessages.push({
+              role: entry.message.role,
+              text: entry.message.text,
+            });
+          }
+        }
+      } else if (props.selectedThreadDetailRef !== null) {
+        const rows = appAtomRegistry.get(
+          environmentThreadDetails.visibleTurnItemsAtom(props.selectedThreadDetailRef),
+        );
+        for (const { item } of rows) {
+          if (item.type === "user_message") {
+            priorMessages.push({ role: "user", text: item.text });
+          } else if (item.type === "assistant_message") {
+            priorMessages.push({ role: "assistant", text: item.text });
+          }
+        }
+      }
+      clearComposerDraftContent(props.composerDraftKey);
+      void launchParallelCompareRun({
+        environmentId: props.environmentId,
+        projectId: props.selectedThread.projectId,
+        sourceThreadId: props.selectedThread.id,
+        threadKey: selectedThreadKey,
+        prompt: text,
+        priorMessages,
+        models: activeCompareEntries,
+        runtimeMode: draft.runtimeMode ?? props.selectedThread.runtimeMode,
+        worktreeIsolated: effectiveCompareWorktreeIsolated && canIsolateCompareWorktrees,
+        baseBranch: props.selectedThread.branch,
+        currentBranch: props.selectedThread.branch,
+        currentWorktreePath: props.selectedThread.worktreePath,
+      });
+      return null;
+    }
     if (teamModeActive && !props.draftMode && props.composerDraftKey !== null) {
       const draft = getComposerDraftSnapshot(props.composerDraftKey);
       const text = draft.text.trim();
@@ -3172,106 +3390,186 @@ function ThreadDetailBody(
     pendingHandoff: props.pendingHandoff,
     statusLines,
     inlineSections:
-      visibleLinkedBoards.length > 0
-        ? visibleLinkedBoards.map((board): ThreadFeedInlineSection => ({
-            id: `inline-team-board:${board.id}`,
-            timestampMs: boardTimelineTimestampMs(board),
-            render: () => (
-              <TeamBoardTimelineCard
-                environmentId={props.environmentId}
-                board={board}
-                serverConfig={props.serverConfig}
-                isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
-                teamModeActive={teamModeActive}
-                presetId={teamPresetId}
-                runtimeMode={teamRuntimeMode}
-                pending={teamBoardEnv.pending}
-                canManage={teamBoardEnv.canManage}
-                nowMs={teamBoardEnv.nowMs}
-                collapsed={collapsedBoardIds[board.id] === true}
-                onSelectPreset={setTeamPresetId}
-                onSelectRuntimeMode={setTeamRuntimeMode}
-                onPause={() => {
-                  void handleTeamBoardAction(
-                    { type: "pause", id: board.id },
-                    gt`Could not pause team chat`,
-                  );
-                }}
-                onResume={() => {
-                  void handleTeamBoardAction(
-                    { type: "resume", id: board.id },
-                    gt`Could not resume team chat`,
-                  );
-                }}
-                onStop={() => {
-                  setManualTeamModeState(null);
-                  void handleTeamBoardAction(
-                    { type: "stop", id: board.id },
-                    gt`Could not stop team chat`,
-                  );
-                }}
-                onRatePost={(postId, rating) => {
-                  void handleTeamBoardAction(
-                    { type: "rate", id: board.id, postId, rating },
-                    gt`Could not save feedback`,
-                  );
-                }}
-                onInsertMention={(handle) => {
-                  if (props.composerDraftKey === null) return;
-                  const currentText = getComposerDraftSnapshot(props.composerDraftKey).text;
-                  const prefix = currentText.length > 0 && !/\s$/.test(currentText) ? " " : "";
-                  appendComposerDraftText(props.composerDraftKey, `${prefix}@${handle} `);
-                  setManualTeamModeState({ key: selectedThreadKey, enabled: true });
-                  composerEditorRef.current?.focus();
-                }}
-                onOpenAgentThread={(agentThreadId) => {
-                  openLinkedThread({
-                    environmentId: String(props.environmentId),
-                    threadId: String(agentThreadId),
-                  });
-                }}
-                onOpenBoardSettings={(boardId) => {
-                  navigation.dispatch(
-                    StackActions.push("AgentBoard", {
+      visibleLinkedBoards.length > 0 || threadCompareRuns.length > 0
+        ? [
+            ...visibleLinkedBoards.map((board): ThreadFeedInlineSection => ({
+              id: `inline-team-board:${board.id}`,
+              timestampMs: boardTimelineTimestampMs(board),
+              render: () => (
+                <TeamBoardTimelineCard
+                  environmentId={props.environmentId}
+                  board={board}
+                  serverConfig={props.serverConfig}
+                  isLocalMobileHost={teamBoardEnv.isLocalMobileHost}
+                  teamModeActive={teamModeActive}
+                  presetId={teamPresetId}
+                  runtimeMode={teamRuntimeMode}
+                  pending={teamBoardEnv.pending}
+                  canManage={teamBoardEnv.canManage}
+                  nowMs={teamBoardEnv.nowMs}
+                  collapsed={collapsedBoardIds[board.id] === true}
+                  onSelectPreset={setTeamPresetId}
+                  onSelectRuntimeMode={setTeamRuntimeMode}
+                  onPause={() => {
+                    void handleTeamBoardAction(
+                      { type: "pause", id: board.id },
+                      gt`Could not pause team chat`,
+                    );
+                  }}
+                  onResume={() => {
+                    void handleTeamBoardAction(
+                      { type: "resume", id: board.id },
+                      gt`Could not resume team chat`,
+                    );
+                  }}
+                  onStop={() => {
+                    setManualTeamModeState(null);
+                    void handleTeamBoardAction(
+                      { type: "stop", id: board.id },
+                      gt`Could not stop team chat`,
+                    );
+                  }}
+                  onRatePost={(postId, rating) => {
+                    void handleTeamBoardAction(
+                      { type: "rate", id: board.id, postId, rating },
+                      gt`Could not save feedback`,
+                    );
+                  }}
+                  onInsertMention={(handle) => {
+                    if (props.composerDraftKey === null) return;
+                    const currentText = getComposerDraftSnapshot(props.composerDraftKey).text;
+                    const prefix = currentText.length > 0 && !/\s$/.test(currentText) ? " " : "";
+                    appendComposerDraftText(props.composerDraftKey, `${prefix}@${handle} `);
+                    setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+                    composerEditorRef.current?.focus();
+                  }}
+                  onOpenAgentThread={(agentThreadId) => {
+                    openLinkedThread({
                       environmentId: String(props.environmentId),
-                      projectId: String(props.selectedThread.projectId),
-                      ...(boardId ? { boardId } : {}),
-                    }),
-                  );
-                }}
-                onDismissSetup={() => {
-                  setManualTeamModeState({ key: selectedThreadKey, enabled: false });
-                }}
-                onToggleCollapsed={() => {
-                  setCollapsedBoardIds((current) => ({
-                    ...current,
-                    [board.id]: !(current[board.id] === true),
-                  }));
-                }}
-                onDismissEnded={() => {
-                  setDismissedBoardIds((current) => ({
-                    ...current,
-                    [board.id]: true,
-                  }));
-                }}
-                onStartNewTeam={() => {
-                  void studyStore.setEnabled(selectedThreadKey, false);
-                  setManualTeamModeState({ key: selectedThreadKey, enabled: true });
-                  composerEditorRef.current?.focus();
-                }}
-              />
-            ),
-          }))
+                      threadId: String(agentThreadId),
+                    });
+                  }}
+                  onOpenBoardSettings={(boardId) => {
+                    navigation.dispatch(
+                      StackActions.push("AgentBoard", {
+                        environmentId: String(props.environmentId),
+                        projectId: String(props.selectedThread.projectId),
+                        ...(boardId ? { boardId } : {}),
+                      }),
+                    );
+                  }}
+                  onDismissSetup={() => {
+                    setManualTeamModeState({ key: selectedThreadKey, enabled: false });
+                  }}
+                  onToggleCollapsed={() => {
+                    setCollapsedBoardIds((current) => ({
+                      ...current,
+                      [board.id]: !(current[board.id] === true),
+                    }));
+                  }}
+                  onDismissEnded={() => {
+                    setDismissedBoardIds((current) => ({
+                      ...current,
+                      [board.id]: true,
+                    }));
+                  }}
+                  onStartNewTeam={() => {
+                    void studyStore.setEnabled(selectedThreadKey, false);
+                    setManualTeamModeState({ key: selectedThreadKey, enabled: true });
+                    composerEditorRef.current?.focus();
+                  }}
+                />
+              ),
+            })),
+            ...threadCompareRuns.map((run): ThreadFeedInlineSection => ({
+              id: `inline-compare:${run.id}`,
+              timestampMs: compareRunTimelineTimestampMs(run),
+              render: () => (
+                <ThreadInlineCompareCard
+                  run={run}
+                  collapsed={collapsedCompareRunIds[run.id] === true}
+                  onToggleCollapsed={() => {
+                    setCollapsedCompareRunIds((current) => ({
+                      ...current,
+                      [run.id]: !(current[run.id] === true),
+                    }));
+                  }}
+                  onDismiss={() => {
+                    void compareStore.dismissRun(selectedThreadKey, run.id);
+                  }}
+                  onStopAll={() => {
+                    void stopParallelCompareRun(run, selectedThreadKey);
+                  }}
+                  onOpenLaneThread={(laneThreadId) => {
+                    openLinkedThread({
+                      environmentId: String(props.environmentId),
+                      threadId: String(laneThreadId),
+                    });
+                  }}
+                  onLiveLaneSnapshot={(laneId, patch) => {
+                    void compareStore.updateLane(selectedThreadKey, run.id, laneId, patch);
+                  }}
+                  onAdoptLane={({ lane, replyText }) => {
+                    void compareStore.markAdopted(selectedThreadKey, run.id, lane.id);
+                    if (run.worktreeIsolated) {
+                      openLinkedThread({
+                        environmentId: String(props.environmentId),
+                        threadId: String(lane.threadId),
+                      });
+                      return;
+                    }
+                    if (
+                      replyText.trim().length === 0 ||
+                      props.connectionStateLabel !== "connected" ||
+                      !props.canOperateThread
+                    ) {
+                      openLinkedThread({
+                        environmentId: String(props.environmentId),
+                        threadId: String(lane.threadId),
+                      });
+                      return;
+                    }
+                    setCompareModelsState({ key: selectedThreadKey, models: [] });
+                    const draft =
+                      props.composerDraftKey !== null
+                        ? getComposerDraftSnapshot(props.composerDraftKey)
+                        : null;
+                    dispatchThreadDraftToOutbox({
+                      threadKey: selectedThreadKey,
+                      environmentId: props.environmentId,
+                      threadId: props.selectedThread.id,
+                      text: buildAdoptedCompareContextPrompt({
+                        prompt: run.prompt,
+                        modelLabel: lane.label,
+                        replyText,
+                      }),
+                      restoreText: run.prompt,
+                      attachments: [],
+                      context: undefined,
+                      modelSelection: lane.selection,
+                      runtimeMode: draft?.runtimeMode ?? props.selectedThread.runtimeMode,
+                      followUpDispatchMode: props.activeThreadBusy ? "queue" : null,
+                      freshContext: false,
+                      compactBeforeSend: false,
+                      clearDraft: false,
+                      resolve: messages,
+                    });
+                  }}
+                />
+              ),
+            })),
+          ]
         : undefined,
-    inlineSectionsKey:
-      visibleLinkedBoards.length > 0
-        ? visibleLinkedBoards
-            .map(
-              (board) =>
-                `${board.id}:${board.status}:${board.updatedAt}:${board.posts.length}:${board.active ?? ""}:${board.config.runtimeMode ?? ""}:${collapsedBoardIds[board.id] === true ? 1 : 0}:${teamBoardEnv.pending ? 1 : 0}:${board.config.deadline > teamBoardEnv.nowMs ? teamBoardEnv.nowMs : 0}`,
-            )
-            .join("|")
-        : "",
+    inlineSectionsKey: [
+      ...visibleLinkedBoards.map(
+        (board) =>
+          `b:${board.id}:${board.status}:${board.updatedAt}:${board.posts.length}:${board.active ?? ""}:${board.config.runtimeMode ?? ""}:${collapsedBoardIds[board.id] === true ? 1 : 0}:${teamBoardEnv.pending ? 1 : 0}:${board.config.deadline > teamBoardEnv.nowMs ? teamBoardEnv.nowMs : 0}`,
+      ),
+      ...threadCompareRuns.map(
+        (run) =>
+          `c:${run.id}:${run.updatedAtMs}:${run.adoptedLaneId ?? ""}:${collapsedCompareRunIds[run.id] === true ? 1 : 0}:${run.lanes.map((lane) => `${lane.id}=${lane.status}`).join(",")}`,
+      ),
+    ].join("|"),
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
     ) : null,
@@ -3627,6 +3925,96 @@ function ThreadDetailBody(
                 </Animated.View>
               ) : null}
               {Platform.OS === "android" ? (
+                <AndroidGlassDockReveal
+                  visible={compareModeActive && activeCompareEntries.length >= 2}
+                  className="shrink-0 px-4 pb-2"
+                >
+                  {compareModeActive && activeCompareEntries.length >= 2 ? (
+                    <ParallelCompareDockStrip
+                      compact
+                      models={activeCompareEntries}
+                      isSavedCombo={matchingSavedCombo !== null}
+                      worktreeIsolated={effectiveCompareWorktreeIsolated}
+                      canIsolateWorktrees={canIsolateCompareWorktrees}
+                      onRemoveModel={(selection) => {
+                        if (!resolvedOnToggleCompareModel) return;
+                        const allOpts = buildModelOptions(
+                          serverConfigForCwd(
+                            props.serverConfig,
+                            props.threadCwd ?? props.projectWorkspaceRoot,
+                          ),
+                          props.selectedThread.modelSelection,
+                          undefined,
+                          props.selectedThread.projectId,
+                        );
+                        const option = allOpts.find(
+                          (candidate) =>
+                            compareModelKey(candidate.selection) === compareModelKey(selection),
+                        );
+                        if (option) {
+                          resolvedOnToggleCompareModel(option);
+                        } else {
+                          resolvedOnClearCompareModels?.();
+                        }
+                      }}
+                      onToggleSaveCombo={() => {
+                        if (matchingSavedCombo) {
+                          resolvedOnDeleteSavedCombo?.(matchingSavedCombo.id);
+                        } else {
+                          resolvedOnSaveCurrentCombo?.();
+                        }
+                      }}
+                      onToggleWorktreeIsolated={() => resolvedOnToggleWorktreeIsolated?.()}
+                      onClear={() => resolvedOnClearCompareModels?.()}
+                    />
+                  ) : null}
+                </AndroidGlassDockReveal>
+              ) : compareModeActive && activeCompareEntries.length >= 2 ? (
+                <Animated.View
+                  className="shrink-0 px-4 pb-2"
+                  entering={FadeInDown.duration(220)}
+                  exiting={FadeOut.duration(140)}
+                >
+                  <ParallelCompareDockStrip
+                    compact
+                    models={activeCompareEntries}
+                    isSavedCombo={matchingSavedCombo !== null}
+                    worktreeIsolated={effectiveCompareWorktreeIsolated}
+                    canIsolateWorktrees={canIsolateCompareWorktrees}
+                    onRemoveModel={(selection) => {
+                      if (!resolvedOnToggleCompareModel) return;
+                      const allOpts = buildModelOptions(
+                        serverConfigForCwd(
+                          props.serverConfig,
+                          props.threadCwd ?? props.projectWorkspaceRoot,
+                        ),
+                        props.selectedThread.modelSelection,
+                        undefined,
+                        props.selectedThread.projectId,
+                      );
+                      const option = allOpts.find(
+                        (candidate) =>
+                          compareModelKey(candidate.selection) === compareModelKey(selection),
+                      );
+                      if (option) {
+                        resolvedOnToggleCompareModel(option);
+                      } else {
+                        resolvedOnClearCompareModels?.();
+                      }
+                    }}
+                    onToggleSaveCombo={() => {
+                      if (matchingSavedCombo) {
+                        resolvedOnDeleteSavedCombo?.(matchingSavedCombo.id);
+                      } else {
+                        resolvedOnSaveCurrentCombo?.();
+                      }
+                    }}
+                    onToggleWorktreeIsolated={() => resolvedOnToggleWorktreeIsolated?.()}
+                    onClear={() => resolvedOnClearCompareModels?.()}
+                  />
+                </Animated.View>
+              ) : null}
+              {Platform.OS === "android" ? (
                 <AndroidGlassDockReveal visible={studyModeActive} className="shrink-0 px-4 pb-2">
                   {studyModeActive ? (
                     <ThreadStudyStudioBar
@@ -3882,6 +4270,16 @@ function ThreadDetailBody(
                         onSelectChatMode: handleSelectChatMode,
                       }
                     : {})}
+                  compareModels={activeCompareModels}
+                  onToggleCompareModel={resolvedOnToggleCompareModel}
+                  onClearCompareModels={resolvedOnClearCompareModels}
+                  savedCombos={effectiveSavedCombos}
+                  onSelectSavedCombo={resolvedOnSelectSavedCombo}
+                  onSaveCurrentCombo={resolvedOnSaveCurrentCombo}
+                  onDeleteSavedCombo={resolvedOnDeleteSavedCombo}
+                  compareWorktreeIsolated={effectiveCompareWorktreeIsolated}
+                  canIsolateCompareWorktrees={canIsolateCompareWorktrees}
+                  onToggleCompareWorktreeIsolated={resolvedOnToggleWorktreeIsolated}
                   serverConfig={props.serverConfig}
                   queueCount={props.selectedThreadQueueCount}
                   activeThreadBusy={props.activeThreadBusy}
