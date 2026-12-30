@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.89": [
+    "- **Full-Access Team Mode & Clear Permission Picker**: Defaults all Team Mode agents (writer and reviewers) to **Full access** instead of silently stalling on hidden approvals, adds a clear Liquid Glass **Permissions** picker (**Full access**, **Auto**, **Auto-edit**, **Supervised**) in setup and board settings, and surfaces a direct approval banner if a supervised seat ever pauses.",
+    "- **Subagent-Style Team Threads & Chronological Timeline**: Nests Team seat threads under their parent thread like subagents so `Board @...` sessions no longer clutter the Chats list, interleaves Team sessions chronologically in chat so ended sessions scroll up above new messages with collapse/hide controls, and docks mid-chat Team & Study setup strips cleanly above the composer with full Liquid Glass surfaces.",
+    "- **Android GitHub Dashboard Scroll Fix**: Reserves floating bottom tab bar clearance on Android's GitHub dashboard so Pinned repositories and bottom cards scroll cleanly into full view.",
+  ].join("\n"),
   "2.4.88": [
     "- **Unified Chat Mode Switcher (Standard / Study / Team)**: Replaces the Team button in New Chat, the draft header, and the composer toolbar with a Liquid Glass mode switcher so you can jump between Standard chat, Study mode, and Team mode anytime.",
     "- **NotebookLM-Grade Study Mode & Study Studio**: Adds a clean, distraction-free learning workspace with 4 teaching styles (**Explain**, **Socratic**, **Exam prep**, **Deep dive**), 3 depth levels, 1-tap Studio generators (**Study guide**, **Quiz**, **Flashcards**, **Lesson**, **Concept map**, and automatic **Weak spots** review), per-reply study shortcuts, and a persistent **Study Studio** sheet uniting searchable Notes, Review Deck, and Progress tracking.",
@@ -131,6 +136,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.89": [
+    "- **Team モードのフルアクセス標準化 & 権限ピッカー**: Team モードの書き込み担当・レビュー担当ともに標準で **フルアクセス** で動作するよう修正し、裏で承認待ちフリーズする問題を解消。チャット内セットアップとボード設定に分かりやすい Liquid Glass の権限切替（**フルアクセス** / **自動** / **編集のみ自動** / **確認あり**）を追加し、承認が必要な場合も親チャットから直接開けるようにしました。",
+    "- **サブエージェント同様の一覧整理・時系列スクロール・Liquid Glass 刷新**: Team メンバーのスレッドを親スレッド配下のサブエージェント扱いにし、Chats 一覧に `Board @...` が溢れないよう改善。終了済み Team セッションは新しい通常メッセージの上へ自然にスクロールして折りたたみ／非表示にでき、会話途中の Team / 勉強セットアップも入力欄の上に被らずドック表示。ステータスバー・自分バブル・メンバーチップまで Liquid Glass に統一しました。",
+    "- **Android GitHub 画面の下部スクロール修正**: Android のフローティング下部タブバー分の余白を正しく確保し、Pinned リポジトリなどの下部カードまで最後までスクロールできるようにしました。",
+  ].join("\n"),
   "2.4.88": [
     "- **チャットモード切替ボタン（通常 / 勉強 / チーム）**: 新規チャット・ヘッダー・コンポーザー下部ツールバーのチームボタンを Liquid Glass のモード切替UIへ刷新し、通常チャット・勉強モード・チームモードをいつでもワンタップで切り替えられるようにしました。",
     "- **NotebookLM 級の勉強モード & 学習スタジオ**: 学習スタイル4種（**丁寧解説**・**ソクラテス式**・**試験対策**・**深掘り**）と難易度3段階、ワンタップ生成バー（**学習ガイド**・**クイズ**・**暗記カード**・**ステップ講義**・**概念マップ**・**弱点復習**）、各回答直下の学習アクション、さらに検索付きノート・復習デッキ・進捗管理を備えた **学習スタジオ** シートを搭載しました。",
