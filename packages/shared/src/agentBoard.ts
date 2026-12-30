@@ -9,6 +9,22 @@ import type {
 } from "@t3tools/contracts/agentBoard";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+
+export const DEFAULT_BOARD_RUNTIME_MODE: RuntimeMode = "full-access";
+
+const PRIOR_THREAD_CONTEXT_MARKER = /\r?\n\s*\[Prior thread context\][\s\S]*$/i;
+const BOARD_SEAT_THREAD_TITLE_PATTERN = /^Board @[a-zA-Z0-9_-]{1,40}(?::|$)/;
+
+/** Strips appended parent-thread context snippets before deriving short seat thread titles. */
+export function stripBoardGoalContext(goal: string): string {
+  return goal.replace(PRIOR_THREAD_CONTEXT_MARKER, "").replace(/\s+/g, " ").trim();
+}
+
+/** Matches server/fallback seat threads (`Board @Kai: ...`) so they stay nested like subagents. */
+export function isAgentBoardSeatThreadTitle(title: string): boolean {
+  return BOARD_SEAT_THREAD_TITLE_PATTERN.test(title.trim());
+}
 
 export function boardAccountPool(driver: string, family: string, ids: readonly string[]) {
   const owner = [...ids].sort()[0];
@@ -138,7 +154,10 @@ export function applyBoardAction(
       throw new Error("Choose a future deadline.");
     const next = replaceBoard(snapshot, {
       id: action.id,
-      config: measure(action.config, now, snapshot),
+      config: {
+        ...measure(action.config, now, snapshot),
+        createdAt: action.config.createdAt ?? now,
+      },
       posts: [],
       active: null,
       queue: opening(action.config, currentBoardGoal(action)),

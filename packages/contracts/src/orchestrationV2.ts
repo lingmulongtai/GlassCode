@@ -3704,6 +3704,8 @@ export const OrchestrationV2Command = Schema.Union([
     launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Only the server sets this, to attach a server-spawned seat thread under its parent like a subagent. */
+    subagentParentThreadId: Schema.optional(ThreadId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({

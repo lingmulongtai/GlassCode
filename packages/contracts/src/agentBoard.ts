@@ -7,6 +7,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 
 const Handle = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,40}$/));
 const Id = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
@@ -37,6 +38,8 @@ export const BoardConfig = Schema.Struct({
   maxTurns: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 100 })),
   reservePercent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 90 })),
   autoAssign: Schema.Boolean,
+  runtimeMode: Schema.optionalKey(RuntimeMode),
+  createdAt: Schema.optionalKey(NonNegativeInt),
 });
 export type BoardConfig = typeof BoardConfig.Type;
 export const BoardPost = Schema.Struct({
