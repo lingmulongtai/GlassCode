@@ -111,6 +111,7 @@ jobs:
             app.config.test.ts \
             src/features/agent-board/agentBoard.logic.test.ts \
             src/features/agent-board/threadTeamMode.test.ts \
+            src/features/threads/threadFeedInlineSections.test.ts \
             src/features/study/studyBlocks.test.ts \
             src/features/study/studyPrompts.test.ts \
             src/features/study/studyStore.test.ts \
