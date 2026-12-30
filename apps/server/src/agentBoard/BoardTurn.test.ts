@@ -37,8 +37,9 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import type * as ServerSettings from "../serverSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BoardTurn from "./BoardTurn.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -350,6 +351,7 @@ const makeBoard = (
   projectId: ProjectId,
   seats: ReadonlyArray<BoardSeat>,
   posts: ReadonlyArray<BoardPost> = [],
+  configOverrides?: Partial<BoardState["config"]>,
 ): BoardState => ({
   id: "board-1",
   config: {
@@ -361,6 +363,7 @@ const makeBoard = (
     maxTurns: 8,
     reservePercent: 10,
     autoAssign: true,
+    ...configOverrides,
   },
   posts,
   status: "running",
@@ -374,6 +377,9 @@ const withBoardTurnTestEnv = <A, E>(
   options: {
     readonly name: string;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly managedPolicy?: NonNullable<
+      Parameters<typeof McpToolkitSupport.makeMcpTestBaseLayer>[0]
+    >["managedPolicy"];
   },
   body: (ctx: {
     readonly projectId: ProjectId;
@@ -405,8 +411,22 @@ const withBoardTurnTestEnv = <A, E>(
       runEffectWorker: true,
       adapterRegistry: ProviderAdapterRegistry.layerSingle(provider.adapter),
       ...(options.settings === undefined ? {} : { settings: options.settings }),
+      ...(options.managedPolicy === undefined ? {} : { managedPolicy: options.managedPolicy }),
     });
-    const layer = BoardTurn.layer.pipe(Layer.provideMerge(base));
+    const layer =
+      options.managedPolicy === undefined
+        ? BoardTurn.layer.pipe(Layer.provideMerge(base))
+        : BoardTurn.layer.pipe(
+            Layer.provide(
+              Layer.unwrap(
+                Effect.map(
+                  ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy),
+                  (policy) => ServerSettings.layerTest(options.settings, policy.summary),
+                ),
+              ).pipe(Layer.orDie, Layer.provide(ManagedPolicy.layerTest(options.managedPolicy))),
+            ),
+            Layer.provideMerge(base),
+          );
     return yield* Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const project = yield* projects.create({
@@ -430,13 +450,13 @@ const withBoardTurnTestEnv = <A, E>(
   }).pipe(Effect.scoped);
 
 it.effect(
-  "creates one thread per seat in the project workspace, restricts permissions, preserves model options, continues by last author threadId, and sums tokens",
+  "creates one thread per seat in full-access default mode without disabling MCP, preserves model options, continues by last author threadId, and sums tokens",
   () =>
     withBoardTurnTestEnv(
       {
         name: "seats-and-continuation",
         settings: {
-          defaultRuntimeMode: "full-access",
+          defaultRuntimeMode: "approval-required",
           mcpServers: {
             [McpServerName.make("github")]: {
               enabled: true,
@@ -473,7 +493,7 @@ it.effect(
           };
           const board = makeBoard(projectId, [writerSeat, reviewerSeat]);
 
-          // 1) Writer turn 1: project default is full-access, so writer must be capped below full-access.
+          // 1) Writer turn 1: defaults to full-access + default interaction mode with MCP intact.
           const writerNotified = yield* Deferred.make<ThreadId>();
           const writerFiber = yield* Effect.forkChild(
             boardTurn.run({
@@ -488,7 +508,7 @@ it.effect(
           const writerTurn1 = yield* Queue.take(provider.startedTurns);
           assert.equal(writerTurn1.turn.threadId, writerThreadId);
           assert.deepEqual(writerTurn1.turn.modelSelection, writerModel);
-          assert.equal(writerTurn1.turn.runtimePolicy.runtimeMode, "approval-required");
+          assert.equal(writerTurn1.turn.runtimePolicy.runtimeMode, "full-access");
           assert.equal(writerTurn1.turn.runtimePolicy.interactionMode, "default");
 
           yield* emitAssistantReply(writerTurn1, "Fixed lock acquisition order.", {
@@ -509,10 +529,11 @@ it.effect(
           });
           const writerProjection1 = yield* threads.getThreadRecords(writerThreadId, []);
           assert.equal(writerProjection1.thread.worktreePath, null);
-          assert.equal(writerProjection1.thread.runtimeMode, "approval-required");
+          assert.equal(writerProjection1.thread.runtimeMode, "full-access");
           assert.equal(writerProjection1.thread.interactionMode, "default");
+          assert.isUndefined(writerProjection1.thread.toolOverrides);
 
-          // 2) Reviewer turn 1: independent thread, restricted permissions + plan mode + MCP disabled, proposed_plan extraction + tokenUsage fallback.
+          // 2) Reviewer turn 1: independent thread, full-access + default mode + MCP enabled, proposed_plan extraction + tokenUsage fallback.
           const boardAfterWriter = makeBoard(
             projectId,
             [writerSeat, reviewerSeat],
@@ -542,12 +563,12 @@ it.effect(
           const reviewerTurn1 = yield* Queue.take(provider.startedTurns);
           assert.equal(reviewerTurn1.turn.threadId, reviewerThreadId);
           assert.deepEqual(reviewerTurn1.turn.modelSelection, reviewerModel);
-          assert.equal(reviewerTurn1.turn.runtimePolicy.runtimeMode, "approval-required");
-          assert.equal(reviewerTurn1.turn.runtimePolicy.interactionMode, "plan");
+          assert.equal(reviewerTurn1.turn.runtimePolicy.runtimeMode, "full-access");
+          assert.equal(reviewerTurn1.turn.runtimePolicy.interactionMode, "default");
 
           const reviewerThread = (yield* threads.getThreadRecords(reviewerThreadId, [])).thread;
           assert.equal(reviewerThread.worktreePath, null);
-          assert.deepEqual(reviewerThread.toolOverrides, { mcpServers: { github: false } });
+          assert.isUndefined(reviewerThread.toolOverrides);
 
           yield* emitProposedPlanReply(reviewerTurn1, "Looks clean; add a regression test.", {
             usedTokens: 480,
@@ -560,19 +581,25 @@ it.effect(
             tokens: 480,
           });
 
-          // 3) Re-escalate reviewer thread permissions manually, then continue reviewer via board.posts;
-          //    BoardTurn must continue the same thread, enforce restricted permissions again, and apply updated modelSelection verbatim.
+          // 3) Manually downgrade reviewer thread (like a legacy seat thread), then continue reviewer via board.posts;
+          //    BoardTurn must continue the same thread, sync full-access + default + cleared MCP overrides, and apply updated modelSelection verbatim.
           yield* threads.dispatch({
             type: "thread.runtime-mode.set",
-            commandId: CommandId.make("manual:escalate-runtime"),
+            commandId: CommandId.make("manual:downgrade-runtime"),
             threadId: reviewerThreadId,
-            runtimeMode: "full-access",
+            runtimeMode: "approval-required",
           });
           yield* threads.dispatch({
             type: "thread.interaction-mode.set",
-            commandId: CommandId.make("manual:escalate-interaction"),
+            commandId: CommandId.make("manual:downgrade-interaction"),
             threadId: reviewerThreadId,
-            interactionMode: "default",
+            interactionMode: "plan",
+          });
+          yield* threads.dispatch({
+            type: "thread.tool-overrides.set",
+            commandId: CommandId.make("manual:disable-mcp"),
+            threadId: reviewerThreadId,
+            toolOverrides: { mcpServers: { [McpServerName.make("github")]: false } },
           });
           const updatedReviewerModel: ModelSelection = {
             instanceId,
@@ -612,8 +639,12 @@ it.effect(
           const reviewerTurn2 = yield* Queue.take(provider.startedTurns);
           assert.equal(reviewerTurn2.turn.threadId, reviewerThreadId);
           assert.deepEqual(reviewerTurn2.turn.modelSelection, updatedReviewerModel);
-          assert.equal(reviewerTurn2.turn.runtimePolicy.runtimeMode, "approval-required");
-          assert.equal(reviewerTurn2.turn.runtimePolicy.interactionMode, "plan");
+          assert.equal(reviewerTurn2.turn.runtimePolicy.runtimeMode, "full-access");
+          assert.equal(reviewerTurn2.turn.runtimePolicy.interactionMode, "default");
+
+          const syncedReviewerThread = (yield* threads.getThreadRecords(reviewerThreadId, []))
+            .thread;
+          assert.isUndefined(syncedReviewerThread.toolOverrides?.mcpServers);
 
           yield* emitAssistantReply(reviewerTurn2, "Approved.");
           const reviewerResult2 = yield* Fiber.join(reviewerFiber2);
@@ -630,11 +661,85 @@ it.effect(
     ),
 );
 
-it.effect("preserves normal non-full-access project permissions for writer seats", () =>
+it.effect("respects explicit board runtimeMode and syncs changes across turns", () =>
   withBoardTurnTestEnv(
     {
-      name: "normal-project-permissions",
-      settings: { defaultRuntimeMode: "auto-accept-edits" },
+      name: "explicit-board-runtime-mode",
+      settings: { defaultRuntimeMode: "full-access" },
+    },
+    ({ projectId, provider, boardTurn, threads }) =>
+      Effect.gen(function* () {
+        const writerSeat: BoardSeat = {
+          id: "dev",
+          role: "implement",
+          modelSelection: { instanceId, model: "gpt-5.4" },
+          writer: true,
+          enabled: true,
+        };
+        const reviewerSeat: BoardSeat = {
+          id: "rev",
+          role: "review",
+          modelSelection: { instanceId, model: "gpt-5.4" },
+          writer: false,
+          enabled: true,
+        };
+        const board1 = makeBoard(projectId, [writerSeat, reviewerSeat], [], {
+          runtimeMode: "auto-accept-edits",
+        });
+        const notified = yield* Deferred.make<ThreadId>();
+        const fiber1 = yield* Effect.forkChild(
+          boardTurn.run({
+            board: board1,
+            seat: writerSeat,
+            prompt: "Apply change",
+            onThread: (threadId) => Deferred.succeed(notified, threadId).pipe(Effect.asVoid),
+          }),
+        );
+        const threadId = yield* Deferred.await(notified);
+        const turn1 = yield* Queue.take(provider.startedTurns);
+        assert.equal(turn1.turn.runtimePolicy.runtimeMode, "auto-accept-edits");
+        assert.equal(turn1.turn.runtimePolicy.interactionMode, "default");
+        yield* emitAssistantReply(turn1, "Done.");
+        const result1 = yield* Fiber.join(fiber1);
+        assert.equal(result1.text, "Done.");
+
+        // Update board config to approval-required and verify syncThreadPermissions applies it on turn 2.
+        const board2 = makeBoard(
+          projectId,
+          [writerSeat, reviewerSeat],
+          [{ id: "1", author: "dev", text: result1.text, at: 10, threadId }],
+          { runtimeMode: "approval-required" },
+        );
+        const fiber2 = yield* Effect.forkChild(
+          boardTurn.run({
+            board: board2,
+            seat: writerSeat,
+            prompt: "Follow up carefully",
+            onThread: () => Effect.void,
+          }),
+        );
+        const turn2 = yield* Queue.take(provider.startedTurns);
+        assert.equal(turn2.turn.threadId, threadId);
+        assert.equal(turn2.turn.runtimePolicy.runtimeMode, "approval-required");
+        assert.equal(turn2.turn.runtimePolicy.interactionMode, "default");
+        const syncedThread = (yield* threads.getThreadRecords(threadId, [])).thread;
+        assert.equal(syncedThread.runtimeMode, "approval-required");
+        yield* emitAssistantReply(turn2, "Followed up.");
+        const result2 = yield* Fiber.join(fiber2);
+        assert.equal(result2.text, "Followed up.");
+      }),
+  ),
+);
+
+it.effect("caps board runtimeMode at managedPolicy.limits.maxRuntimeMode", () =>
+  withBoardTurnTestEnv(
+    {
+      name: "managed-policy-cap",
+      managedPolicy: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { maxRuntimeMode: "auto" },
+      },
     },
     ({ projectId, provider, boardTurn }) =>
       Effect.gen(function* () {
@@ -652,23 +757,164 @@ it.effect("preserves normal non-full-access project permissions for writer seats
           writer: false,
           enabled: true,
         };
-        const board = makeBoard(projectId, [writerSeat, reviewerSeat]);
-        const fiber = yield* Effect.forkChild(
+
+        // Default full-access is capped at managed policy's "auto" for both writer and reviewer.
+        const defaultBoard = makeBoard(projectId, [writerSeat, reviewerSeat]);
+        const writerFiber = yield* Effect.forkChild(
           boardTurn.run({
-            board,
+            board: defaultBoard,
             seat: writerSeat,
-            prompt: "Apply change",
+            prompt: "Implement with policy cap",
             onThread: () => Effect.void,
           }),
         );
-        const turn = yield* Queue.take(provider.startedTurns);
-        assert.equal(turn.turn.runtimePolicy.runtimeMode, "auto-accept-edits");
-        assert.equal(turn.turn.runtimePolicy.interactionMode, "default");
-        yield* emitAssistantReply(turn, "Done.");
-        const result = yield* Fiber.join(fiber);
-        assert.equal(result.text, "Done.");
+        const writerTurn = yield* Queue.take(provider.startedTurns);
+        assert.equal(writerTurn.turn.runtimePolicy.runtimeMode, "auto");
+        assert.equal(writerTurn.turn.runtimePolicy.interactionMode, "default");
+        yield* emitAssistantReply(writerTurn, "Writer done.");
+        yield* Fiber.join(writerFiber);
+
+        const reviewerFiber = yield* Effect.forkChild(
+          boardTurn.run({
+            board: defaultBoard,
+            seat: reviewerSeat,
+            prompt: "Review with policy cap",
+            onThread: () => Effect.void,
+          }),
+        );
+        const reviewerTurn = yield* Queue.take(provider.startedTurns);
+        assert.equal(reviewerTurn.turn.runtimePolicy.runtimeMode, "auto");
+        assert.equal(reviewerTurn.turn.runtimePolicy.interactionMode, "default");
+        yield* emitAssistantReply(reviewerTurn, "Reviewer done.");
+        yield* Fiber.join(reviewerFiber);
+
+        // Explicit mode below the cap stays below the cap.
+        const restrictedBoard = makeBoard(projectId, [writerSeat, reviewerSeat], [], {
+          runtimeMode: "approval-required",
+        });
+        const restrictedFiber = yield* Effect.forkChild(
+          boardTurn.run({
+            board: restrictedBoard,
+            seat: writerSeat,
+            prompt: "Run below cap",
+            onThread: () => Effect.void,
+          }),
+        );
+        const restrictedTurn = yield* Queue.take(provider.startedTurns);
+        assert.equal(restrictedTurn.turn.runtimePolicy.runtimeMode, "approval-required");
+        yield* emitAssistantReply(restrictedTurn, "Restricted done.");
+        yield* Fiber.join(restrictedFiber);
       }),
   ),
+);
+
+it.effect(
+  "attaches seat threads as subagents of sourceThreadId and strips prior thread context from seat titles",
+  () =>
+    withBoardTurnTestEnv(
+      { name: "source-thread-subagent-lineage" },
+      ({ projectId, provider, boardTurn, threads }) =>
+        Effect.gen(function* () {
+          const parentThreadId = ThreadId.make("thread:parent-board-source");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("parent:create"),
+            threadId: parentThreadId,
+            projectId,
+            title: "Main feature thread",
+            modelSelection: { instanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const writerSeat: BoardSeat = {
+            id: "Kai",
+            role: "implement",
+            modelSelection: { instanceId, model: "gpt-5.4" },
+            writer: true,
+            enabled: true,
+          };
+          const reviewerSeat: BoardSeat = {
+            id: "Mio",
+            role: "review",
+            modelSelection: { instanceId, model: "gpt-5.4" },
+            writer: false,
+            enabled: true,
+          };
+          const board = makeBoard(projectId, [writerSeat, reviewerSeat], [], {
+            sourceThreadId: parentThreadId,
+            goal: "Ship Team Mode lineage fix\n\n[Prior thread context]\nUser: earlier turn details that should not leak",
+          });
+
+          const notified = yield* Deferred.make<ThreadId>();
+          const fiber = yield* Effect.forkChild(
+            boardTurn.run({
+              board,
+              seat: writerSeat,
+              prompt: "Implement lineage fix",
+              onThread: (threadId) => Deferred.succeed(notified, threadId).pipe(Effect.asVoid),
+            }),
+          );
+          const seatThreadId = yield* Deferred.await(notified);
+          const turn = yield* Queue.take(provider.startedTurns);
+          yield* emitAssistantReply(turn, "Shipped.");
+          yield* Fiber.join(fiber);
+
+          const seatThread = (yield* threads.getThreadRecords(seatThreadId, [])).thread;
+          assert.equal(seatThread.title, "Board @Kai: Ship Team Mode lineage fix");
+          assert.isNull(seatThread.forkedFrom);
+          assert.deepEqual(seatThread.lineage, {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentThreadId,
+          });
+
+          const topLevelThreads = yield* threads.listProjectThreads({
+            projectId,
+            includeSubagents: false,
+          });
+          assert.deepEqual(
+            topLevelThreads.map((t) => t.id),
+            [parentThreadId],
+          );
+          const allProjectThreads = yield* threads.listProjectThreads({
+            projectId,
+            includeSubagents: true,
+          });
+          assert.equal(allProjectThreads.length, 2);
+
+          // Missing or deleted sourceThreadId falls back cleanly to root lineage.
+          const fallbackBoard = makeBoard(projectId, [writerSeat, reviewerSeat], [], {
+            sourceThreadId: ThreadId.make("thread:missing-parent"),
+            goal: "Standalone board",
+          });
+          const fallbackNotified = yield* Deferred.make<ThreadId>();
+          const fallbackFiber = yield* Effect.forkChild(
+            boardTurn.run({
+              board: fallbackBoard,
+              seat: reviewerSeat,
+              prompt: "Review standalone",
+              onThread: (threadId) =>
+                Deferred.succeed(fallbackNotified, threadId).pipe(Effect.asVoid),
+            }),
+          );
+          const fallbackThreadId = yield* Deferred.await(fallbackNotified);
+          const fallbackTurn = yield* Queue.take(provider.startedTurns);
+          yield* emitAssistantReply(fallbackTurn, "Looks good.");
+          yield* Fiber.join(fallbackFiber);
+
+          const fallbackThread = (yield* threads.getThreadRecords(fallbackThreadId, [])).thread;
+          assert.deepEqual(fallbackThread.lineage, {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: fallbackThreadId,
+          });
+        }),
+    ),
 );
 
 it.effect("awaits ordinary user approval flow without auto-answering pending requests", () =>
@@ -693,7 +939,9 @@ it.effect("awaits ordinary user approval flow without auto-answering pending req
           writer: false,
           enabled: true,
         };
-        const board = makeBoard(projectId, [seat, otherSeat]);
+        const board = makeBoard(projectId, [seat, otherSeat], [], {
+          runtimeMode: "approval-required",
+        });
         const notified = yield* Deferred.make<ThreadId>();
         const turnFiber = yield* Effect.forkChild(
           boardTurn.run({

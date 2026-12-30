@@ -5204,6 +5204,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    const subagentParent =
+      command.subagentParentThreadId === undefined
+        ? null
+        : yield* findThread(command.subagentParentThreadId);
+    const attachedSubagentParent =
+      subagentParent !== null &&
+      subagentParent.projectId === command.projectId &&
+      subagentParent.deletedAt === null
+        ? subagentParent
+        : null;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5241,12 +5251,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { launchedFrom: command.launchedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
-      },
+      lineage:
+        attachedSubagentParent !== null
+          ? {
+              parentThreadId: attachedSubagentParent.id,
+              relationshipToParent: "subagent",
+              rootThreadId: attachedSubagentParent.lineage.rootThreadId,
+              ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+            }
+          : {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: command.threadId,
+              ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+            },
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,

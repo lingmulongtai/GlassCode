@@ -20,9 +20,9 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { DEFAULT_BOARD_RUNTIME_MODE, stripBoardGoalContext } from "@t3tools/shared/agentBoard";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -91,7 +91,7 @@ function toBoardError(fallback: string) {
 
 function seatThreadTitle(board: BoardState, seat: BoardSeat): string {
   const prefix = `Board @${seat.id}`;
-  const goal = board.config.goal.replace(/\s+/g, " ").trim();
+  const goal = stripBoardGoalContext(board.config.goal);
   if (goal.length === 0) return prefix;
   const full = `${prefix}: ${goal}`;
   return full.length <= MAX_TITLE_GRAPHEMES
@@ -209,43 +209,17 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
 
-  const resolveSeatPermissions = Effect.fn("BoardTurn.resolveSeatPermissions")(function* (
-    projectId: ProjectId,
-    seat: BoardSeat,
-  ) {
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(toBoardError("Could not read project permissions")),
-    );
-    const projectSettings = resolveProjectSettings(settings, projectId).settings;
-
-    if (!seat.writer) {
-      const disabledMcpServers = Object.fromEntries(
-        Object.entries(projectSettings.mcpServers)
-          .filter(([, server]) => server.enabled)
-          .map(([name]) => [name, false] as const),
-      );
-      const toolOverrides: ThreadToolOverrides | undefined =
-        Object.keys(disabledMcpServers).length > 0 ? { mcpServers: disabledMcpServers } : undefined;
-      return {
-        runtimeMode: "approval-required" as const,
-        interactionMode: "plan" as const,
-        ...(toolOverrides === undefined ? {} : { toolOverrides }),
-      } satisfies SeatPermissions;
-    }
-
-    let runtimeMode: RuntimeMode =
-      projectSettings.defaultRuntimeMode === "full-access"
-        ? "approval-required"
-        : projectSettings.defaultRuntimeMode;
+  const resolveSeatPermissions = (board: BoardState): SeatPermissions => {
+    let runtimeMode: RuntimeMode = board.config.runtimeMode ?? DEFAULT_BOARD_RUNTIME_MODE;
     const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
     if (maxRuntimeMode !== undefined && isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
-      runtimeMode = maxRuntimeMode === "full-access" ? "approval-required" : maxRuntimeMode;
+      runtimeMode = maxRuntimeMode;
     }
     return {
       runtimeMode,
-      interactionMode: "default" as const,
-    } satisfies SeatPermissions;
-  });
+      interactionMode: "default",
+    };
+  };
 
   const syncThreadPermissions = Effect.fn("BoardTurn.syncThreadPermissions")(function* (input: {
     readonly threadId: ThreadId;
@@ -365,6 +339,9 @@ const make = Effect.gen(function* () {
         ...(permissions.toolOverrides === undefined
           ? {}
           : { toolOverrides: permissions.toolOverrides }),
+        ...(board.config.sourceThreadId === undefined
+          ? {}
+          : { subagentParentThreadId: board.config.sourceThreadId }),
         workspaceStrategy: { type: "root" },
         initialMessage: {
           messageId,
@@ -484,7 +461,7 @@ const make = Effect.gen(function* () {
   const run: BoardTurn["Service"]["run"] = Effect.fn("BoardTurn.run")(function* (input) {
     const { board, seat, prompt, onThread } = input;
     const projectId = board.config.projectId;
-    const permissions = yield* resolveSeatPermissions(projectId, seat);
+    const permissions = resolveSeatPermissions(board);
 
     let activeTurn: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
     let runSettled = false;
