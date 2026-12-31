@@ -3,7 +3,8 @@ import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/com
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react-native";
 
 import type { MachineUpdatePlan } from "../features/settings/environmentFleetUpdates";
@@ -287,9 +288,10 @@ export function startPreSendMachineUpdate(
   const abortController = new AbortController();
   const capturedFingerprint = createPreSendDraftFingerprint(input.capturedDraft);
   const imagePreviewUris = input.capturedDraft.attachments
-    .filter((attachment) => attachment.type === "image" && Boolean(attachment.previewUri))
-    .slice(0, 3)
-    .map((attachment) => attachment.previewUri);
+    .flatMap((attachment) =>
+      attachment.type === "image" && attachment.previewUri ? [attachment.previewUri] : [],
+    )
+    .slice(0, 3);
 
   activeJobTokens.set(input.scopeKey, token);
   activeJobAbortControllers.set(input.scopeKey, abortController);

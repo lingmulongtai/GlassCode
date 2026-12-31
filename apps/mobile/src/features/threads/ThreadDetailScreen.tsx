@@ -382,7 +382,6 @@ import {
 } from "./pendingUserInputLayout";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { DeferredChatPaneVeil, GlassBackdropScope } from "../../components/ui/ScreenContent";
-import { Toast } from "../../components/ui/Toast";
 import { formatMachineRunStageLabel } from "../settings/environmentFleetUpdates";
 import {
   environmentUpdateFingerprint,
@@ -397,11 +396,21 @@ import {
   type PreSendBackgroundDispatchResult,
 } from "../../state/pre-send-machine-update";
 import {
+  cancelPreSendMachineUpdate,
   promptPreSendMachineUpdate,
   startMobilePreSendMachineUpdate,
   useEnvironmentMachineUpdate,
   usePreSendMachineUpdate,
 } from "./useEnvironmentMachineUpdate";
+import {
+  ThreadInlinePreSendUpdateBubble,
+  ThreadInlineQueuedRuns,
+  ThreadInlineVoicePendingBubbles,
+} from "./ThreadPendingFeedBubbles";
+import {
+  buildPendingTailInlineSectionsKey,
+  isVisibleVoicePendingJob,
+} from "./threadPendingFeedModel";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -1084,7 +1093,14 @@ function ThreadDetailBody(
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
-  const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
+  const {
+    session: voiceInputSession,
+    pendingSendOwnerKey,
+    jobs: globalVoiceJobs,
+    state: globalVoiceState,
+    ownerKey: globalVoiceOwnerKey,
+    partialTranscript: globalVoicePartialTranscript,
+  } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -3499,6 +3515,122 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const preSendStageLabel =
+    preSendUpdateStage === null
+      ? null
+      : preSendUpdateStage === "reconnecting"
+        ? gt`Waiting for ${{
+            machine:
+              activePreSendUpdate?.machineLabel ??
+              props.environmentLabel ??
+              machineUpdate.plan?.label ??
+              gt`Environment`,
+          }} to reconnect…`
+        : machineUpdate.runProgress
+          ? formatMachineRunStageLabel(
+              machineUpdate.runProgress,
+              machineUpdate.liveServerStage,
+              messages,
+            )
+          : gt`Updating ${{
+              machine:
+                activePreSendUpdate?.machineLabel ??
+                props.environmentLabel ??
+                machineUpdate.plan?.label ??
+                gt`Environment`,
+            }}…`;
+
+  const threadVoiceJobs =
+    props.composerDraftKey !== null
+      ? globalVoiceJobs.filter(
+          (job) => job.ownerKey === props.composerDraftKey && isVisibleVoicePendingJob(job),
+        )
+      : [];
+  const foregroundVoicePhase =
+    props.composerDraftKey !== null &&
+    globalVoiceOwnerKey === props.composerDraftKey &&
+    (globalVoiceState.phase === "transcribing" || globalVoiceState.phase === "post-processing")
+      ? globalVoiceState.phase
+      : null;
+  const foregroundVoicePreview =
+    foregroundVoicePhase !== null && globalVoicePartialTranscript.trim().length > 0
+      ? globalVoicePartialTranscript.trim()
+      : null;
+  const voiceSendQueued =
+    props.composerDraftKey !== null &&
+    pendingSendOwnerKey !== null &&
+    pendingSendOwnerKey === props.composerDraftKey;
+  const hasVisibleVoicePending = threadVoiceJobs.length > 0 || foregroundVoicePhase !== null;
+  const pendingTailInlineSectionsKey = buildPendingTailInlineSectionsKey({
+    queuedCount: !props.draftMode && props.selectedThreadDetailRef !== null ? queuedCount : 0,
+    editingRunId: props.queuedRunEdit?.runId ?? null,
+    isSavingQueuedEdit: props.isSavingQueuedEdit,
+    preSendUpdate: activePreSendUpdate,
+    preSendStageLabel,
+    voiceJobs: threadVoiceJobs,
+    foregroundVoicePhase,
+    foregroundVoicePreview,
+    voiceSendQueued,
+  });
+
+  const pendingTailSections: Array<ThreadFeedInlineSection> = [];
+  if (!props.draftMode && props.selectedThreadDetailRef !== null && queuedCount > 0) {
+    const queueTarget = props.selectedThreadDetailRef;
+    pendingTailSections.push({
+      id: "tail-1-queued-runs",
+      timestampMs: Number.MAX_SAFE_INTEGER,
+      render: () => (
+        <ThreadInlineQueuedRuns
+          target={queueTarget}
+          bubbleMaxWidth="85%"
+          onCancelQueuedRunEdit={() => {
+            voiceInputSession.cancel(props.composerDraftKey);
+            props.onCancelQueuedRunEdit();
+          }}
+        />
+      ),
+    });
+  }
+  if (!props.draftMode && activePreSendUpdate !== null && preSendStageLabel !== null) {
+    const updateEntry = activePreSendUpdate;
+    const stageText = preSendStageLabel;
+    pendingTailSections.push({
+      id: "tail-2-presend-update",
+      timestampMs: Number.MAX_SAFE_INTEGER,
+      render: () => (
+        <ThreadInlinePreSendUpdateBubble
+          activeUpdate={updateEntry}
+          stageLabel={stageText}
+          bubbleMaxWidth="85%"
+          onCancel={() => {
+            cancelPreSendMachineUpdate(preSendScopeKey);
+          }}
+        />
+      ),
+    });
+  }
+  if (!props.draftMode && hasVisibleVoicePending) {
+    pendingTailSections.push({
+      id: "tail-3-voice-pending",
+      timestampMs: Number.MAX_SAFE_INTEGER,
+      render: () => (
+        <ThreadInlineVoicePendingBubbles
+          jobs={threadVoiceJobs}
+          foregroundPhase={foregroundVoicePhase}
+          foregroundPreviewText={foregroundVoicePreview}
+          sendQueued={voiceSendQueued}
+          bubbleMaxWidth="85%"
+          onSkipCleanup={(jobId) => voiceInputSession.skipJobPostProcessing(jobId)}
+          onRetry={(jobId) => void voiceInputSession.retryJob(jobId)}
+          onCancel={(jobId) => voiceInputSession.cancelJob(jobId)}
+          onDismiss={(jobId) => voiceInputSession.dismissJob(jobId)}
+          onSkipForegroundCleanup={() => voiceInputSession.skipPostProcessing()}
+          onCancelForeground={() => voiceInputSession.cancel(props.composerDraftKey)}
+        />
+      ),
+    });
+  }
+
   const feedProps = {
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
@@ -3523,7 +3655,9 @@ function ThreadDetailBody(
     pendingHandoff: props.pendingHandoff,
     statusLines,
     inlineSections:
-      visibleLinkedBoards.length > 0 || threadCompareRuns.length > 0
+      visibleLinkedBoards.length > 0 ||
+      threadCompareRuns.length > 0 ||
+      pendingTailSections.length > 0
         ? [
             ...visibleLinkedBoards.map((board): ThreadFeedInlineSection => ({
               id: `inline-team-board:${board.id}`,
@@ -3692,6 +3826,7 @@ function ThreadDetailBody(
                 />
               ),
             })),
+            ...pendingTailSections,
           ]
         : undefined,
     inlineSectionsKey: [
@@ -3703,6 +3838,7 @@ function ThreadDetailBody(
         (run) =>
           `c:${run.id}:${run.updatedAtMs}:${run.adoptedLaneId ?? ""}:${collapsedCompareRunIds[run.id] === true ? 1 : 0}:${run.lanes.map((lane) => `${lane.id}=${lane.status}`).join(",")}`,
       ),
+      pendingTailInlineSectionsKey,
     ].join("|"),
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
@@ -3864,6 +4000,37 @@ function ThreadDetailBody(
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
             >
+              {props.draftMode &&
+              ((activePreSendUpdate !== null && preSendStageLabel !== null) ||
+                hasVisibleVoicePending) ? (
+                <View className="px-4 pt-1">
+                  {activePreSendUpdate !== null && preSendStageLabel !== null ? (
+                    <ThreadInlinePreSendUpdateBubble
+                      activeUpdate={activePreSendUpdate}
+                      stageLabel={preSendStageLabel}
+                      bubbleMaxWidth="85%"
+                      onCancel={() => {
+                        cancelPreSendMachineUpdate(preSendScopeKey);
+                      }}
+                    />
+                  ) : null}
+                  {hasVisibleVoicePending ? (
+                    <ThreadInlineVoicePendingBubbles
+                      jobs={threadVoiceJobs}
+                      foregroundPhase={foregroundVoicePhase}
+                      foregroundPreviewText={foregroundVoicePreview}
+                      sendQueued={voiceSendQueued}
+                      bubbleMaxWidth="85%"
+                      onSkipCleanup={(jobId) => voiceInputSession.skipJobPostProcessing(jobId)}
+                      onRetry={(jobId) => void voiceInputSession.retryJob(jobId)}
+                      onCancel={(jobId) => voiceInputSession.cancelJob(jobId)}
+                      onDismiss={(jobId) => voiceInputSession.dismissJob(jobId)}
+                      onSkipForegroundCleanup={() => voiceInputSession.skipPostProcessing()}
+                      onCancelForeground={() => voiceInputSession.cancel(props.composerDraftKey)}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
               {props.queuedRunEdit !== null ? (
                 <Animated.View
                   className="shrink-0"
@@ -4440,6 +4607,7 @@ function ThreadDetailBody(
                   interactionLocked={
                     Boolean(props.draftMode?.interactionLocked) || preSendUpdateStage !== null
                   }
+                  hideBackgroundVoiceStrip
                   draftKey={props.composerDraftKey ?? undefined}
                   followUpBehavior={
                     props.activePendingApprovals.length > 0 && props.activePendingUserInput === null
@@ -4547,44 +4715,7 @@ function ThreadDetailBody(
         )}
       </GlassBackdropScope>
 
-      {showContent && preSendUpdateStage !== null ? (
-        <View
-          pointerEvents="box-none"
-          className="absolute inset-x-3 z-[90]"
-          style={{ top: navigationHeaderHeight + 8 }}
-        >
-          <Toast
-            singleLine
-            busy
-            origin="top"
-            message={
-              preSendUpdateStage === "reconnecting"
-                ? gt`Waiting for ${{
-                    machine:
-                      activePreSendUpdate?.machineLabel ??
-                      props.environmentLabel ??
-                      machineUpdate.plan?.label ??
-                      gt`Environment`,
-                  }} to reconnect…`
-                : machineUpdate.runProgress
-                  ? formatMachineRunStageLabel(
-                      machineUpdate.runProgress,
-                      machineUpdate.liveServerStage,
-                      messages,
-                    )
-                  : gt`Updating ${{
-                      machine:
-                        activePreSendUpdate?.machineLabel ??
-                        props.environmentLabel ??
-                        machineUpdate.plan?.label ??
-                        gt`Environment`,
-                    }}…`
-            }
-          />
-        </View>
-      ) : null}
-
-      {showContent && preSendUpdateStage === null && hasActiveGoal && goalPresentation !== null ? (
+      {showContent && hasActiveGoal && goalPresentation !== null ? (
         <View
           pointerEvents="box-none"
           className="absolute inset-x-3 z-[85]"

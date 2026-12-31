@@ -420,6 +420,8 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import { interleaveInlineSections, type ThreadFeedInlineSection } from "./threadFeedInlineSections";
+import { DASHED_PENDING_BUBBLE_BORDER_STYLE } from "./DashedPendingBubble";
+import { dashedPendingBubbleBorderClassName } from "./threadPendingFeedModel";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
@@ -2083,6 +2085,7 @@ interface MarkdownLinkHandlers {
 
 interface MarkdownStyleSets {
   readonly user: MarkdownStyleSet;
+  readonly pendingUser: MarkdownStyleSet;
   readonly assistant: MarkdownStyleSet;
 }
 
@@ -2473,6 +2476,11 @@ function useMarkdownStyles(): MarkdownStyleSets {
     theme["--color-border"],
     theme["--color-user-bubble"],
   );
+  const pendingContextChipBorderColor = flattenThemeColor(
+    theme["--color-border"],
+    theme["--color-screen"],
+  );
+  const markdownPendingUserBodyColor = theme["--color-foreground-muted"];
   const markdownUserBodyColor = theme["--color-user-bubble-foreground"];
   const markdownUserCodeBg = theme["--color-md-user-code-bg"];
   const markdownUserCodeText = theme["--color-md-user-code-text"];
@@ -2496,6 +2504,29 @@ function useMarkdownStyles(): MarkdownStyleSets {
         quoteMarkerColor: markdownUserBodyColor,
         dividerColor: markdownUserBodyColor,
         contextChipBorderColor,
+        fontSize: nativeMarkdownTypography.fontSize,
+        lineHeight: nativeMarkdownTypography.lineHeight,
+        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+        fontFamily: regularFontFamily,
+        headingFontFamily: boldFontFamily,
+        boldFontFamily,
+        monoFontFamily,
+      },
+    },
+    pendingUser: {
+      nativeTextStyle: {
+        color: markdownPendingUserBodyColor,
+        strongColor: markdownPendingUserBodyColor,
+        mutedColor: markdownPendingUserBodyColor,
+        linkColor: markdownLinkColor,
+        inlineCodeColor: markdownInlineCodeText,
+        codeColor: markdownCodeText,
+        codeBackgroundColor: markdownCodeBg,
+        codeBlockBackgroundColor: markdownCodeBg,
+        fileTextColor: markdownPendingUserBodyColor,
+        quoteMarkerColor: markdownBlockquoteBorder,
+        dividerColor: markdownHrColor,
+        contextChipBorderColor: pendingContextChipBorderColor,
         fontSize: nativeMarkdownTypography.fontSize,
         lineHeight: nativeMarkdownTypography.lineHeight,
         headingFontSizes: nativeMarkdownTypography.headingFontSizes,
@@ -3435,8 +3466,13 @@ function renderFeedEntry(
   if (entry.type === "message") {
     const { message } = entry;
     const isUser = message.role === "user";
+    const isDashedPendingUser = isUser && Boolean(entry.pendingMessage && !entry.acknowledged);
     const presentation = resolveUserMessagePresentation(message);
-    const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
+    const styles = isUser
+      ? isDashedPendingUser
+        ? markdownStyles.pendingUser
+        : markdownStyles.user
+      : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
     const renderedText = isUser
@@ -3690,9 +3726,18 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className={cn(
+                "min-w-0 rounded-[20px]",
+                isDashedPendingUser && !voiceOnly
+                  ? dashedPendingBubbleBorderClassName(
+                      presentation.attribution === "guest" ? "guest" : "default",
+                    )
+                  : undefined,
+              )}
               style={{
-                backgroundColor: voiceOnly ? undefined : userBubbleColor,
+                ...(isDashedPendingUser && !voiceOnly
+                  ? DASHED_PENDING_BUBBLE_BORDER_STYLE
+                  : { backgroundColor: voiceOnly ? undefined : userBubbleColor }),
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -3703,7 +3748,9 @@ function renderFeedEntry(
                       : null),
               }}
             >
-              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+              {presentation.attribution === "guest" && !isDashedPendingUser ? (
+                <GuestBubbleTint />
+              ) : null}
               {foldRowId !== null ? (
                 <AgentMessageFoldHeader
                   environmentId={senderRef?.environmentId ?? props.environmentId}
@@ -3800,7 +3847,7 @@ function renderFeedEntry(
                   {hasLinkPreview ? (
                     <MessageLinkPreviews
                       text={renderedText}
-                      variant="user-bubble"
+                      variant={isDashedPendingUser ? "assistant" : "user-bubble"}
                       onPressPreview={props.onPressPreview}
                       onPressVideo={props.onPressVideo}
                     />
@@ -3821,7 +3868,7 @@ function renderFeedEntry(
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
                         }
-                        bubbleColor={userBubbleColor}
+                        bubbleColor={isDashedPendingUser ? props.screenColor : userBubbleColor}
                       >
                         <UserMessageContent
                           text={renderedText}

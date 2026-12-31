@@ -1024,6 +1024,7 @@ export interface ThreadComposerProps {
   readonly projectCwd: string | null;
   readonly sendBlockedReason?: string | null;
   readonly interactionLocked?: boolean;
+  readonly hideBackgroundVoiceStrip?: boolean;
   readonly draftKey?: string;
   readonly queuedEdit?: {
     readonly edit: QueuedRunEdit;
@@ -2323,13 +2324,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     pendingNativeImageCount > 0;
   // Keep unsent attachments visible even when Android pickers blur the text input.
   const showAttachmentStrip = hasEditingAttachments;
-  const hasBackgroundVoiceJobs = voiceInput.backgroundJobs.some(
-    (job) =>
-      job.phase === "transcribing" ||
-      job.phase === "post-processing" ||
-      job.phase === "sending" ||
-      job.phase === "error",
-  );
+  const showBackgroundVoiceStrip = !props.hideBackgroundVoiceStrip;
+  const hasBackgroundVoiceJobs =
+    showBackgroundVoiceStrip &&
+    voiceInput.backgroundJobs.some(
+      (job) =>
+        job.phase === "transcribing" ||
+        job.phase === "post-processing" ||
+        job.phase === "sending" ||
+        job.phase === "error",
+    );
   const showDictationLiveDraft = isVoiceInputPresented && !voiceInput.rawAudio;
   const activeComposerPreviewUrl =
     !isVoiceInputPresented &&
@@ -3348,14 +3352,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   }}
                 >
-                  <ComposerBackgroundVoiceStrip
-                    jobs={voiceInput.backgroundJobs}
-                    sendQueued={voiceInput.sendPending}
-                    onSkipCleanup={voiceInput.skipJobPostProcessing}
-                    onRetry={voiceInput.retryJob}
-                    onCancel={voiceInput.cancelJob}
-                    onDismiss={voiceInput.dismissJob}
-                  />
+                  {showBackgroundVoiceStrip ? (
+                    <ComposerBackgroundVoiceStrip
+                      jobs={voiceInput.backgroundJobs}
+                      sendQueued={voiceInput.sendPending}
+                      onSkipCleanup={voiceInput.skipJobPostProcessing}
+                      onRetry={voiceInput.retryJob}
+                      onCancel={voiceInput.cancelJob}
+                      onDismiss={voiceInput.dismissJob}
+                    />
+                  ) : null}
                   {dictationError}
                   {activeComposerPreviewUrl !== null ? (
                     <ComposerLinkPreviewCard
@@ -3393,14 +3399,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </Animated.View>
           ) : (
             <>
-              <ComposerBackgroundVoiceStrip
-                jobs={voiceInput.backgroundJobs}
-                sendQueued={voiceInput.sendPending}
-                onSkipCleanup={voiceInput.skipJobPostProcessing}
-                onRetry={voiceInput.retryJob}
-                onCancel={voiceInput.cancelJob}
-                onDismiss={voiceInput.dismissJob}
-              />
+              {showBackgroundVoiceStrip ? (
+                <ComposerBackgroundVoiceStrip
+                  jobs={voiceInput.backgroundJobs}
+                  sendQueued={voiceInput.sendPending}
+                  onSkipCleanup={voiceInput.skipJobPostProcessing}
+                  onRetry={voiceInput.retryJob}
+                  onCancel={voiceInput.cancelJob}
+                  onDismiss={voiceInput.dismissJob}
+                />
+              ) : null}
               {dictationError}
               {activeComposerPreviewUrl !== null ? (
                 <ComposerLinkPreviewCard

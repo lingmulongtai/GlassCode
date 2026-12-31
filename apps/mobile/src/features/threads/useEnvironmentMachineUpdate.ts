@@ -4,7 +4,8 @@ import type { ServerUpdateStage, ServerUpdateState } from "@t3tools/client-runti
 import { AuthProvidersManageScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
 import { useEffect } from "react";
 
