@@ -83,7 +83,12 @@ import {
 } from "../../lib/providerOptions";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { comboMatchesSelections, compareModelKey } from "../compare/compareLogic";
+import {
+  comboMatchesSelections,
+  comboMatchesSelectionsExact,
+  compareModelKey,
+  formatCompareSelectionEffortSummary,
+} from "../compare/compareLogic";
 import { MAX_PARALLEL_COMPARE_MODELS, type SavedModelCombo } from "../compare/compareMode.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
@@ -824,6 +829,10 @@ export type ComposerModelQuickPopoverProps = {
   readonly onOpenChange?: (open: boolean) => void;
   readonly compareModels?: ReadonlyArray<ModelSelection>;
   readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onUpdateCompareModelOptions?: (
+    selection: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
   readonly onClearCompareModels?: () => void;
   readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
   readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
@@ -890,6 +899,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     : EMPTY_MODEL_FAVORITES;
 
   const [menu, setMenu] = useState<PopoverState>({ phase: "closed", sessionId: 0 });
+  const [focusedCompareKey, setFocusedCompareKey] = useState<string | null>(null);
   const isMenuActive = menu.phase !== "closed";
   const notifyOpenChange = useEffectEvent((open: boolean) => {
     props.onOpenChange?.(open);
@@ -1023,18 +1033,60 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     legacyFavorites,
   });
 
-  const currentModelOption =
+  const activeCompareModels =
+    props.compareModels && props.compareModels.length >= 2
+      ? props.compareModels
+      : EMPTY_COMPARE_MODELS;
+  const isCompareActive = activeCompareModels.length >= 2;
+  const activeCompareKeys = new Set(
+    activeCompareModels.map((selection) => compareModelKey(selection)),
+  );
+  const activeCompareByKey = new Map(
+    activeCompareModels.map((selection) => [compareModelKey(selection), selection]),
+  );
+  const atMaxCompareModels = activeCompareModels.length >= MAX_PARALLEL_COMPARE_MODELS;
+  const displayedModels = mergeActiveCompareOptions(models, allOptions, activeCompareModels);
+  const visibleSavedCombos =
+    props.savedCombos && props.savedCombos.length > 0 && props.onSelectSavedCombo
+      ? props.savedCombos
+      : EMPTY_SAVED_COMBOS;
+  const matchingSavedCombo =
+    isCompareActive && props.savedCombos
+      ? (props.savedCombos.find((combo) => comboMatchesSelections(combo, activeCompareModels)) ??
+        null)
+      : null;
+  const matchingSavedComboExact =
+    matchingSavedCombo !== null &&
+    comboMatchesSelectionsExact(
+      matchingSavedCombo,
+      activeCompareModels,
+      props.compareWorktreeIsolated,
+    );
+
+  const focusedCompareSelection = isCompareActive
+    ? (activeCompareModels.find((selection) => compareModelKey(selection) === focusedCompareKey) ??
+      activeCompareModels[0]!)
+    : null;
+  const focusedCompareModelKey = focusedCompareSelection
+    ? compareModelKey(focusedCompareSelection)
+    : null;
+  const effectiveOptionsSelection = focusedCompareSelection ?? props.currentModelSelection;
+  const effectiveOptionsModelOption =
     allOptions.find(
-      (option) =>
-        option.selection.instanceId === props.currentModelSelection.instanceId &&
-        option.selection.model === props.currentModelSelection.model,
+      (option) => compareModelKey(option.selection) === compareModelKey(effectiveOptionsSelection),
     ) ?? null;
+  const effectiveReportedSelection =
+    isCompareActive &&
+    compareModelKey(effectiveOptionsSelection) !== compareModelKey(props.currentModelSelection)
+      ? null
+      : props.reportedModelSelection;
+  const effectiveTraitPrompt = isCompareActive ? "" : props.prompt;
 
   const descriptors = resolveProviderOptionDescriptors({
-    capabilities: currentModelOption?.capabilities,
-    selections: props.currentModelSelection.options,
+    capabilities: effectiveOptionsModelOption?.capabilities,
+    selections: effectiveOptionsSelection.options,
   });
-  const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
+  const promptTraits = getPromptControlledTraits(descriptors, effectiveTraitPrompt);
   const primarySelectDescriptor = promptTraits.primarySelectDescriptor;
   const primarySelectChoices = primarySelectDescriptor
     ? selectableChoices(primarySelectDescriptor)
@@ -1043,8 +1095,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const primarySelectCurrentValue = primarySelectDescriptor
     ? getProviderOptionCurrentValue(
         primarySelectDescriptor,
-        props.currentModelSelection,
-        props.reportedModelSelection,
+        effectiveOptionsSelection,
+        effectiveReportedSelection,
       )
     : undefined;
   const primarySelectActiveIndex = (() => {
@@ -1061,8 +1113,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       ? "Ultrathink"
       : (getProviderOptionCurrentLabel(
           primarySelectDescriptor,
-          props.currentModelSelection,
-          props.reportedModelSelection,
+          effectiveOptionsSelection,
+          effectiveReportedSelection,
         ) ??
         primarySelectChoices[primarySelectActiveIndex]?.label ??
         "")
@@ -1079,9 +1131,22 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       selectableChoices(descriptor).length >= 2,
   );
   const hasOptionPills = booleanDescriptors.length > 0 || extraSelectDescriptors.length > 0;
+  const showsCompareOptionTargetBar =
+    isCompareActive && props.onUpdateCompareModelOptions !== undefined;
 
   const applyOption = (id: string, value: string | boolean) => {
     if (menu.phase !== "open") return;
+    if (isCompareActive && focusedCompareSelection && props.onUpdateCompareModelOptions) {
+      const resolved = resolveQuickOptionChange({
+        descriptors,
+        prompt: "",
+        id,
+        value,
+      });
+      if (!resolved) return;
+      props.onUpdateCompareModelOptions(focusedCompareSelection, resolved.options);
+      return;
+    }
     const resolved = resolveQuickOptionChange({
       descriptors,
       prompt: props.prompt,
@@ -1097,28 +1162,14 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     props.onUpdateModelOptions(resolved.options);
   };
 
-  const activeCompareModels =
-    props.compareModels && props.compareModels.length >= 2
-      ? props.compareModels
-      : EMPTY_COMPARE_MODELS;
-  const isCompareActive = activeCompareModels.length >= 2;
-  const activeCompareKeys = new Set(
-    activeCompareModels.map((selection) => compareModelKey(selection)),
-  );
-  const atMaxCompareModels = activeCompareModels.length >= MAX_PARALLEL_COMPARE_MODELS;
-  const displayedModels = mergeActiveCompareOptions(models, allOptions, activeCompareModels);
-  const visibleSavedCombos =
-    props.savedCombos && props.savedCombos.length > 0 && props.onSelectSavedCombo
-      ? props.savedCombos
-      : EMPTY_SAVED_COMBOS;
-  const matchingSavedCombo =
-    isCompareActive && props.savedCombos
-      ? (props.savedCombos.find((combo) => comboMatchesSelections(combo, activeCompareModels)) ??
-        null)
-      : null;
-
   const handlePressModel = (option: ModelOption) => {
     if (menu.phase !== "open") return;
+    const optionKey = compareModelKey(option.selection);
+    if (isCompareActive && activeCompareKeys.has(optionKey)) {
+      void Haptics.selectionAsync();
+      setFocusedCompareKey(optionKey);
+      return;
+    }
     const isSelected =
       option.selection.instanceId === props.currentModelSelection.instanceId &&
       option.selection.model === props.currentModelSelection.model;
@@ -1133,6 +1184,10 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const handleToggleCompareModel = (option: ModelOption) => {
     if (menu.phase !== "open" || !props.onToggleCompareModel) return;
     void Haptics.selectionAsync();
+    const optionKey = compareModelKey(option.selection);
+    if (!activeCompareKeys.has(optionKey)) {
+      setFocusedCompareKey(optionKey);
+    }
     props.onToggleCompareModel(option);
   };
 
@@ -1217,10 +1272,9 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       : 220;
   const highlightedKey =
     menu.phase === "open" || menu.phase === "closing" ? menu.highlightedKey : null;
-  const canToggleFavoriteCombo =
-    matchingSavedCombo !== null
-      ? props.onDeleteSavedCombo !== undefined
-      : props.onSaveCurrentCombo !== undefined;
+  const canToggleFavoriteCombo = matchingSavedComboExact
+    ? props.onDeleteSavedCombo !== undefined
+    : props.onSaveCurrentCombo !== undefined;
 
   const popoverBody = (
     <View style={{ width: menuWidth, paddingVertical: 6 }}>
@@ -1284,7 +1338,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                     <View className="shrink-0 flex-row items-center">
                       {stackedEntries.map((entry, index) => (
                         <View
-                          key={`${combo.id}:${compareModelKey(entry.selection)}:${index}`}
+                          key={`${combo.id}:${compareModelKey(entry.selection)}`}
                           style={{
                             width: 18,
                             height: 18,
@@ -1406,14 +1460,18 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={
-                    matchingSavedCombo !== null ? gt`Remove saved combo` : gt`Save model combo`
+                    matchingSavedComboExact
+                      ? gt`Remove saved combo`
+                      : matchingSavedCombo !== null
+                        ? gt`Update saved combo`
+                        : gt`Save model combo`
                   }
-                  accessibilityState={{ selected: matchingSavedCombo !== null }}
+                  accessibilityState={{ selected: matchingSavedComboExact }}
                   hitSlop={4}
                   onPress={() => {
                     if (menu.phase !== "open") return;
                     void Haptics.selectionAsync();
-                    if (matchingSavedCombo !== null) {
+                    if (matchingSavedComboExact && matchingSavedCombo !== null) {
                       props.onDeleteSavedCombo?.(matchingSavedCombo.id);
                     } else {
                       props.onSaveCurrentCombo?.();
@@ -1426,24 +1484,20 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                     alignItems: "center",
                     justifyContent: "center",
                     borderWidth: 1,
-                    borderColor:
-                      matchingSavedCombo !== null
-                        ? compareCheckedBorderColor
-                        : compareButtonBorderColor,
-                    backgroundColor:
-                      matchingSavedCombo !== null
-                        ? compareCheckedFillColor
-                        : compareButtonFillColor,
+                    borderColor: matchingSavedComboExact
+                      ? compareCheckedBorderColor
+                      : compareButtonBorderColor,
+                    backgroundColor: matchingSavedComboExact
+                      ? compareCheckedFillColor
+                      : compareButtonFillColor,
                     opacity: pressed ? 0.68 : 1,
                   })}
                 >
                   <SymbolView
-                    name={matchingSavedCombo !== null ? "star.fill" : "star"}
+                    name={matchingSavedComboExact ? "star.fill" : "star"}
                     size={12}
-                    tintColor={matchingSavedCombo !== null ? primaryTextColor : undefined}
-                    tintColorClassName={
-                      matchingSavedCombo !== null ? undefined : "accent-icon-muted"
-                    }
+                    tintColor={matchingSavedComboExact ? primaryTextColor : undefined}
+                    tintColorClassName={matchingSavedComboExact ? undefined : "accent-icon-muted"}
                     type="monochrome"
                   />
                 </Pressable>
@@ -1534,12 +1588,16 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
           const disabled = option.isUnavailable === true || option.isHidden === true;
           const highlighted = highlightedKey === option.key;
           const optionCompareKey = compareModelKey(option.selection);
-          const inCompare =
-            isCompareActive && (activeCompareKeys.has(optionCompareKey) || selected);
-          const rowHighlighted = inCompare || selected;
+          const compareSelection = activeCompareByKey.get(optionCompareKey) ?? null;
+          const inCompare = isCompareActive && compareSelection !== null;
+          const isCompareFocused = inCompare && focusedCompareModelKey === optionCompareKey;
+          const rowHighlighted = isCompareActive ? inCompare : selected;
           const showsCompareToggle = props.onToggleCompareModel !== undefined && !disabled;
           const compareToggleChecked = inCompare;
           const compareAddDisabled = !compareToggleChecked && atMaxCompareModels;
+          const compareEffortBadge = compareSelection
+            ? formatCompareSelectionEffortSummary(compareSelection, option.capabilities)
+            : null;
 
           if (!showsCompareToggle) {
             return (
@@ -1572,10 +1630,37 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                 <View className="shrink-0">
                   <ProviderMark option={option} size={16} />
                 </View>
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+                  <Text
+                    className="min-w-0 shrink text-sm font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
                     {option.label}
                   </Text>
+                  {compareEffortBadge ? (
+                    <View
+                      className="shrink-0 rounded-full px-1.5 py-0.5"
+                      style={{
+                        borderWidth: 1,
+                        borderColor: isCompareFocused
+                          ? compareCheckedBorderColor
+                          : compareButtonBorderColor,
+                        backgroundColor: isCompareFocused
+                          ? compareCheckedFillColor
+                          : compareButtonFillColor,
+                      }}
+                    >
+                      <Text
+                        className={cn(
+                          "text-2xs font-t3-semibold",
+                          isCompareFocused ? "text-primary-text" : "text-foreground-muted",
+                        )}
+                        numberOfLines={1}
+                      >
+                        {compareEffortBadge}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
                 {selected ? (
                   <SymbolView
@@ -1630,10 +1715,37 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                 <View className="shrink-0">
                   <ProviderMark option={option} size={16} />
                 </View>
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+                  <Text
+                    className="min-w-0 shrink text-sm font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
                     {option.label}
                   </Text>
+                  {compareEffortBadge ? (
+                    <View
+                      className="shrink-0 rounded-full px-1.5 py-0.5"
+                      style={{
+                        borderWidth: 1,
+                        borderColor: isCompareFocused
+                          ? compareCheckedBorderColor
+                          : compareButtonBorderColor,
+                        backgroundColor: isCompareFocused
+                          ? compareCheckedFillColor
+                          : compareButtonFillColor,
+                      }}
+                    >
+                      <Text
+                        className={cn(
+                          "text-2xs font-t3-semibold",
+                          isCompareFocused ? "text-primary-text" : "text-foreground-muted",
+                        )}
+                        numberOfLines={1}
+                      >
+                        {compareEffortBadge}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               </Pressable>
               <View className="shrink-0 pr-2">
@@ -1701,7 +1813,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
         })}
       </ScrollView>
 
-      {showsEffortBar && primarySelectDescriptor ? (
+      {showsCompareOptionTargetBar ? (
         <>
           <View
             style={{
@@ -1711,8 +1823,107 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               marginHorizontal: 12,
             }}
           />
+          <View className="gap-1.5 px-3 pb-1 pt-0.5">
+            <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
+              {gt`Reasoning per model`}
+            </Text>
+            <ScrollView
+              horizontal
+              bounces={false}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 1 }}
+            >
+              {activeCompareModels.map((selection) => {
+                const key = compareModelKey(selection);
+                const matched = allOptions.find(
+                  (candidate) => compareModelKey(candidate.selection) === key,
+                );
+                const active = key === focusedCompareModelKey;
+                const summary = formatCompareSelectionEffortSummary(
+                  selection,
+                  matched?.capabilities,
+                );
+                const label = matched?.shortName ?? matched?.label ?? selection.model;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="tab"
+                    accessibilityLabel={summary ? `${label}, ${summary}` : label}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setFocusedCompareKey(key);
+                    }}
+                    style={({ pressed }) => ({
+                      minHeight: 28,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: active ? compareCheckedBorderColor : compareButtonBorderColor,
+                      backgroundColor: active ? compareCheckedFillColor : compareButtonFillColor,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      opacity: pressed ? 0.72 : 1,
+                    })}
+                  >
+                    <ProviderIcon
+                      iconUrl={matched?.providerIconUrl}
+                      provider={matched?.providerDriver ?? selection.instanceId}
+                      size={12}
+                    />
+                    <Text
+                      className={cn(
+                        "max-w-[96px] text-xs font-t3-semibold",
+                        active ? "text-primary-text" : "text-foreground",
+                      )}
+                      numberOfLines={1}
+                    >
+                      {label}
+                    </Text>
+                    {summary ? (
+                      <Text
+                        className={cn(
+                          "text-2xs font-t3-medium",
+                          active ? "text-primary-text" : "text-foreground-muted",
+                        )}
+                        numberOfLines={1}
+                      >
+                        {`· ${summary}`}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+          {!showsEffortBar && !hasOptionPills ? (
+            <View className="px-3 pb-1.5 pt-0.5">
+              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                {gt`No reasoning options for this model`}
+              </Text>
+            </View>
+          ) : null}
+        </>
+      ) : null}
+
+      {showsEffortBar && primarySelectDescriptor ? (
+        <>
+          {!showsCompareOptionTargetBar ? (
+            <View
+              style={{
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: dividerColor,
+                marginVertical: 4,
+                marginHorizontal: 12,
+              }}
+            />
+          ) : null}
           <EffortStepBar
-            key={`${props.currentModelSelection.instanceId}:${props.currentModelSelection.model}`}
+            key={compareModelKey(effectiveOptionsSelection)}
             descriptor={primarySelectDescriptor}
             choices={primarySelectChoices}
             activeIndex={primarySelectActiveIndex}
@@ -1736,18 +1947,20 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
       {hasOptionPills ? (
         <>
-          <View
-            style={{
-              height: StyleSheet.hairlineWidth,
-              backgroundColor: dividerColor,
-              marginVertical: 4,
-              marginHorizontal: 12,
-            }}
-          />
+          {!showsCompareOptionTargetBar || showsEffortBar ? (
+            <View
+              style={{
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: dividerColor,
+                marginVertical: 4,
+                marginHorizontal: 12,
+              }}
+            />
+          ) : null}
           <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
             {booleanDescriptors.map((descriptor) => (
               <BooleanOptionPill
-                key={descriptor.id}
+                key={`${compareModelKey(effectiveOptionsSelection)}:${descriptor.id}`}
                 descriptor={descriptor}
                 active={descriptor.currentValue === true}
                 isDark={isDark}
@@ -1763,8 +1976,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               const choices = selectableChoices(descriptor);
               const currentValue = getProviderOptionCurrentValue(
                 descriptor,
-                props.currentModelSelection,
-                props.reportedModelSelection,
+                effectiveOptionsSelection,
+                effectiveReportedSelection,
               );
               const currentIndex = Math.max(
                 0,

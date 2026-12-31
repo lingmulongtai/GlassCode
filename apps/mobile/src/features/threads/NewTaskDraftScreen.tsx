@@ -1,3 +1,4 @@
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -89,6 +90,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import { m as resolveMessage } from "../../i18n/messages";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildModelOptions,
@@ -99,7 +101,15 @@ import {
   type ModelOption,
 } from "../../lib/modelOptions";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { compareModelKey, toggleCompareModelSelection } from "../compare/compareLogic";
+import {
+  compareModelKey,
+  toggleCompareModelSelection,
+  updateCompareModelOptions,
+} from "../compare/compareLogic";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
 import type { CompareModelEntry, SavedModelCombo } from "../compare/compareMode.types";
 import { launchParallelCompareRun } from "../compare/compareRunner";
 import { compareStore, useSavedModelCombos } from "../compare/compareStore";
@@ -393,10 +403,22 @@ export function NewTaskDraftScreen(props: {
   const handleToggleDraftCompareModel = (option: ModelOption) => {
     if (flow.isTemporaryChatDraft) return;
     const primary = flow.selectedModel ?? option.selection;
-    const next = toggleCompareModelSelection(compareModels, primary, option.selection);
+    const targetSelection = withRememberedModelOptions(option.selection);
+    const next = toggleCompareModelSelection(compareModels, primary, targetSelection);
     setCompareModels(next);
     if (next.length >= 2) {
       setChatMode("standard");
+    }
+  };
+  const handleUpdateDraftCompareModelOptions = (
+    target: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => {
+    if (flow.isTemporaryChatDraft) return;
+    rememberModelOptions({ ...target, options });
+    setCompareModels((current) => updateCompareModelOptions(current, target, options));
+    if (flow.selectedModel && compareModelKey(flow.selectedModel) === compareModelKey(target)) {
+      flow.setSelectedModelOptions(options);
     }
   };
   const handleSelectDraftSavedCombo = (combo: SavedModelCombo) => {
@@ -984,11 +1006,14 @@ export function NewTaskDraftScreen(props: {
         );
         return null;
       }
-      if (initialMessageText.length === 0) {
+      if (initialMessageText.length === 0 && draft.attachments.length === 0) {
         return null;
       }
       const newThreadId = ThreadId.make(creationMetadata.threadId);
-      const threadTitle = buildThreadTeamTitle(initialMessageText);
+      const threadTitle = deriveThreadTitleSeed(
+        { text: initialMessageText, attachments: draft.attachments },
+        m,
+      );
       const selectedBranch = flow.selectedBranchName ?? null;
       const selectedWorktree = flow.selectedWorktreePath ?? null;
       const createFallbackMsg = gt`The thread could not be created.`;
@@ -1047,12 +1072,15 @@ export function NewTaskDraftScreen(props: {
         Dialog.alert(alertTitle, errorDisplayMessage(error, m) ?? createFallbackMsg);
         return null;
       }
-      void launchParallelCompareRun({
+      const draftAttachments = draft.attachments;
+      const launchPromise = launchParallelCompareRun({
         environmentId: selectedProject.environmentId,
         projectId: selectedProject.id,
         sourceThreadId: newThreadId,
         threadKey: scopedThreadKey(selectedProject.environmentId, newThreadId),
         prompt: initialMessageText,
+        attachments: draftAttachments,
+        context: draft.context,
         priorMessages: [],
         models: entries,
         runtimeMode: flow.runtimeMode,
@@ -1060,6 +1088,7 @@ export function NewTaskDraftScreen(props: {
         baseBranch: selectedBranch,
         currentBranch: selectedBranch,
         currentWorktreePath: selectedWorktree,
+        projectCwd: flow.workspaceCwd ?? selectedProject.workspaceRoot,
       });
       promptInputRef.current?.blur();
       navigation.dispatch(
@@ -1072,12 +1101,14 @@ export function NewTaskDraftScreen(props: {
       clearComposerDraftContent(draftKey, {
         clearModelSelection: true,
         clearWorkspaceSelection: true,
-        deferAttachmentCleanup: false,
+        deferAttachmentCleanup: true,
       });
       void flushComposerDrafts().catch((error) => {
         console.warn("[composer-drafts] failed to persist a sent draft", error);
       });
-      scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+      void launchPromise.finally(() => {
+        scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+      });
       return null;
     }
 
@@ -2357,11 +2388,20 @@ export function NewTaskDraftScreen(props: {
             setCompareModels([]);
             flow.setSelectedModelKey(option.key, option.selection.options);
           },
-          onUpdateModelOptions: flow.setSelectedModelOptions,
+          onUpdateModelOptions: (options) => {
+            flow.setSelectedModelOptions(options);
+            if (flow.selectedModel) {
+              const primary = flow.selectedModel;
+              setCompareModels((current) => updateCompareModelOptions(current, primary, options));
+            }
+          },
           compareModels: effectiveCompareModels,
           onToggleCompareModel: flow.isTemporaryChatDraft
             ? undefined
             : handleToggleDraftCompareModel,
+          onUpdateCompareModelOptions: flow.isTemporaryChatDraft
+            ? undefined
+            : handleUpdateDraftCompareModelOptions,
           onClearCompareModels: () => setCompareModels([]),
           savedCombos: savedCompareCombos,
           onSelectSavedCombo: flow.isTemporaryChatDraft ? undefined : handleSelectDraftSavedCombo,

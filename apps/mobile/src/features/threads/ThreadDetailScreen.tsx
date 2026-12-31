@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -50,7 +51,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import {
+  isDirectUploadConnection,
+  type EnvironmentConnectionPhase,
+} from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
@@ -207,10 +211,22 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   appendComposerDraftText,
   clearComposerDraftContent,
+  composerContextImportsAtom,
   getComposerDraftSnapshot,
+  scheduleUnusedComposerAttachmentCleanup,
   setFreshSessionPending,
   insertComposerCitation,
 } from "../../state/use-composer-drafts";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentUploadsAtom,
+} from "../../state/composer-attachment-uploads";
+import { hasPreparingComposerAttachments } from "../../state/composer-preparing-attachments";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
 import { uuidv4 } from "../../lib/uuid";
 import type { BoardState } from "@t3tools/contracts/agentBoard";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -231,16 +247,24 @@ import {
 } from "../agent-board/threadTeamMode";
 import {
   buildAdoptedCompareContextPrompt,
+  cleanComparePromptForDisplay,
   comboMatchesSelections,
+  comboMatchesSelectionsExact,
   compareModelKey,
   compareRunTimelineTimestampMs,
   toggleCompareModelSelection,
+  updateCompareModelOptions,
   type ComparePriorMessage,
 } from "../compare/compareLogic";
 import type { CompareModelEntry, SavedModelCombo } from "../compare/compareMode.types";
 import { launchParallelCompareRun, stopParallelCompareRun } from "../compare/compareRunner";
 import { compareStore, useSavedModelCombos, useThreadCompareRuns } from "../compare/compareStore";
-import { ParallelCompareDockStrip, ThreadInlineCompareCard } from "../compare/ParallelCompareViews";
+import {
+  ParallelCompareDockStrip,
+  ThreadInlineCompareCard,
+  type CompareDockModelItem,
+  type CompareSavedComboState,
+} from "../compare/ParallelCompareViews";
 import { buildModelOptions, serverConfigForCwd } from "../../lib/modelOptions";
 import type { ThreadFeedInlineSection } from "./threadFeedInlineSections";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
@@ -297,7 +321,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { environmentSession, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadToolCallVisibility } from "../../lib/threadActivity";
@@ -425,6 +449,10 @@ export interface ThreadDetailScreenProps {
     ) => void;
     readonly compareModels?: ReadonlyArray<ModelSelection>;
     readonly onToggleCompareModel?: (option: ModelOption) => void;
+    readonly onUpdateCompareModelOptions?: (
+      selection: ModelSelection,
+      options: ReadonlyArray<ProviderOptionSelection> | undefined,
+    ) => void;
     readonly onClearCompareModels?: () => void;
     readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
     readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
@@ -875,7 +903,7 @@ function resolveCompareEntries(input: {
   readonly cwd: string | null;
   readonly primarySelection: ModelSelection;
   readonly projectId: EnvironmentThreadShell["projectId"];
-}): ReadonlyArray<CompareModelEntry> {
+}): ReadonlyArray<CompareDockModelItem> {
   if (input.selections.length < 2) return [];
   const options = buildModelOptions(
     serverConfigForCwd(input.serverConfig, input.cwd),
@@ -887,7 +915,7 @@ function resolveCompareEntries(input: {
   for (const option of options) {
     byKey.set(compareModelKey(option.selection), option);
   }
-  return input.selections.map((selection): CompareModelEntry => {
+  return input.selections.map((selection): CompareDockModelItem => {
     const matched = byKey.get(compareModelKey(selection));
     return {
       selection,
@@ -895,6 +923,7 @@ function resolveCompareEntries(input: {
       shortName: matched?.shortName ?? matched?.label ?? selection.model,
       providerDriver: matched?.providerDriver,
       providerIconUrl: matched?.providerIconUrl,
+      capabilities: matched?.capabilities ?? null,
     };
   });
 }
@@ -2590,16 +2619,53 @@ function ThreadDetailBody(
       ? (effectiveSavedCombos.find((combo) => comboMatchesSelections(combo, activeCompareModels)) ??
         null)
       : null;
+  const savedComboState: CompareSavedComboState =
+    matchingSavedCombo === null
+      ? "none"
+      : comboMatchesSelectionsExact(
+            matchingSavedCombo,
+            activeCompareModels,
+            effectiveCompareWorktreeIsolated,
+          )
+        ? "exact"
+        : "modified";
   const handleToggleOwnCompareModel = (option: ModelOption) => {
     if (!canUseCompareMode) return;
     const draft =
       props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
     const primary = draft?.modelSelection ?? props.selectedThread.modelSelection;
-    const next = toggleCompareModelSelection(ownCompareModels, primary, option.selection);
+    const targetSelection = withRememberedModelOptions(option.selection);
+    const next = toggleCompareModelSelection(ownCompareModels, primary, targetSelection);
     setCompareModelsState({ key: selectedThreadKey, models: next });
     if (next.length >= 2) {
       setManualTeamModeState({ key: selectedThreadKey, enabled: false });
       void studyStore.setEnabled(selectedThreadKey, false);
+    }
+  };
+  const handleUpdateOwnCompareModelOptions = (
+    target: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => {
+    if (!canUseCompareMode) return;
+    rememberModelOptions({ ...target, options });
+    setCompareModelsState((current) => {
+      if (current === null || current.key !== selectedThreadKey) return current;
+      const next = updateCompareModelOptions(current.models, target, options);
+      return next === current.models ? current : { key: selectedThreadKey, models: next };
+    });
+    const draft =
+      props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
+    const primary = draft?.modelSelection ?? props.selectedThread.modelSelection;
+    if (compareModelKey(primary) === compareModelKey(target)) {
+      selectThreadModel(
+        {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+          draftKey: props.composerDraftKey ?? selectedThreadKey,
+        },
+        { ...primary, options },
+        messages,
+      );
     }
   };
   const handleClearOwnCompareModels = () => {
@@ -2617,8 +2683,15 @@ function ThreadDetailBody(
   };
   const handleSaveOwnCombo = () => {
     if (activeCompareEntries.length < 2) return;
+    const persistedEntries: CompareModelEntry[] = activeCompareEntries.map((entry) => ({
+      selection: entry.selection,
+      label: entry.label,
+      shortName: entry.shortName,
+      ...(entry.providerDriver === undefined ? {} : { providerDriver: entry.providerDriver }),
+      ...(entry.providerIconUrl === undefined ? {} : { providerIconUrl: entry.providerIconUrl }),
+    }));
     void compareStore.saveCombo({
-      models: activeCompareEntries,
+      models: persistedEntries,
       worktreeIsolated: effectiveCompareWorktreeIsolated,
     });
   };
@@ -2632,6 +2705,11 @@ function ThreadDetailBody(
     ? props.draftMode.onToggleCompareModel
     : canUseCompareMode
       ? handleToggleOwnCompareModel
+      : undefined;
+  const resolvedOnUpdateCompareModelOptions = props.draftMode
+    ? props.draftMode.onUpdateCompareModelOptions
+    : canUseCompareMode
+      ? handleUpdateOwnCompareModelOptions
       : undefined;
   const resolvedOnClearCompareModels = props.draftMode
     ? props.draftMode.onClearCompareModels
@@ -2854,14 +2932,53 @@ function ThreadDetailBody(
   ): Promise<MessageId | "cancelled" | null> => {
     if (compareModeActive && !props.draftMode && props.composerDraftKey !== null) {
       const draft = getComposerDraftSnapshot(props.composerDraftKey);
+      if (
+        appAtomRegistry.get(composerContextImportsAtom)[props.composerDraftKey] ||
+        hasPreparingComposerAttachments(props.composerDraftKey)
+      ) {
+        return null;
+      }
       const text = draft.text.trim();
-      if (!text) return null;
+      if (!text && draft.attachments.length === 0) return null;
       if (props.connectionStateLabel !== "connected") {
         Dialog.alert(gt`Machine offline`, gt`Connect to this machine to run models in parallel.`);
         return null;
       }
       if (!props.canOperateThread) {
         Dialog.alert(gt`Permission required`, gt`This connection cannot run tasks in this thread.`);
+        return null;
+      }
+      if (draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        Dialog.alert(
+          gt`Too many attachments`,
+          gt`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
+        );
+        return null;
+      }
+      const contextBlockReason = composerContextSendBlockReason(draft.context, messages);
+      if (contextBlockReason) {
+        Dialog.alert(gt`Too much context`, contextBlockReason);
+        return null;
+      }
+      const directRoute = isDirectUploadConnection(
+        Option.getOrNull(
+          appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(props.environmentId)),
+        ),
+        props.serverConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
+      );
+      const attachmentBlockReason = composerAttachmentUploadBlockReason(
+        {
+          environmentId: props.environmentId,
+          attachments: draft.attachments,
+          connected: true,
+          serverConfig: props.serverConfig,
+          directRoute,
+          states: appAtomRegistry.get(composerAttachmentUploadsAtom),
+        },
+        messages,
+      );
+      if (attachmentBlockReason !== null) {
+        Dialog.alert(gt`Attachment unavailable`, attachmentBlockReason);
         return null;
       }
       const priorMessages: ComparePriorMessage[] = [];
@@ -2889,20 +3006,34 @@ function ThreadDetailBody(
           }
         }
       }
-      clearComposerDraftContent(props.composerDraftKey);
-      void launchParallelCompareRun({
+      const draftAttachments = draft.attachments;
+      const compareModelsForRun: CompareModelEntry[] = activeCompareEntries.map((entry) => ({
+        selection: entry.selection,
+        label: entry.label,
+        shortName: entry.shortName,
+        ...(entry.providerDriver === undefined ? {} : { providerDriver: entry.providerDriver }),
+        ...(entry.providerIconUrl === undefined ? {} : { providerIconUrl: entry.providerIconUrl }),
+      }));
+      const launchPromise = launchParallelCompareRun({
         environmentId: props.environmentId,
         projectId: props.selectedThread.projectId,
         sourceThreadId: props.selectedThread.id,
         threadKey: selectedThreadKey,
         prompt: text,
+        attachments: draftAttachments,
+        context: draft.context,
         priorMessages,
-        models: activeCompareEntries,
+        models: compareModelsForRun,
         runtimeMode: draft.runtimeMode ?? props.selectedThread.runtimeMode,
         worktreeIsolated: effectiveCompareWorktreeIsolated && canIsolateCompareWorktrees,
         baseBranch: props.selectedThread.branch,
         currentBranch: props.selectedThread.branch,
         currentWorktreePath: props.selectedThread.worktreePath,
+        projectCwd: props.threadCwd ?? props.projectWorkspaceRoot,
+      });
+      clearComposerDraftContent(props.composerDraftKey, { deferAttachmentCleanup: true });
+      void launchPromise.finally(() => {
+        scheduleUnusedComposerAttachmentCleanup(draftAttachments);
       });
       return null;
     }
@@ -3544,8 +3675,9 @@ function ThreadDetailBody(
                         prompt: run.prompt,
                         modelLabel: lane.label,
                         replyText,
+                        attachments: run.attachments,
                       }),
-                      restoreText: run.prompt,
+                      restoreText: cleanComparePromptForDisplay(run.prompt),
                       attachments: [],
                       context: undefined,
                       modelSelection: lane.selection,
@@ -3935,7 +4067,7 @@ function ThreadDetailBody(
                     <ParallelCompareDockStrip
                       compact
                       models={activeCompareEntries}
-                      isSavedCombo={matchingSavedCombo !== null}
+                      savedComboState={savedComboState}
                       worktreeIsolated={effectiveCompareWorktreeIsolated}
                       canIsolateWorktrees={canIsolateCompareWorktrees}
                       onRemoveModel={(selection) => {
@@ -3959,8 +4091,9 @@ function ThreadDetailBody(
                           resolvedOnClearCompareModels?.();
                         }
                       }}
+                      onUpdateModelOptions={resolvedOnUpdateCompareModelOptions}
                       onToggleSaveCombo={() => {
-                        if (matchingSavedCombo) {
+                        if (savedComboState === "exact" && matchingSavedCombo) {
                           resolvedOnDeleteSavedCombo?.(matchingSavedCombo.id);
                         } else {
                           resolvedOnSaveCurrentCombo?.();
@@ -3980,7 +4113,7 @@ function ThreadDetailBody(
                   <ParallelCompareDockStrip
                     compact
                     models={activeCompareEntries}
-                    isSavedCombo={matchingSavedCombo !== null}
+                    savedComboState={savedComboState}
                     worktreeIsolated={effectiveCompareWorktreeIsolated}
                     canIsolateWorktrees={canIsolateCompareWorktrees}
                     onRemoveModel={(selection) => {
@@ -4004,8 +4137,9 @@ function ThreadDetailBody(
                         resolvedOnClearCompareModels?.();
                       }
                     }}
+                    onUpdateModelOptions={resolvedOnUpdateCompareModelOptions}
                     onToggleSaveCombo={() => {
-                      if (matchingSavedCombo) {
+                      if (savedComboState === "exact" && matchingSavedCombo) {
                         resolvedOnDeleteSavedCombo?.(matchingSavedCombo.id);
                       } else {
                         resolvedOnSaveCurrentCombo?.();
@@ -4274,6 +4408,7 @@ function ThreadDetailBody(
                     : {})}
                   compareModels={activeCompareModels}
                   onToggleCompareModel={resolvedOnToggleCompareModel}
+                  onUpdateCompareModelOptions={resolvedOnUpdateCompareModelOptions}
                   onClearCompareModels={resolvedOnClearCompareModels}
                   savedCombos={effectiveSavedCombos}
                   onSelectSavedCombo={resolvedOnSelectSavedCombo}

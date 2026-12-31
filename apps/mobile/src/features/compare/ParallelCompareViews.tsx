@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { getPromptControlledTraits } from "@t3tools/client-runtime/model-traits";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ModelCapabilities,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Run,
@@ -8,6 +14,10 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import {
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -22,11 +32,22 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useReduceMotionEnabled } from "../../lib/appState";
+import { cn } from "../../lib/cn";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { environmentThreads, environmentThreadShells } from "../../state/threads";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { compareModelKey, isCompareRunActive } from "./compareLogic";
+import { BooleanOptionPill, resolveQuickOptionChange } from "../threads/ComposerModelQuickPopover";
+import { EffortStepBar } from "../threads/EffortStepBar";
+import { selectableChoices } from "../threads/thread-settings-options";
+import {
+  cleanComparePromptForDisplay,
+  compareModelKey,
+  formatCompareSelectionEffortSummary,
+  isCompareRunActive,
+} from "./compareLogic";
 import type {
   CompareLaneRecord,
   CompareLaneStatus,
@@ -650,13 +671,24 @@ function CompareLaneLiveObserver(props: {
   return null;
 }
 
+export interface CompareDockModelItem extends CompareModelEntry {
+  readonly capabilities?: ModelCapabilities | null | undefined;
+}
+
+export type CompareSavedComboState = "none" | "modified" | "exact";
+
 export interface ParallelCompareDockStripProps {
-  readonly models: ReadonlyArray<CompareModelEntry>;
-  readonly isSavedCombo: boolean;
+  readonly models: ReadonlyArray<CompareDockModelItem>;
+  readonly isSavedCombo?: boolean;
+  readonly savedComboState?: CompareSavedComboState;
   readonly worktreeIsolated: boolean;
   readonly canIsolateWorktrees: boolean;
   readonly compact?: boolean;
   readonly onRemoveModel: (selection: ModelSelection) => void;
+  readonly onUpdateModelOptions?: (
+    selection: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
   readonly onToggleSaveCombo: () => void;
   readonly onToggleWorktreeIsolated: () => void;
   readonly onClear: () => void;
@@ -664,30 +696,100 @@ export interface ParallelCompareDockStripProps {
 
 export function ParallelCompareDockStrip(props: ParallelCompareDockStripProps) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: colors, effortColors } = useAppearancePreferences();
+  const reduceMotion = useReduceMotionEnabled();
   const isDark = themeAppearance === "dark";
+  const [expandedModelKey, setExpandedModelKey] = useState<string | null>(null);
 
   if (props.models.length < 2) {
     return null;
   }
 
+  const savedComboState: CompareSavedComboState =
+    props.savedComboState ?? (props.isSavedCombo ? "exact" : "none");
+  const isComboExact = savedComboState === "exact";
+  const isComboModified = savedComboState === "modified";
+  const isComboHighlighted = isComboExact || isComboModified;
+
+  const focusedEntry =
+    expandedModelKey !== null && props.onUpdateModelOptions
+      ? (props.models.find((entry) => compareModelKey(entry.selection) === expandedModelKey) ??
+        null)
+      : null;
+  const focusedDescriptors = focusedEntry
+    ? resolveProviderOptionDescriptors({
+        capabilities: focusedEntry.capabilities,
+        selections: focusedEntry.selection.options,
+      })
+    : [];
+  const focusedPromptTraits = getPromptControlledTraits(focusedDescriptors, "");
+  const focusedPrimarySelect = focusedPromptTraits.primarySelectDescriptor;
+  const focusedPrimaryChoices = focusedPrimarySelect ? selectableChoices(focusedPrimarySelect) : [];
+  const focusedShowsEffortBar = focusedPrimarySelect !== null && focusedPrimaryChoices.length >= 2;
+  const focusedPrimaryValue =
+    focusedPrimarySelect && focusedEntry
+      ? getProviderOptionCurrentValue(focusedPrimarySelect, focusedEntry.selection)
+      : undefined;
+  const focusedPrimaryActiveIndex = (() => {
+    if (!focusedShowsEffortBar) return 0;
+    const matched = focusedPrimaryChoices.findIndex((choice) => choice.id === focusedPrimaryValue);
+    if (matched >= 0) return matched;
+    const defaultIndex = focusedPrimaryChoices.findIndex((choice) => choice.isDefault);
+    return defaultIndex >= 0 ? defaultIndex : 0;
+  })();
+  const focusedPrimaryLabel =
+    focusedPrimarySelect && focusedEntry
+      ? (getProviderOptionCurrentLabel(focusedPrimarySelect, focusedEntry.selection) ??
+        focusedPrimaryChoices[focusedPrimaryActiveIndex]?.label ??
+        "")
+      : "";
+  const focusedBooleanDescriptors = focusedDescriptors.filter(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> =>
+      descriptor.type === "boolean",
+  );
+  const focusedExtraSelectDescriptors = focusedDescriptors.filter(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+      descriptor.type === "select" &&
+      descriptor.id !== focusedPrimarySelect?.id &&
+      selectableChoices(descriptor).length >= 2,
+  );
+  const focusedHasOptionPills =
+    focusedBooleanDescriptors.length > 0 || focusedExtraSelectDescriptors.length > 0;
+
+  const applyFocusedOption = (id: string, value: string | boolean) => {
+    if (!focusedEntry || !props.onUpdateModelOptions) return;
+    const resolved = resolveQuickOptionChange({
+      descriptors: focusedDescriptors,
+      prompt: "",
+      id,
+      value,
+    });
+    if (!resolved) return;
+    props.onUpdateModelOptions(focusedEntry.selection, resolved.options);
+  };
+
+  const primaryColor = colors["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
+  const primaryTextColor = colors["--color-primary-text"] ?? primaryColor;
   const neutralRimColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)";
   const neutralShadeColor = isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(15, 23, 42, 0.05)";
   const chipRimColor = isDark ? "rgba(56, 189, 248, 0.34)" : "rgba(2, 132, 199, 0.24)";
   const chipTintColor = isDark ? "rgba(14, 165, 233, 0.14)" : "rgba(14, 165, 233, 0.08)";
   const chipShadeColor = isDark ? "rgba(12, 74, 110, 0.24)" : "rgba(224, 242, 254, 0.44)";
+  const focusedChipRimColor = isDark ? "rgba(56, 189, 248, 0.72)" : "rgba(2, 132, 199, 0.54)";
+  const focusedChipTintColor = isDark ? "rgba(14, 165, 233, 0.28)" : "rgba(2, 132, 199, 0.16)";
+  const focusedChipShadeColor = isDark ? "rgba(12, 74, 110, 0.38)" : "rgba(224, 242, 254, 0.62)";
 
-  const saveRimColor = props.isSavedCombo
+  const saveRimColor = isComboHighlighted
     ? isDark
       ? "rgba(251, 191, 36, 0.56)"
       : "rgba(217, 119, 6, 0.40)"
     : neutralRimColor;
-  const saveTintColor = props.isSavedCombo
+  const saveTintColor = isComboHighlighted
     ? isDark
       ? "rgba(245, 158, 11, 0.24)"
       : "rgba(245, 158, 11, 0.14)"
     : neutralShadeColor;
-  const saveShadeColor = props.isSavedCombo
+  const saveShadeColor = isComboHighlighted
     ? isDark
       ? "rgba(120, 53, 15, 0.32)"
       : "rgba(254, 243, 199, 0.52)"
@@ -739,9 +841,13 @@ export function ParallelCompareDockStrip(props: ParallelCompareDockStripProps) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                props.isSavedCombo ? gt`Remove saved model combo` : gt`Save model combo`
+                isComboExact
+                  ? gt`Remove saved model combo`
+                  : isComboModified
+                    ? gt`Update saved model combo`
+                    : gt`Save model combo`
               }
-              accessibilityState={{ selected: props.isSavedCombo }}
+              accessibilityState={{ selected: isComboExact }}
               onPress={() => {
                 void Haptics.selectionAsync();
                 props.onToggleSaveCombo();
@@ -761,17 +867,17 @@ export function ParallelCompareDockStrip(props: ParallelCompareDockStripProps) {
                 className="flex-row items-center gap-1 px-2.5 py-1"
               >
                 <SymbolView
-                  name={props.isSavedCombo ? "star.fill" : "star"}
+                  name={isComboHighlighted ? "star.fill" : "star"}
                   size={11}
-                  tintColor={props.isSavedCombo ? saveAccentColor : undefined}
-                  tintColorClassName={props.isSavedCombo ? undefined : "accent-foreground-muted"}
+                  tintColor={isComboHighlighted ? saveAccentColor : undefined}
+                  tintColorClassName={isComboHighlighted ? undefined : "accent-foreground-muted"}
                   type="monochrome"
                 />
                 <Text
                   className="text-[11px] font-t3-semibold"
-                  style={props.isSavedCombo ? { color: saveForegroundColor } : undefined}
+                  style={isComboHighlighted ? { color: saveForegroundColor } : undefined}
                 >
-                  {props.isSavedCombo ? gt`Saved` : gt`Save`}
+                  {isComboExact ? gt`Saved` : isComboModified ? gt`Update` : gt`Save`}
                 </Text>
               </CompareGlassBox>
             </Pressable>
@@ -809,29 +915,48 @@ export function ParallelCompareDockStrip(props: ParallelCompareDockStripProps) {
 
         <View className="flex-row flex-wrap items-center gap-1.5">
           {props.models.map((entry) => {
+            const key = compareModelKey(entry.selection);
             const displayName = entry.shortName || entry.label;
+            const effortSummary = formatCompareSelectionEffortSummary(
+              entry.selection,
+              entry.capabilities,
+            );
+            const isFocused =
+              focusedEntry !== null && compareModelKey(focusedEntry.selection) === key;
+            const canEditOptions = props.onUpdateModelOptions !== undefined;
             return (
-              <Pressable
-                key={compareModelKey(entry.selection)}
-                accessibilityRole="button"
-                accessibilityLabel={gt`Remove ${{ model: displayName }}`}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onRemoveModel(entry.selection);
-                }}
-                className="active:opacity-75"
+              <CompareGlassBox
+                key={key}
+                tuningGroup="controls"
+                cornerRadius={999}
+                blurRadius={12}
+                refraction={0.14}
+                rimColor={isFocused ? focusedChipRimColor : chipRimColor}
+                tintColor={isFocused ? focusedChipTintColor : chipTintColor}
+                shadeColor={isFocused ? focusedChipShadeColor : chipShadeColor}
+                fallbackBgColor={isFocused ? focusedChipTintColor : chipTintColor}
+                fallbackBorderColor={isFocused ? focusedChipRimColor : chipRimColor}
+                className="flex-row items-center gap-1 py-1 pl-2 pr-1.5"
               >
-                <CompareGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={12}
-                  refraction={0.14}
-                  rimColor={chipRimColor}
-                  tintColor={chipTintColor}
-                  shadeColor={chipShadeColor}
-                  fallbackBgColor={chipTintColor}
-                  fallbackBorderColor={chipRimColor}
-                  className="flex-row items-center gap-1.5 py-1 pl-2 pr-1.5"
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    canEditOptions
+                      ? effortSummary
+                        ? gt`Adjust reasoning for ${{ model: displayName }} (${{ effort: effortSummary }})`
+                        : gt`Adjust reasoning for ${{ model: displayName }}`
+                      : gt`Remove ${{ model: displayName }}`
+                  }
+                  accessibilityState={canEditOptions ? { expanded: isFocused } : undefined}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    if (canEditOptions) {
+                      setExpandedModelKey((current) => (current === key ? null : key));
+                    } else {
+                      props.onRemoveModel(entry.selection);
+                    }
+                  }}
+                  className="flex-row items-center gap-1.5 active:opacity-75"
                 >
                   <ProviderIcon
                     provider={entry.providerDriver ?? entry.selection.instanceId}
@@ -839,31 +964,222 @@ export function ParallelCompareDockStrip(props: ParallelCompareDockStripProps) {
                     size={13}
                   />
                   <Text
-                    className="max-w-[144px] text-xs font-t3-semibold text-foreground"
+                    className="max-w-[128px] text-xs font-t3-semibold text-foreground"
                     numberOfLines={1}
                   >
                     {displayName}
                   </Text>
-                  <View
-                    className="size-4 items-center justify-center rounded-full"
-                    style={{
-                      backgroundColor: isDark
-                        ? "rgba(255, 255, 255, 0.10)"
-                        : "rgba(15, 23, 42, 0.08)",
-                    }}
-                  >
+                  {effortSummary ? (
+                    <Text
+                      className="max-w-[84px] text-[11px] font-t3-medium"
+                      style={{
+                        color: isFocused
+                          ? isDark
+                            ? "#E0F2FE"
+                            : "#0369A1"
+                          : isDark
+                            ? "rgba(186, 230, 253, 0.86)"
+                            : "rgba(3, 105, 161, 0.82)",
+                      }}
+                      numberOfLines={1}
+                    >
+                      {`· ${effortSummary}`}
+                    </Text>
+                  ) : null}
+                  {canEditOptions ? (
                     <SymbolView
-                      name="xmark"
+                      name={isFocused ? "chevron.up" : "chevron.down"}
                       size={9}
-                      tintColorClassName="accent-foreground-muted"
+                      tintColor={isFocused ? (isDark ? "#7DD3FC" : "#0284C7") : undefined}
+                      tintColorClassName={isFocused ? undefined : "accent-foreground-muted"}
                       type="monochrome"
                     />
-                  </View>
-                </CompareGlassBox>
-              </Pressable>
+                  ) : null}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Remove ${{ model: displayName }}`}
+                  hitSlop={6}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    if (expandedModelKey === key) {
+                      setExpandedModelKey(null);
+                    }
+                    props.onRemoveModel(entry.selection);
+                  }}
+                  className="ml-0.5 size-4 items-center justify-center rounded-full active:opacity-60"
+                  style={{
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.12)"
+                      : "rgba(15, 23, 42, 0.09)",
+                  }}
+                >
+                  <SymbolView
+                    name="xmark"
+                    size={9}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </CompareGlassBox>
             );
           })}
         </View>
+
+        {focusedEntry && props.onUpdateModelOptions ? (
+          <CompareGlassBox
+            tuningGroup="controls"
+            cornerRadius={16}
+            blurRadius={12}
+            refraction={0.14}
+            rimColor={focusedChipRimColor}
+            tintColor={isDark ? "rgba(15, 23, 42, 0.42)" : "rgba(255, 255, 255, 0.64)"}
+            shadeColor={isDark ? "rgba(12, 24, 42, 0.46)" : "rgba(241, 245, 249, 0.56)"}
+            fallbackBgColor={isDark ? "rgba(15, 23, 42, 0.84)" : "rgba(255, 255, 255, 0.92)"}
+            fallbackBorderColor={focusedChipRimColor}
+            className="overflow-hidden"
+          >
+            <View className="gap-1.5 py-2">
+              <View className="flex-row items-center justify-between gap-2 px-3">
+                <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+                  <ProviderIcon
+                    provider={focusedEntry.providerDriver ?? focusedEntry.selection.instanceId}
+                    iconUrl={focusedEntry.providerIconUrl}
+                    size={13}
+                  />
+                  <Text
+                    className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground"
+                    numberOfLines={1}
+                  >
+                    {focusedEntry.label}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Collapse reasoning controls`}
+                  hitSlop={6}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setExpandedModelKey(null);
+                  }}
+                  className="flex-row items-center gap-1 rounded-full px-2 py-0.5 active:opacity-70"
+                  style={{
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.08)"
+                      : "rgba(15, 23, 42, 0.06)",
+                  }}
+                >
+                  <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                    {gt`Done`}
+                  </Text>
+                  <SymbolView
+                    name="chevron.up"
+                    size={9}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </View>
+
+              {focusedShowsEffortBar && focusedPrimarySelect ? (
+                <EffortStepBar
+                  key={compareModelKey(focusedEntry.selection)}
+                  descriptor={focusedPrimarySelect}
+                  choices={focusedPrimaryChoices}
+                  activeIndex={focusedPrimaryActiveIndex}
+                  currentValueLabel={focusedPrimaryLabel}
+                  ultrathinkPromptControlled={false}
+                  disabled={false}
+                  isDark={isDark}
+                  reduceMotion={reduceMotion}
+                  running
+                  effortColors={effortColors}
+                  onSelectIndex={(index) => {
+                    const choice = focusedPrimaryChoices[index];
+                    if (choice) {
+                      applyFocusedOption(focusedPrimarySelect.id, choice.id);
+                    }
+                  }}
+                />
+              ) : null}
+
+              {focusedHasOptionPills ? (
+                <View className="flex-row flex-wrap gap-2 px-3 pt-0.5">
+                  {focusedBooleanDescriptors.map((descriptor) => (
+                    <BooleanOptionPill
+                      key={`${compareModelKey(focusedEntry.selection)}:${descriptor.id}`}
+                      descriptor={descriptor}
+                      active={descriptor.currentValue === true}
+                      isDark={isDark}
+                      reduceMotion={reduceMotion}
+                      running
+                      primaryTextColor={primaryTextColor}
+                      onToggle={(nextValue) => applyFocusedOption(descriptor.id, nextValue)}
+                      onTriggerPopoverWash={() => undefined}
+                    />
+                  ))}
+
+                  {focusedExtraSelectDescriptors.map((descriptor) => {
+                    const choices = selectableChoices(descriptor);
+                    const currentValue = getProviderOptionCurrentValue(
+                      descriptor,
+                      focusedEntry.selection,
+                    );
+                    const currentIndex = Math.max(
+                      0,
+                      choices.findIndex((choice) => choice.id === currentValue),
+                    );
+                    const currentChoice = choices[currentIndex];
+                    const isNonDefault =
+                      currentChoice !== undefined &&
+                      currentChoice.isDefault !== true &&
+                      currentChoice.id !== "default";
+                    const nextChoice = choices[(currentIndex + 1) % choices.length];
+                    return (
+                      <Pressable
+                        key={`${compareModelKey(focusedEntry.selection)}:${descriptor.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${descriptor.label}: ${currentChoice?.label ?? ""}`}
+                        accessibilityState={{ selected: isNonDefault }}
+                        onPress={() => {
+                          if (!nextChoice) return;
+                          void Haptics.selectionAsync();
+                          applyFocusedOption(descriptor.id, nextChoice.id);
+                        }}
+                        style={{ borderWidth: 1.5 }}
+                        className={cn(
+                          "min-h-[30px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-75",
+                          isNonDefault
+                            ? "border-primary/50 bg-primary/20"
+                            : "border-border/40 bg-subtle/60",
+                        )}
+                      >
+                        <Text
+                          className={cn(
+                            "text-xs font-t3-medium",
+                            isNonDefault ? "text-primary-text" : "text-foreground",
+                          )}
+                          numberOfLines={1}
+                        >
+                          {currentChoice
+                            ? `${descriptor.label}: ${currentChoice.label}`
+                            : descriptor.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              {!focusedShowsEffortBar && !focusedHasOptionPills ? (
+                <Text className="px-3 pb-0.5 text-xs text-foreground-muted" numberOfLines={1}>
+                  {gt`No reasoning options for this model`}
+                </Text>
+              ) : null}
+            </View>
+          </CompareGlassBox>
+        ) : null}
 
         {props.canIsolateWorktrees ? (
           <Pressable
@@ -987,7 +1303,14 @@ function CollapsedCompareCardView(props: {
   const containerShade =
     Platform.OS === "android" && isDark ? ANDROID_DARK_CONTAINER_SHADE : undefined;
 
-  const trimmedPrompt = run.prompt.trim();
+  const trimmedPrompt = cleanComparePromptForDisplay(run.prompt);
+  const runAttachments = run.attachments ?? [];
+  const collapsedHeadline =
+    trimmedPrompt.length > 0
+      ? trimmedPrompt
+      : runAttachments.length > 0
+        ? runAttachments.map((item) => item.name).join(", ")
+        : gt`Parallel compare`;
   const displayTimestampMs = Math.max(run.updatedAtMs, run.createdAtMs);
 
   const badgeTone = adoptedLane
@@ -1055,7 +1378,7 @@ function CollapsedCompareCardView(props: {
 
             <View className="min-w-0 flex-1 gap-1">
               <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-                {trimmedPrompt.length > 0 ? trimmedPrompt : gt`Parallel compare`}
+                {collapsedHeadline}
               </Text>
               <View className="flex-row flex-wrap items-center gap-1.5">
                 <CompareGlassBox
@@ -1637,7 +1960,8 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
     Platform.OS === "android" && isDark ? ANDROID_DARK_CONTAINER_SHADE : undefined;
   const containerRim = isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(2, 132, 199, 0.20)";
   const dividerColor = isDark ? "rgba(56, 189, 248, 0.34)" : "rgba(2, 132, 199, 0.24)";
-  const trimmedPrompt = run.prompt.trim();
+  const trimmedPrompt = cleanComparePromptForDisplay(run.prompt);
+  const runAttachments = run.attachments ?? [];
   const displayTimestampMs = Math.max(run.updatedAtMs, run.createdAtMs);
 
   return (
@@ -1929,17 +2253,56 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
               </View>
             </View>
 
-            {trimmedPrompt.length > 0 ? (
+            {trimmedPrompt.length > 0 || runAttachments.length > 0 ? (
               <View
-                className="pl-2.5"
+                className="gap-1.5 pl-2.5"
                 style={{
                   borderLeftWidth: 2,
                   borderLeftColor: isDark ? "rgba(56, 189, 248, 0.50)" : "rgba(2, 132, 199, 0.36)",
                 }}
               >
-                <Text className="text-xs leading-4 text-foreground-muted" numberOfLines={2}>
-                  {trimmedPrompt}
-                </Text>
+                {trimmedPrompt.length > 0 ? (
+                  <Text className="text-xs leading-4 text-foreground-muted" numberOfLines={2}>
+                    {trimmedPrompt}
+                  </Text>
+                ) : null}
+                {runAttachments.length > 0 ? (
+                  <View className="flex-row flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const seen = new Map<string, number>();
+                      return runAttachments.map((attachment) => {
+                        const base = `${attachment.type}:${attachment.name}`;
+                        const count = seen.get(base) ?? 0;
+                        seen.set(base, count + 1);
+                        const itemKey = count === 0 ? base : `${base}#${count}`;
+                        return (
+                          <View
+                            key={itemKey}
+                            className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+                            style={{
+                              borderWidth: StyleSheet.hairlineWidth,
+                              borderColor: neutralControlRim,
+                              backgroundColor: neutralControlShade,
+                            }}
+                          >
+                            <SymbolView
+                              name={attachment.type === "image" ? "photo" : "doc"}
+                              size={10}
+                              tintColorClassName="accent-foreground-muted"
+                              type="monochrome"
+                            />
+                            <Text
+                              className="max-w-[148px] text-[11px] font-t3-medium text-foreground-muted"
+                              numberOfLines={1}
+                            >
+                              {attachment.name}
+                            </Text>
+                          </View>
+                        );
+                      });
+                    })()}
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </View>
@@ -1956,6 +2319,7 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
               const isSelected = activeLane.id === lane.id;
               const isAdopted = run.adoptedLaneId === lane.id;
               const displayName = lane.shortName || lane.label;
+              const laneEffortSummary = formatCompareSelectionEffortSummary(lane.selection);
               const durationMs = meta.durationMs ?? lane.cachedDurationMs ?? null;
 
               const tabRimColor = isAdopted
@@ -2041,6 +2405,27 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
                     >
                       {displayName}
                     </Text>
+                    {laneEffortSummary ? (
+                      <Text
+                        className="max-w-[74px] text-[10px] font-t3-medium"
+                        style={{
+                          color: isAdopted
+                            ? isDark
+                              ? "rgba(209, 250, 229, 0.78)"
+                              : "rgba(6, 95, 70, 0.74)"
+                            : isSelected
+                              ? isDark
+                                ? "rgba(186, 230, 253, 0.85)"
+                                : "rgba(3, 105, 161, 0.80)"
+                              : isDark
+                                ? "rgba(255, 255, 255, 0.56)"
+                                : "rgba(15, 23, 42, 0.54)",
+                        }}
+                        numberOfLines={1}
+                      >
+                        {laneEffortSummary}
+                      </Text>
+                    ) : null}
 
                     {meta.hasPendingApprovals ? (
                       <View

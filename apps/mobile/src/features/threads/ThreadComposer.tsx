@@ -480,6 +480,10 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   readonly revealProgress: SharedValue<number> | undefined;
   readonly compareModels?: ReadonlyArray<ModelSelection>;
   readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onUpdateCompareModelOptions?: (
+    selection: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
   readonly onClearCompareModels?: () => void;
   readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
   readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
@@ -525,6 +529,7 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
       prompt={popoverPrompt}
       compareModels={props.compareModels}
       onToggleCompareModel={props.onToggleCompareModel}
+      onUpdateCompareModelOptions={props.onUpdateCompareModelOptions}
       onClearCompareModels={props.onClearCompareModels}
       savedCombos={props.savedCombos}
       onSelectSavedCombo={props.onSelectSavedCombo}
@@ -1054,6 +1059,10 @@ export interface ThreadComposerProps {
   ) => void;
   readonly compareModels?: ReadonlyArray<ModelSelection>;
   readonly onToggleCompareModel?: (option: ModelOption) => void;
+  readonly onUpdateCompareModelOptions?: (
+    selection: ModelSelection,
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
   readonly onClearCompareModels?: () => void;
   readonly savedCombos?: ReadonlyArray<SavedModelCombo>;
   readonly onSelectSavedCombo?: (combo: SavedModelCombo) => void;
@@ -3096,6 +3105,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       revealProgress={undefined}
       compareModels={props.compareModels}
       onToggleCompareModel={props.onToggleCompareModel}
+      onUpdateCompareModelOptions={props.onUpdateCompareModelOptions}
       onClearCompareModels={props.onClearCompareModels}
       savedCombos={props.savedCombos}
       onSelectSavedCombo={props.onSelectSavedCombo}
