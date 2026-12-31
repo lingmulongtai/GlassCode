@@ -81,7 +81,8 @@ export function Button(props: ButtonProps) {
   const disabled = Boolean(props.disabled || props.loading);
   const isCompact = props.size === "compact";
 
-  const primaryAction = colors?.["--color-prominent-action"] ?? "#2F6BFF";
+  const primaryAction = colors?.["--color-prominent-action"] ?? (isDark ? "#0A84FF" : "#007AFF");
+  const dangerAction = isDark ? "#FF453A" : "#FF3B30";
   const contrastFill = colors?.["--color-foreground"] ?? (isDark ? "#F5F5F5" : "#111827");
 
   const containerColor =
@@ -90,8 +91,8 @@ export function Button(props: ButtonProps) {
       : disabled
         ? tone === "danger"
           ? isDark
-            ? "rgba(220, 56, 56, 0.28)"
-            : "rgba(210, 42, 42, 0.18)"
+            ? "rgba(255, 69, 58, 0.28)"
+            : "rgba(255, 59, 48, 0.18)"
           : tone === "primary" || tone === "contrast"
             ? isDark
               ? "rgba(255, 255, 255, 0.16)"
@@ -99,25 +100,21 @@ export function Button(props: ButtonProps) {
             : isDark
               ? isNestedInGlass
                 ? "rgba(255, 255, 255, 0.11)"
-                : "rgba(34, 42, 62, 0.44)"
+                : "rgba(0, 0, 0, 0)"
               : isNestedInGlass
                 ? "rgba(15, 23, 42, 0.06)"
-                : "rgba(255, 255, 255, 0.56)"
+                : "rgba(0, 0, 0, 0)"
         : tone === "contrast"
           ? themeColorWithAlpha(contrastFill, isDark ? 0.94 : 0.96)
           : tone === "primary"
-            ? themeColorWithAlpha(primaryAction, isDark ? 0.94 : 0.96)
+            ? themeColorWithAlpha(primaryAction, 0.96)
             : tone === "danger"
-              ? isDark
-                ? "rgba(220, 56, 56, 0.88)"
-                : "rgba(210, 42, 42, 0.92)"
-              : isDark
-                ? isNestedInGlass
-                  ? "rgba(255, 255, 255, 0.16)"
-                  : "rgba(34, 42, 62, 0.62)"
-                : isNestedInGlass
-                  ? "rgba(15, 23, 42, 0.09)"
-                  : "rgba(255, 255, 255, 0.74)";
+              ? themeColorWithAlpha(dangerAction, 0.96)
+              : isNestedInGlass
+                ? isDark
+                  ? "rgba(255, 255, 255, 0.14)"
+                  : "rgba(15, 23, 42, 0.08)"
+                : "rgba(0, 0, 0, 0)";
 
   const fallbackColor =
     tone === "text"
@@ -149,7 +146,7 @@ export function Button(props: ButtonProps) {
           : containerColor;
 
   const shadeColor =
-    tone === "text" || disabled
+    tone === "text" || disabled || !isNestedInGlass
       ? undefined
       : tone === "primary"
         ? themeColorWithAlpha(primaryAction, isDark ? 0.18 : 0.2)
@@ -157,8 +154,8 @@ export function Button(props: ButtonProps) {
           ? themeColorWithAlpha(contrastFill, isDark ? 0.18 : 0.2)
           : tone === "danger"
             ? isDark
-              ? "rgba(220, 56, 56, 0.18)"
-              : "rgba(210, 42, 42, 0.18)"
+              ? "rgba(255, 69, 58, 0.18)"
+              : "rgba(255, 59, 48, 0.18)"
             : undefined;
 
   const rimColor =

@@ -43,6 +43,27 @@ export const GLASS_PARAMETER_RANGES: Readonly<
 
 export const HEADER_CORNER_RADIUS = { default: 33, min: 0, max: 40 } as const;
 
+export type GlassMaterialPreset = "regular" | "clear";
+
+export const GLASS_CLARITY = {
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.05,
+} as const;
+
+export function normalizeGlassClarity(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return GLASS_CLARITY.default;
+  }
+  const clamped = Math.min(GLASS_CLARITY.max, Math.max(GLASS_CLARITY.min, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function glassClarityToMaterialPreset(clarity: number): GlassMaterialPreset {
+  return normalizeGlassClarity(clarity) >= 0.5 ? "clear" : "regular";
+}
+
 export const APP_ANIMATION_SPEED = {
   default: 1,
   min: 0.25,
@@ -113,22 +134,28 @@ export interface GlassDeveloperSettings {
   readonly controls: GlassTuning;
 }
 
-/** CodexBar-android Dev settings defaults: cards ship a tuned material, other groups none. */
+/** All groups default to unmodified QuartzCore Liquid Glass recipes. */
 export const DEFAULT_GLASS_DEVELOPER_SETTINGS: GlassDeveloperSettings = {
   animationSpeed: APP_ANIMATION_SPEED.default,
-  containers: {
-    frost: 8,
-    bend: 0.7,
-    dispersion: 0.3,
-    shine: 0.15,
-    saturation: 1.4,
-    tint: 0.2,
-    reach: 1,
-  },
+  containers: {},
   header: {},
   navigation: {},
   controls: {},
 };
+
+function isLegacyDefaultContainersTuning(tuning: GlassTuning): boolean {
+  const keys = Object.keys(tuning);
+  return (
+    keys.length === 7 &&
+    tuning.frost === 8 &&
+    tuning.bend === 0.7 &&
+    tuning.dispersion === 0.3 &&
+    tuning.shine === 0.15 &&
+    tuning.saturation === 1.4 &&
+    tuning.tint === 0.2 &&
+    tuning.reach === 1
+  );
+}
 
 export function defaultGlassParameterValue(
   group: GlassSurfaceGroup,
@@ -180,11 +207,8 @@ export function normalizeGlassDeveloperSettings(raw: unknown): GlassDeveloperSet
   const containers = normalizeGlassTuning(record.containers);
   return {
     animationSpeed: normalizeAppAnimationSpeed(record.animationSpeed),
-    // Builds that briefly shipped empty card defaults stored {}; CodexBar has no such state.
-    containers:
-      Object.keys(containers).length === 0
-        ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers
-        : containers,
+    // Migrate older saved builds that persisted the legacy blurry containers preset.
+    containers: isLegacyDefaultContainersTuning(containers) ? {} : containers,
     header: normalizeGlassTuning(record.header),
     navigation: normalizeGlassTuning(record.navigation),
     controls: normalizeGlassTuning(record.controls),

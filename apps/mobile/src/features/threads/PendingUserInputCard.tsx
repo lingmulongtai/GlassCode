@@ -671,24 +671,32 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         pointerEvents={props.collapsed ? "none" : "auto"}
         accessibilityElementsHidden={props.collapsed}
         importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
-        className="overflow-hidden rounded-[20px]"
+        className={
+          Platform.OS === "android"
+            ? "overflow-hidden rounded-[28px]"
+            : "overflow-hidden rounded-[20px]"
+        }
         style={cardAnimatedStyle}
       >
         <GlassSurface
           tuningGroup="controls"
           backdropChannel="content"
           sampleSiblingScopes
-          cornerRadius={20}
+          cornerRadius={Platform.OS === "android" ? 28 : 20}
           blurRadius={24}
           refraction={0.18}
-          tintColor={cardTintColor}
+          tintColor={Platform.OS === "android" ? null : cardTintColor}
           rimColor={cardBorderColor}
           fallbackColor={cardFallbackColor}
           className="max-h-full w-full shrink gap-3 p-4"
-          style={{
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: cardBorderColor,
-          }}
+          style={
+            Platform.OS === "android"
+              ? undefined
+              : {
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: cardBorderColor,
+                }
+          }
         >
           {cardContent}
         </GlassSurface>

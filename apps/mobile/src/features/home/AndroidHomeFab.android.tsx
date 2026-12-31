@@ -76,8 +76,12 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const suppressionContext = props.disabled ? parentAcquireSuppression : acquireSuppression;
 
   const active = !props.disabled;
+  // On compact phones with floating tabs, FloatingWorkspaceTabs renders the circular Liquid Glass
+  // Compose button side-by-side on the same bottom row instead of stacking a second button above.
+  const sideComposeInTabBar = floatingTabsEnabled && !props.sidebar;
   const fabActive =
     active &&
+    !sideComposeInTabBar &&
     suppressedCount === 0 &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;

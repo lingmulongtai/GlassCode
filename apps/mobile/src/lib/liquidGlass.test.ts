@@ -8,7 +8,9 @@ import {
   GLASS_PARAMETER_RANGES,
   GLASS_SURFACE_GROUPS,
   defaultGlassParameterValue,
+  glassClarityToMaterialPreset,
   normalizeAppAnimationSpeed,
+  normalizeGlassClarity,
   normalizeGlassDeveloperSettings,
   resetGlassGroup,
   scaleAnimationDuration,
@@ -70,7 +72,7 @@ describe("liquidGlass tuning", () => {
     expect(getAppAnimationSpeed()).toBe(1);
   });
 
-  it("clamps glass tuning parameters and resets groups to CodexBar defaults", () => {
+  it("clamps glass tuning parameters, migrates legacy defaults, and normalizes glass clarity", () => {
     const updated = withGlassParameter(DEFAULT_GLASS_DEVELOPER_SETTINGS, "header", "frost", 99);
     expect(updated.header.frost).toBe(40);
     const reset = resetGlassGroup(updated, "header");
@@ -84,17 +86,29 @@ describe("liquidGlass tuning", () => {
     expect(parsed.containers.frost).toBe(0);
     expect(parsed.containers.saturation).toBe(2);
 
-    const restored = normalizeGlassDeveloperSettings({ animationSpeed: 1, containers: {} });
-    expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({
-      frost: 8,
-      bend: 0.7,
-      dispersion: 0.3,
-      shine: 0.15,
-      saturation: 1.4,
-      tint: 0.2,
-      reach: 1,
+    expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({});
+    const migrated = normalizeGlassDeveloperSettings({
+      animationSpeed: 1,
+      containers: {
+        frost: 8,
+        bend: 0.7,
+        dispersion: 0.3,
+        shine: 0.15,
+        saturation: 1.4,
+        tint: 0.2,
+        reach: 1,
+      },
     });
-    expect(restored.containers).toEqual(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers);
+    expect(migrated.containers).toEqual({});
+
+    expect(normalizeGlassClarity(Number.NaN)).toBe(0);
+    expect(normalizeGlassClarity(-0.5)).toBe(0);
+    expect(normalizeGlassClarity(0.346)).toBe(0.35);
+    expect(normalizeGlassClarity(2)).toBe(1);
+    expect(glassClarityToMaterialPreset(0)).toBe("regular");
+    expect(glassClarityToMaterialPreset(0.49)).toBe("regular");
+    expect(glassClarityToMaterialPreset(0.5)).toBe("clear");
+    expect(glassClarityToMaterialPreset(1)).toBe("clear");
   });
 
   it("reports calibrated defaults within valid ranges for every group", () => {

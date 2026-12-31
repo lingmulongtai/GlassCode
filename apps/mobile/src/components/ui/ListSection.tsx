@@ -97,7 +97,13 @@ export function ListSection(props: {
             cornerRadius={18}
             blurRadius={18}
             refraction={0.16}
-            tintColor={isDark ? "rgba(10, 14, 26, 0.48)" : "rgba(255, 255, 255, 0.68)"}
+            tintColor={
+              Platform.OS === "android"
+                ? null
+                : isDark
+                  ? "rgba(10, 14, 26, 0.48)"
+                  : "rgba(255, 255, 255, 0.68)"
+            }
             rimColor={isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.36)"}
             className="px-4 py-2.5"
           >

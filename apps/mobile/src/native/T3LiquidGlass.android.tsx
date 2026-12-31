@@ -49,6 +49,7 @@ interface T3LiquidGlassNativeModule {
   getSystemAnimationScale?(): number;
   trimMemoryCaches?(): Promise<void>;
   setGlassStyle(styleJson: string): Promise<void>;
+  setGlassClarity?(clarity: number): Promise<void>;
   setAnimationSpeed(speed: number): Promise<void>;
   setHapticsEnabled(enabled: boolean): Promise<void>;
   setPagerPosition(position: number): void;
@@ -172,6 +173,7 @@ export async function trimNativeGlassMemoryCaches(): Promise<void> {
 export function syncNativeGlassSettings(
   settings: GlassDeveloperSettings,
   hapticsEnabled: boolean,
+  clarity?: number,
 ): void {
   const mod = getNativeModule();
   if (!mod) return;
@@ -184,6 +186,15 @@ export function syncNativeGlassSettings(
   void mod.setGlassStyle(stylePayload).catch(() => undefined);
   void mod.setAnimationSpeed(settings.animationSpeed).catch(() => undefined);
   void mod.setHapticsEnabled(hapticsEnabled).catch(() => undefined);
+  if (typeof clarity === "number" && Number.isFinite(clarity)) {
+    void mod.setGlassClarity?.(clarity)?.catch(() => undefined);
+  }
+}
+
+export function syncNativeGlassClarity(clarity: number): void {
+  const mod = getNativeModule();
+  if (!mod || !Number.isFinite(clarity)) return;
+  void mod.setGlassClarity?.(clarity)?.catch(() => undefined);
 }
 
 let lastSentPagerPosition = Number.NaN;

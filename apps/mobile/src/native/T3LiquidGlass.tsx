@@ -66,7 +66,10 @@ export async function trimNativeGlassMemoryCaches(): Promise<void> {}
 export function syncNativeGlassSettings(
   _settings: GlassDeveloperSettings,
   _hapticsEnabled: boolean,
+  _clarity?: number,
 ): void {}
+
+export function syncNativeGlassClarity(_clarity: number): void {}
 
 export function setNativeGlassPagerPosition(_position: number): void {}
 

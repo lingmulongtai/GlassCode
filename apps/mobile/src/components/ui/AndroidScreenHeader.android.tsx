@@ -132,13 +132,7 @@ export function AndroidHeaderIconButton(props: {
           backdropChannel="content"
           forceNested={false}
           cornerRadius={buttonDiameter / 2}
-          tintColor={
-            props.selected
-              ? themeColorWithAlpha(selectedAction, 0.86)
-              : isDark
-                ? "rgba(36, 36, 40, 0.52)"
-                : "rgba(255, 255, 255, 0.60)"
-          }
+          tintColor={props.selected ? themeColorWithAlpha(selectedAction, 0.92) : null}
           fallbackColor={
             props.selected
               ? themeColorWithAlpha(selectedAction, 0.9)
@@ -276,13 +270,7 @@ export function AndroidHeaderPillButton(props: {
             backdropChannel="content"
             forceNested={false}
             cornerRadius={pillHeight / 2}
-            tintColor={
-              props.selected
-                ? themeColorWithAlpha(selectedAction, 0.86)
-                : isDark
-                  ? "rgba(36, 36, 40, 0.52)"
-                  : "rgba(255, 255, 255, 0.60)"
-            }
+            tintColor={props.selected ? themeColorWithAlpha(selectedAction, 0.92) : null}
             fallbackColor={
               props.selected
                 ? themeColorWithAlpha(selectedAction, 0.9)
@@ -628,6 +616,7 @@ export function AndroidScreenHeader(props: {
     <GlassSurface
       tuningGroup="header"
       backdropChannel="content"
+      glassEffectStyle={isDark ? "clear" : "regular"}
       headerScrim={isDark}
       allowAsymmetricCorners
       openEdges={{
@@ -635,7 +624,7 @@ export function AndroidScreenHeader(props: {
         right: headerEdges.touchingRightEdge,
       }}
       {...corners}
-      tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
+      tintColor={null}
       fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
       blurRadius={0}

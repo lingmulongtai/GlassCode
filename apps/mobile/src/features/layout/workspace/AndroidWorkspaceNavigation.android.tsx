@@ -4,6 +4,7 @@ import { Dimensions, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
+import { ScrollComposeButton } from "../../../components/ScrollComposeButton.android";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 import {
@@ -49,6 +50,7 @@ export function AndroidWorkspaceNavigation(props: {
   readonly rail?: boolean;
   readonly floating?: boolean;
   readonly fillWidth?: boolean;
+  readonly reserveSideCompose?: boolean;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
   readonly onOverlayChange?: (overlay: boolean) => void;
@@ -99,10 +101,11 @@ export function AndroidWorkspaceNavigation(props: {
   const windowWidth = window.width > 0 ? window.width : Dimensions.get("window").width;
   const paneSpan = props.paneWidth ?? windowWidth;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
-  const pillWidth = Math.max(0, paneSpan - leftEdge - rightEdge);
+  const floatingHeight = Math.max(60, metrics.height);
+  const sideComposeAllowance = props.reserveSideCompose ? floatingHeight + FLOATING_TABS.gap : 0;
+  const pillWidth = Math.max(0, paneSpan - leftEdge - rightEdge - sideComposeAllowance);
 
   const barVisible = rail || !keyboardVisible;
-  const floatingHeight = Math.max(60, metrics.height);
   const topStackEntry = settingsStack.entries.at(-1);
   const floatingVisibleInWindow = layout.usesSplitView
     ? Boolean(root?.settingsOpen || panes.primarySidebarVisible)
@@ -204,11 +207,28 @@ export function FloatingWorkspaceTabs(props: {
   const insets = useSafeAreaInsets();
   const { layout } = useAdaptiveWorkspaceLayout();
   const tabletSide = useTabletNavigationSide();
+  const connectionState = useWorkspaceConnectionState();
+  const keyboardVisible = useSoftKeyboardShowing();
+  const { scale, fabSize } = useAndroidControlSizing();
+  const order = useNavigationTabOrder();
+  const hidden = useHiddenNavigationTabs();
+  const window = useWindowDimensions();
   const rightSide = layout.usesSplitView && tabletSide === "right";
   const constrainedPane = props.paneWidth !== undefined;
   const edge = floatingTabsEdge(props.paneWidth);
   const leftEdge = constrainedPane && rightSide ? edge : Math.max(insets.left, edge);
   const rightEdge = constrainedPane && !rightSide ? edge : Math.max(insets.right, edge);
+  const windowWidth = window.width > 0 ? window.width : Dimensions.get("window").width;
+  const paneSpan = props.paneWidth ?? windowWidth;
+  const tabCount = visibleNavigationTabs(order, hidden, 4).length + 1;
+  const floatingHeight = Math.max(
+    60,
+    floatingTabsMetrics(tabCount, scale, fabSize, paneSpan, props.fillWidth).height,
+  );
+  // Pair the circular Liquid Glass Compose button beside the floating tab bar on compact phones.
+  const showSideCompose =
+    !layout.usesSplitView && !constrainedPane && connectionState.hasConnections;
+  const sideComposeGap = Math.max(2, FLOATING_TABS.gap - FLOATING_TABS.shadow);
   return (
     <View
       collapsable={false}
@@ -218,11 +238,36 @@ export function FloatingWorkspaceTabs(props: {
         left: leftEdge - FLOATING_TABS.shadow,
         right: rightEdge - FLOATING_TABS.shadow,
         bottom: insets.bottom + FLOATING_TABS.bottom - FLOATING_TABS.shadow,
-        alignItems: rightSide ? "flex-end" : "flex-start",
+        flexDirection: showSideCompose ? "row" : "column",
+        alignItems: showSideCompose ? "center" : rightSide ? "flex-end" : "flex-start",
         zIndex: 8,
       }}
     >
-      <AndroidWorkspaceNavigation {...props} floating />
+      <AndroidWorkspaceNavigation {...props} floating reserveSideCompose={showSideCompose} />
+      {showSideCompose ? (
+        <View
+          collapsable={false}
+          pointerEvents="box-none"
+          style={{
+            marginLeft: sideComposeGap,
+            marginRight: FLOATING_TABS.shadow,
+            width: floatingHeight,
+            height: floatingHeight,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ScrollComposeButton
+            size={floatingHeight}
+            expanded={false}
+            visible={!keyboardVisible}
+            onPress={() => {
+              dismissKeyboardSafely();
+              props.onNewThread();
+            }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

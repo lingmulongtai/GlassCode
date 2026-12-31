@@ -34,6 +34,7 @@ import {
 } from "../lib/fontCatalog";
 import {
   HEADER_CORNER_RADIUS,
+  normalizeGlassClarity,
   normalizeGlassDeveloperSettings,
   type GlassDeveloperSettings,
 } from "../lib/liquidGlass";
@@ -372,6 +373,7 @@ export interface Preferences {
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
   readonly glassDeveloperSettings?: GlassDeveloperSettings;
+  readonly glassClarity?: number;
   readonly hapticsEnabled?: boolean;
   readonly headerCornerRadius?: number;
   readonly wallpaperEnabled?: boolean;
@@ -543,6 +545,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     glassDeveloperSettings?: GlassDeveloperSettings;
+    glassClarity?: number;
     accentColor?: string | null;
     composerEffortColorsEnabled?: boolean;
     effortColors?: EffortColorStops;
@@ -1002,6 +1005,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.glassDeveloperSettings = normalizeGlassDeveloperSettings(
       parsed.glassDeveloperSettings,
     );
+  }
+  if (typeof parsed.glassClarity === "number" && Number.isFinite(parsed.glassClarity)) {
+    preferences.glassClarity = normalizeGlassClarity(parsed.glassClarity);
   }
   if (parsed.accentColor === null) {
     preferences.accentColor = null;

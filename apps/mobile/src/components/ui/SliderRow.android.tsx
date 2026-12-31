@@ -11,13 +11,27 @@ export function SliderRow(props: SliderRowProps) {
   const { themeAppearance } = useAppearancePreferences();
   const steps = Math.max(0, Math.round((props.max - props.min) / props.step) - 1);
 
-  const commit = (value: number) => {
-    if (props.disabled) return;
-    const next = Math.min(
+  const quantize = (value: number) =>
+    Math.min(
       props.max,
       Math.max(props.min, props.min + Math.round((value - props.min) / props.step) * props.step),
     );
+
+  const preview = (value: number) => {
+    if (props.disabled) return;
+    const next = quantize(value);
+    if (props.onPreviewChange) {
+      props.onPreviewChange(next);
+      return;
+    }
     if (next === props.value) return;
+    props.onChange(next);
+  };
+
+  const commit = (value: number) => {
+    if (props.disabled) return;
+    const next = quantize(value);
+    if (next === props.value && !props.onPreviewChange) return;
     props.onChange(next);
   };
 
@@ -52,7 +66,7 @@ export function SliderRow(props: SliderRowProps) {
           steps={steps}
           enabled={!props.disabled}
           dark={themeAppearance === "dark"}
-          onValueChange={(event) => commit(event.nativeEvent.value)}
+          onValueChange={(event) => preview(event.nativeEvent.value)}
           onValueChangeFinished={(event) => commit(event.nativeEvent.value)}
           style={{ height: 48, width: "100%" }}
         />

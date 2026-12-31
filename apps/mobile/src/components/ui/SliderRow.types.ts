@@ -14,5 +14,6 @@ export interface SliderRowProps {
   readonly max: number;
   readonly step: number;
   readonly value: number;
+  readonly onPreviewChange?: (value: number) => void;
   readonly onChange: (value: number) => void;
 }

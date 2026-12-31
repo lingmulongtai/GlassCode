@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { withUniwind } from "uniwind";
 
+import { GlassClarityContext } from "../../features/liquid-glass/glassClarityContext";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
@@ -113,6 +114,7 @@ export function GlassSurface({
   ...props
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
+  const glassClarity = use(GlassClarityContext);
   const depth = useGlassPanelDepth();
   const inBottomSheet = use(BottomSheetContext);
   const inNativeFormSheet = use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
@@ -143,8 +145,10 @@ export function GlassSurface({
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
-    const defaultTint = isDarkMode ? "rgba(18, 24, 38, 0.36)" : "rgba(255, 255, 255, 0.62)";
+    const defaultTint = "rgba(0, 0, 0, 0)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
+    const resolvedGlassMaterial: "regular" | "clear" =
+      glassEffectStyle === "clear" || headerScrim ? "clear" : "regular";
     const samplesContent = backdropChannel === "content" || backdropChannel === "beneath";
     const asciiFallback = headerScrim
       ? "rgba(10, 12, 17, 0.22)"
@@ -212,6 +216,8 @@ export function GlassSurface({
           tuningGroup={tuningGroup}
           backdropChannel={nested ? "none" : backdropChannel}
           nested={nested}
+          dark={isDarkMode}
+          glassMaterial={resolvedGlassMaterial}
           sampleSiblingScopes={sampleSiblingScopes}
           headerScrim={headerScrim}
           allowAsymmetricCorners={allowAsymmetricCorners}
@@ -280,16 +286,18 @@ export function GlassSurface({
         : tintColorClassName
           ? undefined
           : iosDefaultTint;
+  const prefersClearGlass = glassClarity >= 0.5;
   const iosEffectStyle =
     glassEffectStyle === "none"
       ? "none"
-      : shadeColor
+      : shadeColor && !prefersClearGlass
         ? "regular"
-        : glassEffectStyle === "regular"
+        : prefersClearGlass || glassEffectStyle === "clear"
           ? "clear"
-          : glassEffectStyle;
+          : "regular";
   const iosResolvedShade =
-    shadeColor ?? (chrome !== "none" && isDarkMode ? "rgba(6, 10, 20, 0.28)" : undefined);
+    shadeColor ??
+    (chrome !== "none" && isDarkMode && !prefersClearGlass ? "rgba(6, 10, 20, 0.28)" : undefined);
   // Inside a native iOS 26+ form or pane sheet, UIKit already blurs the presenting screen behind
   // the sheet. Stacking a second UIGlassEffect card on top causes a milky grey haze and doubled edges.
   if (

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import {
@@ -17,6 +17,7 @@ import { AppState, Platform } from "react-native";
 import { setGlobalAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import {
   HEADER_CORNER_RADIUS,
+  normalizeGlassClarity,
   normalizeGlassDeveloperSettings,
   type GlassDeveloperSettings,
 } from "../../lib/liquidGlass";
@@ -38,9 +39,11 @@ import {
 import {
   getAndroidSystemAnimationScale,
   getLiquidGlassCapabilities,
+  syncNativeGlassClarity,
   syncNativeGlassSettings,
   type LiquidGlassCapabilities,
 } from "../../native/T3LiquidGlass";
+import { GlassClarityContext } from "./glassClarityContext";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -68,11 +71,13 @@ interface LiquidGlassContextValue {
   readonly systemAnimationScale: number;
   readonly glassSettings: GlassDeveloperSettings;
   readonly savedGlassSettings: GlassDeveloperSettings;
+  readonly glassClarity: number;
   readonly hapticsEnabled: boolean;
   readonly headerCornerRadius: number;
   readonly wallpaper: LiquidGlassWallpaperState;
   readonly previewGlassSettings: (next: GlassDeveloperSettings | null) => void;
   readonly saveGlassSettings: (next: GlassDeveloperSettings) => void;
+  readonly setGlassClarity: (clarity: number, options?: { readonly preview?: boolean }) => void;
   readonly setAnimationSpeed: (speed: number, options?: { readonly preview?: boolean }) => void;
   readonly setHapticsEnabled: (enabled: boolean) => void;
   readonly setHeaderCornerRadius: (radius: number) => void;
@@ -243,6 +248,9 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   );
   const [previewOverride, setPreviewOverride] = useState<GlassDeveloperSettings | null>(null);
   const glassSettings = previewOverride ?? savedGlassSettings;
+  const savedGlassClarity = normalizeGlassClarity(stored?.glassClarity);
+  const [previewClarity, setPreviewClarity] = useState<number | null>(null);
+  const glassClarity = previewClarity ?? savedGlassClarity;
   const hapticsEnabled = stored?.hapticsEnabled ?? true;
   const headerCornerRadius = stored?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
   const wallpaperEnabled = stored?.wallpaperEnabled ?? true;
@@ -304,8 +312,8 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   useEffect(() => {
     setGlobalAppAnimationSpeed(glassSettings.animationSpeed);
     if (Platform.OS !== "android") return;
-    syncNativeGlassSettings(glassSettings, hapticsEnabled);
-  }, [glassSettings, hapticsEnabled]);
+    syncNativeGlassSettings(glassSettings, hapticsEnabled, glassClarity);
+  }, [glassClarity, glassSettings, hapticsEnabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes detected Android developer animation scale on foreground return
   useEffect(() => {
@@ -451,7 +459,11 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
         previewSyncRafRef.current = requestAnimationFrame(() => {
           previewSyncRafRef.current = null;
           if (pendingPreviewSettingsRef.current) {
-            syncNativeGlassSettings(pendingPreviewSettingsRef.current, hapticsEnabled);
+            syncNativeGlassSettings(
+              pendingPreviewSettingsRef.current,
+              hapticsEnabled,
+              glassClarity,
+            );
           }
         });
       }
@@ -464,6 +476,19 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     setGlobalAppAnimationSpeed(normalized.animationSpeed);
     setPreviewOverride(null);
     void savePreferences({ glassDeveloperSettings: normalized });
+  };
+
+  const setGlassClarity = (clarity: number, options?: { readonly preview?: boolean }) => {
+    const normalized = normalizeGlassClarity(clarity);
+    if (Platform.OS === "android") {
+      syncNativeGlassClarity(normalized);
+    }
+    if (options?.preview) {
+      setPreviewClarity(normalized);
+    } else {
+      setPreviewClarity(null);
+      void savePreferences({ glassClarity: normalized });
+    }
   };
 
   const setAnimationSpeed = (speed: number, options?: { readonly preview?: boolean }) => {
@@ -546,6 +571,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     systemAnimationScale,
     glassSettings,
     savedGlassSettings,
+    glassClarity,
     hapticsEnabled,
     headerCornerRadius,
     wallpaper: {
@@ -562,6 +588,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     },
     previewGlassSettings,
     saveGlassSettings,
+    setGlassClarity,
     setAnimationSpeed,
     setHapticsEnabled,
     setHeaderCornerRadius,
@@ -573,7 +600,11 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     saveUnsplashAccessKey,
   };
 
-  return <LiquidGlassContext.Provider value={value}>{props.children}</LiquidGlassContext.Provider>;
+  return (
+    <GlassClarityContext.Provider value={glassClarity}>
+      <LiquidGlassContext.Provider value={value}>{props.children}</LiquidGlassContext.Provider>
+    </GlassClarityContext.Provider>
+  );
 }
 
 export function useLiquidGlass(): LiquidGlassContextValue {

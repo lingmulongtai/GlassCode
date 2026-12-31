@@ -34,7 +34,7 @@ export function ScrollComposeButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const { fabSize: scaledFabSize } = useAndroidControlSizing();
   const reducedMotion = useReducedMotion();
   const animationSpeed = useAppAnimationSpeed();
@@ -43,10 +43,9 @@ export function ScrollComposeButton(props: {
   const fabSize = props.size ?? scaledFabSize;
   const visible = props.visible !== false;
   const label = gt`New thread`;
-  const accentColor =
-    themeVariables?.["--color-prominent-action"] ??
-    (themeAppearance === "dark" ? "#6E9BFF" : "#2F6BFF");
-  const accentContentColor = themeVariables?.["--color-prominent-action-foreground"] ?? "#FFFFFF";
+  const isDark = themeAppearance === "dark";
+  // Neutral QuartzCore Liquid Glass circle matching the floating tab bar (white ink in dark, black in light).
+  const accentContentColor = isDark ? "#FFFFFF" : "#111114";
 
   const [mounted, setMounted] = useState(visible);
   if (visible && !mounted) {
@@ -116,8 +115,8 @@ export function ScrollComposeButton(props: {
       <T3GlassFabView
         label={label}
         expanded={props.expanded}
-        dark={themeAppearance === "dark"}
-        accentColor={nativeArgbColor(accentColor)}
+        dark={isDark}
+        accentColor={0}
         contentColor={nativeArgbColor(accentContentColor)}
         onPress={props.onPress}
         style={{ width: "100%", height: "100%" }}

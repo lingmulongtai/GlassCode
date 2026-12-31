@@ -746,7 +746,7 @@ export function FloatingWorkingControl(props: {
   );
 
   if (isAndroid) {
-    const glassTint = isDark ? "rgba(18, 24, 38, 0.24)" : "rgba(255, 255, 255, 0.48)";
+    const glassTint = null;
     const glassRim = isDark ? "rgba(255, 255, 255, 0.30)" : "rgba(17, 17, 20, 0.16)";
     const showAndroidCapsule = hasCapsule || androidCapsuleMounted;
     const showAndroidScroll = props.showScrollToEnd || androidScrollMounted;
