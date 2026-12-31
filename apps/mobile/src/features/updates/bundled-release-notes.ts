@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.94": [
+    "- **Inline Dashed Queued Message Bubbles**: Displays queued follow-up turns directly at the end of the mobile chat feed in a right-aligned, unfilled dashed outline with inline **Send now**, **Edit** (highlighting the active bubble while editing in the composer), and **Remove** controls, plus long-press reordering, paused-queue resume, and collapse toggling when more than 3 turns are queued.",
+    "- **Unified Dashed Style for Outbox & Update-and-Send Waits**: Styles unacknowledged outbox messages (offline or uploading attachments) and in-flight **Update and send** drafts (showing captured text, image thumbnails, live update/reconnect progress, and an inline cancel control across both threads and new-chat drafts) with the same dashed pending bubble until delivered.",
+    "- **Dashed Voice Processing Waits with Live Transcript Previews**: Replaces the composer's gray voice-wait pill in chat and new-chat drafts with inline dashed bubbles during transcription, cleanup, and auto-send, showing captured partial or raw transcripts right inside the bubble alongside inline **Skip**, **Retry**, and **Cancel** actions.",
+  ].join("\n"),
   "2.4.93": [
     "- **High-Fidelity Android Liquid Glass Optics & Nested Button Fix**: Upgrades Android 13+ AGSL refraction to a bounded convex lens model (`sdRoundedRect` + `circleMap`, corner-weighted 7-band spectral dispersion, optical vibrancy, and 45° Fresnel highlight + inner depth bevel) eliminating header text foldover artifacts, fixes nested Android glass buttons (such as **Submit answers**) freezing transparent when animated from `opacity: 0`, and fades the collapsed iOS question bar while expanded to stop glass ghosting.",
     "- **Unified Multi-Agent Pill & Tree UI (Compare, Team & Subagents)**: Consolidates Parallel Compare, Team Mode, and in-chat Subagents onto one Liquid Glass `MultiAgentPillCard` that collapses into a 1-row overlapping-avatar progress pill and expands into a curved SVG tree with inline tinted reply bubbles and a 52-column dot-matrix activity bar.",
@@ -157,6 +162,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.94": [
+    "- **チャット内インライン点線キューバブル**: 実行中にキューへ積まれた追従メッセージをチャット末尾に右寄せの点線・中抜きバブルで直接表示し、直下に **今すぐ送信**・**編集**（入力欄で編集中はプライマリ色の点線へハイライト）・**削除** ボタンを配置しました。長押しでの並べ替え、一時停止中の再開、4件以上の折りたたみ表示にも対応します。",
+    "- **未承認アウトボックス & 更新して送信の点線待機表示**: オフライン待機や添付アップロード中の未承認メッセージ、および **更新して送信** の待機中メッセージ（送信予定の本文・画像サムネイル・更新／再接続ステータススピナー・キャンセル操作付き）を既存スレッド・新規ドラフトの両方で同じ点線バブルへ統一しました。",
+    "- **音声入力の文字起こし・整形・送信待ちを点線バブル化**: 音声入力の文字起こし中・整形中・完了後自動送信・エラー待機をチャット末尾の点線バブルで表示し、途中認識テキストや整形前テキストをバブル内へライブ表示しつつ、直下に **スキップ**・**再試行**・**キャンセル** を配置しました。",
+  ].join("\n"),
   "2.4.93": [
     "- **Android Liquid Glass 光学モデルの刷新 & ボタン透明化修正**: Android 13+ の AGSL シェーダーを有界凸レンズ屈折（`sdRoundedRect` + `circleMap`・7バンド分光色収差・彩度補正・45°フレネルハイライト＋内側ベベル）へ刷新してヘッダー下の上下反転・色収差破綻を解消しました。あわせて `Submit answers` などネストされた Android ガラスボタンが透明固定される不具合と、iOS 質問カード展開時の背面バー透けゴーストを修正しました。",
     "- **マルチエージェント統合ピル＆ツリー UI（Compare / Team / Subagents）**: 並列比較・Team モード・チャット内サブエージェントを共通の Liquid Glass カードへ統合。折りたたみ時は重ねアバター＋ステータスリング＋進捗ブロックの1行ピル、展開時は曲線 SVG ツリー・インライン返信バブル・52列ドットマトリクスバーで一覧できます。",
