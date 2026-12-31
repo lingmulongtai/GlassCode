@@ -364,13 +364,13 @@ class ComposeGlassMotionTest {
     val regular = resolveFloatingTabDensity(pillWidthDp = 379f, tabCount = 5, textScale = 1f)
     assertTrue(regular.showLabels)
     assertEquals(10f, regular.labelFontSp, 0.001f)
-    assertEquals(23f, regular.iconSizeDp, 0.001f)
+    assertEquals(19.5f, regular.iconSizeDp, 0.001f)
 
     // 340dp sidebar -> ~308dp pill across 5 tabs -> compact labels keep "Settings" unclipped.
     val compact = resolveFloatingTabDensity(pillWidthDp = 308f, tabCount = 5, textScale = 1f)
     assertTrue(compact.showLabels)
-    assertEquals(9f, compact.labelFontSp, 0.001f)
-    assertEquals(20f, compact.iconSizeDp, 0.001f)
+    assertEquals(9.5f, compact.labelFontSp, 0.001f)
+    assertEquals(18.5f, compact.iconSizeDp, 0.001f)
     assertTrue(compact.letterSpacingSp < 0f)
 
     // 240–280dp sidebar across 5 tabs -> icon-only avoids clipping right-most label.

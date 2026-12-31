@@ -312,10 +312,10 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       label = "glass_tab_lift",
     )
 
-    val barTint = if (dark) Color(0xFF222226).copy(alpha = 0.46f) else Color.White.copy(alpha = 0.58f)
+    val barTint = Color.Transparent
     val barFallback = if (dark) Color(0xFF141822).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
-    val barRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
-    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
+    val barRim = Color.Transparent
+    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF4DA6FF) else Color(0xFF007AFF)
     val unselectedColor = if (dark) Color.White else Color.Black
 
     var pillWidthPx by remember { mutableIntStateOf(0) }
@@ -557,6 +557,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           fallback = barFallback,
           rim = barRim,
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
+          dark = dark,
+          glassMode = QuartzCoreGlassMode.REGULAR,
           modifier = Modifier.fillMaxSize(),
           blurRadius = 3.dp,
           refraction = 0.56f,
@@ -564,7 +566,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           dispersion = 0.45f,
           shaderRimShine = 0.16f,
           saturation = 1.15f,
-          elevation = if (dark) 2.dp else 4.dp,
+          elevation = if (dark) 6.dp else 8.dp,
           isMoving = isBarSliding,
         ) {}
         Row(Modifier.fillMaxSize().padding(horizontal = rowPadH, vertical = 4.dp)) {
@@ -631,15 +633,17 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         localBackdrop = if (lensActive) lensBackdrop else null,
         nativeChannel = if (lensActive) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
         compositeNativeBehindLocal = false,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.LIFTED_LENS,
         shape = CircleShape,
-        tint = if (dark) Color.White.copy(alpha = 0.145f * (1f - lensStrength * 0.62f))
-        else Color.Black.copy(alpha = 0.10f * (1f - lensStrength * 0.70f)),
-        fallback = if (dark) Color.White.copy(alpha = 0.145f) else Color.Black.copy(alpha = 0.10f),
-        rim = Color.White.copy(alpha = if (dark) 0.22f else 0.48f),
+        tint = Color.Transparent,
+        // Borderless recessed pill at rest; crystal-clear QuartzCore lifted lens while pressed/dragged.
+        fallback = if (dark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.075f),
+        rim = Color.Transparent,
         blurRadius = 0.1.dp,
         refraction = 0.65f,
         bendReachScale = 1.35f,
-        elevation = visualLift.dp * if (dark) 0 else 7,
+        elevation = visualLift.dp * if (dark) 4 else 7,
         lensStrength = lensStrength,
         isMoving = pillMoving || isBarSliding,
         modifier = Modifier
@@ -795,11 +799,11 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       label = "rail_lift",
     )
 
-    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
+    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF4DA6FF) else Color(0xFF007AFF)
     val unselectedColor = if (dark) Color.White else Color.Black
-    val railTint = if (dark) Color(0xFF222226).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.72f)
+    val railTint = Color.Transparent
     val railFallback = if (dark) Color(0xFF141822).copy(alpha = 0.90f) else Color(0xFFF4F6FB).copy(alpha = 0.94f)
-    val railRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.65f)
+    val railRim = Color.Transparent
     val railIndicatorBackdrop = rememberComposeGlassBackdrop()
     val railItemSpans = remember(tabs.size) {
       mutableStateListOf<GlassPillSpan?>().apply {
@@ -824,6 +828,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       ComposeGlassSurface(
         nativeChannel = GlassBackdropChannel.CONTENT,
         enclosingLocalBackdrop = railIndicatorBackdrop,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.REGULAR,
         shape = railShape,
         tint = railTint,
         fallback = railFallback,
@@ -1071,14 +1077,16 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
               localBackdrop = if (railLensActive) railIndicatorBackdrop else null,
               nativeChannel = if (railLensActive) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
               compositeNativeBehindLocal = false,
+              dark = dark,
+              glassMode = QuartzCoreGlassMode.LIFTED_LENS,
               shape = CircleShape,
-              tint = indicatorTint.copy(alpha = indicatorTint.alpha * (1f - lensStrength * 0.55f)),
-              fallback = indicatorTint,
-              rim = Color.White.copy(alpha = (if (dark) 0.24f else 0.48f) * (0.35f + 0.65f * lensStrength)),
+              tint = Color.Transparent,
+              fallback = if (dark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.075f),
+              rim = Color.Transparent,
               blurRadius = 0.1.dp,
               refraction = 0.62f,
               bendReachScale = 1.35f,
-              elevation = visualLift.dp * if (dark) 0 else 6,
+              elevation = visualLift.dp * if (dark) 4 else 6,
               lensStrength = lensStrength,
               isMoving = railPillMoving || railMoving,
               modifier = Modifier
@@ -1266,7 +1274,7 @@ internal fun resolveFloatingTabDensity(
       showLabels = false,
       rowHorizontalPaddingDp = rowPadH,
       cellHorizontalPaddingDp = 1f,
-      iconSizeDp = 22f * textScale.coerceIn(0.9f, 1.15f),
+      iconSizeDp = 20f * textScale.coerceIn(0.9f, 1.15f),
       labelFontSp = 9f,
       labelLineHeightSp = 11f,
       letterSpacingSp = -0.2f,
@@ -1276,21 +1284,21 @@ internal fun resolveFloatingTabDensity(
       showLabels = true,
       rowHorizontalPaddingDp = rowPadH,
       cellHorizontalPaddingDp = 2f,
-      iconSizeDp = 20f * textScale.coerceIn(0.88f, 1.1f),
-      labelFontSp = 9f * textScale.coerceIn(0.88f, 1.05f),
-      labelLineHeightSp = 11f,
-      letterSpacingSp = -0.2f,
-      iconLabelSpacingDp = 0.5f,
+      iconSizeDp = 18.5f * textScale.coerceIn(0.88f, 1.1f),
+      labelFontSp = 9.5f * textScale.coerceIn(0.88f, 1.05f),
+      labelLineHeightSp = 11.5f,
+      letterSpacingSp = -0.15f,
+      iconLabelSpacingDp = 1.5f,
     )
     else -> FloatingTabDensitySpec(
       showLabels = true,
       rowHorizontalPaddingDp = rowPadH,
       cellHorizontalPaddingDp = 2f,
-      iconSizeDp = 23f * textScale.coerceIn(0.9f, 1.2f),
+      iconSizeDp = 19.5f * textScale.coerceIn(0.9f, 1.15f),
       labelFontSp = 10f * textScale.coerceIn(0.9f, 1.15f),
-      labelLineHeightSp = 13f,
+      labelLineHeightSp = 12.5f,
       letterSpacingSp = 0f,
-      iconLabelSpacingDp = 1f,
+      iconLabelSpacingDp = 2f,
     )
   }
 }

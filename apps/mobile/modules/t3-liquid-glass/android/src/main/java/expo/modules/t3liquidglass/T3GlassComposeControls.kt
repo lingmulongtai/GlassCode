@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
@@ -350,10 +351,12 @@ private fun GlassSwitchComposable(
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
         nativeChannel = if (activeLens) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.LIFTED_KNOB,
         shape = CircleShape,
-        tint = Color.White.copy(alpha = 0.94f - lensStrength * 0.50f),
+        tint = Color.Transparent,
         fallback = Color.White,
-        rim = Color.White.copy(alpha = 0.95f),
+        rim = Color.Transparent,
         blurRadius = 2.dp,
         refraction = 0.50f + lift * 0.30f,
         elevation = 2.dp,
@@ -374,14 +377,7 @@ private fun GlassSwitchComposable(
               stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
             )
           },
-      ) {
-        Box(
-          Modifier
-            .fillMaxWidth(0.90f)
-            .height(18.dp)
-            .background(track.copy(alpha = lensStrength * 0.16f), CircleShape),
-        )
-      }
+      ) {}
     }
   }
 }
@@ -682,22 +678,34 @@ private fun GlassSliderComposable(
         val middle = size.height / 2f
         val left = (thumbWidthPx * 0.5f).coerceAtMost(size.width * 0.5f)
         val right = (size.width - left).coerceAtLeast(left)
+        val trackStrokePx = 4.5.dp.toPx()
         val activeStart = if (rtl) right else left
         val activeEnd = if (rtl) right - (right - left) * fraction else left + (right - left) * fraction
         drawLine(
-          onSurface.copy(alpha = 0.14f),
+          onSurface.copy(alpha = if (dark) 0.18f else 0.14f),
           Offset(left, middle),
           Offset(right, middle),
-          6.dp.toPx(),
+          trackStrokePx,
           StrokeCap.Round,
         )
         drawLine(
           fill.copy(alpha = if (enabled) 1f else 0.35f),
           Offset(activeStart, middle),
           Offset(activeEnd, middle),
-          6.dp.toPx(),
+          trackStrokePx,
           StrokeCap.Round,
         )
+        if (steps in 1..20) {
+          val tickCount = steps + 2
+          val tickRadius = 1.5.dp.toPx()
+          val tickY = middle + 7.5.dp.toPx()
+          val tickColor = onSurface.copy(alpha = if (dark) 0.24f else 0.20f)
+          for (i in 0 until tickCount) {
+            val t = i.toFloat() / (tickCount - 1).toFloat()
+            val x = if (rtl) right - (right - left) * t else left + (right - left) * t
+            drawCircle(color = tickColor, radius = tickRadius, center = Offset(x, tickY))
+          }
+        }
       }
 
       val visualFraction = if (rtl) 1f - fraction else fraction
@@ -707,10 +715,12 @@ private fun GlassSliderComposable(
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
         nativeChannel = if (activeLens) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.LIFTED_THUMB,
         shape = CircleShape,
-        tint = Color.White.copy(alpha = (0.94f - lensStrength * 0.70f) * disabledScale),
+        tint = Color.Transparent,
         fallback = Color.White.copy(alpha = disabledScale),
-        rim = Color.White.copy(alpha = 0.95f * disabledScale),
+        rim = Color.Transparent,
         blurRadius = 2.dp,
         refraction = 0.50f + lift * 0.30f,
         elevation = 3.dp,
@@ -1160,29 +1170,32 @@ private fun GlassSegmentedComposable(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
         nativeChannel = trackChannel,
         enclosingLocalBackdrop = lensBackdrop,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.REGULAR,
         shape = CircleShape,
-        tint = if (dark) Color(0xFF181D2B).copy(alpha = 0.44f) else Color(0xFF767680).copy(alpha = 0.14f),
+        tint = Color.Transparent,
         fallback = trackFallback,
-        rim = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f),
+        rim = Color.Transparent,
         modifier = Modifier.fillMaxWidth().height(36.dp).align(Alignment.Center),
         blurRadius = 6.dp,
         refraction = 0.22f,
         shaderRimShine = 0.20f,
-        elevation = if (dark) 0.dp else 1.dp,
+        elevation = 0.dp,
       ) {}
       if (backingAlpha > 0.005f) {
         // Non-refracting resting pill dissolves smoothly as the foreground lens materializes (zero pop).
         ComposeGlassSurface(
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
           nativeChannel = GlassBackdropChannel.NONE,
+          dark = dark,
           shape = CircleShape,
-          tint = if (dark) Color(0xFFEBEBF5).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.96f),
-          fallback = if (dark) Color(0xFF4A4E5C).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.96f),
-          rim = Color.White.copy(alpha = if (dark) 0.28f else 0.76f),
+          tint = Color.Transparent,
+          fallback = if (dark) Color.White.copy(alpha = 0.16f) else Color.White,
+          rim = Color.Transparent,
           blurRadius = 0.dp,
           refraction = 0f,
-          shaderRimShine = 0.22f,
-          elevation = if (dark) 0.dp else 1.dp * backingAlpha,
+          shaderRimShine = 0f,
+          elevation = if (dark) 0.dp else 2.dp * backingAlpha,
           lensStrength = 0f,
           modifier = Modifier
             .align(AbsoluteAlignment.TopLeft)
@@ -1277,18 +1290,16 @@ private fun GlassSegmentedComposable(
         localBackdrop = lensBackdrop,
         nativeChannel = trackChannel,
         compositeNativeBehindLocal = false,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.LIFTED_LENS,
         shape = CircleShape,
-        tint = if (dark) {
-          Color(0xFFEBEBF5).copy(alpha = 0.14f * lensStrength)
-        } else {
-          Color.White.copy(alpha = 0.16f * lensStrength)
-        },
+        tint = Color.Transparent,
         fallback = Color.White.copy(alpha = (if (dark) 0.16f else 0.22f) * lensStrength),
-        rim = Color.White.copy(alpha = (if (dark) 0.34f else 0.65f) * lensStrength),
+        rim = Color.Transparent,
         blurRadius = 0.1.dp,
         refraction = 0.55f,
         shaderRimShine = 0.32f,
-        elevation = visualLift.dp * if (dark) 0 else 5,
+        elevation = visualLift.dp * if (dark) 3 else 5,
         lensStrength = lensStrength,
         isMoving = isMoving,
         modifier = Modifier
@@ -1705,10 +1716,12 @@ private fun GlassVerticalSegmentedComposable(
         tuningGroup = GlassSurfaceGroup.CONTAINERS,
         nativeChannel = GlassBackdropChannel.WALLPAPER,
         enclosingLocalBackdrop = lensBackdrop,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.REGULAR,
         shape = cardShape,
-        tint = if (dark) Color(0xFF121826).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.62f),
+        tint = Color.Transparent,
         fallback = if (dark) Color(0xFF181C28).copy(alpha = 0.78f) else Color(0xFFF4F7FC).copy(alpha = 0.90f),
-        rim = if (dark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.72f),
+        rim = Color.Transparent,
         modifier = Modifier.fillMaxSize(),
         blurRadius = 16.dp,
         refraction = 0.18f,
@@ -1719,13 +1732,14 @@ private fun GlassVerticalSegmentedComposable(
         ComposeGlassSurface(
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
           nativeChannel = GlassBackdropChannel.NONE,
+          dark = dark,
           shape = pillShape,
-          tint = activeAccent.copy(alpha = if (dark) 0.24f else 0.14f),
-          fallback = activeAccent.copy(alpha = if (dark) 0.28f else 0.16f),
-          rim = activeAccent.copy(alpha = if (dark) 0.42f else 0.28f),
+          tint = Color.Transparent,
+          fallback = activeAccent.copy(alpha = if (dark) 0.24f else 0.14f),
+          rim = Color.Transparent,
           blurRadius = 0.dp,
           refraction = 0f,
-          shaderRimShine = 0.20f,
+          shaderRimShine = 0f,
           elevation = 0.dp,
           lensStrength = 0f,
           modifier = Modifier
@@ -1874,19 +1888,17 @@ private fun GlassVerticalSegmentedComposable(
         localBackdrop = lensBackdrop,
         nativeChannel = GlassBackdropChannel.WALLPAPER,
         compositeNativeBehindLocal = false,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.LIFTED_LENS,
         shape = pillShape,
-        tint = if (dark) {
-          Color(0xFFEBEBF5).copy(alpha = 0.14f * lensStrength)
-        } else {
-          Color.White.copy(alpha = 0.18f * lensStrength)
-        },
+        tint = Color.Transparent,
         fallback = Color.White.copy(alpha = (if (dark) 0.16f else 0.22f) * lensStrength),
-        rim = Color.White.copy(alpha = (if (dark) 0.36f else 0.68f) * lensStrength),
+        rim = Color.Transparent,
         blurRadius = 0.1.dp,
         refraction = 0.58f,
         bendReachScale = 1.3f,
         shaderRimShine = 0.32f,
-        elevation = visualLift.dp * if (dark) 0 else 5,
+        elevation = visualLift.dp * if (dark) 3 else 5,
         lensStrength = lensStrength,
         isMoving = isMoving,
         modifier = Modifier
@@ -1971,16 +1983,21 @@ private fun GlassButtonComposable(
   val isText = tone == "text"
   val tint = when {
     isText -> Color.Transparent
-    customContainer != 0 -> Color(customContainer).copy(alpha = if (tone == "secondary") 0.56f else 0.86f)
-    tone == "primary" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF).copy(alpha = 0.88f)
-    tone == "danger" -> Color(if (dark) 0xFFFF6961 else 0xFFD93025).copy(alpha = 0.88f)
-    else -> (if (dark) Color(0xFF2C2C2E) else Color.White).copy(alpha = 0.56f)
+    customContainer != 0 -> Color(customContainer).copy(alpha = if (tone == "secondary") 0.56f else 0.96f)
+    tone == "primary" -> Color(if (dark) 0xFF0A84FF else 0xFF007AFF).copy(alpha = 0.96f)
+    tone == "danger" -> Color(if (dark) 0xFFFF453A else 0xFFFF3B30).copy(alpha = 0.96f)
+    else -> Color.Transparent
+  }
+  val fallback = when {
+    isText -> Color.Transparent
+    tint.alpha > 0.01f -> tint.copy(alpha = if (enabled) 0.92f else 0.45f)
+    else -> (if (dark) Color(0xFF1C202B) else Color.White).copy(alpha = if (enabled) 0.88f else 0.45f)
   }
   val foreground = when {
     customContent != 0 -> Color(customContent)
-    tone == "primary" -> if (dark) Color.Black else Color.White
+    tone == "primary" -> Color.White
     tone == "danger" -> Color.White
-    tone == "text" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
+    tone == "text" -> Color(if (dark) 0xFF4DA6FF else 0xFF007AFF)
     else -> if (dark) Color.White else Color.Black
   }
   val widthModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier
@@ -2023,13 +2040,15 @@ private fun GlassButtonComposable(
       }
       ComposeGlassSurface(
         nativeChannel = GlassBackdropChannel.CONTENT,
+        dark = dark,
+        glassMode = QuartzCoreGlassMode.REGULAR,
         shape = CircleShape,
-        tint = tint.copy(alpha = tint.alpha * (1f - lift * 0.25f) * if (enabled) 1f else 0.45f),
-        fallback = tint.copy(alpha = if (enabled) 0.92f else 0.45f),
-        rim = Color.White.copy(alpha = if (dark) 0.20f else 0.65f),
+        tint = tint.copy(alpha = tint.alpha * if (enabled) 1f else 0.45f),
+        fallback = fallback,
+        rim = Color.Transparent,
         blurRadius = 6.dp,
         refraction = 0.35f + lift * 0.30f,
-        elevation = if (enabled) 3.dp else 0.dp,
+        elevation = if (enabled) 4.dp else 0.dp,
         isMoving = isMoving,
         modifier = surfaceModifier,
       ) {}
@@ -2109,8 +2128,24 @@ private fun GlassFabComposable(
     },
     label = "fab_lift",
   )
-  val fill = if (accentColor != 0) Color(accentColor) else Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
-  val fg = if (contentColor != 0) Color(contentColor) else Color.White
+  val hasAccent = accentColor != 0
+  val fill = if (hasAccent) Color(accentColor) else Color.Transparent
+  val fabFallback = if (hasAccent) {
+    Color(accentColor)
+  } else if (dark) {
+    Color(0xFF141822).copy(alpha = 0.88f)
+  } else {
+    Color.White.copy(alpha = 0.92f)
+  }
+  val fg = if (contentColor != 0) {
+    Color(contentColor)
+  } else if (hasAccent) {
+    Color.White
+  } else if (dark) {
+    Color.White
+  } else {
+    Color(0xFF111114)
+  }
   val isMoving = lift > 0.005f && lift < 0.995f
 
   Box(
@@ -2147,29 +2182,31 @@ private fun GlassFabComposable(
     }
     ComposeGlassSurface(
       nativeChannel = GlassBackdropChannel.CONTENT,
+      dark = dark,
+      glassMode = QuartzCoreGlassMode.REGULAR,
       shape = CircleShape,
-      tint = fill.copy(alpha = 0.86f - lift * 0.22f),
-      fallback = fill,
-      rim = Color.White.copy(alpha = if (dark) 0.34f else 0.72f),
+      tint = if (hasAccent) fill.copy(alpha = 0.94f) else Color.Transparent,
+      fallback = fabFallback,
+      rim = Color.Transparent,
       blurRadius = 4.dp,
       refraction = 0.45f + lift * 0.30f,
-      elevation = if (dark) 4.dp else 8.dp,
+      elevation = if (dark) 6.dp else 8.dp,
       tuningGroup = GlassSurfaceGroup.NAVIGATION,
       isMoving = isMoving,
       modifier = surfaceModifier,
     ) {
-      Row(
-        modifier = Modifier.padding(horizontal = if (expanded) 18.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Icon(
-          painter = painterResource(R.drawable.t3_new_thread),
-          contentDescription = label,
-          tint = fg,
-          modifier = Modifier.size(24.dp),
-        )
-        if (expanded) {
+      if (expanded) {
+        Row(
+          modifier = Modifier.padding(horizontal = 18.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.t3_new_thread),
+            contentDescription = label,
+            tint = fg,
+            modifier = Modifier.size(20.dp),
+          )
           Text(
             text = label,
             color = fg,
@@ -2179,6 +2216,16 @@ private fun GlassFabComposable(
             overflow = TextOverflow.Ellipsis,
           )
         }
+      } else {
+        // Optically center Tabler's square-pen glyph whose visual bbox sits (+0.5, -0.5) in its 24x24 viewBox.
+        Icon(
+          painter = painterResource(R.drawable.t3_new_thread),
+          contentDescription = label,
+          tint = fg,
+          modifier = Modifier
+            .size(20.dp)
+            .offset(x = (-0.4).dp, y = 0.4.dp),
+        )
       }
     }
   }
