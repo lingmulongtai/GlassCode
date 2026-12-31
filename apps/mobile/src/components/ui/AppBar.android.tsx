@@ -220,21 +220,32 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       ? firstMenu
       : undefined;
   const headerMenus = singleFilterMenu ? [] : (props.menus ?? []);
-  const splitMenus = headerMenus.filter((menu) => menu.overflowOnly || menu.wideOnly);
-  const trailingMenus = headerMenus.filter((menu) => !menu.overflowOnly && !menu.wideOnly);
-  const splitMenuActions: AndroidHeaderAction[] = splitMenus.map((menu) => ({
-    accessibilityLabel: menu.title,
-    subtitle: menu.subtitle,
-    icon: menu.icon,
-    overflowOnly: menu.overflowOnly,
-    wideOnly: menu.wideOnly,
-    menu: {
-      title: menu.status ?? menu.title,
-      items: menuActionsFromAppBarItems(menu.items),
-      onSelect: (id) => selectMenuItem(menu.items, id),
-      inlineInOverflow: menu.inlineInOverflow,
-    },
-  }));
+  const isEllipsisMenu = (menu: (typeof headerMenus)[number]) => {
+    const icon = typeof menu.icon === "string" ? menu.icon : menu.icon.android;
+    return icon === "ellipsis" || icon === "more_vert";
+  };
+  const splitMenus = headerMenus.filter(
+    (menu) => menu.overflowOnly || menu.wideOnly || isEllipsisMenu(menu),
+  );
+  const trailingMenus = headerMenus.filter(
+    (menu) => !menu.overflowOnly && !menu.wideOnly && !isEllipsisMenu(menu),
+  );
+  const splitMenuActions: AndroidHeaderAction[] = splitMenus.map((menu) => {
+    const ellipsis = isEllipsisMenu(menu);
+    return {
+      accessibilityLabel: menu.title,
+      subtitle: menu.subtitle,
+      icon: menu.icon,
+      overflowOnly: menu.overflowOnly || ellipsis,
+      wideOnly: menu.wideOnly,
+      menu: {
+        title: menu.status ?? menu.title,
+        items: menuActionsFromAppBarItems(menu.items),
+        onSelect: (id) => selectMenuItem(menu.items, id),
+        inlineInOverflow: menu.inlineInOverflow ?? ellipsis,
+      },
+    };
+  });
   const actions: AndroidHeaderAction[] | undefined =
     baseActions.length > 0 || splitMenuActions.length > 0
       ? [...baseActions, ...splitMenuActions]

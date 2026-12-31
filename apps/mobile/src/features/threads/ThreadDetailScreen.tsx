@@ -5,7 +5,6 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
@@ -1092,7 +1091,6 @@ function ThreadDetailBody(
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
-  const openInspector = useOpenThreadInspector();
   const {
     session: voiceInputSession,
     pendingSendOwnerKey,
@@ -1118,13 +1116,6 @@ function ThreadDetailBody(
     devicePreviewCount > 0 && deviceFloatClosed && !embeddedDevicePreviewActive;
   const openDevicePreview = () => {
     Keyboard.dismiss();
-    if (
-      openInspector(
-        { environmentId: props.environmentId, threadId: props.selectedThread.id },
-        { type: "device", environmentId: props.environmentId, threadId: props.selectedThread.id },
-      )
-    )
-      return;
     deviceFloatStore.dispatch(deviceFloatThreadKey(props.environmentId, props.selectedThread.id), {
       type: "reopen",
     });

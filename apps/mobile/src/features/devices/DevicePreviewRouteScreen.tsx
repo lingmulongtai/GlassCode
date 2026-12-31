@@ -9,6 +9,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useAppForeground } from "../../lib/appState";
 import { deviceEnvironment } from "../../state/device";
@@ -64,12 +65,14 @@ export function DevicePreviewScreen({
   threadId,
   onClose,
   onMaximize,
+  onReturnToPip,
   initialDeviceKey,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly onClose: () => void;
   readonly onMaximize?: (deviceKey: string | null) => void;
+  readonly onReturnToPip?: () => void;
   readonly initialDeviceKey?: string;
 }) {
   const embedded = onMaximize !== undefined;
@@ -160,10 +163,19 @@ export function DevicePreviewScreen({
 
   if (embedded) {
     return (
-      <View className="flex-1" style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}>
+      <View className="flex-1 bg-screen android:bg-transparent">
         <AppBar
           title={title}
           actions={[
+            ...(onReturnToPip
+              ? [
+                  {
+                    accessibilityLabel: gt`Back to small window`,
+                    icon: "pip.enter" as const,
+                    onPress: onReturnToPip,
+                  },
+                ]
+              : []),
             {
               accessibilityLabel: deviceFrame.enabled
                 ? gt`Hide device frame`
@@ -176,28 +188,40 @@ export function DevicePreviewScreen({
               accessibilityLabel: gt({ context: "device home button" })`Home`,
               icon: "house",
               disabled: !inputConnected,
+              wideOnly: true,
               onPress: () => streamRef.current?.home(),
             },
             {
               accessibilityLabel: gt`Maximize device`,
               icon: "arrow.up.left.and.arrow.down.right",
+              wideOnly: true,
               onPress: () => onMaximize(preview?.key ?? null),
             },
           ]}
-          menus={[{ title: gt`Device options`, icon: "ellipsis", items: menuItems }]}
+          menus={[
+            {
+              title: gt`Device options`,
+              icon: "ellipsis",
+              overflowOnly: true,
+              inlineInOverflow: true,
+              items: menuItems,
+            },
+          ]}
         />
-        <View style={{ height: barOverlap }} />
-        <View
-          className="flex-1"
-          onLayout={(event) => {
-            const { width, height } = event.nativeEvent.layout;
-            if (width !== viewportSize.width || height !== viewportSize.height) {
-              setViewportSize({ width, height });
-            }
-          }}
-        >
-          {streamContent}
-        </View>
+        <ScreenContent surface="canvas">
+          <View style={{ height: barOverlap }} />
+          <View
+            className="flex-1"
+            onLayout={(event) => {
+              const { width, height } = event.nativeEvent.layout;
+              if (width !== viewportSize.width || height !== viewportSize.height) {
+                setViewportSize({ width, height });
+              }
+            }}
+          >
+            {streamContent}
+          </View>
+        </ScreenContent>
       </View>
     );
   }

@@ -5,6 +5,7 @@ import { View } from "react-native";
 
 import { LocalPreviewScreen } from "../browser/LocalPreviewRouteScreen";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
+import { deviceFloatStore, deviceFloatThreadKey } from "../devices/deviceFloatState";
 import {
   WorkspaceContentWidthContext,
   WorkspaceSettledContentWidthContext,
@@ -84,6 +85,12 @@ export function ThreadInspectorPreview(props: {
             initialDeviceKey={target.deviceKey}
             onClose={props.onClose}
             onMaximize={maximizeDevice}
+            onReturnToPip={() => {
+              const envId = EnvironmentId.make(target.environmentId);
+              const tId = ThreadId.make(target.threadId);
+              props.onClose();
+              deviceFloatStore.dispatch(deviceFloatThreadKey(envId, tId), { type: "reopen" });
+            }}
           />
         ) : (
           <View className="flex-1 bg-screen android:bg-transparent">
