@@ -735,13 +735,20 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.BUTT
   }
+  private val innerBevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.BUTT
+  }
   private val clipPath = Path()
   private val rimPath = Path()
+  private val innerBevelPath = Path()
   private val boundsRect = RectF()
   private val rimRect = RectF()
+  private val innerBevelRect = RectF()
   private val rimArcRect = RectF()
   private val radii = FloatArray(8)
   private val rimRadii = FloatArray(8)
+  private val innerBevelRadii = FloatArray(8)
   private val rootWindowLocation = IntArray(2)
   private val rootScreenLocation = IntArray(2)
   private val windowScreenOrigin = IntArray(2)
@@ -826,6 +833,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedRimH: Float = -1f
   private var cachedRimColor: Int = 0
   private var cachedRimHasOpenEdge: Boolean = false
+  private var cachedInnerBevelH: Float = -1f
+  private var cachedInnerBevelAlpha: Int = -1
   private var lastConsumerBleedPx: Int = 32
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
@@ -1567,11 +1576,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         if (headerScrim) drawHeaderScrim(canvas, h, corners)
       }
       val rimAlpha =
-        if (drewCached) baseMaterial.rim else (baseMaterial.rim + baseMaterial.shine * 0.35f).coerceIn(0f, 1f)
+        if (drewCached) baseMaterial.rim else resolveGlassFallbackRimAlpha(baseMaterial)
       drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, rimAlpha))
       return
     }
 
+    val materializeLiveBackdrop = shouldMaterializeGlassAlpha(nested, backdropChannel)
     val accumulatedAlpha = computeViewToWindowMatrix(
       this,
       drawMatrix,
@@ -1580,9 +1590,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
     val transformKey = GlassTransformKey.fromMatrixValues(drawMatrixValues)
     val windowBounds = computeTransformedWindowBounds(drawMatrixValues, w, h)
-    val quantizedAlpha = quantizeGlassAlpha(accumulatedAlpha)
-    val materializedAlpha = quantizedAlpha / GLASS_ALPHA_QUANTUM_STEPS.toFloat()
-    val material = materializeGlassMaterial(baseMaterial, materializedAlpha)
+    val quantizedAlpha =
+      if (materializeLiveBackdrop) quantizeGlassAlpha(accumulatedAlpha) else GLASS_ALPHA_QUANTUM_STEPS
+    val material = resolveGlassSurfaceMaterial(
+      baseMaterial = baseMaterial,
+      accumulatedAlpha = accumulatedAlpha,
+      nested = nested,
+      backdropChannel = backdropChannel,
+    )
 
     lastDrawnTransformKey = transformKey
     lastDrawnWindowBounds = windowBounds
@@ -1598,9 +1613,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
 
     val effectiveTint = withAlpha(tintColor, material.tint)
+    // Fallback fills are already composited with ancestor alpha by HWUI; never scale by
+    // materializedAlpha or nested views opening from alpha 0 record an empty DisplayList.
     val effectiveFallback = withAlpha(
       fallbackColor,
-      resolveGlassFallbackAlpha(Color.alpha(fallbackColor) / 255f, materializedAlpha),
+      resolveGlassFallbackAlpha(Color.alpha(fallbackColor) / 255f, 1f),
     )
 
     val liveBackdropResult = drawLiveBackdropIfAvailable(
@@ -1628,7 +1645,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
 
     val effectiveRimAlpha =
-      if (drewLiveBackdrop) material.rim else (material.rim + material.shine * 0.35f).coerceIn(0f, 1f)
+      if (drewLiveBackdrop) material.rim else resolveGlassFallbackRimAlpha(baseMaterial)
     drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, effectiveRimAlpha))
   }
 
@@ -2249,7 +2266,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun drawSpecularRim(canvas: Canvas, w: Float, h: Float, density: Float, rim: Int) {
-    if (Color.alpha(rim) <= 0) return
+    val rimAlphaInt = Color.alpha(rim)
+    if (rimAlphaInt <= 0) return
+    val baseAlpha = rimAlphaInt / 255f
     val strokeWidth = 1.0f * density
     rimPaint.strokeWidth = strokeWidth
     val hasOpenEdge = openLeftEdge || openRightEdge
@@ -2264,80 +2283,139 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       cachedRimH = h
       cachedRimColor = rim
       cachedRimHasOpenEdge = hasOpenEdge
-      val baseAlpha = Color.alpha(rim) / 255f
       // Vertical gradient keeps top/bottom rim alpha identical across flush split pane headers.
       val gradientEndX = if (hasOpenEdge) 0f else w
+      val topHighlight = blendRgb(rim, Color.WHITE, 0.28f)
+      val warmBounce = blendRgb(rim, WARM_RIM_BOUNCE, 0.14f)
       rimPaint.shader = LinearGradient(
         0f,
         0f,
         gradientEndX,
         h,
         intArrayOf(
-          withAlpha(rim, baseAlpha),
+          withAlpha(topHighlight, (baseAlpha * 1.08f).coerceIn(0f, 1f)),
+          withAlpha(rim, baseAlpha * 0.54f),
+          withAlpha(rim, baseAlpha * 0.30f),
           withAlpha(rim, baseAlpha * 0.58f),
-          withAlpha(rim, baseAlpha * 0.48f),
-          withAlpha(rim, baseAlpha * 0.82f),
+          withAlpha(warmBounce, (baseAlpha * 0.86f).coerceIn(0f, 1f)),
         ),
         RIM_STOPS,
         Shader.TileMode.CLAMP,
       )
     }
-    val halfStroke = strokeWidth * 0.5f
-    val left = halfStroke
-    val top = halfStroke
-    val right = (w - halfStroke).coerceAtLeast(halfStroke)
-    val bottom = (h - halfStroke).coerceAtLeast(halfStroke)
-    rimRect.set(left, top, right, bottom)
-    for (i in rimRadii.indices) {
-      rimRadii[i] = (radii[i] - halfStroke).coerceAtLeast(0f)
+    buildRimPath(
+      path = rimPath,
+      rect = rimRect,
+      outRadii = rimRadii,
+      w = w,
+      h = h,
+      inset = strokeWidth * 0.5f,
+      hasOpenEdge = hasOpenEdge,
+    )
+    canvas.drawPath(rimPath, rimPaint)
+
+    if (shouldDrawGlassInnerBevel(w, h, density, baseAlpha)) {
+      val innerStrokeWidth = 0.75f * density
+      innerBevelPaint.strokeWidth = innerStrokeWidth
+      if (
+        innerBevelPaint.shader == null ||
+        cachedInnerBevelH != h ||
+        cachedInnerBevelAlpha != rimAlphaInt
+      ) {
+        cachedInnerBevelH = h
+        cachedInnerBevelAlpha = rimAlphaInt
+        val intensity = (baseAlpha * 2.2f).coerceIn(0f, 1f)
+        innerBevelPaint.shader = LinearGradient(
+          0f,
+          0f,
+          0f,
+          h,
+          intArrayOf(
+            withAlpha(Color.WHITE, (0.14f * intensity).coerceIn(0f, 0.18f)),
+            Color.TRANSPARENT,
+            Color.TRANSPARENT,
+            withAlpha(Color.BLACK, (0.22f * intensity).coerceIn(0f, 0.24f)),
+          ),
+          INNER_BEVEL_STOPS,
+          Shader.TileMode.CLAMP,
+        )
+      }
+      buildRimPath(
+        path = innerBevelPath,
+        rect = innerBevelRect,
+        outRadii = innerBevelRadii,
+        w = w,
+        h = h,
+        inset = strokeWidth + innerStrokeWidth * 0.5f,
+        hasOpenEdge = hasOpenEdge,
+      )
+      canvas.drawPath(innerBevelPath, innerBevelPaint)
     }
-    rimPath.reset()
+  }
+
+  private fun buildRimPath(
+    path: Path,
+    rect: RectF,
+    outRadii: FloatArray,
+    w: Float,
+    h: Float,
+    inset: Float,
+    hasOpenEdge: Boolean,
+  ) {
+    val left = inset
+    val top = inset
+    val right = (w - inset).coerceAtLeast(inset)
+    val bottom = (h - inset).coerceAtLeast(inset)
+    rect.set(left, top, right, bottom)
+    for (i in outRadii.indices) {
+      outRadii[i] = (radii[i] - inset).coerceAtLeast(0f)
+    }
+    path.reset()
     if (!hasOpenEdge) {
-      rimPath.addRoundRect(rimRect, rimRadii, Path.Direction.CW)
-    } else {
-      val maxCorner = minOf((right - left) * 0.5f, (bottom - top) * 0.5f).coerceAtLeast(0f)
-      val tl = if (openLeftEdge) 0f else rimRadii[0].coerceAtMost(maxCorner)
-      val tr = if (openRightEdge) 0f else rimRadii[2].coerceAtMost(maxCorner)
-      val br = if (openRightEdge) 0f else rimRadii[4].coerceAtMost(maxCorner)
-      val bl = if (openLeftEdge) 0f else rimRadii[6].coerceAtMost(maxCorner)
-      when {
-        openLeftEdge && openRightEdge -> {
-          rimPath.moveTo(0f, top)
-          rimPath.lineTo(w, top)
-          rimPath.moveTo(0f, bottom)
-          rimPath.lineTo(w, bottom)
+      path.addRoundRect(rect, outRadii, Path.Direction.CW)
+      return
+    }
+    val maxCorner = minOf((right - left) * 0.5f, (bottom - top) * 0.5f).coerceAtLeast(0f)
+    val tl = if (openLeftEdge) 0f else outRadii[0].coerceAtMost(maxCorner)
+    val tr = if (openRightEdge) 0f else outRadii[2].coerceAtMost(maxCorner)
+    val br = if (openRightEdge) 0f else outRadii[4].coerceAtMost(maxCorner)
+    val bl = if (openLeftEdge) 0f else outRadii[6].coerceAtMost(maxCorner)
+    when {
+      openLeftEdge && openRightEdge -> {
+        path.moveTo(0f, top)
+        path.lineTo(w, top)
+        path.moveTo(0f, bottom)
+        path.lineTo(w, bottom)
+      }
+      openLeftEdge -> {
+        path.moveTo(0f, top)
+        path.lineTo(right - tr, top)
+        if (tr > 0f) {
+          rimArcRect.set(right - 2f * tr, top, right, top + 2f * tr)
+          path.arcTo(rimArcRect, -90f, 90f, false)
         }
-        openLeftEdge -> {
-          rimPath.moveTo(0f, top)
-          rimPath.lineTo(right - tr, top)
-          if (tr > 0f) {
-            rimArcRect.set(right - 2f * tr, top, right, top + 2f * tr)
-            rimPath.arcTo(rimArcRect, -90f, 90f, false)
-          }
-          rimPath.lineTo(right, bottom - br)
-          if (br > 0f) {
-            rimArcRect.set(right - 2f * br, bottom - 2f * br, right, bottom)
-            rimPath.arcTo(rimArcRect, 0f, 90f, false)
-          }
-          rimPath.lineTo(0f, bottom)
+        path.lineTo(right, bottom - br)
+        if (br > 0f) {
+          rimArcRect.set(right - 2f * br, bottom - 2f * br, right, bottom)
+          path.arcTo(rimArcRect, 0f, 90f, false)
         }
-        else -> {
-          rimPath.moveTo(w, bottom)
-          rimPath.lineTo(left + bl, bottom)
-          if (bl > 0f) {
-            rimArcRect.set(left, bottom - 2f * bl, left + 2f * bl, bottom)
-            rimPath.arcTo(rimArcRect, 90f, 90f, false)
-          }
-          rimPath.lineTo(left, top + tl)
-          if (tl > 0f) {
-            rimArcRect.set(left, top, left + 2f * tl, top + 2f * tl)
-            rimPath.arcTo(rimArcRect, 180f, 90f, false)
-          }
-          rimPath.lineTo(w, top)
+        path.lineTo(0f, bottom)
+      }
+      else -> {
+        path.moveTo(w, bottom)
+        path.lineTo(left + bl, bottom)
+        if (bl > 0f) {
+          rimArcRect.set(left, bottom - 2f * bl, left + 2f * bl, bottom)
+          path.arcTo(rimArcRect, 90f, 90f, false)
         }
+        path.lineTo(left, top + tl)
+        if (tl > 0f) {
+          rimArcRect.set(left, top, left + 2f * tl, top + 2f * tl)
+          path.arcTo(rimArcRect, 180f, 90f, false)
+        }
+        path.lineTo(w, top)
       }
     }
-    canvas.drawPath(rimPath, rimPaint)
   }
 
   private fun updateClipPath(w: Float, h: Float, tl: Float, tr: Float, br: Float, bl: Float) {
@@ -2396,6 +2474,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
     val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
     val AMBIENT_STOPS = floatArrayOf(0f, 0.5f, 1f)
-    val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
+    val RIM_STOPS = floatArrayOf(0f, 0.30f, 0.56f, 0.82f, 1f)
+    val INNER_BEVEL_STOPS = floatArrayOf(0f, 0.38f, 0.66f, 1f)
+    val WARM_RIM_BOUNCE = Color.rgb(255, 244, 230)
   }
 }

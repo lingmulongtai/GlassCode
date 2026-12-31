@@ -7,8 +7,46 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
-/** Native Android 13+ AGSL backdrop lens ported from CodexBar-android / LiquidGlass-Android-Kit. */
+internal fun clampGlassLensBend(bend: Float): Float =
+  if (bend.isFinite()) bend.coerceIn(0f, 1.8f) else 0f
+
+internal fun clampGlassLensReach(reach: Float): Float =
+  if (reach.isFinite()) reach.coerceIn(0.35f, 1.65f) else 1f
+
+/** Circular bevel displacement curve matching Kyant0/AndroidLiquidGlass. */
+internal fun glassCircleMap(x: Float): Float {
+  if (!x.isFinite()) return 0f
+  val c = x.coerceIn(0f, 1f)
+  return 1f - sqrt(max(0f, 1f - c * c))
+}
+
+internal fun resolveGlassRefractionHeightPx(
+  halfWidth: Float,
+  halfHeight: Float,
+  density: Float,
+  reach: Float,
+): Float {
+  if (!halfWidth.isFinite() || !halfHeight.isFinite() || !density.isFinite()) return 1f
+  val minHalf = max(min(halfWidth, halfHeight), 1f)
+  val safeDensity = max(density, 0.5f)
+  val baseHeight = (minHalf * 0.52f).coerceIn(8f * safeDensity, 24f * safeDensity)
+  return min(minHalf, baseHeight * clampGlassLensReach(reach)).coerceAtLeast(1f)
+}
+
+internal fun resolveGlassRefractionAmountPx(
+  refractionHeightPx: Float,
+  bend: Float,
+): Float {
+  if (!refractionHeightPx.isFinite() || refractionHeightPx <= 0f) return 0f
+  val clampedBend = clampGlassLensBend(bend)
+  return -min(refractionHeightPx * 0.88f, refractionHeightPx * clampedBend * 0.68f)
+}
+
+/** Native Android 13+ AGSL backdrop lens inspired by Kyant0/AndroidLiquidGlass. */
 @RequiresApi(33)
 class GlassLens {
   private val fallbackShader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
@@ -64,7 +102,12 @@ class GlassLens {
         null
       }
     if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
-    val clampedReach = reach.coerceIn(0.25f, 6f)
+    val clampedBend = clampGlassLensBend(bend)
+    val clampedReach = clampGlassLensReach(reach)
+    val clampedDispersion = if (dispersion.isFinite()) dispersion.coerceIn(0f, 1f) else 0f
+    val clampedRimShine = if (rimShine.isFinite()) rimShine.coerceIn(0f, 1f) else 0f
+    val clampedSaturation = if (saturation.isFinite()) saturation.coerceIn(0f, 2f) else 1f
+    val safeDensity = if (density.isFinite()) density.coerceAtLeast(0.5f) else 1f
     val parameters = Parameters(
       width = width,
       height = height,
@@ -73,11 +116,11 @@ class GlassLens {
       bottomRight = bottomRight,
       bottomLeft = bottomLeft,
       blur = blur,
-      bend = bend,
-      dispersion = dispersion,
-      rimShine = rimShine,
-      saturation = saturation,
-      density = density,
+      bend = clampedBend,
+      dispersion = clampedDispersion,
+      rimShine = clampedRimShine,
+      saturation = clampedSaturation,
+      density = safeDensity,
       nodeHeight = nodeHeight,
       coordOffsetY = coordOffsetY,
       reach = clampedReach,
@@ -88,12 +131,12 @@ class GlassLens {
       activeShader.setFloatUniform("nodeSize", width, nodeHeight)
       activeShader.setFloatUniform("coordOffsetY", coordOffsetY)
       activeShader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
-      // CodexBar-android applies reach as a bend multiplier.
-      activeShader.setFloatUniform("bend", bend * clampedReach)
-      activeShader.setFloatUniform("dispersion", dispersion)
-      activeShader.setFloatUniform("rimShine", rimShine)
-      activeShader.setFloatUniform("saturation", saturation)
-      activeShader.setFloatUniform("density", density)
+      activeShader.setFloatUniform("bend", clampedBend)
+      activeShader.setFloatUniform("reach", clampedReach)
+      activeShader.setFloatUniform("dispersion", clampedDispersion)
+      activeShader.setFloatUniform("rimShine", clampedRimShine)
+      activeShader.setFloatUniform("saturation", clampedSaturation)
+      activeShader.setFloatUniform("density", safeDensity)
       val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
       if (blur > 0f) {
         RenderEffect.createChainEffect(
@@ -149,7 +192,7 @@ class GlassLens {
     return cachedComposeEffect ?: effect.asComposeRenderEffect().also { cachedComposeEffect = it }
   }
 
-  private companion object {
+  internal companion object {
     private var uiThreadShaderAttempted = false
     private var uiThreadShader: RuntimeShader? = null
 
@@ -175,50 +218,112 @@ class GlassLens {
       uniform float coordOffsetY;
       uniform float4 corners;
       uniform float bend;
+      uniform float reach;
       uniform float dispersion;
       uniform float rimShine;
       uniform float saturation;
       uniform float density;
 
       float2 bounded(float2 p) {
-          return clamp(p, float2(0.5), nodeSize - float2(0.5));
+          return clamp(p, float2(0.5), max(float2(0.5), nodeSize - float2(0.5)));
+      }
+
+      float circleMap(float x) {
+          float c = clamp(x, 0.0, 1.0);
+          return 1.0 - sqrt(max(0.0, 1.0 - c * c));
+      }
+
+      float sdRoundedRect(float2 p, float2 halfSize, float r) {
+          float2 q = abs(p) - halfSize + float2(r);
+          return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      float2 gradSdRoundedRect(float2 p, float2 halfSize, float r) {
+          float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+          float2 q = abs(p) - halfSize + float2(r);
+          if (q.x >= 0.0 || q.y >= 0.0) {
+              float2 posQ = max(q, float2(0.0));
+              float len = length(posQ);
+              if (len > 0.0001) {
+                  return (posQ / len) * s;
+              }
+          }
+          return q.x > q.y ? float2(s.x, 0.0) : float2(0.0, s.y);
       }
 
       half4 main(float2 coord) {
           float2 halfSize = panelSize * 0.5;
+          float minHalf = max(min(halfSize.x, halfSize.y), 1.0);
+          float safeDensity = max(density, 0.5);
           float2 p = float2(coord.x, coord.y + coordOffsetY) - halfSize;
+
           float corner = p.y < 0.0 ? (p.x < 0.0 ? corners.x : corners.y)
               : (p.x < 0.0 ? corners.w : corners.z);
-          float r = min(corner, min(halfSize.x, halfSize.y));
-          float2 q = abs(p) - halfSize + r;
-          float distance = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
-          // Round the normal's corner to at least the refraction band, or the horizontal/vertical
-          // switch at q.x == q.y shows as a 45-degree crease running in from each corner.
-          float2 qn = abs(p) - halfSize + max(r, band);
-          float2 normal;
-          if (qn.x > 0.0 && qn.y > 0.0) {
-              normal = normalize(qn) * sign(p);
-          } else {
-              normal = qn.x > qn.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
-          }
-          float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
-          float2 shift = -normal * edge * edge * band * bend;
+          float r = clamp(corner, 0.0, minHalf);
+          float sd = sdRoundedRect(p, halfSize, r);
+
+          float baseHeight = clamp(minHalf * 0.52, 8.0 * safeDensity, 24.0 * safeDensity);
+          float refractionHeight = max(1.0, min(minHalf, baseHeight * clamp(reach, 0.35, 1.65)));
+          float refractionAmount = -min(
+              refractionHeight * 0.88,
+              refractionHeight * clamp(bend, 0.0, 1.8) * 0.68
+          );
+
+          // Smooth corner normal blended with subtle 3D convex depth eliminates 45-degree creases.
+          float gradRadius = min(max(r * 1.5, refractionHeight * 0.85), minHalf);
+          float2 grad = gradSdRoundedRect(p, halfSize, gradRadius);
+          float2 depthEffect = 0.16 * normalize(p + float2(0.0001));
+          float2 normal = normalize(grad + depthEffect);
+
+          float edge = clamp(1.0 - max(0.0, -sd) / refractionHeight, 0.0, 1.0);
+          float d = circleMap(edge) * refractionAmount;
+          float2 shift = normal * d;
+
           half4 middle = backdrop.eval(bounded(coord + shift));
-          half3 colour;
-          if (edge <= 0.0005 || dispersion <= 0.001) {
-              colour = middle.rgb;
-          } else {
-              half red = backdrop.eval(bounded(coord + shift * (1.0 + 0.1 * dispersion))).r;
-              half blue = backdrop.eval(bounded(coord + shift * (1.0 - 0.1 * dispersion))).b;
-              colour = half3(red, middle.g, blue);
+          half alpha = middle.a;
+          half3 colour = middle.rgb;
+
+          float chromaticStrength = clamp(dispersion, 0.0, 1.0) * 0.22;
+          float cornerWeight = 0.28 + 0.72 * abs(p.x * p.y) / max(halfSize.x * halfSize.y, 1.0);
+          float2 dispShift = shift * (chromaticStrength * cornerWeight);
+
+          // 7-band prismatic spectral dispersion active only inside the curved bevel zone.
+          if (edge > 0.001 && dispersion > 0.001 && dot(dispShift, dispShift) > 0.0025) {
+              half3 sRed = backdrop.eval(bounded(coord + shift + dispShift)).rgb;
+              half3 sOrange = backdrop.eval(bounded(coord + shift + dispShift * 0.6667)).rgb;
+              half3 sYellow = backdrop.eval(bounded(coord + shift + dispShift * 0.3333)).rgb;
+              half3 sCyan = backdrop.eval(bounded(coord + shift - dispShift * 0.3333)).rgb;
+              half3 sBlue = backdrop.eval(bounded(coord + shift - dispShift * 0.6667)).rgb;
+              half3 sViolet = backdrop.eval(bounded(coord + shift - dispShift)).rgb;
+
+              half cR = sRed.r * half(0.46) + sOrange.r * half(0.30)
+                  + sYellow.r * half(0.18) + sViolet.r * half(0.06);
+              half cG = sOrange.g * half(0.10) + sYellow.g * half(0.24)
+                  + middle.g * half(0.32) + sCyan.g * half(0.24) + sBlue.g * half(0.10);
+              half cB = sCyan.b * half(0.24) + sBlue.b * half(0.46) + sViolet.b * half(0.30);
+              colour = half3(cR, cG, cB);
           }
+
+          // Optical vibrancy around Rec.709 luminance + gentle premultiplied-safe clarity lift.
           half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
-          colour = mix(half3(luminance), colour, half(saturation));
-          float nd = dot(normal, float2(-0.70710678, -0.70710678));
-          float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance))) * (nd * nd);
-          colour = mix(colour, half3(middle.a), half(gleam * rimShine));
-          return half4(clamp(colour, half3(0.0), half3(middle.a)), middle.a);
+          float clampedSat = clamp(saturation, 0.0, 2.0);
+          colour = mix(half3(luminance), colour, half(clampedSat));
+          half clarityBoost = half(clamp((clampedSat - 1.0) * 0.12, 0.0, 0.08));
+          half3 midPoint = half3(0.5 * alpha);
+          half3 contrasted = clamp((colour - midPoint) * (half(1.0) + clarityBoost) + midPoint, half3(0.0), half3(alpha));
+          colour = mix(colour, contrasted, half(0.45));
+
+          // 45-degree directional Fresnel rim specular + soft ambient inner rim reflection.
+          float nd = dot(grad, float2(-0.70710678, -0.70710678));
+          float absNd = abs(nd);
+          float fresnel = pow(max(absNd, 0.0001), 2.2) * (nd >= 0.0 ? 1.0 : 0.74);
+          float rimWidth = max(1.0, 1.8 * safeDensity);
+          float outerRim = 1.0 - smoothstep(0.0, rimWidth, abs(sd));
+          float ambientRim = (1.0 - smoothstep(0.0, rimWidth * 2.4, max(0.0, -sd))) * 0.22;
+          float gleam = (outerRim * fresnel + ambientRim * (0.35 + 0.65 * absNd)) * clamp(rimShine, 0.0, 1.0);
+          colour = mix(colour, half3(alpha), half(clamp(gleam, 0.0, 0.85)));
+
+          return half4(clamp(colour, half3(0.0), half3(alpha)), alpha);
       }
     """
   }

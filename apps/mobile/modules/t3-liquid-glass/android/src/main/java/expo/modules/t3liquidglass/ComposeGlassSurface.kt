@@ -21,10 +21,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -270,6 +274,9 @@ internal class ComposeSurfaceDrawCache {
   private var rimHeight = -1f
   private var rimColor = Color.Unspecified
   private var rimBrush: Brush? = null
+  private var innerBevelHeight = -1f
+  private var innerBevelAlphaQuantized = -1
+  private var innerBevelBrush: Brush? = null
   private var hasAssignedRenderEffect = false
   private var lastRenderEffect: androidx.compose.ui.graphics.RenderEffect? = null
   private var hasRecordedBlurLayer = false
@@ -327,11 +334,16 @@ internal class ComposeSurfaceDrawCache {
     if (existing != null && rimWidth == width && rimHeight == height && rimColor == color) {
       return existing
     }
+    val topHighlight = lerp(color, Color.White, 0.24f)
+      .copy(alpha = (color.alpha * 1.08f).coerceIn(0f, 1f))
+    val warmBounce = lerp(color, WARM_COMPOSE_RIM_BOUNCE, 0.14f)
+      .copy(alpha = (color.alpha * 0.86f).coerceIn(0f, 1f))
     return Brush.linearGradient(
-      0f to color,
-      0.36f to color.copy(alpha = color.alpha * 0.58f),
-      0.64f to color.copy(alpha = color.alpha * 0.48f),
-      1f to color.copy(alpha = color.alpha * 0.82f),
+      0f to topHighlight,
+      0.30f to color.copy(alpha = color.alpha * 0.54f),
+      0.56f to color.copy(alpha = color.alpha * 0.30f),
+      0.82f to color.copy(alpha = color.alpha * 0.58f),
+      1f to warmBounce,
       start = Offset.Zero,
       end = Offset(width, height),
     ).also {
@@ -340,6 +352,31 @@ internal class ComposeSurfaceDrawCache {
       rimColor = color
       rimBrush = it
     }
+  }
+
+  fun innerBevelBrush(height: Float, rimAlpha: Float): Brush {
+    val alphaQuantized = (rimAlpha.coerceIn(0f, 1f) * 255f).roundToInt()
+    val existing = innerBevelBrush
+    if (existing != null && innerBevelHeight == height && innerBevelAlphaQuantized == alphaQuantized) {
+      return existing
+    }
+    val intensity = (rimAlpha.coerceIn(0f, 1f) * 2.2f).coerceIn(0f, 1f)
+    return Brush.verticalGradient(
+      0f to Color.White.copy(alpha = (0.14f * intensity).coerceIn(0f, 0.18f)),
+      0.38f to Color.Transparent,
+      0.66f to Color.Transparent,
+      1f to Color.Black.copy(alpha = (0.22f * intensity).coerceIn(0f, 0.24f)),
+      startY = 0f,
+      endY = height,
+    ).also {
+      innerBevelHeight = height
+      innerBevelAlphaQuantized = alphaQuantized
+      innerBevelBrush = it
+    }
+  }
+
+  private companion object {
+    val WARM_COMPOSE_RIM_BOUNCE = Color(0xFFFFF4E6)
   }
 }
 
@@ -402,6 +439,7 @@ fun ComposeGlassSurface(
   val drawRootScreenLoc = remember { IntArray(2) }
   val drawWindowScreenOrigin = remember { IntArray(2) }
   val outlinePath = remember { Path() }
+  val innerOutlinePath = remember { Path() }
   val hostView = LocalView.current
   val hostVisible = LocalGlassHostVisible.current
   val contentConsumerHolder = remember { ComposeContentConsumerHolder() }
@@ -839,11 +877,25 @@ fun ComposeGlassSurface(
         if (!drewBackdrop) {
           drawPath(outlinePath, effectiveFallback)
         }
-        drawPath(
-          path = outlinePath,
-          brush = drawCache.rimBrush(size.width, size.height, effectiveRim),
-          style = Stroke(width = 0.8.dp.toPx()),
-        )
+        if (effectiveRim.alpha > 0.001f) {
+          val outerStrokePx = 1.0.dp.toPx()
+          drawPath(
+            path = outlinePath,
+            brush = drawCache.rimBrush(size.width, size.height, effectiveRim),
+            style = Stroke(width = outerStrokePx),
+          )
+          if (shouldDrawGlassInnerBevel(size.width, size.height, density, effectiveRim.alpha)) {
+            val innerStrokePx = 0.75.dp.toPx()
+            val insetPx = outerStrokePx * 0.5f + innerStrokePx * 0.5f
+            if (buildInsetComposeOutlinePath(outline, insetPx, innerOutlinePath)) {
+              drawPath(
+                path = innerOutlinePath,
+                brush = drawCache.innerBevelBrush(size.height, effectiveRim.alpha),
+                style = Stroke(width = innerStrokePx),
+              )
+            }
+          }
+        }
       },
     contentAlignment = contentAlignment,
     content = content,
@@ -1246,17 +1298,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
 
     val lensBlur = if (usedPreBlurredWallpaper) 0f else radius
     val rounded = (outline as? Outline.Rounded)?.roundRect
-    val uniformCorners = rounded == null || (
-      rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
-        rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
-        rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
-      )
     val nextRenderEffect = if (
       lens != null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      material.bend > 0.001f &&
-      outline !is Outline.Generic &&
-      uniformCorners
+      shouldUseAgslLens(material) &&
+      outline !is Outline.Generic
     ) {
       lens.composeEffect(
         width = size.width,
@@ -1286,4 +1332,55 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     }
     true
   }.getOrDefault(false)
+}
+
+private fun buildInsetComposeOutlinePath(
+  outline: Outline,
+  inset: Float,
+  outPath: Path,
+): Boolean {
+  outPath.reset()
+  return when (outline) {
+    is Outline.Rectangle -> {
+      val r = outline.rect
+      if (r.width <= inset * 2f || r.height <= inset * 2f) {
+        false
+      } else {
+        outPath.addRect(
+          Rect(
+            left = r.left + inset,
+            top = r.top + inset,
+            right = r.right - inset,
+            bottom = r.bottom - inset,
+          ),
+        )
+        true
+      }
+    }
+    is Outline.Rounded -> {
+      val rr = outline.roundRect
+      if (rr.width <= inset * 2f || rr.height <= inset * 2f) {
+        false
+      } else {
+        fun shrink(cr: CornerRadius) = CornerRadius(
+          x = (cr.x - inset).coerceAtLeast(0f),
+          y = (cr.y - inset).coerceAtLeast(0f),
+        )
+        outPath.addRoundRect(
+          RoundRect(
+            left = rr.left + inset,
+            top = rr.top + inset,
+            right = rr.right - inset,
+            bottom = rr.bottom - inset,
+            topLeftCornerRadius = shrink(rr.topLeftCornerRadius),
+            topRightCornerRadius = shrink(rr.topRightCornerRadius),
+            bottomRightCornerRadius = shrink(rr.bottomRightCornerRadius),
+            bottomLeftCornerRadius = shrink(rr.bottomLeftCornerRadius),
+          ),
+        )
+        true
+      }
+    }
+    is Outline.Generic -> false
+  }
 }

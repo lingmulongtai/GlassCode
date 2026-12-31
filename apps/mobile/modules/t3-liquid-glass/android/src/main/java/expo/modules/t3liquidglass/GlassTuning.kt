@@ -216,6 +216,47 @@ internal fun resolveGlassFallbackAlpha(
   return (safeFallback * safeMaterialized).coerceIn(0f, 1f)
 }
 
+/**
+ * Only non-nested surfaces sampling a live backdrop materialize optical parameters with ancestor
+ * View alpha; nested and `NONE`-channel surfaces have no `OnPreDrawListener` and rely on HWUI's
+ * ancestor alpha compositing so opening from opacity 0 never freezes an empty DisplayList.
+ */
+internal fun shouldMaterializeGlassAlpha(
+  nested: Boolean,
+  backdropChannel: GlassBackdropChannel,
+): Boolean = !nested && backdropChannel != GlassBackdropChannel.NONE
+
+internal fun resolveGlassSurfaceMaterial(
+  baseMaterial: GlassMaterial,
+  accumulatedAlpha: Float,
+  nested: Boolean,
+  backdropChannel: GlassBackdropChannel,
+): GlassMaterial {
+  if (!shouldMaterializeGlassAlpha(nested, backdropChannel)) return baseMaterial
+  val materializedAlpha = quantizeGlassAlpha(accumulatedAlpha) / GLASS_ALPHA_QUANTUM_STEPS.toFloat()
+  return materializeGlassMaterial(baseMaterial, materializedAlpha)
+}
+
+internal fun resolveGlassFallbackRimAlpha(baseMaterial: GlassMaterial): Float {
+  if (!baseMaterial.rim.isFinite() || baseMaterial.rim <= 0f) return 0f
+  val shine = if (baseMaterial.shine.isFinite()) baseMaterial.shine.coerceAtLeast(0f) else 0f
+  return (baseMaterial.rim + shine * 0.35f).coerceIn(0f, 1f)
+}
+
+internal fun shouldDrawGlassInnerBevel(
+  widthPx: Float,
+  heightPx: Float,
+  density: Float,
+  rimAlpha: Float,
+): Boolean {
+  if (!widthPx.isFinite() || !heightPx.isFinite() || !density.isFinite() || !rimAlpha.isFinite()) {
+    return false
+  }
+  if (density <= 0f || rimAlpha <= 0.01f) return false
+  val minDimensionPx = 24f * density
+  return widthPx >= minDimensionPx && heightPx >= minDimensionPx
+}
+
 internal fun shouldFillOpaqueContentBackdropBase(
   hasWallpaper: Boolean,
   hasContent: Boolean,

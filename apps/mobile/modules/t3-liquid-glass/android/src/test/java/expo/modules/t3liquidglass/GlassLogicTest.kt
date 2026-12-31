@@ -2575,4 +2575,136 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun nestedAndNoneChannelSurfacesPreserveFullFallbackMaterialAtZeroAncestorAlpha() {
+    val base = GlassMaterial(
+      frost = 10f,
+      bend = 0.32f,
+      dispersion = 0.4f,
+      rim = 0.44f,
+      shine = 0.28f,
+      saturation = 1.12f,
+      tint = 0.94f,
+      reach = 1f,
+    )
+
+    // Nested and NONE-channel glass views have no OnPreDrawListener and rely on HWUI ancestor
+    // alpha compositing: opening at ancestor alpha 0 must never zero out material or fallback rim.
+    assertFalse(shouldMaterializeGlassAlpha(nested = true, backdropChannel = GlassBackdropChannel.CONTENT))
+    assertFalse(shouldMaterializeGlassAlpha(nested = true, backdropChannel = GlassBackdropChannel.NONE))
+    assertFalse(shouldMaterializeGlassAlpha(nested = false, backdropChannel = GlassBackdropChannel.NONE))
+    assertTrue(shouldMaterializeGlassAlpha(nested = false, backdropChannel = GlassBackdropChannel.CONTENT))
+    assertTrue(shouldMaterializeGlassAlpha(nested = false, backdropChannel = GlassBackdropChannel.WALLPAPER))
+
+    assertEquals(
+      base,
+      resolveGlassSurfaceMaterial(
+        baseMaterial = base,
+        accumulatedAlpha = 0f,
+        nested = true,
+        backdropChannel = GlassBackdropChannel.NONE,
+      ),
+    )
+    assertEquals(
+      base,
+      resolveGlassSurfaceMaterial(
+        baseMaterial = base,
+        accumulatedAlpha = 0f,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.NONE,
+      ),
+    )
+
+    // Live non-nested surfaces still materialize smoothly from 0 -> 1.
+    val liveAtZero = resolveGlassSurfaceMaterial(
+      baseMaterial = base,
+      accumulatedAlpha = 0f,
+      nested = false,
+      backdropChannel = GlassBackdropChannel.CONTENT,
+    )
+    assertEquals(0f, liveAtZero.frost, 0.0001f)
+    assertEquals(0f, liveAtZero.bend, 0.0001f)
+    assertEquals(0f, liveAtZero.rim, 0.0001f)
+
+    // Fallback draws always preserve full caller fallback alpha and rim shine boost.
+    assertEquals(0.94f, resolveGlassFallbackAlpha(0.94f, 1f), 0.0001f)
+    assertEquals(0.538f, resolveGlassFallbackRimAlpha(base), 0.0001f)
+    assertEquals(0f, resolveGlassFallbackRimAlpha(base.copy(rim = 0f)), 0.0001f)
+  }
+
+  @Test
+  fun kyantLiquidGlassOpticalBoundsClampCleanlyAndAvoidFoldover() {
+    // circleMap boundary and monotonicity checks.
+    assertEquals(0f, glassCircleMap(0f), 0.0001f)
+    assertEquals(1f, glassCircleMap(1f), 0.0001f)
+    assertEquals(0f, glassCircleMap(-0.5f), 0.0001f)
+    assertEquals(1f, glassCircleMap(2f), 0.0001f)
+    assertEquals(0f, glassCircleMap(Float.NaN), 0.0001f)
+    assertTrue(glassCircleMap(0.5f) < glassCircleMap(0.8f))
+    assertTrue(glassCircleMap(0.8f) < glassCircleMap(0.95f))
+
+    // Refraction height stays physically bounded across tiny pills, buttons, wide headers, and tall cards.
+    val density = 3f
+    val tinyPillHeight = resolveGlassRefractionHeightPx(halfWidth = 40f, halfHeight = 18f, density = density, reach = 1.65f)
+    assertTrue(tinyPillHeight in 1f..18f)
+
+    val buttonHeight = resolveGlassRefractionHeightPx(halfWidth = 180f, halfHeight = 69f, density = density, reach = 1f)
+    assertEquals(69f * 0.52f, buttonHeight, 0.01f)
+
+    val tallCardHeight = resolveGlassRefractionHeightPx(halfWidth = 500f, halfHeight = 400f, density = density, reach = 1f)
+    assertEquals(24f * density, tallCardHeight, 0.01f)
+
+    // Extreme reach clamps cleanly into [0.35, 1.65].
+    assertEquals(0.35f, clampGlassLensReach(0.05f), 0.0001f)
+    assertEquals(1.65f, clampGlassLensReach(9f), 0.0001f)
+    assertEquals(1f, clampGlassLensReach(Float.NaN), 0.0001f)
+
+    // Refraction amount is strictly negative (inward convex lensing) and capped at -0.88 * refractionHeight.
+    assertEquals(0f, clampGlassLensBend(-1f), 0.0001f)
+    assertEquals(1.8f, clampGlassLensBend(5f), 0.0001f)
+    val defaultAmount = resolveGlassRefractionAmountPx(refractionHeightPx = 48f, bend = 0.32f)
+    assertEquals(-48f * 0.32f * 0.68f, defaultAmount, 0.01f)
+    val maxAmount = resolveGlassRefractionAmountPx(refractionHeightPx = 48f, bend = 1.8f)
+    assertEquals(-48f * 0.88f, maxAmount, 0.01f)
+
+    // Inner bevel renders only on surfaces >= 24dp tall and wide with visible rim.
+    assertTrue(shouldDrawGlassInnerBevel(widthPx = 120f, heightPx = 72f, density = 3f, rimAlpha = 0.32f))
+    assertFalse(shouldDrawGlassInnerBevel(widthPx = 120f, heightPx = 60f, density = 3f, rimAlpha = 0.32f))
+    assertFalse(shouldDrawGlassInnerBevel(widthPx = 120f, heightPx = 72f, density = 3f, rimAlpha = 0f))
+    assertFalse(shouldDrawGlassInnerBevel(widthPx = Float.NaN, heightPx = 72f, density = 3f, rimAlpha = 0.3f))
+  }
+
+  @Test
+  fun agslLensSourceEnforcesSyntaxSafetyAndDeclaresAllUniforms() {
+    val src = GlassLens.SOURCE
+    // AGSL rejects GLSL literal suffixes such as 1.0h / 0.5f.
+    assertFalse(
+      "AGSL source must not contain half/float literal suffixes",
+      Regex("""\b\d+(?:\.\d+)?[hHfF]\b""").containsMatchIn(src),
+    )
+    // pow(x, y) must guard x > 0 to avoid NaN on Adreno/Mali GPUs.
+    assertFalse(
+      "AGSL source must guard pow() base away from zero",
+      src.contains("pow(abs("),
+    )
+    for (uniform in listOf(
+      "uniform shader backdrop;",
+      "uniform float2 panelSize;",
+      "uniform float2 nodeSize;",
+      "uniform float coordOffsetY;",
+      "uniform float4 corners;",
+      "uniform float bend;",
+      "uniform float reach;",
+      "uniform float dispersion;",
+      "uniform float rimShine;",
+      "uniform float saturation;",
+      "uniform float density;",
+    )) {
+      assertTrue("Missing uniform: $uniform", src.contains(uniform))
+    }
+    assertTrue(src.contains("circleMap"))
+    assertTrue(src.contains("sdRoundedRect"))
+    assertTrue(src.contains("gradSdRoundedRect"))
+  }
 }
