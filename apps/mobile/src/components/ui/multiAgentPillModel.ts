@@ -80,7 +80,7 @@ export const MULTI_AGENT_ACCENTS_LIGHT = [
 
 export const DEFAULT_BLOCKS_PER_AGENT = 4;
 export const DEFAULT_MATRIX_ROWS = 5;
-export const DEFAULT_MATRIX_COLUMNS = 36;
+export const DEFAULT_MATRIX_COLUMNS = 52;
 
 export function errorAccentColor(isDark: boolean): string {
   return isDark ? "#F87171" : "#DC2626";
