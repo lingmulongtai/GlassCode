@@ -425,147 +425,154 @@ export function ThreadInlineQueuedRuns(props: {
         </View>
       ) : null}
 
-      {visible.map(({ run, text, attachments, context, message, startsOwnTurn, stopBlocksPromotion }, index) => {
-        const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
-          canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !stopBlocksPromotion &&
-            (!startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
-          isEditing: editing?.runId === run.id,
-          isSavingEdit,
-          isGuestMessage: context?.guest !== undefined,
-          text: withoutVoiceReferences(text, context, attachments),
-        });
-        const displayText =
-          composerModelMentionsToPlainText(
-            controls.displayText,
-            (source) => mentionedModels.find((model) => model.source === source)?.label,
-          ) || (attachments.length > 0 ? "" : gt`Queued message`);
-        const isGuest = context?.guest !== undefined;
-        const canShowSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+      {visible.map(
+        (
+          { run, text, attachments, context, message, startsOwnTurn, stopBlocksPromotion },
+          index,
+        ) => {
+          const controls = resolveThreadQueueRowControls({
+            busy: busyRunId !== null,
+            canPromoteToSteer:
+              !workspaceMissing &&
+              (workflow?.canPromoteToSteer ?? false) &&
+              !stopBlocksPromotion &&
+              (!startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+            canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+            editBlocked: editBlockedReason !== null,
+            isEditing: editing?.runId === run.id,
+            isSavingEdit,
+            isGuestMessage: context?.guest !== undefined,
+            text: withoutVoiceReferences(text, context, attachments),
+          });
+          const displayText =
+            composerModelMentionsToPlainText(
+              controls.displayText,
+              (source) => mentionedModels.find((model) => model.source === source)?.label,
+            ) || (attachments.length > 0 ? "" : gt`Queued message`);
+          const isGuest = context?.guest !== undefined;
+          const canShowSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
-        return (
-          <DashedPendingBubble
-            key={run.id}
-            testID={`inline-queued-run-${run.id}`}
-            tone={controls.isEditing ? "editing" : isGuest ? "guest" : "default"}
-            maxWidth={props.bubbleMaxWidth}
-            header={
-              message ? (
-                <InlineQueuedRunSender environmentId={target.environmentId} message={message} />
-              ) : null
-            }
-            footer={
-              controls.isEditing ? (
-                <>
-                  <Text className="px-1 font-t3-medium text-xs text-foreground">
-                    <T>Editing in the composer</T>
-                  </Text>
-                  <DashedPendingActionButton
-                    label={gt`Cancel`}
-                    accessibilityLabel={gt`Cancel editing queued message`}
-                    disabled={isSavingEdit}
-                    onPress={props.onCancelQueuedRunEdit}
-                  />
-                </>
-              ) : (
-                <>
-                  {canShowSend ? (
+          return (
+            <DashedPendingBubble
+              key={run.id}
+              testID={`inline-queued-run-${run.id}`}
+              tone={controls.isEditing ? "editing" : isGuest ? "guest" : "default"}
+              maxWidth={props.bubbleMaxWidth}
+              header={
+                message ? (
+                  <InlineQueuedRunSender environmentId={target.environmentId} message={message} />
+                ) : null
+              }
+              footer={
+                controls.isEditing ? (
+                  <>
+                    <Text className="px-1 font-t3-medium text-xs text-foreground">
+                      <T>Editing in the composer</T>
+                    </Text>
                     <DashedPendingActionButton
-                      icon="arrow.up"
-                      iconSize={13}
-                      label={gt`Send now`}
-                      accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
-                      disabled={!controls.canSend}
-                      onPress={() => void act(run.id, "steer")}
+                      label={gt`Cancel`}
+                      accessibilityLabel={gt`Cancel editing queued message`}
+                      disabled={isSavingEdit}
+                      onPress={props.onCancelQueuedRunEdit}
                     />
-                  ) : null}
-                  <DashedPendingActionButton
-                    icon="pencil"
-                    iconSize={14}
-                    accessibilityLabel={gt`Edit queued message`}
-                    accessibilityHint={
-                      controls.canEdit
-                        ? gt`Opens this message in the composer for editing`
-                        : (editBlockedReason ?? undefined)
-                    }
-                    disabled={!controls.canEdit}
-                    onPress={() => void act(run.id, "edit")}
-                  />
-                  <DashedPendingActionButton
-                    icon="xmark"
-                    iconSize={14}
-                    accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
-                    disabled={!controls.canDismiss}
-                    onPress={() => void act(run.id, "remove")}
-                  />
-                </>
-              )
-            }
-          >
-            <Menu
-              accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
-              shouldOpenOnLongPress
-              actions={[
-                ...(canShowSend
-                  ? [
-                      {
-                        id: "steer",
-                        title: gt`Send now`,
-                        attributes: { disabled: !controls.canSend },
-                        image: "arrow.up",
-                      },
-                    ]
-                  : []),
-                ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                  id,
-                  title,
-                  image: id === "moveUp" ? "chevron.up" : "chevron.down",
-                  attributes: {
-                    disabled: resuming || busyRunId !== null || beforeRunId === undefined,
-                  },
-                })),
-                {
-                  id: "edit",
-                  title: gt({ context: "verb, menu action" })`Edit`,
-                  attributes: { disabled: !controls.canEdit },
-                  image: "pencil",
-                },
-                {
-                  id: "remove",
-                  title: gt({ context: "verb, menu action" })`Remove`,
-                  attributes: { disabled: !controls.canDismiss, destructive: true },
-                },
-              ]}
-              onPressAction={({ nativeEvent }) => void act(run.id, nativeEvent.event as QueueAction)}
+                  </>
+                ) : (
+                  <>
+                    {canShowSend ? (
+                      <DashedPendingActionButton
+                        icon="arrow.up"
+                        iconSize={13}
+                        label={gt`Send now`}
+                        accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                        disabled={!controls.canSend}
+                        onPress={() => void act(run.id, "steer")}
+                      />
+                    ) : null}
+                    <DashedPendingActionButton
+                      icon="pencil"
+                      iconSize={14}
+                      accessibilityLabel={gt`Edit queued message`}
+                      accessibilityHint={
+                        controls.canEdit
+                          ? gt`Opens this message in the composer for editing`
+                          : (editBlockedReason ?? undefined)
+                      }
+                      disabled={!controls.canEdit}
+                      onPress={() => void act(run.id, "edit")}
+                    />
+                    <DashedPendingActionButton
+                      icon="xmark"
+                      iconSize={14}
+                      accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
+                      disabled={!controls.canDismiss}
+                      onPress={() => void act(run.id, "remove")}
+                    />
+                  </>
+                )
+              }
             >
-              <View className="gap-2">
-                <InlineQueueAttachments
-                  environmentId={target.environmentId}
-                  attachments={attachments}
-                  onPressPreview={setPreviewFile}
-                />
-                {displayText.length > 0 ? (
-                  <Text
-                    selectable
-                    className={
-                      controls.isEditing
-                        ? "text-base text-foreground"
-                        : "text-base text-foreground-muted"
-                    }
-                  >
-                    {displayText}
-                  </Text>
-                ) : null}
-              </View>
-            </Menu>
-          </DashedPendingBubble>
-        );
-      })}
+              <Menu
+                accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
+                shouldOpenOnLongPress
+                actions={[
+                  ...(canShowSend
+                    ? [
+                        {
+                          id: "steer",
+                          title: gt`Send now`,
+                          attributes: { disabled: !controls.canSend },
+                          image: "arrow.up",
+                        },
+                      ]
+                    : []),
+                  ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                    id,
+                    title,
+                    image: id === "moveUp" ? "chevron.up" : "chevron.down",
+                    attributes: {
+                      disabled: resuming || busyRunId !== null || beforeRunId === undefined,
+                    },
+                  })),
+                  {
+                    id: "edit",
+                    title: gt({ context: "verb, menu action" })`Edit`,
+                    attributes: { disabled: !controls.canEdit },
+                    image: "pencil",
+                  },
+                  {
+                    id: "remove",
+                    title: gt({ context: "verb, menu action" })`Remove`,
+                    attributes: { disabled: !controls.canDismiss, destructive: true },
+                  },
+                ]}
+                onPressAction={({ nativeEvent }) =>
+                  void act(run.id, nativeEvent.event as QueueAction)
+                }
+              >
+                <View className="gap-2">
+                  <InlineQueueAttachments
+                    environmentId={target.environmentId}
+                    attachments={attachments}
+                    onPressPreview={setPreviewFile}
+                  />
+                  {displayText.length > 0 ? (
+                    <Text
+                      selectable
+                      className={
+                        controls.isEditing
+                          ? "text-base text-foreground"
+                          : "text-base text-foreground-muted"
+                      }
+                    >
+                      {displayText}
+                    </Text>
+                  ) : null}
+                </View>
+              </Menu>
+            </DashedPendingBubble>
+          );
+        },
+      )}
 
       {collapsible ? (
         <View className="mb-2 flex-row justify-end pr-0.5">
@@ -788,7 +795,9 @@ export function ThreadInlineVoicePendingBubbles(props: {
                     accessibilityLabel={
                       model.isError ? gt`Dismiss voice input error` : gt`Cancel dictation`
                     }
-                    onPress={() => (model.isError ? props.onDismiss(job.id) : props.onCancel(job.id))}
+                    onPress={() =>
+                      model.isError ? props.onDismiss(job.id) : props.onCancel(job.id)
+                    }
                   />
                 ) : null}
               </>
@@ -875,9 +884,7 @@ export function ThreadInlineVoicePendingBubbles(props: {
                 type="monochrome"
               />
               <Text className="text-base text-foreground-muted">
-                {props.foregroundPhase === "post-processing"
-                  ? gt`Cleaning up…`
-                  : gt`Transcribing…`}
+                {props.foregroundPhase === "post-processing" ? gt`Cleaning up…` : gt`Transcribing…`}
               </Text>
             </View>
           )}
