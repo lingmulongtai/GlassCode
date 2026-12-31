@@ -9,25 +9,47 @@ import {
 } from "@t3tools/shared/agentBoard";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useLocale } from "gt-react-native";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import {
+  MultiAgentPillCard,
+  type MultiAgentPillItem,
+} from "../../components/ui/MultiAgentPillCard";
+import {
+  resolveMultiAgentAccentColor,
+  type MultiAgentStatus,
+} from "../../components/ui/multiAgentPillModel";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { formatCountdownCompact, seatAccentColor } from "./agentBoard.logic";
 import { BoardStatusPill, formatBoardTokenCount } from "./AgentBoardPrimitives";
-import { isBoardSessionActive } from "./threadTeamMode";
+import { buildThreadTeamTitle, isBoardSessionActive } from "./threadTeamMode";
 
 const IS_GLASS_PLATFORM = Platform.OS === "android" || Platform.OS === "ios";
 
 function formatShortTime(epochMs: number): string {
   const date = new Date(epochMs);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function firstPostSnippet(raw: string, maxChars = 76): string {
+  const first = raw
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*]\s+/, "")
+        .trim(),
+    )
+    .find((line) => line.length > 0);
+  if (!first) return "";
+  return first.length <= maxChars ? first : `${first.slice(0, maxChars - 1)}…`;
 }
 
 function seatModelBadge(
@@ -704,6 +726,9 @@ export function ThreadInlineTeamBoard(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const markdownStyles = useMarkdownPreviewStyles();
+  const [localCollapsed, setLocalCollapsed] = useState(false);
+  const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null);
+  const [showDiscussionStream, setShowDiscussionStream] = useState(true);
 
   if (!props.board) {
     if (!props.teamModeActive) return null;
@@ -724,120 +749,350 @@ export function ThreadInlineTeamBoard(props: {
 
   const board = props.board;
   const isEnded = !isBoardSessionActive(board);
+  const isCollapsed = props.onToggleCollapsed ? props.collapsed === true : localCollapsed;
+  const handleToggleCollapsed = () => {
+    if (props.onToggleCollapsed) {
+      props.onToggleCollapsed();
+    } else {
+      setLocalCollapsed((current) => !current);
+    }
+  };
   const boardRuntimeMode: RuntimeMode =
     board.config.runtimeMode ?? props.runtimeMode ?? DEFAULT_BOARD_RUNTIME_MODE;
+  const enabledSeats = board.config.seats.filter((seat) => seat.enabled);
+  const displaySeats = enabledSeats.length > 0 ? enabledSeats : board.config.seats;
+
   const seatIndexById = new Map<string, number>();
   const seatById = new Map<string, BoardSeat>();
-  board.config.seats.forEach((seat, index) => {
+  displaySeats.forEach((seat, index) => {
     seatIndexById.set(seat.id.toLowerCase(), index);
     seatById.set(seat.id.toLowerCase(), seat);
   });
+
+  const postsBySeatId = new Map<string, BoardPost[]>();
+  for (const post of board.posts) {
+    if (post.author === "user") continue;
+    const key = post.author.toLowerCase();
+    const list = postsBySeatId.get(key);
+    if (list) {
+      list.push(post);
+    } else {
+      postsBySeatId.set(key, [post]);
+    }
+  }
+
   const agentTurnCount = board.posts.filter((post) => post.author !== "user").length;
   const totalPostCount = board.posts.length;
   const remainingDeadlineMs =
     board.config.deadline > props.nowMs ? board.config.deadline - props.nowMs : 0;
   const activeSeatIndex = board.active ? (seatIndexById.get(board.active.toLowerCase()) ?? 0) : 0;
-  const activeSeatColor = seatAccentColor(activeSeatIndex, isDark);
+  const activeSeatColor = resolveMultiAgentAccentColor(activeSeatIndex, isDark);
   const endedTimestampMs = Math.max(
     board.updatedAt,
     board.posts.at(-1)?.at ?? 0,
     board.config.createdAt ?? 0,
   );
-  const enabledSeatCount = board.config.seats.filter((seat) => seat.enabled).length;
+  const targetTurnsPerSeat = Math.max(
+    1,
+    Math.ceil(board.config.maxTurns / Math.max(1, displaySeats.length)),
+  );
+  const teamHeadline = buildThreadTeamTitle(board.config.goal);
+  const timingLabel =
+    remainingDeadlineMs > 0
+      ? formatCountdownCompact(remainingDeadlineMs)
+      : formatShortTime(endedTimestampMs);
 
   const neutralControlRim = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.11)";
   const neutralControlShade = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.05)";
   const containerShade = Platform.OS === "android" && isDark ? "rgba(10, 13, 22, 0.50)" : undefined;
-  const containerRim = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.10)";
 
-  if (isEnded && props.collapsed === true) {
-    return (
-      <View className="px-4 py-2">
-        <TeamGlassBox
-          tuningGroup="containers"
-          cornerRadius={20}
-          blurRadius={16}
-          refraction={0.16}
-          rimColor={isDark ? "rgba(167, 139, 250, 0.28)" : "rgba(124, 58, 237, 0.20)"}
-          shadeColor={containerShade}
-          className="overflow-hidden"
+  const pillAgents: ReadonlyArray<MultiAgentPillItem> = displaySeats.map((seat, index) => {
+    const key = seat.id.toLowerCase();
+    const seatPosts = postsBySeatId.get(key) ?? [];
+    const latestPost = seatPosts.at(-1) ?? null;
+    const accentColor = resolveMultiAgentAccentColor(index, isDark);
+    const isSpeaking = board.status === "running" && board.active?.toLowerCase() === key;
+    const isQueued =
+      board.status === "running" && board.queue.some((queuedId) => queuedId.toLowerCase() === key);
+    const modelLabel = seatModelBadge(seat, props.serverConfig);
+
+    const status: MultiAgentStatus = isSpeaking
+      ? "running"
+      : board.status === "failed" && seatPosts.length === 0
+        ? "failed"
+        : board.status === "stopped" && seatPosts.length === 0
+          ? "stopped"
+          : isQueued
+            ? "waiting"
+            : seatPosts.length > 0
+              ? "completed"
+              : "waiting";
+
+    const rawProgress = Math.min(1, seatPosts.length / targetTurnsPerSeat);
+    const progress = isSpeaking ? Math.max(0.35, Math.min(0.88, rawProgress + 0.2)) : rawProgress;
+
+    const subtitle = isSpeaking
+      ? gt`Working and writing a reply…`
+      : isQueued
+        ? gt`Queued up next`
+        : latestPost
+          ? firstPostSnippet(latestPost.text) || modelLabel
+          : board.status === "paused"
+            ? gt`Paused`
+            : gt`Waiting…`;
+
+    const subtitleIcon: AppSymbolName | null = isSpeaking
+      ? null
+      : status === "failed"
+        ? "exclamationmark.triangle"
+        : latestPost
+          ? "bubble.left"
+          : isQueued
+            ? "clock"
+            : null;
+
+    const seatThreadId = latestPost?.threadId ?? (isSpeaking ? board.activeThreadId : undefined);
+
+    return {
+      id: seat.id,
+      name: `@${seat.id}`,
+      tag: modelLabel,
+      highlightBadge: seat.writer ? { label: gt`Writer`, tone: "emerald" } : null,
+      subtitle,
+      subtitleIcon,
+      showSpinner: isSpeaking,
+      status,
+      accentColor,
+      progress,
+      activityUnits: seatPosts.length * 2 + (isSpeaking ? 1 : 0),
+      hasActivity: seatPosts.length > 0 || isSpeaking,
+      trailingMeta:
+        latestPost !== null ? (
+          <Text className="text-[10px] font-t3-medium tabular-nums text-foreground-muted">
+            {formatShortTime(latestPost.at)}
+          </Text>
+        ) : null,
+      renderAvatar: (size: number) => (
+        <Text
+          className="font-t3-bold"
+          style={{
+            fontSize: Math.max(10, Math.round(size * 0.78)),
+            color: accentColor,
+          }}
         >
-          <View className="flex-row items-center gap-2 px-3 py-2.5">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Expand team group chat`}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onToggleCollapsed?.();
-              }}
-              className="min-w-0 flex-1 flex-row items-center justify-between gap-2 active:opacity-75"
-            >
-              <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
-                <BoardStatusPill status={board.status} />
-                <TeamPermissionBadge runtimeMode={boardRuntimeMode} />
-                <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
-                  {`${agentTurnCount}/${board.config.maxTurns}`}
-                </Text>
-                <Text className="text-xs text-foreground-muted">
-                  {`· ${gt`${plural(
-                    { count: totalPostCount },
+          {seat.id.slice(0, 1).toUpperCase()}
+        </Text>
+      ),
+      renderDetail: () => (
+        <View className="gap-2">
+          {latestPost ? (
+            <>
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="min-w-0 flex-1 text-[11px] font-t3-medium text-foreground-muted">
+                  {gt`${plural(
+                    { count: seatPosts.length },
                     {
-                      one: part`${{ count: totalPostCount }} post`,
-                      other: part`${{ count: totalPostCount }} posts`,
+                      one: part`${{ count: seatPosts.length }} post`,
+                      other: part`${{ count: seatPosts.length }} posts`,
                     },
-                  )}`} · ${formatShortTime(endedTimestampMs)}`}
+                  )} · ${formatShortTime(latestPost.at)}`}
                 </Text>
+                {latestPost.tokens !== undefined && latestPost.tokens > 0 ? (
+                  <Text className="text-[10px] tabular-nums text-foreground-muted">
+                    {formatBoardTokenCount(latestPost.tokens, locale)}
+                  </Text>
+                ) : null}
               </View>
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={neutralControlRim}
-                tintColor={neutralControlShade}
-                shadeColor={neutralControlShade}
-                className="size-7 items-center justify-center"
-              >
-                <SymbolView
-                  name="chevron.down"
-                  size={12}
-                  tintColorClassName="accent-foreground"
-                  type="monochrome"
-                />
-              </TeamGlassBox>
-            </Pressable>
-            {props.onDismissEnded ? (
+              <SelectableMarkdownText
+                markdown={latestPost.text}
+                textStyle={markdownStyles.nativeTextStyle}
+              />
+            </>
+          ) : (
+            <Text className="text-xs leading-4 text-foreground-muted">{seat.role}</Text>
+          )}
+
+          <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+            <View className="flex-row items-center gap-1.5">
+              {latestPost ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Mark helpful`}
+                    disabled={!props.canManage || props.pending}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onRatePost(latestPost.id, latestPost.rating === true ? null : true);
+                    }}
+                    className="active:opacity-70"
+                  >
+                    <View
+                      className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                      style={{
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor:
+                          latestPost.rating === true
+                            ? isDark
+                              ? "rgba(52, 211, 153, 0.48)"
+                              : "rgba(5, 150, 105, 0.34)"
+                            : neutralControlRim,
+                        backgroundColor:
+                          latestPost.rating === true
+                            ? isDark
+                              ? "rgba(52, 211, 153, 0.24)"
+                              : "rgba(5, 150, 105, 0.14)"
+                            : neutralControlShade,
+                      }}
+                    >
+                      <SymbolView
+                        name="checkmark"
+                        size={11}
+                        tintColor={
+                          latestPost.rating === true ? (isDark ? "#34D399" : "#059669") : undefined
+                        }
+                        tintColorClassName={
+                          latestPost.rating === true ? undefined : "accent-foreground-muted"
+                        }
+                        type="monochrome"
+                      />
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Mark unhelpful`}
+                    disabled={!props.canManage || props.pending}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onRatePost(latestPost.id, latestPost.rating === false ? null : false);
+                    }}
+                    className="active:opacity-70"
+                  >
+                    <View
+                      className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                      style={{
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor:
+                          latestPost.rating === false
+                            ? isDark
+                              ? "rgba(248, 113, 113, 0.48)"
+                              : "rgba(220, 38, 38, 0.34)"
+                            : neutralControlRim,
+                        backgroundColor:
+                          latestPost.rating === false
+                            ? isDark
+                              ? "rgba(248, 113, 113, 0.22)"
+                              : "rgba(220, 38, 38, 0.12)"
+                            : neutralControlShade,
+                      }}
+                    >
+                      <SymbolView
+                        name="xmark"
+                        size={11}
+                        tintColor={
+                          latestPost.rating === false ? (isDark ? "#F87171" : "#DC2626") : undefined
+                        }
+                        tintColorClassName={
+                          latestPost.rating === false ? undefined : "accent-foreground-muted"
+                        }
+                        type="monochrome"
+                      />
+                    </View>
+                  </Pressable>
+                </>
+              ) : null}
+
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`Hide ended team chat`}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  props.onDismissEnded?.();
+                  props.onInsertMention(seat.id);
                 }}
-                hitSlop={6}
                 className="active:opacity-70"
               >
-                <TeamGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={10}
-                  refraction={0.12}
-                  rimColor={neutralControlRim}
-                  tintColor={neutralControlShade}
-                  shadeColor={neutralControlShade}
-                  className="size-7 items-center justify-center"
+                <View
+                  className="rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: neutralControlRim,
+                    backgroundColor: neutralControlShade,
+                  }}
                 >
+                  <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                    {gt`Reply`}
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
+
+            {seatThreadId ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onOpenAgentThread(seatThreadId);
+                }}
+                className="active:opacity-70"
+              >
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: neutralControlRim,
+                    backgroundColor: neutralControlShade,
+                  }}
+                >
+                  <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                    {gt`Agent log`}
+                  </Text>
                   <SymbolView
-                    name="xmark"
-                    size={11}
+                    name="arrow.up.right"
+                    size={10}
                     tintColorClassName="accent-foreground-muted"
                     type="monochrome"
                   />
-                </TeamGlassBox>
+                </View>
               </Pressable>
             ) : null}
           </View>
-        </TeamGlassBox>
+        </View>
+      ),
+    };
+  });
+
+  const rootStatusTone =
+    board.status === "running"
+      ? "active"
+      : board.status === "paused"
+        ? "paused"
+        : board.status === "failed"
+          ? "failed"
+          : board.status === "done"
+            ? "completed"
+            : "idle";
+
+  if (isCollapsed) {
+    return (
+      <View className="px-4 py-2">
+        <MultiAgentPillCard
+          collapsed
+          onToggleCollapsed={handleToggleCollapsed}
+          onDismiss={isEnded ? props.onDismissEnded : undefined}
+          expandAccessibilityLabel={gt`Expand team group chat`}
+          dismissAccessibilityLabel={gt`Hide ended team chat`}
+          rootIcon={
+            <SymbolView
+              name="bubble.left.and.bubble.right"
+              size={13}
+              tintColor={isDark ? "#DDD6FE" : "#6D28D9"}
+              type="monochrome"
+            />
+          }
+          accentColor={isDark ? "#A78BFA" : "#7C3AED"}
+          rootStatusTone={rootStatusTone}
+          title={teamHeadline}
+          agents={pillAgents}
+          counter={{ done: agentTurnCount, total: board.config.maxTurns }}
+        />
       </View>
     );
   }
@@ -886,7 +1141,7 @@ export function ThreadInlineTeamBoard(props: {
 
     const seatIdx = seatIndexById.get(post.author.toLowerCase()) ?? 0;
     const seat = seatById.get(post.author.toLowerCase());
-    const accentColor = seatAccentColor(seatIdx, isDark);
+    const accentColor = resolveMultiAgentAccentColor(seatIdx, isDark);
     const modelLabel = seat
       ? seatModelBadge(seat, props.serverConfig)
       : (post.modelSelection?.model ?? null);
@@ -1126,433 +1381,330 @@ export function ThreadInlineTeamBoard(props: {
     );
   };
 
+  const pendingApprovalsBanner =
+    props.pendingApprovalThreads && props.pendingApprovalThreads.length > 0 ? (
+      <View
+        className="gap-2 rounded-2xl p-2.5"
+        style={{
+          borderCurve: "continuous",
+          backgroundColor: isDark ? "rgba(120, 53, 15, 0.36)" : "rgba(254, 243, 199, 0.80)",
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: isDark ? "rgba(251, 191, 36, 0.52)" : "rgba(217, 119, 6, 0.42)",
+        }}
+      >
+        <View className="flex-row items-start gap-2">
+          <View
+            className="mt-0.5 size-6 shrink-0 items-center justify-center rounded-full"
+            style={{
+              backgroundColor: isDark ? "rgba(251, 191, 36, 0.22)" : "rgba(217, 119, 6, 0.16)",
+            }}
+          >
+            <SymbolView
+              name="exclamationmark.shield.fill"
+              size={13}
+              tintColor={isDark ? "#FBBF24" : "#B45309"}
+              type="monochrome"
+            />
+          </View>
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text
+              className="text-xs font-t3-bold"
+              style={{ color: isDark ? "#FEF3C7" : "#92400E" }}
+            >
+              <T>Approval needed</T>
+            </Text>
+            <Text
+              className="text-[11px]"
+              style={{ color: isDark ? "rgba(254, 243, 199, 0.82)" : "rgba(146, 64, 14, 0.85)" }}
+            >
+              <T>A team agent is waiting for your permission before continuing.</T>
+            </Text>
+          </View>
+        </View>
+        <View className="flex-row flex-wrap gap-1.5">
+          {props.pendingApprovalThreads.map((entry) => (
+            <Pressable
+              key={String(entry.threadId)}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Review approval in ${{ title: entry.title }}`}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onOpenAgentThread(entry.threadId);
+              }}
+              className="active:opacity-75"
+            >
+              <View
+                className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                style={{
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: isDark ? "rgba(251, 191, 36, 0.60)" : "rgba(180, 83, 9, 0.44)",
+                  backgroundColor: isDark ? "rgba(245, 158, 11, 0.24)" : "rgba(245, 158, 11, 0.16)",
+                }}
+              >
+                <Text
+                  className="max-w-[200px] text-[11px] font-t3-semibold"
+                  style={{ color: isDark ? "#FEF3C7" : "#92400E" }}
+                  numberOfLines={1}
+                >
+                  {entry.title}
+                </Text>
+                <SymbolView
+                  name="arrow.up.right"
+                  size={10}
+                  tintColor={isDark ? "#FBBF24" : "#B45309"}
+                  type="monochrome"
+                />
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    ) : null;
+
   return (
     <View className="gap-3 px-4 pb-6 pt-3">
-      <View className="flex-row items-center gap-2.5 py-1">
-        <View
-          className="flex-1"
-          style={{
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: isDark ? "rgba(167, 139, 250, 0.36)" : "rgba(124, 58, 237, 0.25)",
-          }}
-        />
-        <TeamGlassBox
-          tuningGroup="controls"
-          cornerRadius={999}
-          blurRadius={12}
-          refraction={0.14}
-          tintColor={isDark ? "rgba(139, 92, 246, 0.24)" : "rgba(124, 58, 237, 0.14)"}
-          shadeColor={isDark ? "rgba(139, 92, 246, 0.18)" : "rgba(124, 58, 237, 0.10)"}
-          rimColor={isDark ? "rgba(167, 139, 250, 0.44)" : "rgba(124, 58, 237, 0.30)"}
-          className="flex-row items-center gap-1.5 px-3 py-1"
-        >
+      <MultiAgentPillCard
+        collapsed={false}
+        onToggleCollapsed={handleToggleCollapsed}
+        onDismiss={isEnded ? props.onDismissEnded : undefined}
+        collapseAccessibilityLabel={gt`Collapse team group chat`}
+        dismissAccessibilityLabel={gt`Hide ended team chat`}
+        rootIcon={
           <SymbolView
             name="bubble.left.and.bubble.right"
-            size={12}
+            size={13}
             tintColor={isDark ? "#DDD6FE" : "#6D28D9"}
             type="monochrome"
           />
-          <Text
-            className="text-xs font-t3-semibold"
-            style={{ color: isDark ? "#EDE9FE" : "#6D28D9" }}
-          >
-            {gt`Team group chat · ${plural(
-              { count: enabledSeatCount },
-              {
-                one: part`${{ count: enabledSeatCount }} agent`,
-                other: part`${{ count: enabledSeatCount }} agents`,
-              },
-            )}`}
-          </Text>
-        </TeamGlassBox>
-        <View
-          className="flex-1"
-          style={{
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: isDark ? "rgba(167, 139, 250, 0.36)" : "rgba(124, 58, 237, 0.25)",
-          }}
-        />
-      </View>
+        }
+        accentColor={isDark ? "#A78BFA" : "#7C3AED"}
+        rootStatusTone={rootStatusTone}
+        title={teamHeadline}
+        elapsedLabel={timingLabel}
+        headerMeta={
+          <>
+            <BoardStatusPill status={board.status} />
+            <TeamPermissionBadge runtimeMode={boardRuntimeMode} />
+          </>
+        }
+        headerActions={
+          <>
+            {board.status === "running" ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!props.canManage || props.pending}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onPause();
+                }}
+                className="active:opacity-70"
+              >
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: neutralControlRim,
+                    backgroundColor: neutralControlShade,
+                  }}
+                >
+                  <SymbolView
+                    name="pause.fill"
+                    size={10}
+                    tintColorClassName="accent-foreground"
+                    type="monochrome"
+                  />
+                  <Text className="text-xs font-t3-semibold text-foreground">{gt`Pause`}</Text>
+                </View>
+              </Pressable>
+            ) : board.status === "paused" ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!props.canManage || props.pending}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onResume();
+                }}
+                className="active:opacity-70"
+              >
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? "rgba(96, 165, 250, 0.50)" : "rgba(37, 99, 235, 0.34)",
+                    backgroundColor: isDark
+                      ? "rgba(59, 130, 246, 0.26)"
+                      : "rgba(37, 99, 235, 0.14)",
+                  }}
+                >
+                  <SymbolView
+                    name="play.fill"
+                    size={10}
+                    tintColor={isDark ? "#DBEAFE" : "#1D4ED8"}
+                    type="monochrome"
+                  />
+                  <Text
+                    className="text-xs font-t3-semibold"
+                    style={{ color: isDark ? "#DBEAFE" : "#1D4ED8" }}
+                  >
+                    {gt`Resume`}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
 
-      <TeamGlassBox
-        tuningGroup="containers"
-        cornerRadius={20}
-        blurRadius={16}
-        refraction={0.16}
-        rimColor={containerRim}
-        shadeColor={containerShade}
-        className="flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-      >
-        <View className="flex-row flex-wrap items-center gap-1.5">
-          <BoardStatusPill status={board.status} />
-          <TeamPermissionBadge runtimeMode={boardRuntimeMode} />
-          <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
-            {`${agentTurnCount}/${board.config.maxTurns}`}
-          </Text>
-          {remainingDeadlineMs > 0 ? (
-            <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
-              {`· ${formatCountdownCompact(remainingDeadlineMs)}`}
-            </Text>
-          ) : null}
-        </View>
+            {board.status === "running" || board.status === "paused" ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!props.canManage || props.pending}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onStop();
+                }}
+                className="active:opacity-70"
+              >
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? "rgba(248, 113, 113, 0.44)" : "rgba(220, 38, 38, 0.30)",
+                    backgroundColor: isDark ? "rgba(239, 68, 68, 0.22)" : "rgba(220, 38, 38, 0.12)",
+                  }}
+                >
+                  <SymbolView
+                    name="stop.fill"
+                    size={10}
+                    tintColor={isDark ? "#FCA5A5" : "#DC2626"}
+                    type="monochrome"
+                  />
+                  <Text
+                    className="text-xs font-t3-semibold"
+                    style={{ color: isDark ? "#FCA5A5" : "#DC2626" }}
+                  >
+                    {gt`Stop`}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
 
-        <View className="flex-row flex-wrap items-center gap-1.5">
-          {board.status === "running" ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={!props.canManage || props.pending}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onPause();
-              }}
-              className="active:opacity-70"
-            >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={neutralControlRim}
-                tintColor={neutralControlShade}
-                shadeColor={neutralControlShade}
-                className="flex-row items-center gap-1 px-2.5 py-1"
+            {isEnded && props.onStartNewTeam ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onStartNewTeam?.();
+                }}
+                className="active:opacity-70"
               >
-                <SymbolView
-                  name="pause.fill"
-                  size={10}
-                  tintColorClassName="accent-foreground"
-                  type="monochrome"
-                />
-                <Text className="text-xs font-t3-semibold text-foreground">{gt`Pause`}</Text>
-              </TeamGlassBox>
-            </Pressable>
-          ) : board.status === "paused" ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={!props.canManage || props.pending}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onResume();
-              }}
-              className="active:opacity-70"
-            >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={isDark ? "rgba(96, 165, 250, 0.50)" : "rgba(37, 99, 235, 0.34)"}
-                tintColor={isDark ? "rgba(59, 130, 246, 0.28)" : "rgba(37, 99, 235, 0.14)"}
-                shadeColor={isDark ? "rgba(59, 130, 246, 0.24)" : "rgba(37, 99, 235, 0.12)"}
-                className="flex-row items-center gap-1 px-2.5 py-1"
-              >
-                <SymbolView
-                  name="play.fill"
-                  size={10}
-                  tintColor={isDark ? "#DBEAFE" : "#1D4ED8"}
-                  type="monochrome"
-                />
-                <Text
-                  className="text-xs font-t3-semibold"
-                  style={{ color: isDark ? "#DBEAFE" : "#1D4ED8" }}
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                  style={{
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? "rgba(167, 139, 250, 0.50)" : "rgba(124, 58, 237, 0.34)",
+                    backgroundColor: isDark
+                      ? "rgba(139, 92, 246, 0.24)"
+                      : "rgba(124, 58, 237, 0.14)",
+                  }}
                 >
-                  {gt`Resume`}
-                </Text>
-              </TeamGlassBox>
-            </Pressable>
-          ) : null}
-          {board.status === "running" || board.status === "paused" ? (
+                  <SymbolView
+                    name="plus.bubble"
+                    size={11}
+                    tintColor={isDark ? "#DDD6FE" : "#6D28D9"}
+                    type="monochrome"
+                  />
+                  <Text
+                    className="text-xs font-t3-semibold"
+                    style={{ color: isDark ? "#EDE9FE" : "#6D28D9" }}
+                  >
+                    {gt`New team`}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
+
             <Pressable
               accessibilityRole="button"
-              disabled={!props.canManage || props.pending}
+              accessibilityLabel={gt`Configure team and timer`}
               onPress={() => {
                 void Haptics.selectionAsync();
-                props.onStop();
+                props.onOpenBoardSettings(board.id);
               }}
               className="active:opacity-70"
             >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={isDark ? "rgba(248, 113, 113, 0.44)" : "rgba(220, 38, 38, 0.30)"}
-                tintColor={isDark ? "rgba(239, 68, 68, 0.22)" : "rgba(220, 38, 38, 0.12)"}
-                shadeColor={isDark ? "rgba(239, 68, 68, 0.20)" : "rgba(220, 38, 38, 0.10)"}
-                className="flex-row items-center gap-1 px-2.5 py-1"
+              <View
+                className="size-7 items-center justify-center rounded-full"
+                style={{
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: neutralControlRim,
+                  backgroundColor: neutralControlShade,
+                }}
               >
                 <SymbolView
-                  name="stop.fill"
-                  size={10}
-                  tintColor={isDark ? "#FCA5A5" : "#DC2626"}
-                  type="monochrome"
-                />
-                <Text
-                  className="text-xs font-t3-semibold"
-                  style={{ color: isDark ? "#FCA5A5" : "#DC2626" }}
-                >
-                  {gt`Stop`}
-                </Text>
-              </TeamGlassBox>
-            </Pressable>
-          ) : null}
-          {isEnded && props.onStartNewTeam ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onStartNewTeam?.();
-              }}
-              className="active:opacity-70"
-            >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={isDark ? "rgba(167, 139, 250, 0.50)" : "rgba(124, 58, 237, 0.34)"}
-                tintColor={isDark ? "rgba(139, 92, 246, 0.26)" : "rgba(124, 58, 237, 0.14)"}
-                shadeColor={isDark ? "rgba(139, 92, 246, 0.22)" : "rgba(124, 58, 237, 0.10)"}
-                className="flex-row items-center gap-1 px-2.5 py-1"
-              >
-                <SymbolView
-                  name="plus.bubble"
-                  size={11}
-                  tintColor={isDark ? "#DDD6FE" : "#6D28D9"}
-                  type="monochrome"
-                />
-                <Text
-                  className="text-xs font-t3-semibold"
-                  style={{ color: isDark ? "#EDE9FE" : "#6D28D9" }}
-                >
-                  {gt`New team`}
-                </Text>
-              </TeamGlassBox>
-            </Pressable>
-          ) : null}
-          {isEnded && props.onToggleCollapsed ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Collapse team group chat`}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onToggleCollapsed?.();
-              }}
-              className="active:opacity-70"
-            >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={neutralControlRim}
-                tintColor={neutralControlShade}
-                shadeColor={neutralControlShade}
-                className="size-7 items-center justify-center"
-              >
-                <SymbolView
-                  name="chevron.up"
+                  name="slider.horizontal.3"
                   size={12}
                   tintColorClassName="accent-foreground"
                   type="monochrome"
                 />
-              </TeamGlassBox>
+              </View>
             </Pressable>
-          ) : null}
-          {isEnded && props.onDismissEnded ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Hide ended team chat`}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onDismissEnded?.();
-              }}
-              className="active:opacity-70"
-            >
-              <TeamGlassBox
-                tuningGroup="controls"
-                cornerRadius={999}
-                blurRadius={10}
-                refraction={0.12}
-                rimColor={neutralControlRim}
-                tintColor={neutralControlShade}
-                shadeColor={neutralControlShade}
-                className="size-7 items-center justify-center"
-              >
-                <SymbolView
-                  name="xmark"
-                  size={11}
-                  tintColorClassName="accent-foreground-muted"
-                  type="monochrome"
-                />
-              </TeamGlassBox>
-            </Pressable>
-          ) : null}
+          </>
+        }
+        headerBanner={pendingApprovalsBanner}
+        agents={pillAgents}
+        counter={{ done: agentTurnCount, total: board.config.maxTurns }}
+        selectedAgentId={selectedSeatId}
+        onSelectAgent={setSelectedSeatId}
+        allowDeselectAgent
+      />
+
+      {totalPostCount > 0 ? (
+        <View className="gap-2.5">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt`Configure team and timer`}
+            accessibilityState={{ expanded: showDiscussionStream }}
             onPress={() => {
               void Haptics.selectionAsync();
-              props.onOpenBoardSettings(board.id);
+              setShowDiscussionStream((current) => !current);
             }}
-            className="active:opacity-70"
+            className="flex-row items-center justify-between px-1 active:opacity-75"
           >
-            <TeamGlassBox
-              tuningGroup="controls"
-              cornerRadius={999}
-              blurRadius={10}
-              refraction={0.12}
-              rimColor={neutralControlRim}
-              tintColor={neutralControlShade}
-              shadeColor={neutralControlShade}
-              className="size-7 items-center justify-center"
-            >
+            <View className="flex-row items-center gap-1.5">
               <SymbolView
-                name="slider.horizontal.3"
-                size={13}
-                tintColorClassName="accent-foreground"
+                name="bubble.left.and.bubble.right"
+                size={12}
+                tintColor={isDark ? "#C4B5FD" : "#6D28D9"}
                 type="monochrome"
               />
-            </TeamGlassBox>
+              <Text className="text-xs font-t3-semibold text-foreground-muted">
+                {gt`Discussion · ${plural(
+                  { count: totalPostCount },
+                  {
+                    one: part`${{ count: totalPostCount }} post`,
+                    other: part`${{ count: totalPostCount }} posts`,
+                  },
+                )}`}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-1">
+              <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                {showDiscussionStream ? gt`Hide` : gt`Show`}
+              </Text>
+              <SymbolView
+                name={showDiscussionStream ? "chevron.up" : "chevron.down"}
+                size={11}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            </View>
           </Pressable>
+
+          {showDiscussionStream ? board.posts.map(renderPost) : null}
         </View>
-      </TeamGlassBox>
-
-      <View className="flex-row flex-wrap items-center gap-1.5">
-        {board.config.seats
-          .filter((seat) => seat.enabled)
-          .map((seat, index) => {
-            const accentColor = seatAccentColor(index, isDark);
-            const isSpeaking = board.active?.toLowerCase() === seat.id.toLowerCase();
-            return (
-              <Pressable
-                key={seat.id}
-                accessibilityRole="button"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onInsertMention(seat.id);
-                }}
-                className="active:opacity-75"
-              >
-                <TeamGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={12}
-                  refraction={0.14}
-                  rimColor={isSpeaking ? accentColor : `${accentColor}4D`}
-                  tintColor={isSpeaking ? `${accentColor}2A` : `${accentColor}16`}
-                  shadeColor={isSpeaking ? `${accentColor}24` : `${accentColor}12`}
-                  fallbackBgColor={isSpeaking ? `${accentColor}2A` : `${accentColor}14`}
-                  fallbackBorderColor={isSpeaking ? accentColor : `${accentColor}44`}
-                  className="flex-row items-center gap-1.5 px-2.5 py-1"
-                >
-                  <View
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: 3,
-                      backgroundColor: isSpeaking ? "#34D399" : accentColor,
-                    }}
-                  />
-                  <Text className="text-xs font-t3-semibold" style={{ color: accentColor }}>
-                    {`@${seat.id}`}
-                  </Text>
-                </TeamGlassBox>
-              </Pressable>
-            );
-          })}
-      </View>
-
-      {props.pendingApprovalThreads && props.pendingApprovalThreads.length > 0 ? (
-        <TeamGlassBox
-          tuningGroup="containers"
-          cornerRadius={20}
-          blurRadius={16}
-          refraction={0.18}
-          rimColor={isDark ? "rgba(251, 191, 36, 0.56)" : "rgba(217, 119, 6, 0.44)"}
-          tintColor={isDark ? "rgba(245, 158, 11, 0.22)" : "rgba(245, 158, 11, 0.14)"}
-          shadeColor={isDark ? "rgba(120, 53, 15, 0.34)" : "rgba(254, 243, 199, 0.56)"}
-          fallbackBgColor={isDark ? "rgba(120, 53, 15, 0.36)" : "rgba(254, 243, 199, 0.85)"}
-          fallbackBorderColor={isDark ? "rgba(251, 191, 36, 0.54)" : "rgba(217, 119, 6, 0.44)"}
-          className="gap-2.5 p-3.5"
-        >
-          <View className="flex-row items-start gap-2.5">
-            <View
-              className="mt-0.5 size-7 shrink-0 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: isDark ? "rgba(251, 191, 36, 0.22)" : "rgba(217, 119, 6, 0.16)",
-              }}
-            >
-              <SymbolView
-                name="exclamationmark.shield.fill"
-                size={15}
-                tintColor={isDark ? "#FBBF24" : "#B45309"}
-                type="monochrome"
-              />
-            </View>
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text
-                className="text-sm font-t3-bold"
-                style={{ color: isDark ? "#FEF3C7" : "#92400E" }}
-              >
-                <T>Approval needed</T>
-              </Text>
-              <Text
-                className="text-xs"
-                style={{ color: isDark ? "rgba(254, 243, 199, 0.82)" : "rgba(146, 64, 14, 0.85)" }}
-              >
-                <T>A team agent is waiting for your permission before continuing.</T>
-              </Text>
-            </View>
-          </View>
-          <View className="flex-row flex-wrap gap-1.5">
-            {props.pendingApprovalThreads.map((entry) => (
-              <Pressable
-                key={String(entry.threadId)}
-                accessibilityRole="button"
-                accessibilityLabel={gt`Review approval in ${{ title: entry.title }}`}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onOpenAgentThread(entry.threadId);
-                }}
-                className="active:opacity-75"
-              >
-                <TeamGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={12}
-                  refraction={0.14}
-                  rimColor={isDark ? "rgba(251, 191, 36, 0.62)" : "rgba(180, 83, 9, 0.44)"}
-                  tintColor={isDark ? "rgba(245, 158, 11, 0.28)" : "rgba(245, 158, 11, 0.18)"}
-                  shadeColor={isDark ? "rgba(146, 64, 14, 0.36)" : "rgba(254, 243, 199, 0.72)"}
-                  className="flex-row items-center gap-1.5 px-3 py-1.5"
-                >
-                  <Text
-                    className="max-w-[220px] text-xs font-t3-semibold"
-                    style={{ color: isDark ? "#FEF3C7" : "#92400E" }}
-                    numberOfLines={1}
-                  >
-                    {entry.title}
-                  </Text>
-                  <SymbolView
-                    name="arrow.up.right"
-                    size={11}
-                    tintColor={isDark ? "#FBBF24" : "#B45309"}
-                    type="monochrome"
-                  />
-                </TeamGlassBox>
-              </Pressable>
-            ))}
-          </View>
-        </TeamGlassBox>
       ) : null}
-
-      {board.posts.map(renderPost)}
 
       {board.status === "running" ? (
         <TeamGlassBox
           tuningGroup="containers"
-          cornerRadius={20}
+          cornerRadius={18}
           blurRadius={16}
           refraction={0.16}
           rimColor={`${activeSeatColor}54`}

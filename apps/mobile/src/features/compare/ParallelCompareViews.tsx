@@ -23,15 +23,23 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import {
+  MultiAgentPillCard,
+  type MultiAgentPillItem,
+} from "../../components/ui/MultiAgentPillCard";
+import {
+  formatCompactElapsed,
+  type MultiAgentStatus,
+} from "../../components/ui/multiAgentPillModel";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
@@ -78,6 +86,8 @@ interface CompareLaneMetaSnapshot {
   readonly durationMs: number | null;
   readonly startedAtMs: number | null;
   readonly hasReplyText: boolean;
+  readonly replyActivityUnits: number;
+  readonly replyPreview: string;
 }
 
 const EMPTY_LANE_META: CompareLaneMetaSnapshot = {
@@ -89,7 +99,43 @@ const EMPTY_LANE_META: CompareLaneMetaSnapshot = {
   durationMs: null,
   startedAtMs: null,
   hasReplyText: false,
+  replyActivityUnits: 0,
+  replyPreview: "",
 };
+
+function firstLineSnippet(raw: string | null | undefined, maxChars = 76): string {
+  if (!raw) return "";
+  const first = raw
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*]\s+/, "")
+        .trim(),
+    )
+    .find((line) => line.length > 0);
+  if (!first) return "";
+  return first.length <= maxChars ? first : `${first.slice(0, maxChars - 1)}…`;
+}
+
+function replyLengthToActivityUnits(textLength: number): number {
+  if (textLength <= 0) return 0;
+  return Math.min(12, Math.ceil(textLength / 180));
+}
+
+function mapCompareLaneToMultiAgentStatus(status: CompareLaneStatus): MultiAgentStatus {
+  switch (status) {
+    case "launching":
+    case "running":
+      return "running";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "interrupted":
+      return "stopped";
+  }
+}
 
 function laneAtomKey(environmentId: EnvironmentId, threadId: ThreadId): string {
   return `${environmentId}|${threadId}`;
@@ -382,6 +428,8 @@ const compareLaneMetaAtom = Atom.family((key: string) => {
       durationMs: live.durationMs,
       startedAtMs: live.startedAtMs,
       hasReplyText: live.replyText.length > 0,
+      replyActivityUnits: replyLengthToActivityUnits(live.replyText.length),
+      replyPreview: firstLineSnippet(live.replyText),
     };
     if (
       previous !== null &&
@@ -392,7 +440,9 @@ const compareLaneMetaAtom = Atom.family((key: string) => {
       previous.worktreePath === next.worktreePath &&
       previous.durationMs === next.durationMs &&
       previous.startedAtMs === next.startedAtMs &&
-      previous.hasReplyText === next.hasReplyText
+      previous.hasReplyText === next.hasReplyText &&
+      previous.replyActivityUnits === next.replyActivityUnits &&
+      previous.replyPreview === next.replyPreview
     ) {
       return previous;
     }
@@ -1278,6 +1328,154 @@ export interface ThreadInlineCompareCardProps {
   readonly onLiveLaneSnapshot?: (laneId: string, patch: Partial<CompareLaneRecord>) => void;
 }
 
+function CompareRunElapsed(props: {
+  readonly startedAtMs: number | null;
+  readonly durationMs: number | null;
+  readonly running: boolean;
+  readonly fallbackLabel: string;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed mm:ss while a parallel compare run is active
+  useEffect(() => {
+    if (!props.running || props.startedAtMs === null) {
+      return;
+    }
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => clearInterval(interval);
+  }, [props.running, props.startedAtMs]);
+
+  const effectiveMs = props.running
+    ? props.startedAtMs !== null
+      ? Math.max(0, nowMs - props.startedAtMs)
+      : null
+    : props.durationMs;
+  const label = formatCompactElapsed(effectiveMs) ?? props.fallbackLabel;
+
+  return (
+    <View className="flex-row items-center gap-1">
+      <SymbolView
+        name="clock"
+        size={10}
+        tintColorClassName="accent-foreground-muted"
+        type="monochrome"
+      />
+      <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-muted">{label}</Text>
+    </View>
+  );
+}
+
+function buildComparePillItems(
+  gt: ReturnType<typeof useGT>,
+  input: {
+    readonly run: ParallelCompareRun;
+    readonly metas: ReadonlyArray<CompareLaneMetaSnapshot> | null;
+    readonly onAdoptLane?: ThreadInlineCompareCardProps["onAdoptLane"];
+    readonly onOpenLaneThread?: ThreadInlineCompareCardProps["onOpenLaneThread"];
+  },
+): ReadonlyArray<MultiAgentPillItem> {
+  const { run, metas } = input;
+  return run.lanes.map((lane, index) => {
+    const meta = metas?.[index] ?? EMPTY_LANE_META;
+    const laneStatus = meta.status ?? lane.status;
+    const laneRunning = isLaneStatusActive(laneStatus);
+    const isAdopted = run.adoptedLaneId === lane.id;
+    const displayName = lane.shortName || lane.label;
+    const laneEffortSummary = formatCompareSelectionEffortSummary(lane.selection);
+    const durationMs = meta.durationMs ?? lane.cachedDurationMs ?? null;
+    const cachedPreview = firstLineSnippet(lane.cachedReplyText);
+    const preview = meta.replyPreview || cachedPreview;
+    const hasReply = meta.hasReplyText || cachedPreview.length > 0;
+    const activityUnits = Math.max(
+      meta.replyActivityUnits,
+      replyLengthToActivityUnits(lane.cachedReplyText?.length ?? 0),
+    );
+    const errorMessage = meta.errorMessage ?? lane.errorMessage ?? null;
+
+    const progress =
+      laneStatus === "completed"
+        ? 1
+        : laneStatus === "launching"
+          ? 0.2
+          : laneStatus === "running"
+            ? hasReply
+              ? Math.min(0.86, 0.42 + activityUnits * 0.04)
+              : 0.32
+            : laneStatus === "failed"
+              ? hasReply
+                ? 0.6
+                : 0.25
+              : hasReply
+                ? 0.45
+                : 0.15;
+
+    const subtitle = meta.hasPendingApprovals
+      ? gt`Approval needed`
+      : laneStatus === "launching"
+        ? gt`Starting…`
+        : laneStatus === "running"
+          ? preview || gt`Streaming…`
+          : laneStatus === "failed"
+            ? (errorMessage ?? gt`Failed`)
+            : laneStatus === "interrupted"
+              ? gt`Stopped`
+              : preview || gt`Completed`;
+
+    const subtitleIcon = meta.hasPendingApprovals
+      ? ("exclamationmark.shield.fill" as const)
+      : laneStatus === "failed"
+        ? ("exclamationmark.triangle" as const)
+        : laneStatus === "completed"
+          ? ("checkmark.circle.fill" as const)
+          : laneStatus === "interrupted"
+            ? ("stop.fill" as const)
+            : null;
+
+    return {
+      id: lane.id,
+      name: displayName,
+      tag: laneEffortSummary,
+      highlightBadge: isAdopted ? { label: gt`Adopted`, tone: "emerald" } : null,
+      subtitle,
+      subtitleIcon,
+      showSpinner: laneRunning && !meta.hasPendingApprovals,
+      status: mapCompareLaneToMultiAgentStatus(laneStatus),
+      progress,
+      activityUnits,
+      hasActivity: hasReply,
+      adopted: isAdopted,
+      hasPendingApproval: meta.hasPendingApprovals,
+      trailingMeta: (
+        <LaneDurationText
+          durationMs={durationMs}
+          startedAtMs={meta.startedAtMs}
+          running={laneRunning}
+        />
+      ),
+      renderAvatar: (size: number) => (
+        <ProviderIcon
+          provider={lane.providerDriver ?? lane.selection.instanceId}
+          iconUrl={lane.providerIconUrl}
+          size={size}
+        />
+      ),
+      renderDetail:
+        input.onAdoptLane && input.onOpenLaneThread
+          ? () => (
+              <SelectedCompareLaneBody
+                run={run}
+                lane={lane}
+                onAdoptLane={input.onAdoptLane!}
+                onOpenLaneThread={input.onOpenLaneThread!}
+              />
+            )
+          : undefined,
+    };
+  });
+}
+
 function CollapsedCompareCardView(props: {
   readonly run: ParallelCompareRun;
   readonly metas: ReadonlyArray<CompareLaneMetaSnapshot> | null;
@@ -1290,18 +1488,9 @@ function CollapsedCompareCardView(props: {
   const { run } = props;
 
   const laneStatuses = run.lanes.map((lane, index) => props.metas?.[index]?.status ?? lane.status);
-  const anyPendingApprovals = props.metas?.some((meta) => meta.hasPendingApprovals) ?? false;
   const anyRunning = laneStatuses.some(isLaneStatusActive);
   const settledCount = laneStatuses.filter((status) => !isLaneStatusActive(status)).length;
   const allFailed = laneStatuses.length > 0 && laneStatuses.every((status) => status === "failed");
-  const adoptedLane = run.adoptedLaneId
-    ? (run.lanes.find((lane) => lane.id === run.adoptedLaneId) ?? null)
-    : null;
-
-  const neutralControlRim = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.11)";
-  const neutralControlShade = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.05)";
-  const containerShade =
-    Platform.OS === "android" && isDark ? ANDROID_DARK_CONTAINER_SHADE : undefined;
 
   const trimmedPrompt = cleanComparePromptForDisplay(run.prompt);
   const runAttachments = run.attachments ?? [];
@@ -1311,206 +1500,34 @@ function CollapsedCompareCardView(props: {
       : runAttachments.length > 0
         ? runAttachments.map((item) => item.name).join(", ")
         : gt`Parallel compare`;
-  const displayTimestampMs = Math.max(run.updatedAtMs, run.createdAtMs);
 
-  const badgeTone = adoptedLane
-    ? {
-        rimColor: isDark ? "rgba(52, 211, 153, 0.44)" : "rgba(5, 150, 105, 0.30)",
-        tintColor: isDark ? "rgba(16, 185, 129, 0.22)" : "rgba(16, 185, 129, 0.12)",
-        shadeColor: isDark ? "rgba(6, 78, 59, 0.32)" : "rgba(16, 185, 129, 0.10)",
-        accentColor: isDark ? "#34D399" : "#059669",
-        foregroundColor: isDark ? "#D1FAE5" : "#065F46",
-      }
-    : anyPendingApprovals
-      ? {
-          rimColor: isDark ? "rgba(251, 191, 36, 0.48)" : "rgba(217, 119, 6, 0.34)",
-          tintColor: isDark ? "rgba(245, 158, 11, 0.22)" : "rgba(245, 158, 11, 0.13)",
-          shadeColor: isDark ? "rgba(120, 53, 15, 0.32)" : "rgba(254, 243, 199, 0.46)",
-          accentColor: isDark ? "#FBBF24" : "#B45309",
-          foregroundColor: isDark ? "#FEF3C7" : "#92400E",
-        }
-      : anyRunning
-        ? {
-            rimColor: isDark ? "rgba(56, 189, 248, 0.46)" : "rgba(2, 132, 199, 0.32)",
-            tintColor: isDark ? "rgba(14, 165, 233, 0.20)" : "rgba(14, 165, 233, 0.12)",
-            shadeColor: isDark ? "rgba(12, 74, 110, 0.32)" : "rgba(224, 242, 254, 0.48)",
-            accentColor: isDark ? "#38BDF8" : "#0284C7",
-            foregroundColor: isDark ? "#E0F2FE" : "#075985",
-          }
-        : allFailed
-          ? {
-              rimColor: isDark ? "rgba(248, 113, 113, 0.44)" : "rgba(220, 38, 38, 0.30)",
-              tintColor: isDark ? "rgba(239, 68, 68, 0.20)" : "rgba(239, 68, 68, 0.11)",
-              shadeColor: isDark ? "rgba(127, 29, 29, 0.30)" : "rgba(254, 226, 226, 0.48)",
-              accentColor: isDark ? "#F87171" : "#DC2626",
-              foregroundColor: isDark ? "#FEE2E2" : "#991B1B",
-            }
-          : {
-              rimColor: isDark ? "rgba(52, 211, 153, 0.38)" : "rgba(5, 150, 105, 0.26)",
-              tintColor: isDark ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.10)",
-              shadeColor: isDark ? "rgba(6, 78, 59, 0.26)" : "rgba(16, 185, 129, 0.08)",
-              accentColor: isDark ? "#34D399" : "#059669",
-              foregroundColor: isDark ? "#D1FAE5" : "#065F46",
-            };
+  const agents = buildComparePillItems(gt, {
+    run,
+    metas: props.metas,
+  });
 
   return (
     <View className="px-4 py-2">
-      <CompareGlassBox
-        tuningGroup="containers"
-        cornerRadius={20}
-        blurRadius={16}
-        refraction={0.16}
-        rimColor={isDark ? "rgba(56, 189, 248, 0.30)" : "rgba(2, 132, 199, 0.22)"}
-        shadeColor={containerShade}
-        className="overflow-hidden"
-      >
-        <View className="flex-row items-center gap-2 px-3 py-2.5">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Expand parallel comparison`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onToggleCollapsed();
-            }}
-            className="min-w-0 flex-1 flex-row items-center gap-2.5 active:opacity-75"
-          >
-            <StackedProviderIcons items={run.lanes} iconSize={12} />
-
-            <View className="min-w-0 flex-1 gap-1">
-              <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-                {collapsedHeadline}
-              </Text>
-              <View className="flex-row flex-wrap items-center gap-1.5">
-                <CompareGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={10}
-                  refraction={0.12}
-                  rimColor={badgeTone.rimColor}
-                  tintColor={badgeTone.tintColor}
-                  shadeColor={badgeTone.shadeColor}
-                  fallbackBgColor={badgeTone.tintColor}
-                  fallbackBorderColor={badgeTone.rimColor}
-                  className="flex-row items-center gap-1 px-2 py-0.5"
-                >
-                  {adoptedLane ? (
-                    <SymbolView
-                      name="checkmark.circle.fill"
-                      size={10}
-                      tintColor={badgeTone.accentColor}
-                      type="monochrome"
-                    />
-                  ) : anyPendingApprovals ? (
-                    <SymbolView
-                      name="exclamationmark.shield.fill"
-                      size={10}
-                      tintColor={badgeTone.accentColor}
-                      type="monochrome"
-                    />
-                  ) : anyRunning ? (
-                    <View className="size-3 items-center justify-center">
-                      <AppActivityIndicator
-                        size="small"
-                        color={badgeTone.accentColor}
-                        style={styles.miniSpinner}
-                      />
-                    </View>
-                  ) : allFailed ? (
-                    <SymbolView
-                      name="exclamationmark.triangle"
-                      size={10}
-                      tintColor={badgeTone.accentColor}
-                      type="monochrome"
-                    />
-                  ) : (
-                    <SymbolView
-                      name="checkmark.circle.fill"
-                      size={10}
-                      tintColor={badgeTone.accentColor}
-                      type="monochrome"
-                    />
-                  )}
-                  <Text
-                    className="max-w-[160px] text-[10px] font-t3-semibold"
-                    style={{ color: badgeTone.foregroundColor }}
-                    numberOfLines={1}
-                  >
-                    {adoptedLane
-                      ? gt`Adopted · ${{ model: adoptedLane.shortName || adoptedLane.label }}`
-                      : anyPendingApprovals
-                        ? gt`Approval needed`
-                        : anyRunning
-                          ? gt`Running · ${{ done: settledCount }}/${{ total: run.lanes.length }}`
-                          : allFailed
-                            ? gt`Failed`
-                            : gt`Done · ${{ count: run.lanes.length }}`}
-                  </Text>
-                </CompareGlassBox>
-
-                {run.worktreeIsolated ? (
-                  <SymbolView
-                    name="arrow.triangle.branch"
-                    size={10}
-                    tintColor={isDark ? "#5EEAD4" : "#0F766E"}
-                    type="monochrome"
-                  />
-                ) : null}
-
-                <Text className="text-[11px] tabular-nums text-foreground-muted">
-                  {formatShortTime(displayTimestampMs)}
-                </Text>
-              </View>
-            </View>
-
-            <CompareGlassBox
-              tuningGroup="controls"
-              cornerRadius={999}
-              blurRadius={10}
-              refraction={0.12}
-              rimColor={neutralControlRim}
-              tintColor={neutralControlShade}
-              shadeColor={neutralControlShade}
-              className="size-7 items-center justify-center"
-            >
-              <SymbolView
-                name="chevron.down"
-                size={12}
-                tintColorClassName="accent-foreground"
-                type="monochrome"
-              />
-            </CompareGlassBox>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Hide parallel comparison`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onDismiss();
-            }}
-            hitSlop={6}
-            className="active:opacity-70"
-          >
-            <CompareGlassBox
-              tuningGroup="controls"
-              cornerRadius={999}
-              blurRadius={10}
-              refraction={0.12}
-              rimColor={neutralControlRim}
-              tintColor={neutralControlShade}
-              shadeColor={neutralControlShade}
-              className="size-7 items-center justify-center"
-            >
-              <SymbolView
-                name="xmark"
-                size={11}
-                tintColorClassName="accent-foreground-muted"
-                type="monochrome"
-              />
-            </CompareGlassBox>
-          </Pressable>
-        </View>
-      </CompareGlassBox>
+      <MultiAgentPillCard
+        collapsed
+        onToggleCollapsed={props.onToggleCollapsed}
+        onDismiss={!anyRunning ? props.onDismiss : undefined}
+        expandAccessibilityLabel={gt`Expand parallel comparison`}
+        dismissAccessibilityLabel={gt`Hide parallel comparison`}
+        rootIcon={
+          <SymbolView
+            name="square.split.2x1"
+            size={14}
+            tintColor={isDark ? "#7DD3FC" : "#0284C7"}
+            type="monochrome"
+          />
+        }
+        accentColor={isDark ? "#38BDF8" : "#0284C7"}
+        rootStatusTone={anyRunning ? "active" : allFailed ? "failed" : "completed"}
+        title={collapsedHeadline}
+        agents={agents}
+        counter={{ done: settledCount, total: run.lanes.length }}
+      />
     </View>
   );
 }
@@ -1556,19 +1573,11 @@ function SelectedCompareLaneBody(props: {
   };
 
   return (
-    <View
-      className="gap-3 rounded-2xl p-3"
-      style={{
-        borderCurve: "continuous",
-        backgroundColor: isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(15, 23, 42, 0.03)",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.09)",
-      }}
-    >
+    <View className="gap-2.5">
       {live.hasPendingApprovals ? (
         <CompareGlassBox
           tuningGroup="controls"
-          cornerRadius={16}
+          cornerRadius={14}
           blurRadius={14}
           refraction={0.16}
           rimColor={isDark ? "rgba(251, 191, 36, 0.56)" : "rgba(217, 119, 6, 0.42)"}
@@ -1914,7 +1923,10 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const [selectedLaneId, setSelectedLaneId] = useState<string | null>(null);
+  const [selectionState, setSelectionState] = useState<{
+    readonly explicit: boolean;
+    readonly laneId: string | null;
+  }>({ explicit: false, laneId: null });
 
   const { run } = props;
   const metas = useAtomValue(compareRunMetaAtom(runMetaAtomKey(run.environmentId, run.lanes)));
@@ -1944,573 +1956,278 @@ function ThreadInlineCompareCardLive(props: ThreadInlineCompareCardProps) {
     );
   }
 
-  const activeLane =
-    (selectedLaneId ? run.lanes.find((lane) => lane.id === selectedLaneId) : undefined) ??
-    (run.adoptedLaneId ? run.lanes.find((lane) => lane.id === run.adoptedLaneId) : undefined) ??
-    run.lanes[0]!;
+  const defaultLaneId =
+    (run.adoptedLaneId && run.lanes.some((lane) => lane.id === run.adoptedLaneId)
+      ? run.adoptedLaneId
+      : null) ??
+    run.lanes[0]?.id ??
+    null;
+  const effectiveSelectedLaneId = selectionState.explicit
+    ? selectionState.laneId !== null && run.lanes.some((lane) => lane.id === selectionState.laneId)
+      ? selectionState.laneId
+      : null
+    : defaultLaneId;
 
   const laneStatuses = run.lanes.map((lane, index) => metas[index]?.status ?? lane.status);
+  const anyPendingApprovals = metas.some((meta) => meta.hasPendingApprovals);
   const anyRunning = laneStatuses.some(isLaneStatusActive);
   const settledCount = laneStatuses.filter((status) => !isLaneStatusActive(status)).length;
   const allFailed = laneStatuses.length > 0 && laneStatuses.every((status) => status === "failed");
+  const adoptedLane = run.adoptedLaneId
+    ? (run.lanes.find((lane) => lane.id === run.adoptedLaneId) ?? null)
+    : null;
+
+  const startedAtValues = metas.flatMap((meta) =>
+    meta.startedAtMs !== null ? [meta.startedAtMs] : [],
+  );
+  const earliestStartedAtMs =
+    startedAtValues.length > 0 ? Math.min(...startedAtValues) : run.createdAtMs;
+  const durationValues = run.lanes.flatMap((lane, index) => {
+    const duration = metas[index]?.durationMs ?? lane.cachedDurationMs ?? null;
+    return duration !== null ? [duration] : [];
+  });
+  const settledDurationMs = durationValues.length > 0 ? Math.max(...durationValues) : null;
 
   const neutralControlRim = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.11)";
   const neutralControlShade = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.05)";
-  const containerShade =
-    Platform.OS === "android" && isDark ? ANDROID_DARK_CONTAINER_SHADE : undefined;
-  const containerRim = isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(2, 132, 199, 0.20)";
-  const dividerColor = isDark ? "rgba(56, 189, 248, 0.34)" : "rgba(2, 132, 199, 0.24)";
   const trimmedPrompt = cleanComparePromptForDisplay(run.prompt);
   const runAttachments = run.attachments ?? [];
+  const headline =
+    trimmedPrompt.length > 0
+      ? trimmedPrompt
+      : runAttachments.length > 0
+        ? runAttachments.map((item) => item.name).join(", ")
+        : gt`Parallel compare`;
   const displayTimestampMs = Math.max(run.updatedAtMs, run.createdAtMs);
 
-  return (
-    <View className="gap-3 px-4 pb-5 pt-3">
-      {observers}
+  const statusTone = adoptedLane
+    ? {
+        bg: isDark ? "rgba(16, 185, 129, 0.20)" : "rgba(16, 185, 129, 0.12)",
+        border: isDark ? "rgba(52, 211, 153, 0.44)" : "rgba(5, 150, 105, 0.30)",
+        accent: isDark ? "#34D399" : "#059669",
+        text: isDark ? "#D1FAE5" : "#065F46",
+      }
+    : anyPendingApprovals
+      ? {
+          bg: isDark ? "rgba(245, 158, 11, 0.20)" : "rgba(245, 158, 11, 0.12)",
+          border: isDark ? "rgba(251, 191, 36, 0.46)" : "rgba(217, 119, 6, 0.32)",
+          accent: isDark ? "#FBBF24" : "#B45309",
+          text: isDark ? "#FEF3C7" : "#92400E",
+        }
+      : anyRunning
+        ? {
+            bg: isDark ? "rgba(14, 165, 233, 0.20)" : "rgba(14, 165, 233, 0.12)",
+            border: isDark ? "rgba(56, 189, 248, 0.46)" : "rgba(2, 132, 199, 0.32)",
+            accent: isDark ? "#38BDF8" : "#0284C7",
+            text: isDark ? "#E0F2FE" : "#075985",
+          }
+        : allFailed
+          ? {
+              bg: isDark ? "rgba(239, 68, 68, 0.20)" : "rgba(239, 68, 68, 0.11)",
+              border: isDark ? "rgba(248, 113, 113, 0.44)" : "rgba(220, 38, 38, 0.30)",
+              accent: isDark ? "#F87171" : "#DC2626",
+              text: isDark ? "#FEE2E2" : "#991B1B",
+            }
+          : {
+              bg: isDark ? "rgba(16, 185, 129, 0.20)" : "rgba(16, 185, 129, 0.11)",
+              border: isDark ? "rgba(52, 211, 153, 0.42)" : "rgba(5, 150, 105, 0.30)",
+              accent: isDark ? "#34D399" : "#059669",
+              text: isDark ? "#D1FAE5" : "#065F46",
+            };
 
-      <View className="flex-row items-center gap-2 py-1">
-        <View
-          className="flex-1"
-          style={{ height: StyleSheet.hairlineWidth, backgroundColor: dividerColor }}
-        />
-        <CompareGlassBox
-          tuningGroup="controls"
-          cornerRadius={999}
-          blurRadius={12}
-          refraction={0.14}
-          tintColor={isDark ? "rgba(14, 165, 233, 0.22)" : "rgba(2, 132, 199, 0.12)"}
-          shadeColor={isDark ? "rgba(12, 74, 110, 0.28)" : "rgba(224, 242, 254, 0.42)"}
-          rimColor={isDark ? "rgba(56, 189, 248, 0.44)" : "rgba(2, 132, 199, 0.30)"}
-          className="flex-row items-center gap-1.5 px-3 py-1"
-        >
-          <SymbolView
-            name="square.split.2x1"
-            size={12}
-            tintColor={isDark ? "#BAE6FD" : "#0369A1"}
-            type="monochrome"
-          />
-          <Text
-            className="text-xs font-t3-semibold"
-            style={{ color: isDark ? "#E0F2FE" : "#0369A1" }}
-          >
-            {gt`Parallel compare · ${plural(
-              { count: run.lanes.length },
-              {
-                one: part`${{ count: run.lanes.length }} model`,
-                other: part`${{ count: run.lanes.length }} models`,
-              },
-            )}`}
-          </Text>
-        </CompareGlassBox>
-        {run.worktreeIsolated ? (
-          <CompareGlassBox
-            tuningGroup="controls"
-            cornerRadius={999}
-            blurRadius={10}
-            refraction={0.12}
-            tintColor={isDark ? "rgba(20, 184, 166, 0.20)" : "rgba(13, 148, 136, 0.12)"}
-            shadeColor={isDark ? "rgba(17, 94, 89, 0.28)" : "rgba(204, 251, 241, 0.42)"}
-            rimColor={isDark ? "rgba(45, 212, 191, 0.44)" : "rgba(13, 148, 136, 0.30)"}
-            className="flex-row items-center gap-1 px-2.5 py-1"
-          >
-            <SymbolView
-              name="arrow.triangle.branch"
-              size={11}
-              tintColor={isDark ? "#5EEAD4" : "#0F766E"}
-              type="monochrome"
-            />
-            <Text
-              className="text-[11px] font-t3-semibold"
-              style={{ color: isDark ? "#CCFBF1" : "#115E59" }}
-            >
-              <T>Worktree</T>
-            </Text>
-          </CompareGlassBox>
-        ) : null}
-        <View
-          className="flex-1"
-          style={{ height: StyleSheet.hairlineWidth, backgroundColor: dividerColor }}
-        />
-      </View>
+  const agents = buildComparePillItems(gt, {
+    run,
+    metas,
+    onAdoptLane: props.onAdoptLane,
+    onOpenLaneThread: props.onOpenLaneThread,
+  });
 
-      <CompareGlassBox
-        tuningGroup="containers"
-        cornerRadius={22}
-        blurRadius={18}
-        refraction={0.18}
-        rimColor={containerRim}
-        shadeColor={containerShade}
-        className="overflow-hidden"
-      >
-        <View className="gap-3 p-3.5">
-          <View className="gap-2">
-            <View className="flex-row items-center justify-between gap-2">
-              <View className="flex-row flex-wrap items-center gap-1.5">
-                <CompareGlassBox
-                  tuningGroup="controls"
-                  cornerRadius={999}
-                  blurRadius={10}
-                  refraction={0.12}
-                  rimColor={
-                    anyRunning
-                      ? isDark
-                        ? "rgba(56, 189, 248, 0.46)"
-                        : "rgba(2, 132, 199, 0.32)"
-                      : allFailed
-                        ? isDark
-                          ? "rgba(248, 113, 113, 0.44)"
-                          : "rgba(220, 38, 38, 0.30)"
-                        : isDark
-                          ? "rgba(52, 211, 153, 0.44)"
-                          : "rgba(5, 150, 105, 0.30)"
-                  }
-                  tintColor={
-                    anyRunning
-                      ? isDark
-                        ? "rgba(14, 165, 233, 0.20)"
-                        : "rgba(14, 165, 233, 0.12)"
-                      : allFailed
-                        ? isDark
-                          ? "rgba(239, 68, 68, 0.20)"
-                          : "rgba(239, 68, 68, 0.11)"
-                        : isDark
-                          ? "rgba(16, 185, 129, 0.20)"
-                          : "rgba(16, 185, 129, 0.11)"
-                  }
-                  shadeColor={
-                    anyRunning
-                      ? isDark
-                        ? "rgba(12, 74, 110, 0.30)"
-                        : "rgba(224, 242, 254, 0.46)"
-                      : allFailed
-                        ? isDark
-                          ? "rgba(127, 29, 29, 0.30)"
-                          : "rgba(254, 226, 226, 0.46)"
-                        : isDark
-                          ? "rgba(6, 78, 59, 0.30)"
-                          : "rgba(16, 185, 129, 0.09)"
-                  }
-                  className="flex-row items-center gap-1.5 px-2.5 py-0.5"
-                >
-                  {anyRunning ? (
-                    <View className="size-3 items-center justify-center">
-                      <AppActivityIndicator
-                        size="small"
-                        color={isDark ? "#38BDF8" : "#0284C7"}
-                        style={styles.miniSpinner}
-                      />
-                    </View>
-                  ) : allFailed ? (
-                    <SymbolView
-                      name="exclamationmark.triangle"
-                      size={11}
-                      tintColor={isDark ? "#F87171" : "#DC2626"}
-                      type="monochrome"
-                    />
-                  ) : (
-                    <SymbolView
-                      name="checkmark.circle.fill"
-                      size={11}
-                      tintColor={isDark ? "#34D399" : "#059669"}
-                      type="monochrome"
-                    />
-                  )}
-                  <Text
-                    className="text-[11px] font-t3-semibold"
-                    style={{
-                      color: anyRunning
-                        ? isDark
-                          ? "#E0F2FE"
-                          : "#075985"
-                        : allFailed
-                          ? isDark
-                            ? "#FEE2E2"
-                            : "#991B1B"
-                          : isDark
-                            ? "#D1FAE5"
-                            : "#065F46",
-                    }}
-                  >
-                    {anyRunning ? gt`Running` : allFailed ? gt`Failed` : gt`Done`}
-                  </Text>
-                </CompareGlassBox>
-
-                {anyRunning ? (
-                  <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-muted">
-                    {gt`${{ done: settledCount }}/${{ total: run.lanes.length }}`}
-                  </Text>
-                ) : null}
-
-                <View className="flex-row items-center gap-1">
-                  <SymbolView
-                    name="clock"
-                    size={10}
-                    tintColorClassName="accent-foreground-muted"
-                    type="monochrome"
-                  />
-                  <Text className="text-[11px] tabular-nums text-foreground-muted">
-                    {formatShortTime(displayTimestampMs)}
-                  </Text>
-                </View>
-              </View>
-
-              <View className="flex-row items-center gap-1.5">
-                {anyRunning ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Stop all models`}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      props.onStopAll();
-                    }}
-                    className="active:opacity-75"
-                  >
-                    <CompareGlassBox
-                      tuningGroup="controls"
-                      cornerRadius={999}
-                      blurRadius={10}
-                      refraction={0.12}
-                      rimColor={isDark ? "rgba(248, 113, 113, 0.48)" : "rgba(220, 38, 38, 0.32)"}
-                      tintColor={isDark ? "rgba(239, 68, 68, 0.24)" : "rgba(220, 38, 38, 0.12)"}
-                      shadeColor={isDark ? "rgba(127, 29, 29, 0.34)" : "rgba(254, 226, 226, 0.52)"}
-                      className="flex-row items-center gap-1 px-2.5 py-1"
-                    >
-                      <SymbolView
-                        name="stop.fill"
-                        size={10}
-                        tintColor={isDark ? "#FCA5A5" : "#DC2626"}
-                        type="monochrome"
-                      />
-                      <Text
-                        className="text-xs font-t3-semibold"
-                        style={{ color: isDark ? "#FCA5A5" : "#DC2626" }}
-                      >
-                        {gt`Stop all`}
-                      </Text>
-                    </CompareGlassBox>
-                  </Pressable>
-                ) : null}
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Collapse parallel comparison`}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onToggleCollapsed();
-                  }}
-                  hitSlop={4}
-                  className="active:opacity-70"
-                >
-                  <CompareGlassBox
-                    tuningGroup="controls"
-                    cornerRadius={999}
-                    blurRadius={10}
-                    refraction={0.12}
-                    rimColor={neutralControlRim}
-                    tintColor={neutralControlShade}
-                    shadeColor={neutralControlShade}
-                    className="size-7 items-center justify-center"
-                  >
-                    <SymbolView
-                      name="chevron.up"
-                      size={12}
-                      tintColorClassName="accent-foreground"
-                      type="monochrome"
-                    />
-                  </CompareGlassBox>
-                </Pressable>
-
-                {!anyRunning ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Hide parallel comparison`}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      props.onDismiss();
-                    }}
-                    hitSlop={4}
-                    className="active:opacity-70"
-                  >
-                    <CompareGlassBox
-                      tuningGroup="controls"
-                      cornerRadius={999}
-                      blurRadius={10}
-                      refraction={0.12}
-                      rimColor={neutralControlRim}
-                      tintColor={neutralControlShade}
-                      shadeColor={neutralControlShade}
-                      className="size-7 items-center justify-center"
-                    >
-                      <SymbolView
-                        name="xmark"
-                        size={11}
-                        tintColorClassName="accent-foreground-muted"
-                        type="monochrome"
-                      />
-                    </CompareGlassBox>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-
-            {trimmedPrompt.length > 0 || runAttachments.length > 0 ? (
+  const attachmentChips =
+    runAttachments.length > 0
+      ? (() => {
+          const seen = new Map<string, number>();
+          return runAttachments.map((attachment) => {
+            const base = `${attachment.type}:${attachment.name}`;
+            const count = seen.get(base) ?? 0;
+            seen.set(base, count + 1);
+            const itemKey = count === 0 ? base : `${base}#${count}`;
+            return (
               <View
-                className="gap-1.5 pl-2.5"
+                key={itemKey}
+                className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
                 style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: isDark ? "rgba(56, 189, 248, 0.50)" : "rgba(2, 132, 199, 0.36)",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: neutralControlRim,
+                  backgroundColor: neutralControlShade,
                 }}
               >
-                {trimmedPrompt.length > 0 ? (
-                  <Text className="text-xs leading-4 text-foreground-muted" numberOfLines={2}>
-                    {trimmedPrompt}
-                  </Text>
-                ) : null}
-                {runAttachments.length > 0 ? (
-                  <View className="flex-row flex-wrap items-center gap-1.5">
-                    {(() => {
-                      const seen = new Map<string, number>();
-                      return runAttachments.map((attachment) => {
-                        const base = `${attachment.type}:${attachment.name}`;
-                        const count = seen.get(base) ?? 0;
-                        seen.set(base, count + 1);
-                        const itemKey = count === 0 ? base : `${base}#${count}`;
-                        return (
-                          <View
-                            key={itemKey}
-                            className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
-                            style={{
-                              borderWidth: StyleSheet.hairlineWidth,
-                              borderColor: neutralControlRim,
-                              backgroundColor: neutralControlShade,
-                            }}
-                          >
-                            <SymbolView
-                              name={attachment.type === "image" ? "photo" : "doc"}
-                              size={10}
-                              tintColorClassName="accent-foreground-muted"
-                              type="monochrome"
-                            />
-                            <Text
-                              className="max-w-[148px] text-[11px] font-t3-medium text-foreground-muted"
-                              numberOfLines={1}
-                            >
-                              {attachment.name}
-                            </Text>
-                          </View>
-                        );
-                      });
-                    })()}
-                  </View>
-                ) : null}
+                <SymbolView
+                  name={attachment.type === "image" ? "photo" : "doc"}
+                  size={10}
+                  tintColorClassName="accent-foreground-muted"
+                  type="monochrome"
+                />
+                <Text
+                  className="max-w-[132px] text-[10px] font-t3-medium text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {attachment.name}
+                </Text>
+              </View>
+            );
+          });
+        })()
+      : null;
+
+  return (
+    <View className="px-4 pb-4 pt-2.5">
+      {observers}
+      <MultiAgentPillCard
+        collapsed={false}
+        onToggleCollapsed={props.onToggleCollapsed}
+        onDismiss={!anyRunning ? props.onDismiss : undefined}
+        collapseAccessibilityLabel={gt`Collapse parallel comparison`}
+        dismissAccessibilityLabel={gt`Hide parallel comparison`}
+        rootIcon={
+          <SymbolView
+            name="square.split.2x1"
+            size={14}
+            tintColor={isDark ? "#7DD3FC" : "#0284C7"}
+            type="monochrome"
+          />
+        }
+        accentColor={isDark ? "#38BDF8" : "#0284C7"}
+        rootStatusTone={anyRunning ? "active" : allFailed ? "failed" : "completed"}
+        title={headline}
+        elapsedLabel={
+          <CompareRunElapsed
+            startedAtMs={earliestStartedAtMs}
+            durationMs={settledDurationMs}
+            running={anyRunning}
+            fallbackLabel={formatShortTime(displayTimestampMs)}
+          />
+        }
+        headerMeta={
+          <>
+            <View
+              className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+              style={{
+                backgroundColor: statusTone.bg,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: statusTone.border,
+              }}
+            >
+              {anyRunning && !adoptedLane && !anyPendingApprovals ? (
+                <View className="size-3 items-center justify-center">
+                  <AppActivityIndicator
+                    size="small"
+                    color={statusTone.accent}
+                    style={styles.miniSpinner}
+                  />
+                </View>
+              ) : (
+                <SymbolView
+                  name={
+                    adoptedLane
+                      ? "checkmark.circle.fill"
+                      : anyPendingApprovals
+                        ? "exclamationmark.shield.fill"
+                        : allFailed
+                          ? "exclamationmark.triangle"
+                          : "checkmark.circle.fill"
+                  }
+                  size={10}
+                  tintColor={statusTone.accent}
+                  type="monochrome"
+                />
+              )}
+              <Text
+                className="max-w-[140px] text-[10px] font-t3-semibold"
+                style={{ color: statusTone.text }}
+                numberOfLines={1}
+              >
+                {adoptedLane
+                  ? gt`Adopted · ${{ model: adoptedLane.shortName || adoptedLane.label }}`
+                  : anyPendingApprovals
+                    ? gt`Approval needed`
+                    : anyRunning
+                      ? gt`Running`
+                      : allFailed
+                        ? gt`Failed`
+                        : gt`Done`}
+              </Text>
+            </View>
+
+            {run.worktreeIsolated ? (
+              <View
+                className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+                style={{
+                  backgroundColor: isDark ? "rgba(20, 184, 166, 0.18)" : "rgba(13, 148, 136, 0.12)",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: isDark ? "rgba(45, 212, 191, 0.40)" : "rgba(13, 148, 136, 0.28)",
+                }}
+              >
+                <SymbolView
+                  name="arrow.triangle.branch"
+                  size={10}
+                  tintColor={isDark ? "#5EEAD4" : "#0F766E"}
+                  type="monochrome"
+                />
+                <Text
+                  className="text-[10px] font-t3-semibold"
+                  style={{ color: isDark ? "#CCFBF1" : "#115E59" }}
+                >
+                  <T>Worktree</T>
+                </Text>
               </View>
             ) : null}
-          </View>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.tabsContent}
-          >
-            {run.lanes.map((lane, index) => {
-              const meta = metas[index] ?? EMPTY_LANE_META;
-              const laneStatus = meta.status ?? lane.status;
-              const laneRunning = isLaneStatusActive(laneStatus);
-              const isSelected = activeLane.id === lane.id;
-              const isAdopted = run.adoptedLaneId === lane.id;
-              const displayName = lane.shortName || lane.label;
-              const laneEffortSummary = formatCompareSelectionEffortSummary(lane.selection);
-              const durationMs = meta.durationMs ?? lane.cachedDurationMs ?? null;
-
-              const tabRimColor = isAdopted
-                ? isSelected
-                  ? isDark
-                    ? "rgba(52, 211, 153, 0.72)"
-                    : "rgba(5, 150, 105, 0.56)"
-                  : isDark
-                    ? "rgba(52, 211, 153, 0.44)"
-                    : "rgba(5, 150, 105, 0.32)"
-                : isSelected
-                  ? isDark
-                    ? "rgba(56, 189, 248, 0.68)"
-                    : "rgba(2, 132, 199, 0.52)"
-                  : neutralControlRim;
-              const tabTintColor = isAdopted
-                ? isSelected
-                  ? isDark
-                    ? "rgba(16, 185, 129, 0.28)"
-                    : "rgba(16, 185, 129, 0.16)"
-                  : isDark
-                    ? "rgba(16, 185, 129, 0.16)"
-                    : "rgba(16, 185, 129, 0.10)"
-                : isSelected
-                  ? isDark
-                    ? "rgba(14, 165, 233, 0.24)"
-                    : "rgba(2, 132, 199, 0.14)"
-                  : neutralControlShade;
-              const tabShadeColor = isAdopted
-                ? isDark
-                  ? "rgba(6, 78, 59, 0.36)"
-                  : "rgba(16, 185, 129, 0.12)"
-                : isSelected
-                  ? isDark
-                    ? "rgba(12, 74, 110, 0.34)"
-                    : "rgba(224, 242, 254, 0.50)"
-                  : neutralControlShade;
-              const tabForegroundColor = isAdopted
-                ? isDark
-                  ? "#D1FAE5"
-                  : "#065F46"
-                : isSelected
-                  ? isDark
-                    ? "#E0F2FE"
-                    : "#075985"
-                  : isDark
-                    ? "rgba(255, 255, 255, 0.80)"
-                    : "rgba(15, 23, 42, 0.76)";
-
-              return (
-                <Pressable
-                  key={lane.id}
-                  accessibilityRole="tab"
-                  accessibilityLabel={displayName}
-                  accessibilityState={{ selected: isSelected }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setSelectedLaneId(lane.id);
-                  }}
-                  className="active:opacity-75"
+            {attachmentChips}
+          </>
+        }
+        headerActions={
+          anyRunning ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Stop all models`}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onStopAll();
+              }}
+              className="active:opacity-75"
+            >
+              <View
+                className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                style={{
+                  backgroundColor: isDark ? "rgba(239, 68, 68, 0.22)" : "rgba(220, 38, 38, 0.12)",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: isDark ? "rgba(248, 113, 113, 0.46)" : "rgba(220, 38, 38, 0.30)",
+                }}
+              >
+                <SymbolView
+                  name="stop.fill"
+                  size={10}
+                  tintColor={isDark ? "#FCA5A5" : "#DC2626"}
+                  type="monochrome"
+                />
+                <Text
+                  className="text-xs font-t3-semibold"
+                  style={{ color: isDark ? "#FCA5A5" : "#DC2626" }}
                 >
-                  <CompareGlassBox
-                    tuningGroup="controls"
-                    cornerRadius={16}
-                    blurRadius={12}
-                    refraction={0.14}
-                    rimColor={tabRimColor}
-                    tintColor={tabTintColor}
-                    shadeColor={tabShadeColor}
-                    fallbackBgColor={tabTintColor}
-                    fallbackBorderColor={tabRimColor}
-                    className="flex-row items-center gap-1.5 px-2.5 py-1.5"
-                  >
-                    <ProviderIcon
-                      provider={lane.providerDriver ?? lane.selection.instanceId}
-                      iconUrl={lane.providerIconUrl}
-                      size={14}
-                    />
-                    <Text
-                      className="max-w-[132px] text-xs font-t3-semibold"
-                      style={{ color: tabForegroundColor }}
-                      numberOfLines={1}
-                    >
-                      {displayName}
-                    </Text>
-                    {laneEffortSummary ? (
-                      <Text
-                        className="max-w-[74px] text-[10px] font-t3-medium"
-                        style={{
-                          color: isAdopted
-                            ? isDark
-                              ? "rgba(209, 250, 229, 0.78)"
-                              : "rgba(6, 95, 70, 0.74)"
-                            : isSelected
-                              ? isDark
-                                ? "rgba(186, 230, 253, 0.85)"
-                                : "rgba(3, 105, 161, 0.80)"
-                              : isDark
-                                ? "rgba(255, 255, 255, 0.56)"
-                                : "rgba(15, 23, 42, 0.54)",
-                        }}
-                        numberOfLines={1}
-                      >
-                        {laneEffortSummary}
-                      </Text>
-                    ) : null}
-
-                    {meta.hasPendingApprovals ? (
-                      <View
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: 4,
-                          backgroundColor: isDark ? "#FBBF24" : "#D97706",
-                        }}
-                      />
-                    ) : laneRunning ? (
-                      <View className="size-3.5 items-center justify-center">
-                        <AppActivityIndicator
-                          size="small"
-                          color={isDark ? "#38BDF8" : "#0284C7"}
-                          style={styles.miniSpinner}
-                        />
-                      </View>
-                    ) : laneStatus === "completed" ? (
-                      <SymbolView
-                        name="checkmark.circle.fill"
-                        size={12}
-                        tintColor={isDark ? "#34D399" : "#059669"}
-                        type="monochrome"
-                      />
-                    ) : laneStatus === "failed" ? (
-                      <SymbolView
-                        name="exclamationmark.triangle"
-                        size={12}
-                        tintColor={isDark ? "#F87171" : "#DC2626"}
-                        type="monochrome"
-                      />
-                    ) : (
-                      <SymbolView
-                        name="stop.fill"
-                        size={9}
-                        tintColorClassName="accent-foreground-muted"
-                        type="monochrome"
-                      />
-                    )}
-
-                    <LaneDurationText
-                      durationMs={durationMs}
-                      startedAtMs={meta.startedAtMs}
-                      running={laneRunning}
-                      foregroundColor={
-                        isAdopted
-                          ? isDark
-                            ? "rgba(209, 250, 229, 0.80)"
-                            : "rgba(6, 95, 70, 0.76)"
-                          : undefined
-                      }
-                    />
-
-                    {isAdopted ? (
-                      <View
-                        className="rounded-full px-1.5 py-0.5"
-                        style={{
-                          backgroundColor: isDark
-                            ? "rgba(52, 211, 153, 0.24)"
-                            : "rgba(5, 150, 105, 0.16)",
-                        }}
-                      >
-                        <Text
-                          className="text-[9px] font-t3-bold"
-                          style={{ color: isDark ? "#A7F3D0" : "#047857" }}
-                        >
-                          {gt`Adopted`}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </CompareGlassBox>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <SelectedCompareLaneBody
-            run={run}
-            lane={activeLane}
-            onAdoptLane={props.onAdoptLane}
-            onOpenLaneThread={props.onOpenLaneThread}
-          />
-        </View>
-      </CompareGlassBox>
+                  {gt`Stop all`}
+                </Text>
+              </View>
+            </Pressable>
+          ) : null
+        }
+        agents={agents}
+        counter={{ done: settledCount, total: run.lanes.length }}
+        selectedAgentId={effectiveSelectedLaneId}
+        onSelectAgent={(nextId) => {
+          setSelectionState({ explicit: true, laneId: nextId });
+        }}
+        allowDeselectAgent
+      />
     </View>
   );
 }
@@ -2535,10 +2252,6 @@ export function ThreadInlineCompareCard(props: ThreadInlineCompareCardProps) {
 }
 
 const styles = StyleSheet.create({
-  tabsContent: {
-    gap: 6,
-    paddingVertical: 1,
-  },
   miniSpinner: {
     transform: [{ scale: 0.68 }],
   },
