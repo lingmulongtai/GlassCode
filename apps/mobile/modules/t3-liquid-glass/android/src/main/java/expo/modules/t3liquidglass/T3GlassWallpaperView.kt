@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -11,13 +12,20 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 /**
@@ -44,6 +52,20 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       if (field == value) return
       field = value
       loadBitmapAsync(value)
+    }
+
+  var liveFrameMode: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      if (isAttachedToWindow) {
+        if (value) {
+          liveFrameViews.add(this)
+        } else {
+          liveFrameViews.remove(this)
+        }
+      }
+      markBackdropDirty()
     }
 
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -201,8 +223,11 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       }
     }
     T3GlassBackdropRegistry.wallpaper.activeInvalidator = backdropInvalidator
+    if (liveFrameMode) {
+      liveFrameViews.add(this)
+    }
     val uri = imageUri
-    if (decodedBitmap == null && !uri.isNullOrBlank() && loadingUri != uri) {
+    if (!liveFrameMode && decodedBitmap == null && !uri.isNullOrBlank() && loadingUri != uri) {
       loadBitmapAsync(uri)
     } else {
       markBackdropDirty()
@@ -231,6 +256,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     lastWindowScreenOriginX = Int.MIN_VALUE
     lastWindowScreenOriginY = Int.MIN_VALUE
     notifiedDirtyBeforeDraw = false
+    liveFrameViews.remove(this)
     if (T3GlassBackdropRegistry.wallpaper.activeInvalidator === backdropInvalidator) {
       T3GlassBackdropRegistry.wallpaper.activeInvalidator = null
     }
@@ -302,6 +328,23 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   private fun drawWallpaperLayers(canvas: Canvas, w: Float, h: Float) {
+    if (liveFrameMode) {
+      val liveBitmap = liveFrameBitmap
+      val hasLive =
+        liveBitmap != null && !liveBitmap.isRecycled && liveBitmap.width > 0 && liveBitmap.height > 0
+      if (!hasLive) {
+        canvas.drawColor(ASCII_BASE_COLOR)
+        return
+      }
+      val scale = max(w / liveBitmap!!.width.toFloat(), h / liveBitmap.height.toFloat())
+      val dx = (w - liveBitmap.width * scale) * 0.5f
+      val dy = (h - liveBitmap.height * scale) * 0.5f
+      cropMatrix.reset()
+      cropMatrix.setScale(scale, scale)
+      cropMatrix.postTranslate(dx, dy)
+      canvas.drawBitmap(liveBitmap, cropMatrix, bitmapPaint)
+      return
+    }
     val bitmap = if (wallpaperEnabled) decodedBitmap else null
     val hasFullOpaqueBitmap =
       bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0 && !bitmap.hasAlpha()
@@ -345,9 +388,10 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     )
   }.getOrNull()
 
-  private companion object {
+  internal companion object {
     const val MAX_IMAGE_EDGE = 8192
     const val TARGET_MAX_EDGE = 1440
+    const val ASCII_BASE_COLOR = 0xFF0A0C11.toInt()
     val DARK_BG_COLORS = intArrayOf(0xFF111B36.toInt(), 0xFF29234A.toInt(), 0xFF162C47.toInt())
     val LIGHT_BG_COLORS = intArrayOf(
       0xFFDCEBFF.toInt(),
@@ -356,5 +400,68 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       0xFFD8E9FC.toInt(),
     )
     val decodeExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val liveFrameViews = CopyOnWriteArraySet<T3GlassWallpaperView>()
+    private val pendingLiveFrameBase64 = AtomicReference<String?>(null)
+    private val liveFrameDecodeInFlight = AtomicBoolean(false)
+    private val liveFrameGeneration = AtomicInteger(0)
+
+    @Volatile
+    private var liveFrameBitmap: Bitmap? = null
+
+    fun pushLiveFrameBase64(base64Jpeg: String) {
+      if (base64Jpeg.isEmpty() || liveFrameViews.isEmpty()) return
+      pendingLiveFrameBase64.set(base64Jpeg)
+      scheduleLiveFrameDecode()
+    }
+
+    fun clearLiveFrame() {
+      liveFrameGeneration.incrementAndGet()
+      pendingLiveFrameBase64.set(null)
+      liveFrameBitmap = null
+      mainHandler.post {
+        for (view in liveFrameViews) {
+          view.markBackdropDirty()
+        }
+      }
+    }
+
+    private fun scheduleLiveFrameDecode() {
+      if (!liveFrameDecodeInFlight.compareAndSet(false, true)) return
+      val generation = liveFrameGeneration.get()
+      decodeExecutor.execute {
+        try {
+          while (true) {
+            val payload = pendingLiveFrameBase64.getAndSet(null) ?: break
+            if (generation != liveFrameGeneration.get() || liveFrameViews.isEmpty()) break
+            val decoded = runCatching {
+              val bytes = Base64.decode(payload, Base64.DEFAULT)
+              BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+              )
+            }.getOrNull() ?: continue
+            if (generation != liveFrameGeneration.get()) {
+              if (!decoded.isRecycled) decoded.recycle()
+              break
+            }
+            liveFrameBitmap = decoded
+            mainHandler.post {
+              if (generation != liveFrameGeneration.get()) return@post
+              for (view in liveFrameViews) {
+                view.markBackdropDirty()
+              }
+            }
+          }
+        } finally {
+          liveFrameDecodeInFlight.set(false)
+          if (pendingLiveFrameBase64.get() != null && liveFrameViews.isNotEmpty()) {
+            scheduleLiveFrameDecode()
+          }
+        }
+      }
+    }
   }
 }

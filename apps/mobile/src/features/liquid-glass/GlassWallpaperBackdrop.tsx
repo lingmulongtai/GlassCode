@@ -27,7 +27,19 @@ export function AndroidGlassWallpaperBackdrop() {
   const ascii = useAsciiAnimalsSettings();
 
   if (ascii.isReady && ascii.settings.enabled) {
-    return <AsciiAnimalsWebView settings={ascii.settings} />;
+    return (
+      <>
+        <T3GlassWallpaperView
+          collapsable={false}
+          pointerEvents="none"
+          dark={themeAppearance === "dark"}
+          wallpaperEnabled={false}
+          liveFrameMode
+          style={[StyleSheet.absoluteFill, { zIndex: -1 }]}
+        />
+        <AsciiAnimalsWebView settings={ascii.settings} captureBackdrop />
+      </>
+    );
   }
 
   return (

@@ -101,6 +101,14 @@ class T3LiquidGlassModule : Module() {
       T3GlassBackdropRegistry.pulseTransitionFrames(durationMs.toLong())
     }
 
+    Function("updateAsciiBackdropFrame") { base64Jpeg: String ->
+      T3GlassWallpaperView.pushLiveFrameBase64(base64Jpeg)
+    }
+
+    Function("clearAsciiBackdropFrame") {
+      T3GlassWallpaperView.clearLiveFrame()
+    }
+
     AsyncFunction("triggerSegmentTick") {
       GlobalGlassHaptics.gate.performOnView(appContext.currentActivity?.window?.decorView)
     }.runOnQueue(Queues.MAIN)
@@ -206,6 +214,7 @@ class T3LiquidGlassModule : Module() {
       Prop("dark") { view: T3GlassWallpaperView, value: Boolean -> view.dark = value }
       Prop("wallpaperEnabled") { view: T3GlassWallpaperView, value: Boolean -> view.wallpaperEnabled = value }
       Prop("imageUri") { view: T3GlassWallpaperView, value: String? -> view.imageUri = value }
+      Prop("liveFrameMode") { view: T3GlassWallpaperView, value: Boolean -> view.liveFrameMode = value }
     }
 
     View(T3GlassBackdropScopeView::class) {

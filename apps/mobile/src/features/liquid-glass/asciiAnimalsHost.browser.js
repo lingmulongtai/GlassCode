@@ -37,7 +37,14 @@
   });
 
   var BOKEH_SCALE = 0.35;
+  var BACKDROP_CAPTURE_INTERVAL_MS = 100;
+  var BACKDROP_MAX_EDGE = 540;
+  var worldCanvas = null;
   var bokehCanvas = null;
+  var captureCanvas = null;
+  var captureCtx = null;
+  var captureBackdrop = Boolean(init.host && init.host.captureBackdrop);
+  var lastBackdropCapture = 0;
   var bokehEnabled = !settings || settings.bokeh !== false;
   var bokehHasPixels = false;
   var bokehLogicalW = 0;
@@ -103,7 +110,10 @@
   if (nativeGetContext) {
     canvasProto.getContext = function (type, attrs) {
       if (this && this.id === "world" && type === "2d") {
-        var worldAttrs = Object.assign({}, attrs, { alpha: false, desynchronized: true });
+        worldCanvas = this;
+        var worldAttrs = captureBackdrop
+          ? Object.assign({}, attrs, { alpha: false })
+          : Object.assign({}, attrs, { alpha: false, desynchronized: true });
         return (
           nativeGetContext.call(this, type, worldAttrs) || nativeGetContext.call(this, type, attrs)
         );
@@ -173,6 +183,53 @@
   var paused = false;
   var held = [];
   var pendingSleeps = [];
+  function maybePublishBackdropFrame(now) {
+    if (!captureBackdrop || paused) return;
+    if (lastBackdropCapture && now - lastBackdropCapture < BACKDROP_CAPTURE_INTERVAL_MS) return;
+    var bridge = window.ReactNativeWebView;
+    if (!bridge || typeof bridge.postMessage !== "function") return;
+    if (!worldCanvas && typeof document !== "undefined") {
+      worldCanvas = document.getElementById("world");
+    }
+    if (!worldCanvas || worldCanvas.width <= 0 || worldCanvas.height <= 0) return;
+    var sw = worldCanvas.width;
+    var sh = worldCanvas.height;
+    var scale = Math.min(1, BACKDROP_MAX_EDGE / Math.max(sw, sh));
+    var cw = Math.max(1, Math.round(sw * scale));
+    var ch = Math.max(1, Math.round(sh * scale));
+    if (!captureCanvas && typeof document !== "undefined") {
+      captureCanvas = document.createElement("canvas");
+      captureCtx = captureCanvas.getContext("2d", { alpha: false });
+    }
+    if (!captureCanvas || !captureCtx) return;
+    if (captureCanvas.width !== cw || captureCanvas.height !== ch) {
+      captureCanvas.width = cw;
+      captureCanvas.height = ch;
+    }
+    try {
+      captureCtx.fillStyle = "#0a0c11";
+      captureCtx.fillRect(0, 0, cw, ch);
+      captureCtx.drawImage(worldCanvas, 0, 0, cw, ch);
+      if (
+        bokehEnabled &&
+        bokehCanvas &&
+        bokehHasPixels &&
+        bokehCanvas.width > 0 &&
+        bokehCanvas.height > 0
+      ) {
+        captureCtx.drawImage(bokehCanvas, 0, 0, cw, ch);
+      }
+      var dataUrl = captureCanvas.toDataURL("image/jpeg", 0.78);
+      if (dataUrl && dataUrl.indexOf("data:image/jpeg;base64,") === 0) {
+        lastBackdropCapture = now;
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ReactNativeWebView.postMessage accepts a single string payload
+        bridge.postMessage("t3AsciiFrame:" + dataUrl.slice(23));
+      }
+    } catch (_err) {
+      // Best-effort snapshot for Android native Liquid Glass backdrop refraction.
+    }
+  }
+
   window.requestAnimationFrame = function (callback) {
     return nativeRaf(function tick(now) {
       if (paused) {
@@ -203,11 +260,15 @@
       }
       lastFrame = now;
       callback(now);
+      maybePublishBackdropFrame(now);
     });
   };
 
   function applyHost(host) {
     if (!host) return;
+    if (typeof host.captureBackdrop === "boolean") {
+      captureBackdrop = host.captureBackdrop;
+    }
     var nextScale = typeof host.renderScale === "number" ? host.renderScale : 1;
     minFrameMs = host.maxFps > 0 ? 1000 / host.maxFps : 0;
     var nextPaused = Boolean(host.paused);
@@ -223,6 +284,7 @@
       var queued = held;
       held = [];
       lastFrame = 0;
+      lastBackdropCapture = 0;
       for (var i = 0; i < queued.length; i++) window.requestAnimationFrame(queued[i]);
     }
     paused = nextPaused;

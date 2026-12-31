@@ -39,6 +39,8 @@ const testState = vi.hoisted(() => ({
   nextWebViewId: 0,
   lastWebViewProps: null as Record<string, unknown> | null,
   wallpaperProps: [] as Array<Record<string, unknown>>,
+  updateAsciiBackdropFrame: vi.fn<(base64: string) => void>(),
+  clearAsciiBackdropFrame: vi.fn<() => void>(),
 }));
 
 vi.mock("react-native", () => ({
@@ -130,9 +132,15 @@ vi.mock("../../native/T3LiquidGlass", () => ({
   T3GlassWallpaperView: (props: Record<string, unknown>) => {
     testState.wallpaperProps.push(props);
     return (
-      <div data-testid="glass-wallpaper" data-wallpaper-enabled={String(props.wallpaperEnabled)} />
+      <div
+        data-testid="glass-wallpaper"
+        data-wallpaper-enabled={String(props.wallpaperEnabled)}
+        data-live-frame-mode={String(Boolean(props.liveFrameMode))}
+      />
     );
   },
+  updateAsciiBackdropFrame: (base64: string) => testState.updateAsciiBackdropFrame(base64),
+  clearAsciiBackdropFrame: () => testState.clearAsciiBackdropFrame(),
 }));
 
 vi.mock("./LiquidGlassProvider", () => ({
@@ -240,11 +248,23 @@ describe("AsciiAnimalsBackdrop", () => {
     );
   });
 
-  it("unmounts T3GlassWallpaperView when ASCII Animals is active and restores it when disabled", () => {
+  it("switches T3GlassWallpaperView to liveFrameMode while ASCII Animals is active and restores wallpaper when disabled", () => {
+    testState.platformOS = "android";
     const { container, render } = createMountedRoot();
     render(<AndroidGlassWallpaperBackdrop />);
     expect(container.querySelector('[data-testid="ascii-webview"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="glass-wallpaper"]')).toBeNull();
+    const liveWallpaper = container.querySelector('[data-testid="glass-wallpaper"]');
+    expect(liveWallpaper).not.toBeNull();
+    expect(liveWallpaper?.getAttribute("data-live-frame-mode")).toBe("true");
+    expect(liveWallpaper?.getAttribute("data-wallpaper-enabled")).toBe("false");
+
+    const onMessage = testState.lastWebViewProps?.onMessage as
+      | ((event: { nativeEvent: { data: string } }) => void)
+      | undefined;
+    expect(onMessage).toBeTypeOf("function");
+    testState.updateAsciiBackdropFrame.mockClear();
+    onMessage?.({ nativeEvent: { data: "t3AsciiFrame:AAAA" } });
+    expect(testState.updateAsciiBackdropFrame).toHaveBeenCalledWith("AAAA");
 
     testState.asciiHook = {
       isReady: true,
@@ -255,6 +275,7 @@ describe("AsciiAnimalsBackdrop", () => {
     expect(container.querySelector('[data-testid="ascii-webview"]')).toBeNull();
     expect(container.querySelector('[data-testid="glass-wallpaper"]')).not.toBeNull();
     expect(testState.wallpaperProps.at(-1)?.wallpaperEnabled).toBe(true);
+    expect(testState.wallpaperProps.at(-1)?.liveFrameMode).toBeUndefined();
   });
 
   it("forwards tap coordinates only when tapInteraction is enabled", () => {

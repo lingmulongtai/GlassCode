@@ -17,6 +17,7 @@ import {
   toAsciiPageSettings,
   type AsciiAnimalsSettings,
 } from "../../lib/asciiAnimalsBackground";
+import { clearAsciiBackdropFrame, updateAsciiBackdropFrame } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
@@ -129,14 +130,18 @@ function serializePageSettings(settings: AsciiAnimalsSettings): string {
   return JSON.stringify(toAsciiPageSettings(settings));
 }
 
+const ASCII_FRAME_MESSAGE_PREFIX = "t3AsciiFrame:";
+
 function payload(
   pageSettingsJson: string,
   hostOptions: Pick<AsciiAnimalsSettings, "maxFps" | "renderScale">,
   paused: boolean,
+  captureBackdrop: boolean,
 ) {
-  return `{"settings":${pageSettingsJson},"host":${JSON.stringify(
-    toAsciiHostOptions(hostOptions as AsciiAnimalsSettings, paused),
-  )}}`;
+  return `{"settings":${pageSettingsJson},"host":${JSON.stringify({
+    ...toAsciiHostOptions(hostOptions as AsciiAnimalsSettings, paused),
+    captureBackdrop,
+  })}}`;
 }
 
 /** The ASCII Animals scene, drawn by the unmodified upstream page above the native wallpaper. */
@@ -152,6 +157,8 @@ export function AsciiAnimalsWebView(props: {
   readonly paused?: boolean;
   /** Horizontal offset of this column in window coordinates when hosted inside a split pane. */
   readonly backdropOffsetX?: number;
+  /** Stream downscaled canvas frames into Android's native Liquid Glass wallpaper backdrop. */
+  readonly captureBackdrop?: boolean;
 }) {
   const containerRef = useRef<ViewInstance>(null);
   const webView = useRef<WebView<object>>(null);
@@ -164,17 +171,26 @@ export function AsciiAnimalsWebView(props: {
   const paused = !appActive || occluded || !isScreenFocused || !tabActive || props.paused === true;
   const backdropOffsetX = props.backdropOffsetX ?? 0;
   const { maxFps, renderScale } = props.settings;
+  const captureBackdrop = props.captureBackdrop ?? Platform.OS === "android";
   const pageSettingsJson = useMemo(() => serializePageSettings(props.settings), [props.settings]);
   // Seeded once per load; later changes go through __asciiAnimalsApply without a reload.
   const [initScript] = useState(
     () =>
-      `window.__ASCII_ANIMALS_INIT__ = ${payload(pageSettingsJson, { maxFps, renderScale }, paused)};true;`,
+      `window.__ASCII_ANIMALS_INIT__ = ${payload(pageSettingsJson, { maxFps, renderScale }, paused, captureBackdrop)};true;`,
   );
   const current = useMemo(
-    () => payload(pageSettingsJson, { maxFps, renderScale }, paused),
-    [pageSettingsJson, maxFps, renderScale, paused],
+    () => payload(pageSettingsJson, { maxFps, renderScale }, paused, captureBackdrop),
+    [captureBackdrop, pageSettingsJson, maxFps, renderScale, paused],
   );
   const lastInjectedRef = useRef<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears native ASCII backdrop bitmap when the backdrop unmounts
+  useEffect(() => {
+    if (!captureBackdrop) return;
+    return () => {
+      clearAsciiBackdropFrame();
+    };
+  }, [captureBackdrop]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses the WebView's animation loop while the app is in the background
   useEffect(() => {
@@ -254,6 +270,16 @@ export function AsciiAnimalsWebView(props: {
           lastInjectedRef.current = current;
           webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`);
         }}
+        onMessage={
+          captureBackdrop
+            ? (event) => {
+                const data = event.nativeEvent.data;
+                if (typeof data === "string" && data.startsWith(ASCII_FRAME_MESSAGE_PREFIX)) {
+                  updateAsciiBackdropFrame(data.slice(ASCII_FRAME_MESSAGE_PREFIX.length));
+                }
+              }
+            : undefined
+        }
         onRenderProcessGone={() => {
           lastInjectedRef.current = null;
           setGeneration((value) => value + 1);

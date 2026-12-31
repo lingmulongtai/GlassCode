@@ -75,6 +75,10 @@ export function setNativeGlassPagerPosition(_position: number): void {}
 
 export function pulseNativeGlassBackdrop(_durationMs?: number): void {}
 
+export function updateAsciiBackdropFrame(_base64Jpeg: string): void {}
+
+export function clearAsciiBackdropFrame(): void {}
+
 export function triggerGlassSegmentTick(): void {}
 
 export function canRequestAndroidPackageInstalls(): boolean {

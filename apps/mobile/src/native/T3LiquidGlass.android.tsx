@@ -54,6 +54,8 @@ interface T3LiquidGlassNativeModule {
   setHapticsEnabled(enabled: boolean): Promise<void>;
   setPagerPosition(position: number): void;
   pulseBackdropTransition(durationMs: number): void;
+  updateAsciiBackdropFrame?(base64Jpeg: string): void;
+  clearAsciiBackdropFrame?(): void;
   triggerSegmentTick(): Promise<boolean>;
   canRequestPackageInstalls(): boolean;
   downloadApk(
@@ -227,6 +229,27 @@ export function pulseNativeGlassBackdrop(durationMs = 480): void {
     mod.pulseBackdropTransition(durationMs);
   } catch {
     // Best-effort transition refresh.
+  }
+}
+
+export function updateAsciiBackdropFrame(base64Jpeg: string): void {
+  if (!base64Jpeg) return;
+  const mod = getNativeModule();
+  if (!mod || typeof mod.updateAsciiBackdropFrame !== "function") return;
+  try {
+    mod.updateAsciiBackdropFrame(base64Jpeg);
+  } catch {
+    // Best-effort live ASCII backdrop sync.
+  }
+}
+
+export function clearAsciiBackdropFrame(): void {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.clearAsciiBackdropFrame !== "function") return;
+  try {
+    mod.clearAsciiBackdropFrame();
+  } catch {
+    // Best-effort cleanup.
   }
 }
 
