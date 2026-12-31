@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.91)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.92)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Chat Open Freeze Fix, Native-Driver Loop Animations & Feed Performance (`v2.4.92`)**: Fixes a Fabric `ShadowTree::commit` livelock that could freeze heavy chats on a blank feed with unresponsive controls whenever looping Reanimated `withRepeat` animations ran alongside `DISABLE_COMMIT_PAUSING_MECHANISM`; migrates all 4 seasonal composer effects, loading skeleton shimmers, and working agent pixel matrices to React Native's native-driver `Animated` (with a CI regression guard banning Reanimated `withRepeat`); stabilizes Markdown image/code renderers and skips idle Agent Board / Study Mode feed overhead on standard chats; and stops bare URL link preview extraction before attached CJK prose.
 - **Animated 4-Season Composer Effects & Live Settings Preview (`v2.4.91`)**: Adds switchable **Effort glow** / **Seasons** / **Off** composer effects in **Settings -> Appearance -> Composer** with a live animated mini-composer preview and **Auto / Winter / Spring / Summer / Autumn** picker—rendering falling snow, snowdrifts, icicles, and corner frost in **Winter**, swaying wildflowers, daisies, and butterflies in **Spring**, undulating ocean water, golden god-rays, and swimming minnows in **Summer**, and layered palmate maple-leaf piles with swirling leaves in **Autumn** on both Android and iOS while pausing automatically offscreen or under Reduced Motion.
 - **Multi-Model Parallel Compare, Saved Combos & Optional Worktree Isolation (`v2.4.90`)**: Adds a `+` multi-select button on every model row in the model picker (up to 4 models across any provider) with stacked overlapping provider icons (`N models`) and 1-tap **Saved combos** bookmarking/recall; launches all chosen models concurrently with live streaming side-by-side tabs in a chronological Liquid Glass compare card (**Adopt & continue** / **Open thread** / **Stop all** / collapse & hide) plus an optional **Isolate in worktrees** toggle for safe parallel coding, keeping worker threads hidden from the top-level Chats list just like subagents.
 - **Team Mode Overhaul (Full-Access Default, Subagent Nesting, Liquid Glass & Timeline Flow) + GitHub Scroll Fix (`v2.4.89`)**: Defaults all Team Mode seats (writer and reviewers) to **Full access** without forced `approval-required` downgrades and adds an inline Liquid Glass **Permissions** picker (**Full access** / **Auto** / **Auto-edit** / **Supervised**) across New Chat, mid-chat setup, and Agent Board settings; nests Team seat threads under their parent thread as subagents and hides `Board @...` rows from the top-level Chats list; interleaves Team sessions chronologically in the chat timeline so ended sessions scroll up above newer regular messages (with 1-tap collapse, hide, and approval alerts) and docks mid-chat Team/Study setup strips cleanly above the composer; and fixes Android GitHub Dashboard bottom scroll clearance above the floating tab bar.
@@ -306,7 +307,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.91.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.92.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

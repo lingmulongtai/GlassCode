@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.92": [
+    "- **Fix Heavy Chat Open Freeze & Blank Feed**: Migrates all 4 seasonal composer animations, loading skeleton shimmers, and agent pixel matrices from Reanimated `withRepeat` to React Native's native-driver `Animated`, eliminating Fabric `ShadowTree::commit` contention that froze heavy chats with unresponsive touches.",
+    "- **Smoother Chat Rendering & Lower Idle Overhead**: Stabilizes Markdown image/code block renderers, avoids invalidating normal assistant message rows when Study Mode is off, and skips idle 60-second clock and limit work when no Agent Board is active.",
+    "- **Cleaner Japanese URL Link Previews & CI Guard**: Stops bare URL extraction before directly attached Japanese/CJK prose (such as `https://example.com/...リンク`) and adds an automated CI guard forbidding Reanimated `withRepeat` in mobile runtime code.",
+  ].join("\n"),
   "2.4.91": [
     "- **Four-Season Composer Effects (Winter, Spring, Summer, Autumn + Auto)**: Dresses the Android and iOS composer with animated falling snow, sculpted snowdrifts, icicles, and crystalline corner frost in **Winter**; a swaying wildflower meadow with daisies, trailing vines, and fluttering butterflies in **Spring**; sunlit ocean waves, slanted golden god-rays, underwater caustics, and swimming minnows in **Summer**; and layered palmate maple-leaf mounds with swirling falling leaves in **Autumn**.",
     "- **Switchable Composer Effects & Live Settings Preview**: Upgrades **Settings -> Appearance -> Composer** with a 3-way **Composer effect** selector (**Effort glow**, **Seasons**, or **Off**) preserving all existing effort gradient stops and presets alongside a live animated mini-composer preview and **Auto / Winter / Spring / Summer / Autumn** picker.",
@@ -146,6 +151,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.92": [
+    "- **重いチャットを開いた際の真っ白・完全フリーズ不具合を修正**: 4季節コンポーザー・読み込みスケルトン・エージェントピクセル表示のループアニメーションを Reanimated `withRepeat` から React Native 標準のネイティブドライバ `Animated` へ移行し、Fabric の `ShadowTree::commit` 競合によるライブロックを解消しました。",
+    "- **通常チャットの描画安定化と待機時負荷の削減**: Markdown の画像・コードブロックレンダラを安定化して不要な再マウントを抑え、勉強モード OFF 時のフィード再描画やボード未起動時の60秒タイマー・リミット集計を停止しました。",
+    "- **日本語直結 URL のリンクプレビュー修正と CI 再発防止ガード**: URL 直後に日本語本文が続く場合（例：`https://...リンクから`）に本文側を巻き込まないよう修正し、モバイル実装で Reanimated `withRepeat` の再混入を防ぐ自動テストを CI へ追加しました。",
+  ].join("\n"),
   "2.4.91": [
     "- **四季のコンポーザーエフェクト（冬・春・夏・秋＋自動）**: 入力欄を4つの季節アニメーションで彩る新エフェクトを追加しました。**冬**は舞い落ちる雪・角丸に沿った雪だまりとつらら・四隅の霜、**春**は風に揺れる草花とデイジー・垂れる苔と蝶やミツバチ、**夏**は差し込む太陽光線・うねる水面と入力欄内部を泳ぐ小魚、**秋**は積もる楓の落ち葉とひらひら舞い散る紅葉を Android / iOS 両方で描画します。",
     "- **設定画面での切替 & ライブプレビュー**: **設定 → 外観 → コンポーザー** に 3 モード切替（**エフォート発光** / **四季** / **オフ**）を追加。既存のエフォート発光・カラープリセットはそのまま残しつつ、四季モードでは動くミニ入力欄プレビューを見ながら **自動 / 冬 / 春 / 夏 / 秋** を即座に選べます。",
