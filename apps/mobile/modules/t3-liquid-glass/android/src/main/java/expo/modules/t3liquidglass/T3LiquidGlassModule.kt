@@ -75,6 +75,10 @@ class T3LiquidGlassModule : Module() {
       T3GlassRuntimeState.updateStyle(GlassStyle.fromJson(styleJson))
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("setGlassClarity") { clarity: Float ->
+      T3GlassRuntimeState.updateClarity(clarity)
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("setAnimationSpeed") { speed: Float ->
       T3GlassRuntimeState.updateAnimationSpeed(speed)
     }.runOnQueue(Queues.MAIN)
@@ -219,6 +223,10 @@ class T3LiquidGlassModule : Module() {
         view.backdropChannel = GlassBackdropChannel.fromKey(value)
       }
       Prop("nested") { view: T3GlassSurfaceView, value: Boolean -> view.nested = value }
+      Prop("dark") { view: T3GlassSurfaceView, value: Boolean? -> view.dark = value }
+      Prop("glassMaterial") { view: T3GlassSurfaceView, value: String? ->
+        view.glassMaterial = value ?: "regular"
+      }
       Prop("sampleSiblingScopes") { view: T3GlassSurfaceView, value: Boolean -> view.sampleSiblingScopes = value }
       Prop("headerScrim") { view: T3GlassSurfaceView, value: Boolean -> view.headerScrim = value }
       Prop("allowAsymmetricCorners") { view: T3GlassSurfaceView, value: Boolean ->

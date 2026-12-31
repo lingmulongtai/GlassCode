@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Stable
@@ -283,6 +285,7 @@ internal class ComposeSurfaceDrawCache {
   private var lastBlurKey: ComposeBlurLayerCacheKey? = null
   var lastUsedPreBlurredWallpaper = false
     private set
+  var lastUsedQuartzCore = false
 
   fun shouldRecordBlurLayer(key: ComposeBlurLayerCacheKey): Boolean =
     key.isMoving || !hasRecordedBlurLayer || lastBlurKey != key
@@ -406,9 +409,13 @@ fun ComposeGlassSurface(
   isMoving: Boolean = false,
   compositeNativeBehindLocal: Boolean = true,
   enclosingLocalBackdrop: ComposeGlassBackdrop? = null,
+  dark: Boolean = true,
+  glassMode: QuartzCoreGlassMode = QuartzCoreGlassMode.REGULAR,
+  clarityOverride: Float? = null,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val tuning = T3GlassRuntimeState.style.tuning(tuningGroup)
+  val clarity = clarityOverride ?: T3GlassRuntimeState.clarity
   val baseMaterial = tuning.resolve(
     GlassMaterial(
       frost = blurRadius.value,
@@ -837,7 +844,13 @@ fun ComposeGlassSurface(
 
   Box(
     modifier = modifier
-      .shadow(elevation, shape, clip = false)
+      .shadow(
+        elevation = elevation,
+        shape = shape,
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.16f),
+        spotColor = Color.Black.copy(alpha = if (dark) 0.50f else 0.20f),
+      )
       .onPlaced { position.update(it) }
       .onGloballyPositioned { position.update(it) }
       .graphicsLayer()
@@ -848,7 +861,7 @@ fun ComposeGlassSurface(
         val outline = shape.createOutline(size, layoutDirection, this)
         outlinePath.reset()
         outlinePath.addOutline(outline)
-        val drewBackdrop = drawComposeBackdrop(
+        val backdropResult = drawComposeBackdrop(
           outline = outline,
           path = outlinePath,
           localBackdrop = localBackdrop,
@@ -871,13 +884,19 @@ fun ComposeGlassSurface(
           lens = lens,
           drawCache = drawCache,
           recordedScopeDependencies = recordedScopeDependencies,
+          tuning = tuning,
           material = material,
+          rawTint = tint,
           effectiveTint = effectiveTint,
+          dark = dark,
+          clarity = clarity,
+          glassMode = glassMode,
+          lensStrength = lensStrength,
         )
-        if (!drewBackdrop) {
+        if (backdropResult == ComposeBackdropDrawResult.NONE) {
           drawPath(outlinePath, effectiveFallback)
         }
-        if (effectiveRim.alpha > 0.001f) {
+        if (backdropResult != ComposeBackdropDrawResult.DRAWN_QUARTZCORE && effectiveRim.alpha > 0.001f) {
           val outerStrokePx = 1.0.dp.toPx()
           drawPath(
             path = outlinePath,
@@ -900,6 +919,12 @@ fun ComposeGlassSurface(
     contentAlignment = contentAlignment,
     content = content,
   )
+}
+
+private enum class ComposeBackdropDrawResult {
+  NONE,
+  DRAWN_LEGACY,
+  DRAWN_QUARTZCORE,
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop(
@@ -925,10 +950,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   lens: GlassLens?,
   drawCache: ComposeSurfaceDrawCache,
   recordedScopeDependencies: ArrayList<T3GlassBackdropScopeView>,
+  tuning: GlassTuning,
   material: GlassMaterial,
+  rawTint: Color,
   effectiveTint: Color,
-): Boolean {
-  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+  dark: Boolean,
+  clarity: Float,
+  glassMode: QuartzCoreGlassMode,
+  lensStrength: Float,
+): ComposeBackdropDrawResult {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ComposeBackdropDrawResult.NONE
   // Re-entrancy guard when an overlying glass surface records a prior sibling containing this
   // Compose control: reuse our already-recorded static layer without recursing or mutating state.
   if (T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop) {
@@ -938,11 +969,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     ) {
       clipPath(path) {
         drawLayer(blurLayer)
-        drawRect(effectiveTint)
+        if (!drawCache.lastUsedQuartzCore) {
+          drawRect(effectiveTint)
+        }
       }
-      return true
+      return if (drawCache.lastUsedQuartzCore) {
+        ComposeBackdropDrawResult.DRAWN_QUARTZCORE
+      } else {
+        ComposeBackdropDrawResult.DRAWN_LEGACY
+      }
     }
-    return false
+    return ComposeBackdropDrawResult.NONE
   }
   val isConsumerVisible = hostVisible && isViewEffectivelyVisible(hostView)
   if (!isConsumerVisible) {
@@ -966,7 +1003,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         contentConsumer.setVisible(false)
       }
     }
-    return false
+    return ComposeBackdropDrawResult.NONE
   }
   val posInRoot = position.livePositionInRoot()
   val activeRoot = position.liveCoordinateRoot()
@@ -1065,7 +1102,28 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   val wallpaperOriginDeltaX = wallpaperSlot.originDeltaXFor(hostToken, consumerOriginX)
   val wallpaperOriginDeltaY = wallpaperSlot.originDeltaYFor(hostToken, consumerOriginY)
 
-  val radius = material.frost.dp.toPx().coerceAtLeast(0f)
+  val useQuartzCoreAgsl =
+    lens != null &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      shouldUseAgslLens(material) &&
+      outline !is Outline.Generic
+  val clampedStrength = if (lensStrength.isFinite()) lensStrength.coerceIn(0f, 1f) else 1f
+  val recipe = if (useQuartzCoreAgsl) {
+    resolveQuartzCoreRecipe(
+      sideDp = min(size.width, size.height) / density.coerceAtLeast(0.5f),
+      dark = dark,
+      density = density,
+      clarity = clarity,
+      mode = glassMode,
+    )
+  } else {
+    null
+  }
+  val radius = if (recipe != null && tuning.frost == null) {
+    (recipe.preBlurDp * density * clampedStrength).coerceAtLeast(0f)
+  } else {
+    material.frost.dp.toPx().coerceAtLeast(0f)
+  }
   if (wantsNativeBackdrop) {
     windowTracker.lastWallpaperVersion = wallpaperSlot.version
     windowTracker.lastWallpaperPositionVersion = wallpaperSlot.positionVersion
@@ -1107,7 +1165,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   if (!canSampleLocal && !drawNativeLayer) {
     drawCache.invalidateBlurLayer()
     T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
-    return false
+    return ComposeBackdropDrawResult.NONE
   }
 
   return runCatching {
@@ -1132,7 +1190,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
           hasLocalBackdrop = canSampleLocal,
           hasVeil = AndroidColor.alpha(effectiveVeilColor) > 0,
           isMoving = isMoving,
-          blurRadiusPx = radius,
+          blurRadiusPx = if (radius > 0.25f) radius else 0f,
         )
     var usedPreBlurredWallpaper = false
 
@@ -1277,7 +1335,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         drawCache.invalidateBlurLayer()
         recordedScopeDependencies.clear()
         T3GlassBackdropRegistry.clearConsumerRenderDependencies(drawCache)
-        return@runCatching false
+        return@runCatching ComposeBackdropDrawResult.NONE
       }
       T3GlassBackdropRegistry.updateConsumerRenderDependencies(
         consumerToken = drawCache,
@@ -1297,12 +1355,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     }
 
     val lensBlur = if (usedPreBlurredWallpaper) 0f else radius
+    val alreadyPreBlurredPx = if (usedPreBlurredWallpaper) radius else 0f
     val rounded = (outline as? Outline.Rounded)?.roundRect
+    val tintArgb = rawTint.toArgb()
+    val chromaticTintAmount = resolveChromaticGlassTintAmount(tintArgb)
+    val chromaticTintArgb = if (chromaticTintAmount > 0.001f) tintArgb else 0
+    val bendScale = tuning.bend ?: 1f
+    val reachScale = tuning.reach ?: 1f
     val nextRenderEffect = if (
       lens != null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      shouldUseAgslLens(material) &&
-      outline !is Outline.Generic
+      useQuartzCoreAgsl
     ) {
       lens.composeEffect(
         width = size.width,
@@ -1311,27 +1374,39 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         topRight = rounded?.topRightCornerRadius?.x ?: 0f,
         bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
         bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
-        blur = lensBlur,
-        bend = material.bend,
-        dispersion = material.dispersion,
-        rimShine = material.shine,
-        saturation = material.saturation,
         density = density,
-        reach = material.reach,
+        dark = dark,
+        clarity = clarity,
+        mode = glassMode,
+        chromaticTintArgb = chromaticTintArgb,
+        chromaticTintAmount = chromaticTintAmount,
+        preBlurOverridePx = lensBlur,
+        alreadyPreBlurredPx = alreadyPreBlurredPx,
+        bendScale = bendScale,
+        reachScale = reachScale,
+        alphaScale = clampedStrength,
       )
-    } else if (lensBlur > 0f) {
+    } else if (lensBlur > 0.25f) {
       drawCache.fallbackBlur(lensBlur)
     } else {
       null
     }
+    val quartzCoreRendered = useQuartzCoreAgsl && nextRenderEffect != null
+    drawCache.lastUsedQuartzCore = quartzCoreRendered
     drawCache.applyRenderEffectIfChanged(blurLayer, nextRenderEffect)
 
     clipPath(path) {
       drawLayer(blurLayer)
-      drawRect(effectiveTint)
+      if (!quartzCoreRendered) {
+        drawRect(effectiveTint)
+      }
     }
-    true
-  }.getOrDefault(false)
+    if (quartzCoreRendered) {
+      ComposeBackdropDrawResult.DRAWN_QUARTZCORE
+    } else {
+      ComposeBackdropDrawResult.DRAWN_LEGACY
+    }
+  }.getOrDefault(ComposeBackdropDrawResult.NONE)
 }
 
 private fun buildInsetComposeOutlinePath(

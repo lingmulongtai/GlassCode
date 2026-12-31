@@ -209,15 +209,11 @@ class GlassLogicTest {
   }
 
   @Test
-  fun glassTuningResolvesCodexBarDefaultsAndClampsRanges() {
+  fun glassTuningDefaultsStayUnmodifiedAndClampRanges() {
     val style = GlassStyle()
     val base = GlassMaterial(16f, 0.18f, 0.4f, 0.18f, 0.14f, 1.12f, 0.74f, 1f)
     val resolved = style.containers.resolve(base)
-    assertEquals(8f, resolved.frost, 0.001f)
-    assertEquals(0.18f * 0.7f, resolved.bend, 0.001f)
-    assertEquals(0.3f, resolved.dispersion, 0.001f)
-    assertEquals(1.4f, resolved.saturation, 0.001f)
-    assertEquals(0.2f, resolved.tint, 0.001f)
+    assertEquals(base, resolved)
 
     val clamped = GlassTuning(frost = 999f, bend = -5f, reach = 0.01f).normalized()
     assertEquals(40f, clamped.frost!!, 0.001f)
@@ -2382,10 +2378,7 @@ class GlassLogicTest {
 
   @Test
   fun fallbackAlphaPreservesCallerOpacityInsteadOfLiveBackdropTuningTint() {
-    // Regression: GlassStyle().containers.tint defaults to 0.2f for live blurred glass.
-    // Unblurred fallback surfaces (e.g. popovers over ASCII Animals when hostsWebView=true)
-    // must keep their explicit fallbackColor alpha rather than collapsing to 0.2f.
-    assertEquals(0.2f, GlassStyle().containers.tint!!, 0.0001f)
+    assertEquals(null, GlassStyle().containers.tint)
     assertEquals(0.90f, resolveGlassFallbackAlpha(0.90f), 0.0001f)
     assertEquals(0.56f, resolveGlassFallbackAlpha(0.56f), 0.0001f)
     assertEquals(0.08f, resolveGlassFallbackAlpha(0.08f), 0.0001f)
@@ -2694,17 +2687,99 @@ class GlassLogicTest {
       "uniform float2 nodeSize;",
       "uniform float coordOffsetY;",
       "uniform float4 corners;",
-      "uniform float bend;",
-      "uniform float reach;",
-      "uniform float dispersion;",
-      "uniform float rimShine;",
-      "uniform float saturation;",
+      "uniform float2 openEdges;",
       "uniform float density;",
+      "uniform float4 refractParams;",
+      "uniform float4 fillParams;",
+      "uniform float4 toneParams;",
+      "uniform float4 bleedParams;",
+      "uniform float4 ringParams;",
+      "uniform float4 rimParams;",
+      "uniform float4 lightParams;",
+      "uniform float4 lightGainParams;",
+      "uniform float4 face0;",
+      "uniform float4 bleed0;",
+      "uniform float4 tint0;",
+      "uniform float4 extraFlags;",
     )) {
       assertTrue("Missing uniform: $uniform", src.contains(uniform))
     }
-    assertTrue(src.contains("circleMap"))
-    assertTrue(src.contains("sdRoundedRect"))
-    assertTrue(src.contains("gradSdRoundedRect"))
+    assertTrue(src.contains("appleCorner"))
+    assertTrue(src.contains("sampleFillDisk"))
+    assertTrue(src.contains("applyTone"))
+    assertTrue(src.contains("applyTint"))
+    assertTrue(src.contains("bend("))
+    assertTrue(src.contains("lobe("))
+    assertTrue(src.contains("shine("))
+  }
+
+  @Test
+  fun quartzCoreRecipesMatchAppleSmallLargeClearAndLiftedOptics() {
+    val smallDark = quartzCoreRegular(sideDp = 44f, dark = true, density = 3f)
+    assertEquals(0f, smallDark.preBlurDp, 0.0001f)
+    assertEquals(8f, smallDark.fillBlurDp, 0.0001f)
+    assertEquals(0.9f, smallDark.fillDarken, 0.0001f)
+    assertEquals(0f, smallDark.fillLighten, 0.0001f)
+    assertEquals(0.60f, smallDark.maxLuma, 0.0001f)
+    assertEquals(0f, smallDark.bleedOpacity, 0.0001f)
+    assertEquals(-0.30f, smallDark.rimBias, 0.0001f)
+
+    val largeDark = quartzCoreRegular(sideDp = 240f, dark = true, density = 3f)
+    assertEquals(3.2f, largeDark.preBlurDp, 0.0001f)
+    assertEquals(0.35f, largeDark.maxLuma, 0.0001f)
+    assertEquals(0.80f, largeDark.bleedOpacity, 0.0001f)
+    assertEquals(0.5f, largeDark.ovalization, 0.0001f)
+    assertTrue(largeDark.fillDiskRadiusDp() > 7f)
+
+    val smallLight = quartzCoreRegular(sideDp = 56f, dark = false, density = 3f)
+    assertEquals(0f, smallLight.preBlurDp, 0.0001f)
+    assertEquals(0f, smallLight.fillDarken, 0.0001f)
+    assertEquals(0.9f, smallLight.fillLighten, 0.0001f)
+    assertEquals(0.20f, smallLight.faceVeil, 0.0001f)
+    assertEquals(0.94f, smallLight.maxLuma, 0.0001f)
+
+    val clear = quartzCoreClear(sideDp = 56f, density = 3f)
+    assertEquals(0.75f, clear.preBlurDp, 0.0001f)
+    assertEquals(0f, clear.fillNormal, 0.0001f)
+    assertEquals(1f, clear.maxLuma, 0.0001f)
+    assertEquals(1.2667f, clear.highlightGain, 0.0001f)
+    assertEquals(0.20f, clear.highlightLift, 0.0001f)
+
+    val mid = resolveQuartzCoreRecipe(sideDp = 56f, dark = true, density = 3f, clarity = 0.5f)
+    assertEquals(0.375f, mid.preBlurDp, 0.0001f)
+    assertEquals(0.25f, mid.fillNormal, 0.0001f)
+    assertEquals(0.80f, mid.maxLuma, 0.0001f)
+
+    val liftedLens = quartzCoreLifted(sideDp = 52f, mode = QuartzCoreGlassMode.LIFTED_LENS, dark = true, density = 3f)
+    assertEquals(0f, liftedLens.preBlurDp, 0.0001f)
+    assertEquals(52f / 19f, liftedLens.fringe, 0.0001f)
+    assertEquals(0f, liftedLens.ringOpacity, 0.0001f)
+
+    val liftedKnob = quartzCoreLifted(sideDp = 30f, mode = QuartzCoreGlassMode.LIFTED_KNOB, dark = true, density = 3f)
+    assertEquals(0f, liftedKnob.fringe, 0.0001f)
+    assertEquals(0f, liftedKnob.ringOpacity, 0.0001f)
+
+    // Tone and chromatic tint matrix checks.
+    val identityTone = quartzCoreToneMatrix(white = 1f, black = 0f, saturation = 1f, veil = 0f)
+    assertEquals(1f, identityTone[0], 0.0001f)
+    assertEquals(0f, identityTone[3], 0.0001f)
+    assertEquals(1f, identityTone[5], 0.0001f)
+    assertEquals(1f, identityTone[10], 0.0001f)
+
+    val blueTint = quartzCoreTintMatrix(red = 10f / 255f, green = 132f / 255f, blue = 255f / 255f, dark = true)
+    assertTrue(blueTint[11] > blueTint[3])
+
+    // Chromatic tint classifier rejects neutral grays/navies and accepts Apple blue/red.
+    fun argb(a: Int, r: Int, g: Int, b: Int) = (a shl 24) or (r shl 16) or (g shl 8) or b
+    assertFalse(isChromaticGlassTint(argb(204, 6, 10, 18)))
+    assertFalse(isChromaticGlassTint(argb(180, 28, 28, 30)))
+    assertFalse(isChromaticGlassTint(argb(180, 255, 255, 255)))
+    assertEquals(0f, resolveChromaticGlassTintAmount(argb(204, 15, 23, 42)), 0.0001f)
+    assertTrue(isChromaticGlassTint(argb(255, 10, 132, 255)))
+    assertEquals(1f, resolveChromaticGlassTintAmount(argb(255, 10, 132, 255)), 0.0001f)
+    assertTrue(isChromaticGlassTint(argb(230, 255, 69, 58)))
+    assertEquals(1f, resolveChromaticGlassTintAmount(argb(230, 255, 69, 58)), 0.0001f)
+    val softBlue = resolveChromaticGlassTintAmount(argb(76, 10, 132, 255))
+    assertTrue(softBlue in 0.25f..0.45f)
   }
 }

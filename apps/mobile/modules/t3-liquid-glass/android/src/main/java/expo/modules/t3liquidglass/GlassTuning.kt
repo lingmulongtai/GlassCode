@@ -298,17 +298,9 @@ internal fun materializeGlassMaterial(material: GlassMaterial, alpha: Float): Gl
   )
 }
 
-/** Matches CodexBar-android v0.16.6 Liquid Glass default material presets. */
+/** Defaults stay empty so all surfaces follow the unmodified QuartzCore Liquid Glass recipes. */
 data class GlassStyle(
-  val containers: GlassTuning = GlassTuning(
-    frost = 8f,
-    bend = 0.7f,
-    dispersion = 0.3f,
-    shine = 0.15f,
-    saturation = 1.4f,
-    tint = 0.2f,
-    reach = 1f,
-  ),
+  val containers: GlassTuning = GlassTuning(),
   val header: GlassTuning = GlassTuning(),
   val navigation: GlassTuning = GlassTuning(),
   val controls: GlassTuning = GlassTuning(),

@@ -1,6 +1,7 @@
 package expo.modules.t3liquidglass
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -563,6 +564,24 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
+  var dark: Boolean? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      markVisualDirty()
+    }
+
+  var glassMaterial: String = "regular"
+    set(value) {
+      val normalized = if (value.equals("clear", ignoreCase = true)) "clear" else "regular"
+      if (field == normalized) return
+      field = normalized
+      markVisualDirty()
+    }
+
+  private fun resolveDarkMode(): Boolean =
+    dark ?: ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+
   var headerScrim: Boolean = false
     set(value) {
       if (field == value) return
@@ -806,6 +825,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedUsedPreBlurredWallpaper: Boolean = false
 
   private var cachedEffectValid: Boolean = false
+  private var cachedEffectUsedQuartzCore: Boolean = false
   private var cachedRenderEffect: RenderEffect? = null
   private var cachedEffectW: Float = -1f
   private var cachedEffectH: Float = -1f
@@ -816,6 +836,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedEffectDensity: Float = -1f
   private var cachedEffectReach: Float = -1f
   private var cachedEffectBlur: Float = -1f
+  private var cachedEffectAlreadyBlurredPx: Float = -1f
+  private var cachedEffectDark: Boolean = true
+  private var cachedEffectClarity: Float = -1f
+  private var cachedEffectGlassMode: QuartzCoreGlassMode = QuartzCoreGlassMode.REGULAR
+  private var cachedEffectChromaticTintArgb: Int = 0
+  private var cachedEffectOpenLeft: Boolean = false
+  private var cachedEffectOpenRight: Boolean = false
+  private var cachedEffectHeaderScrim: Boolean = false
   private var cachedEffectAlphaQuantized: Int = -1
   private var cachedEffectStyleRevision: Long = -1L
   private var cachedEffectPropRevision: Long = -1L
@@ -843,6 +871,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedOutputValid: Boolean = false
   private var cachedOutputLayerActive: Boolean = false
   private var cachedOutputIncludesChrome: Boolean = false
+  private var cachedOutputUsedQuartzCore: Boolean = false
   private var cachedOutputTint: Int = 0
   private var cachedOutputRim: Int = 0
   private var cachedOutputHeaderScrim: Boolean = false
@@ -1563,7 +1592,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         } else {
           canvas.drawRenderNode(node)
         }
-        if (Color.alpha(effectiveTint) > 0) {
+        if (!cachedEffectUsedQuartzCore && Color.alpha(effectiveTint) > 0) {
           fillPaint.color = effectiveTint
           canvas.drawRect(0f, 0f, w, h, fillPaint)
         }
@@ -1575,9 +1604,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         }
         if (headerScrim) drawHeaderScrim(canvas, h, corners)
       }
-      val rimAlpha =
-        if (drewCached) baseMaterial.rim else resolveGlassFallbackRimAlpha(baseMaterial)
-      drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, rimAlpha))
+      if (!drewCached || !cachedEffectUsedQuartzCore) {
+        val rimAlpha =
+          if (drewCached) baseMaterial.rim else resolveGlassFallbackRimAlpha(baseMaterial)
+        drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, rimAlpha))
+      }
       return
     }
 
@@ -1626,6 +1657,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       h = h,
       corners = corners,
       density = density,
+      tuning = tuning,
       material = material,
       effectiveTint = effectiveTint,
       effectiveRimColor = withAlpha(rimColor, material.rim),
@@ -1669,6 +1701,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     h: Float,
     corners: GlassCornerRadiiPx,
     density: Float,
+    tuning: GlassTuning,
     material: GlassMaterial,
     effectiveTint: Int,
     effectiveRimColor: Int,
@@ -1729,7 +1762,35 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val hasPriorSiblings = priorSiblingBackdrop.isNotEmpty
     val hasContent = hasContentScopes || hasPriorSiblings
 
-    val frostPx = (material.frost * density).coerceAtLeast(0f)
+    val useQuartzCoreAgsl =
+      lens != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        shouldUseAgslLens(material)
+    val isDark = resolveDarkMode()
+    val clarity = T3GlassRuntimeState.clarity
+    val glassMode =
+      if (glassMaterial.equals("clear", ignoreCase = true) || headerScrim) {
+        QuartzCoreGlassMode.CLEAR
+      } else {
+        QuartzCoreGlassMode.REGULAR
+      }
+    val recipe = if (useQuartzCoreAgsl) {
+      resolveQuartzCoreRecipe(
+        sideDp = min(w, h) / density.coerceAtLeast(0.5f),
+        dark = isDark,
+        density = density,
+        clarity = clarity,
+        mode = glassMode,
+      )
+    } else {
+      null
+    }
+    val alphaScale = quantizedAlpha / GLASS_ALPHA_QUANTUM_STEPS.toFloat()
+    val frostPx = if (recipe != null && tuning.frost == null) {
+      (recipe.preBlurDp * density * alphaScale).coerceAtLeast(0f)
+    } else {
+      (material.frost * density).coerceAtLeast(0f)
+    }
     val consumerBleedPx = (frostPx * 2.5f).toInt().coerceAtLeast(32)
     lastConsumerBleedPx = consumerBleedPx
     val drawRoot = if (isAttachedToWindow) rootView else null
@@ -1829,12 +1890,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val sliceTop = slice.sliceTop
       val sliceH = slice.sliceHeight.coerceAtLeast(1)
       // Shared blurred wallpaper cache avoids per-card Gaussian blur on resting cards; bypass while
-      // alpha-fading so transitional frost radii do not evict resting entries from the 3-slot LRU.
+      // alpha-fading or when QuartzCore recipe requires zero pre-blur (small Regular glass).
       val canPreBlurWallpaper =
         hasWallpaper &&
           !hasContent &&
           quantizedAlpha == GLASS_ALPHA_QUANTUM_STEPS &&
-          frostPx > 0f &&
+          frostPx > 0.25f &&
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
       val sameNonTransformState =
@@ -2018,8 +2079,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       // Evaluate RenderEffect outside display-list recording so live borderRadius animations
       // update the AGSL SDF on the same frame without re-recording the backdrop RenderNode.
       val lensBlurPx = if (usedPreBlurredWallpaper) 0f else frostPx
+      val alreadyPreBlurredPx = if (usedPreBlurredWallpaper) frostPx else 0f
+      val chromaticTintAmount = resolveChromaticGlassTintAmount(tintColor)
+      val chromaticTintArgb = if (chromaticTintAmount > 0.001f) tintColor else 0
+      val bendScale = tuning.bend ?: 1f
+      val reachScale = tuning.reach ?: 1f
       val effectMatches =
         cachedEffectValid &&
+          cachedEffectUsedQuartzCore == useQuartzCoreAgsl &&
           cachedEffectW == w &&
           cachedEffectH == h &&
           cachedEffectTl == corners.topLeft &&
@@ -2027,8 +2094,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectBr == corners.bottomRight &&
           cachedEffectBl == corners.bottomLeft &&
           cachedEffectDensity == density &&
-          cachedEffectReach == material.reach &&
+          cachedEffectReach == reachScale &&
           cachedEffectBlur == lensBlurPx &&
+          cachedEffectAlreadyBlurredPx == alreadyPreBlurredPx &&
+          cachedEffectDark == isDark &&
+          cachedEffectClarity == clarity &&
+          cachedEffectGlassMode == glassMode &&
+          cachedEffectChromaticTintArgb == chromaticTintArgb &&
+          cachedEffectOpenLeft == openLeftEdge &&
+          cachedEffectOpenRight == openRightEdge &&
+          cachedEffectHeaderScrim == headerScrim &&
           cachedEffectAlphaQuantized == quantizedAlpha &&
           cachedEffectStyleRevision == styleRevision &&
           cachedEffectPropRevision == localPropRevision &&
@@ -2041,7 +2116,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         val renderEffect = if (
           activeLens != null &&
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-          shouldUseAgslLens(material)
+          useQuartzCoreAgsl
         ) {
           activeLens.androidEffect(
             width = w,
@@ -2050,22 +2125,30 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             topRight = corners.topRight,
             bottomRight = corners.bottomRight,
             bottomLeft = corners.bottomLeft,
-            blur = lensBlurPx,
-            bend = material.bend,
-            dispersion = material.dispersion,
-            rimShine = material.shine,
-            saturation = material.saturation,
             density = density,
+            dark = isDark,
+            clarity = clarity,
+            mode = glassMode,
+            chromaticTintArgb = chromaticTintArgb,
+            chromaticTintAmount = chromaticTintAmount,
+            preBlurOverridePx = lensBlurPx,
+            alreadyPreBlurredPx = alreadyPreBlurredPx,
+            bendScale = bendScale,
+            reachScale = reachScale,
+            openLeft = openLeftEdge,
+            openRight = openRightEdge,
+            headerScrim = headerScrim,
+            alphaScale = alphaScale,
             nodeHeight = sliceH.toFloat(),
             coordOffsetY = sliceTop.toFloat(),
-            reach = material.reach,
           )
-        } else if (lensBlurPx > 0f) {
+        } else if (lensBlurPx > 0.25f) {
           RenderEffect.createBlurEffect(lensBlurPx, lensBlurPx, Shader.TileMode.CLAMP)
         } else {
           null
         }
         cachedRenderEffect = renderEffect
+        cachedEffectUsedQuartzCore = useQuartzCoreAgsl && renderEffect != null
         cachedEffectW = w
         cachedEffectH = h
         cachedEffectTl = corners.topLeft
@@ -2073,8 +2156,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedEffectBr = corners.bottomRight
         cachedEffectBl = corners.bottomLeft
         cachedEffectDensity = density
-        cachedEffectReach = material.reach
+        cachedEffectReach = reachScale
         cachedEffectBlur = lensBlurPx
+        cachedEffectAlreadyBlurredPx = alreadyPreBlurredPx
+        cachedEffectDark = isDark
+        cachedEffectClarity = clarity
+        cachedEffectGlassMode = glassMode
+        cachedEffectChromaticTintArgb = chromaticTintArgb
+        cachedEffectOpenLeft = openLeftEdge
+        cachedEffectOpenRight = openRightEdge
+        cachedEffectHeaderScrim = headerScrim
         cachedEffectAlphaQuantized = quantizedAlpha
         cachedEffectStyleRevision = styleRevision
         cachedEffectPropRevision = localPropRevision
@@ -2083,6 +2174,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedEffectValid = true
         node.setRenderEffect(renderEffect)
       }
+
+      val quartzCoreRendered = cachedEffectUsedQuartzCore
 
       // Promote stationary post-RenderEffect glass to a GPU compositing layer. When unsliced,
       // bake the rounded clip, tint, header scrim, and specular rim into the layer too so steady
@@ -2108,6 +2201,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedOutputValid &&
             outNode.hasDisplayList() &&
             cachedOutputIncludesChrome &&
+            cachedOutputUsedQuartzCore == quartzCoreRendered &&
             cachedOutputTint == effectiveTint &&
             cachedOutputRim == effectiveRimColor &&
             cachedOutputHeaderScrim == headerScrim &&
@@ -2122,18 +2216,21 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             outputRecording.save()
             applyClip(outputRecording, w, h, corners)
             outputRecording.drawRenderNode(node)
-            if (Color.alpha(effectiveTint) > 0) {
+            if (!quartzCoreRendered && Color.alpha(effectiveTint) > 0) {
               fillPaint.color = effectiveTint
               outputRecording.drawRect(0f, 0f, w, h, fillPaint)
             }
             if (headerScrim) drawHeaderScrim(outputRecording, h, corners, alreadyClipped = true)
             outputRecording.restore()
-            drawSpecularRim(outputRecording, w, h, density, effectiveRimColor)
+            if (!quartzCoreRendered) {
+              drawSpecularRim(outputRecording, w, h, density, effectiveRimColor)
+            }
           } finally {
             outNode.endRecording()
           }
           cachedOutputValid = outNode.hasDisplayList()
           cachedOutputIncludesChrome = cachedOutputValid
+          cachedOutputUsedQuartzCore = quartzCoreRendered
           cachedOutputTint = effectiveTint
           cachedOutputRim = effectiveRimColor
           cachedOutputHeaderScrim = headerScrim
@@ -2194,13 +2291,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else {
         canvas.drawRenderNode(drawNode)
       }
-      if (Color.alpha(effectiveTint) > 0) {
+      if (!quartzCoreRendered && Color.alpha(effectiveTint) > 0) {
         fillPaint.color = effectiveTint
         canvas.drawRect(0f, 0f, w, h, fillPaint)
       }
       if (headerScrim) drawHeaderScrim(canvas, h, corners, alreadyClipped = true)
       canvas.restore()
-      LiveBackdropDrawResult.BACKDROP_ONLY
+      if (quartzCoreRendered) {
+        LiveBackdropDrawResult.COMPOSITE_WITH_RIM
+      } else {
+        LiveBackdropDrawResult.BACKDROP_ONLY
+      }
     }.onFailure {
       Log.e(LOG_TAG, "Failed to draw live glass backdrop", it)
     }.getOrDefault(LiveBackdropDrawResult.NONE)

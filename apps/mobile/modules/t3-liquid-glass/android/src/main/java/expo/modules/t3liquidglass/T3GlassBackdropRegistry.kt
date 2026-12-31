@@ -717,6 +717,8 @@ enum class GlassBackdropChannel {
 /** Shared live runtime state pushed from JS preferences & Dev Glass Tuning. */
 object T3GlassRuntimeState {
   var style by mutableStateOf(GlassStyle())
+  /** Global Regular (0f) to Clear (1f) QuartzCore glass clarity mix. */
+  var clarity by mutableFloatStateOf(0f)
   var animationSpeed by mutableFloatStateOf(AppAnimationSpeed.DEFAULT)
   var hapticsEnabled by mutableStateOf(true)
   var livePagerPosition by mutableFloatStateOf(-1f)
@@ -738,6 +740,13 @@ object T3GlassRuntimeState {
     val normalized = next.normalized()
     if (style == normalized) return
     style = normalized
+    bumpRevision()
+  }
+
+  fun updateClarity(next: Float) {
+    val normalized = if (next.isFinite()) next.coerceIn(0f, 1f) else 0f
+    if (abs(clarity - normalized) < 0.0005f) return
+    clarity = normalized
     bumpRevision()
   }
 

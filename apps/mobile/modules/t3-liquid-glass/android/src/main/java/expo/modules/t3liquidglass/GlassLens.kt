@@ -1,5 +1,6 @@
 package expo.modules.t3liquidglass
 
+import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -17,7 +18,7 @@ internal fun clampGlassLensBend(bend: Float): Float =
 internal fun clampGlassLensReach(reach: Float): Float =
   if (reach.isFinite()) reach.coerceIn(0.35f, 1.65f) else 1f
 
-/** Circular bevel displacement curve matching Kyant0/AndroidLiquidGlass. */
+/** Circular bevel displacement curve retained for unit-test parity with QuartzCore `bend()`. */
 internal fun glassCircleMap(x: Float): Float {
   if (!x.isFinite()) return 0f
   val c = x.coerceIn(0f, 1f)
@@ -46,7 +47,18 @@ internal fun resolveGlassRefractionAmountPx(
   return -min(refractionHeightPx * 0.88f, refractionHeightPx * clampedBend * 0.68f)
 }
 
-/** Native Android 13+ AGSL backdrop lens inspired by Kyant0/AndroidLiquidGlass. */
+/**
+ * Faithful 1:1 Android 13+ AGSL port of Glass-HQ/liquid-glass (`glass.frag` / Apple QuartzCore
+ * `glassBackground` filter):
+ * - Apple continuous squircle corners (`EXPANSION = 1.516390`)
+ * - Dual-ray bevel refraction (`inner` + 1dp `outer` edge ray)
+ * - Unbent smooth Golden-Angle Vogel Disk `fillBlur` with `fillDarken` / `fillLighten` contrast
+ * - Exact `toneMatrix` (`maxLuma`, `faceWhite`, `faceBlack`, `faceSaturation`, `faceVeil`)
+ * - Large-glass edge color `bleed` (`amount^4`)
+ * - Exact `tintMatrix` for chromatic buttons (blue Submit, red Stop)
+ * - Soft inner shadow `ring`, left/right edge-deepening dark `rim` (`rimBias = -0.3`),
+ *   and top/bottom color-boosting `highlight` (zero painted white chalk borders)
+ */
 @RequiresApi(33)
 class GlassLens {
   private val fallbackShader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
@@ -63,15 +75,22 @@ class GlassLens {
     val topRight: Float,
     val bottomRight: Float,
     val bottomLeft: Float,
-    val blur: Float,
-    val bend: Float,
-    val dispersion: Float,
-    val rimShine: Float,
-    val saturation: Float,
     val density: Float,
     val nodeHeight: Float,
     val coordOffsetY: Float,
-    val reach: Float,
+    val dark: Boolean,
+    val clarity: Float,
+    val mode: QuartzCoreGlassMode,
+    val chromaticTintArgb: Int,
+    val chromaticTintAmount: Float,
+    val preBlurOverridePx: Float,
+    val alreadyPreBlurredPx: Float,
+    val bendScale: Float,
+    val reachScale: Float,
+    val openLeft: Boolean,
+    val openRight: Boolean,
+    val headerScrim: Boolean,
+    val alphaScale: Float,
   )
 
   fun androidEffect(
@@ -81,33 +100,58 @@ class GlassLens {
     topRight: Float,
     bottomRight: Float,
     bottomLeft: Float,
-    blur: Float,
-    bend: Float,
-    dispersion: Float,
-    rimShine: Float,
-    saturation: Float,
     density: Float,
+    dark: Boolean,
+    clarity: Float,
+    mode: QuartzCoreGlassMode = QuartzCoreGlassMode.REGULAR,
+    chromaticTintArgb: Int = 0,
+    chromaticTintAmount: Float = 0f,
+    preBlurOverridePx: Float = -1f,
+    alreadyPreBlurredPx: Float = 0f,
+    bendScale: Float = 1f,
+    reachScale: Float = 1f,
+    openLeft: Boolean = false,
+    openRight: Boolean = false,
+    headerScrim: Boolean = false,
+    alphaScale: Float = 1f,
     nodeHeight: Float = height,
     coordOffsetY: Float = 0f,
-    reach: Float = 1f,
   ): RenderEffect? {
+    if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
+    val safeDensity = if (density.isFinite()) density.coerceAtLeast(0.5f) else 1f
+    val sideDp = min(width, height) / safeDensity
+    val clampedClarity = if (clarity.isFinite()) clarity.coerceIn(0f, 1f) else 0f
+    val clampedAlpha = if (alphaScale.isFinite()) alphaScale.coerceIn(0f, 1f) else 1f
+    val clampedBendScale = if (bendScale.isFinite()) bendScale.coerceIn(0f, 2f) else 1f
+    val clampedReachScale = if (reachScale.isFinite()) reachScale.coerceIn(0.35f, 2f) else 1f
+    val clampedTintAmount = if (chromaticTintAmount.isFinite()) chromaticTintAmount.coerceIn(0f, 1f) else 0f
+    val safeAlreadyBlurredPx = if (alreadyPreBlurredPx.isFinite()) alreadyPreBlurredPx.coerceAtLeast(0f) else 0f
+
+    val recipe = resolveQuartzCoreRecipe(
+      sideDp = sideDp,
+      dark = dark,
+      density = safeDensity,
+      clarity = clampedClarity,
+      mode = mode,
+    )
+    val effectivePreBlurPx =
+      if (preBlurOverridePx >= 0f && preBlurOverridePx.isFinite()) {
+        preBlurOverridePx
+      } else {
+        recipe.preBlurDp * safeDensity * clampedAlpha
+      }
+
     val activeShader =
       if (Looper.myLooper() == Looper.getMainLooper()) {
         acquireSharedUiShader()
       } else {
         fallbackShader
-      } ?: return if (blur > 0f) {
-        RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+      } ?: return if (effectivePreBlurPx > 0.25f) {
+        RenderEffect.createBlurEffect(effectivePreBlurPx, effectivePreBlurPx, Shader.TileMode.CLAMP)
       } else {
         null
       }
-    if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
-    val clampedBend = clampGlassLensBend(bend)
-    val clampedReach = clampGlassLensReach(reach)
-    val clampedDispersion = if (dispersion.isFinite()) dispersion.coerceIn(0f, 1f) else 0f
-    val clampedRimShine = if (rimShine.isFinite()) rimShine.coerceIn(0f, 1f) else 0f
-    val clampedSaturation = if (saturation.isFinite()) saturation.coerceIn(0f, 2f) else 1f
-    val safeDensity = if (density.isFinite()) density.coerceAtLeast(0.5f) else 1f
+
     val parameters = Parameters(
       width = width,
       height = height,
@@ -115,44 +159,154 @@ class GlassLens {
       topRight = topRight,
       bottomRight = bottomRight,
       bottomLeft = bottomLeft,
-      blur = blur,
-      bend = clampedBend,
-      dispersion = clampedDispersion,
-      rimShine = clampedRimShine,
-      saturation = clampedSaturation,
       density = safeDensity,
       nodeHeight = nodeHeight,
       coordOffsetY = coordOffsetY,
-      reach = clampedReach,
+      dark = dark,
+      clarity = clampedClarity,
+      mode = mode,
+      chromaticTintArgb = if (clampedTintAmount > 0.001f) chromaticTintArgb else 0,
+      chromaticTintAmount = clampedTintAmount,
+      preBlurOverridePx = effectivePreBlurPx,
+      alreadyPreBlurredPx = safeAlreadyBlurredPx,
+      bendScale = clampedBendScale,
+      reachScale = clampedReachScale,
+      openLeft = openLeft,
+      openRight = openRight,
+      headerScrim = headerScrim,
+      alphaScale = clampedAlpha,
     )
     if (previous == parameters) cachedAndroidEffect?.let { return it }
+
+    val appliedPreBlurDp = max(effectivePreBlurPx, safeAlreadyBlurredPx) / safeDensity
+    val fillDiskDp = recipe.fillDiskRadiusDp(appliedPreBlurDp)
+    val bleedDiskDp = recipe.bleedDiskRadiusDp(appliedPreBlurDp)
+
+    val faceMat = quartzCoreToneMatrix(
+      white = recipe.faceWhite,
+      black = recipe.faceBlack,
+      saturation = recipe.faceSaturation,
+      veil = recipe.faceVeil,
+    )
+    val bleedMat = quartzCoreToneMatrix(
+      white = recipe.bleedWhite,
+      black = recipe.bleedBlack,
+      saturation = recipe.bleedSaturation,
+      veil = 0f,
+    )
+    val tintMat = if (clampedTintAmount > 0.001f) {
+      quartzCoreTintMatrix(
+        red = Color.red(chromaticTintArgb) / 255f,
+        green = Color.green(chromaticTintArgb) / 255f,
+        blue = Color.blue(chromaticTintArgb) / 255f,
+        dark = dark,
+      )
+    } else {
+      IDENTITY_TONE_MATRIX
+    }
+
     val effect = runCatching {
       activeShader.setFloatUniform("panelSize", width, height)
       activeShader.setFloatUniform("nodeSize", width, nodeHeight)
       activeShader.setFloatUniform("coordOffsetY", coordOffsetY)
       activeShader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
-      activeShader.setFloatUniform("bend", clampedBend)
-      activeShader.setFloatUniform("reach", clampedReach)
-      activeShader.setFloatUniform("dispersion", clampedDispersion)
-      activeShader.setFloatUniform("rimShine", clampedRimShine)
-      activeShader.setFloatUniform("saturation", clampedSaturation)
+      activeShader.setFloatUniform("openEdges", if (openLeft) 1f else 0f, if (openRight) 1f else 0f)
       activeShader.setFloatUniform("density", safeDensity)
+
+      activeShader.setFloatUniform(
+        "refractParams",
+        recipe.innerAmount * clampedBendScale,
+        (recipe.innerHeight * clampedReachScale).coerceAtLeast(1f),
+        recipe.outerAmount * clampedBendScale,
+        (recipe.outerHeight * clampedReachScale).coerceAtLeast(1f),
+      )
+      activeShader.setFloatUniform(
+        "fillParams",
+        recipe.outerOpacity,
+        fillDiskDp,
+        recipe.fillDarken,
+        recipe.fillLighten,
+      )
+      activeShader.setFloatUniform(
+        "toneParams",
+        recipe.fillNormal,
+        recipe.maxLuma,
+        recipe.ovalization,
+        clampedTintAmount,
+      )
+      activeShader.setFloatUniform(
+        "bleedParams",
+        recipe.bleed,
+        bleedDiskDp,
+        recipe.bleedOpacity,
+        recipe.bleedDarkens,
+      )
+      activeShader.setFloatUniform(
+        "ringParams",
+        recipe.ringWidth,
+        recipe.ringBlur.coerceAtLeast(0.5f),
+        recipe.ringOffset,
+        recipe.ringOpacity,
+      )
+      activeShader.setFloatUniform(
+        "rimParams",
+        recipe.rimAmount,
+        recipe.rimHeight,
+        recipe.rimSpread,
+        recipe.rimOffset,
+      )
+      activeShader.setFloatUniform(
+        "lightParams",
+        recipe.rimBias,
+        recipe.highlight,
+        recipe.highlightSpread,
+        recipe.highlightSaturation,
+      )
+      activeShader.setFloatUniform(
+        "lightGainParams",
+        recipe.highlightGain,
+        recipe.highlightLift,
+        recipe.fringe,
+        recipe.fringeBand.coerceAtLeast(1f),
+      )
+
+      activeShader.setFloatUniform("face0", faceMat[0], faceMat[1], faceMat[2], faceMat[3])
+      activeShader.setFloatUniform("face1", faceMat[4], faceMat[5], faceMat[6], faceMat[7])
+      activeShader.setFloatUniform("face2", faceMat[8], faceMat[9], faceMat[10], faceMat[11])
+
+      activeShader.setFloatUniform("bleed0", bleedMat[0], bleedMat[1], bleedMat[2], bleedMat[3])
+      activeShader.setFloatUniform("bleed1", bleedMat[4], bleedMat[5], bleedMat[6], bleedMat[7])
+      activeShader.setFloatUniform("bleed2", bleedMat[8], bleedMat[9], bleedMat[10], bleedMat[11])
+
+      activeShader.setFloatUniform("tint0", tintMat[0], tintMat[1], tintMat[2], tintMat[3])
+      activeShader.setFloatUniform("tint1", tintMat[4], tintMat[5], tintMat[6], tintMat[7])
+      activeShader.setFloatUniform("tint2", tintMat[8], tintMat[9], tintMat[10], tintMat[11])
+
+      activeShader.setFloatUniform(
+        "extraFlags",
+        if (dark) 0f else 1f,
+        if (headerScrim) 1f else 0f,
+        clampedAlpha,
+        0f,
+      )
+
       val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
-      if (blur > 0f) {
+      if (effectivePreBlurPx > 0.25f) {
         RenderEffect.createChainEffect(
           lens,
-          RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
+          RenderEffect.createBlurEffect(effectivePreBlurPx, effectivePreBlurPx, Shader.TileMode.CLAMP),
         )
       } else {
         lens
       }
     }.onFailure {
-      Log.e("T3GlassLens", "Failed to build AGSL lens RenderEffect; falling back to blur", it)
-    }.getOrNull() ?: return if (blur > 0f) {
-      RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+      Log.e("T3GlassLens", "Failed to build QuartzCore AGSL RenderEffect; falling back to blur", it)
+    }.getOrNull() ?: return if (effectivePreBlurPx > 0.25f) {
+      RenderEffect.createBlurEffect(effectivePreBlurPx, effectivePreBlurPx, Shader.TileMode.CLAMP)
     } else {
       null
     }
+
     previous = parameters
     cachedAndroidEffect = effect
     cachedComposeEffect = null
@@ -166,13 +320,17 @@ class GlassLens {
     topRight: Float,
     bottomRight: Float,
     bottomLeft: Float,
-    blur: Float,
-    bend: Float,
-    dispersion: Float,
-    rimShine: Float,
-    saturation: Float,
     density: Float,
-    reach: Float = 1f,
+    dark: Boolean,
+    clarity: Float,
+    mode: QuartzCoreGlassMode = QuartzCoreGlassMode.REGULAR,
+    chromaticTintArgb: Int = 0,
+    chromaticTintAmount: Float = 0f,
+    preBlurOverridePx: Float = -1f,
+    alreadyPreBlurredPx: Float = 0f,
+    bendScale: Float = 1f,
+    reachScale: Float = 1f,
+    alphaScale: Float = 1f,
   ): androidx.compose.ui.graphics.RenderEffect? {
     val effect = androidEffect(
       width = width,
@@ -181,24 +339,34 @@ class GlassLens {
       topRight = topRight,
       bottomRight = bottomRight,
       bottomLeft = bottomLeft,
-      blur = blur,
-      bend = bend,
-      dispersion = dispersion,
-      rimShine = rimShine,
-      saturation = saturation,
       density = density,
-      reach = reach,
+      dark = dark,
+      clarity = clarity,
+      mode = mode,
+      chromaticTintArgb = chromaticTintArgb,
+      chromaticTintAmount = chromaticTintAmount,
+      preBlurOverridePx = preBlurOverridePx,
+      alreadyPreBlurredPx = alreadyPreBlurredPx,
+      bendScale = bendScale,
+      reachScale = reachScale,
+      alphaScale = alphaScale,
     ) ?: return null
     return cachedComposeEffect ?: effect.asComposeRenderEffect().also { cachedComposeEffect = it }
   }
 
   internal companion object {
+    private val IDENTITY_TONE_MATRIX = floatArrayOf(
+      1f, 0f, 0f, 0f,
+      0f, 1f, 0f, 0f,
+      0f, 0f, 1f, 0f,
+    )
+
     private var uiThreadShaderAttempted = false
     private var uiThreadShader: RuntimeShader? = null
 
     private fun compileShader(): RuntimeShader? =
       runCatching { RuntimeShader(SOURCE) }
-        .onFailure { Log.e("T3GlassLens", "AGSL lens failed to compile; falling back to blur", it) }
+        .onFailure { Log.e("T3GlassLens", "QuartzCore AGSL lens failed to compile", it) }
         .getOrNull()
 
     // RenderEffect.createRuntimeShaderEffect snapshots uniform values into SkData at creation time,
@@ -217,113 +385,288 @@ class GlassLens {
       uniform float2 nodeSize;
       uniform float coordOffsetY;
       uniform float4 corners;
-      uniform float bend;
-      uniform float reach;
-      uniform float dispersion;
-      uniform float rimShine;
-      uniform float saturation;
+      uniform float2 openEdges;
       uniform float density;
 
-      float2 bounded(float2 p) {
-          return clamp(p, float2(0.5), max(float2(0.5), nodeSize - float2(0.5)));
+      uniform float4 refractParams;   // innerAmount, innerHeight, outerAmount, outerHeight (dp)
+      uniform float4 fillParams;      // outerOpacity, fillDiskRadiusDp, fillDarken, fillLighten
+      uniform float4 toneParams;      // fillNormal, maxLuma, ovalization, tintAmount
+      uniform float4 bleedParams;     // bleed, bleedDiskRadiusDp, bleedOpacity, bleedDarkens
+      uniform float4 ringParams;      // ringWidth, ringBlur, ringOffset, ringOpacity
+      uniform float4 rimParams;       // rimAmount, rimHeight, rimSpread, rimOffset
+      uniform float4 lightParams;     // rimBias, highlight, highlightSpread, highlightSaturation
+      uniform float4 lightGainParams; // highlightGain, highlightLift, fringe, fringeBand
+
+      uniform float4 face0;
+      uniform float4 face1;
+      uniform float4 face2;
+      uniform float4 bleed0;
+      uniform float4 bleed1;
+      uniform float4 bleed2;
+      uniform float4 tint0;
+      uniform float4 tint1;
+      uniform float4 tint2;
+      uniform float4 extraFlags;      // tintOut, isHeaderScrim, alphaScale, unused
+
+      const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+      const float EXPANSION = 1.516390;
+
+      float unit(float v) { return clamp(v, 0.0, 1.0); }
+      float2 unit2(float2 v) { return clamp(v, float2(0.0), float2(1.0)); }
+
+      float3 applyMat(float4 r0, float4 r1, float4 r2, float3 c) {
+          float4 v = float4(c, 1.0);
+          return float3(dot(r0, v), dot(r1, v), dot(r2, v));
       }
 
-      float circleMap(float x) {
-          float c = clamp(x, 0.0, 1.0);
-          return 1.0 - sqrt(max(0.0, 1.0 - c * c));
+      float2 bounded(float2 pPx) {
+          return clamp(pPx, float2(0.5), max(float2(0.5), nodeSize - float2(0.5)));
       }
 
-      float sdRoundedRect(float2 p, float2 halfSize, float r) {
-          float2 q = abs(p) - halfSize + float2(r);
-          return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+      float3 samplePage(float2 pPx) {
+          half4 s = backdrop.eval(bounded(pPx));
+          float a = max(float(s.a), 0.0001);
+          return clamp(float3(s.rgb) / a, float3(0.0), float3(1.0));
       }
 
-      float2 gradSdRoundedRect(float2 p, float2 halfSize, float r) {
-          float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-          float2 q = abs(p) - halfSize + float2(r);
-          if (q.x >= 0.0 || q.y >= 0.0) {
-              float2 posQ = max(q, float2(0.0));
-              float len = length(posQ);
-              if (len > 0.0001) {
-                  return (posQ / len) * s;
-              }
+      // 16-tap Gaussian-weighted Golden-Angle Vogel Disk for smooth unbent fillBlur.
+      float3 sampleFillDisk(float2 centerPx, float radiusPx) {
+          if (radiusPx <= 0.4) return samplePage(centerPx);
+          float3 acc = float3(0.0);
+          float wSum = 0.0;
+          for (int i = 0; i < 16; i++) {
+              float fi = float(i) + 0.5;
+              float r = sqrt(fi / 16.0);
+              float theta = fi * 2.39996323;
+              float w = exp(-2.0 * r * r);
+              float2 ofs = float2(cos(theta), sin(theta)) * (r * radiusPx);
+              acc += samplePage(centerPx + ofs) * w;
+              wSum += w;
           }
-          return q.x > q.y ? float2(s.x, 0.0) : float2(0.0, s.y);
+          return acc / wSum;
+      }
+
+      // 6-tap soft disk for large-glass edge color bleed.
+      float3 sampleBleedDisk(float2 centerPx, float radiusPx) {
+          if (radiusPx <= 0.5) return samplePage(centerPx);
+          float3 acc = samplePage(centerPx) * 0.28;
+          for (int i = 0; i < 6; i++) {
+              float theta = float(i) * 1.04719755 + 0.52359878;
+              float2 ofs = float2(cos(theta), sin(theta)) * radiusPx;
+              acc += samplePage(centerPx + ofs) * 0.12;
+          }
+          return acc;
+      }
+
+      // Apple continuous squircle corner SDF + normal (Glass-HQ/liquid-glass `corner()`).
+      float3 appleCorner(float2 p, float2 halfSize, float radius) {
+          float safeR = max(radius, 0.001);
+          float extent = safeR * EXPANSION;
+          float2 circle = clamp((EXPANSION - halfSize / safeR) / (EXPANSION - 1.0), float2(0.0), float2(1.0));
+          float inset = mix(extent, safeR, max(circle.x, circle.y));
+          float2 q = p - halfSize + inset;
+          float2 u = max(float2(0.0), (p - halfSize + extent) / extent);
+          float along = length(u);
+          float high = max(u.x, u.y);
+          float t = high > 0.0 ? min(u.x, u.y) / high : 0.0;
+          float ease = (((-0.5398552 * t + 1.8142069) * t - 1.9336953) * t + 0.3369532) * t + 0.4460091;
+          float smoothC = along + 1.0 - 1.0 / (1.0 - t * t * unit(along) * ease);
+          float roundC = length(max(EXPANSION * u - (EXPANSION - 1.0), float2(0.0))) / EXPANSION
+              + 1.0 - 1.0 / EXPANSION;
+          float2 mixed = mix(float2(smoothC), float2(roundC), circle);
+          float turn = u.y > u.x ? 1.0 : -1.0;
+          float contour = mix(mixed.x, mixed.y, unit(0.5 - turn + turn * t)) - 1.0;
+          float2 outside = max(float2(0.0), q);
+          float2 normal = dot(outside, outside) > 0.0
+              ? normalize(outside)
+              : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+          return float3(min(max(q.x, q.y), 0.0) + extent * contour, normal);
+      }
+
+      float bend(float depth, float amount, float height) {
+          float s = unit(depth / max(height, 0.001));
+          return amount * (1.0 - sqrt(max(0.0, (2.0 - s) * s)));
+      }
+
+      float falloff(float z) {
+          float cz = clamp(z, -2.0, 2.0);
+          float s = cz * cz;
+          return unit(0.5 + cz * ((((-0.0005269 * s + 0.0076296) * s - 0.0482727) * s + 0.1836938) * s - 0.565899));
+      }
+
+      float lobe(float depth, float height, float cosine, float facing, float hard, float pixel) {
+          float t = unit(depth / max(height, 0.001));
+          float hardVal = t < 1.0 ? 1.0 : 0.0;
+          float band = hard > 0.5 ? mix(hardVal, 1.0 - t, 0.75) : (1.0 - t);
+          band *= unit(depth / pixel + 0.5) * unit((height - depth) / pixel + 0.5);
+          return band * unit((facing - cosine) / max(1.0 - cosine, 0.0001));
+      }
+
+      float shine(float value, float amount) {
+          return value / ((1.0 - value) * (1.0 / max(amount, 0.0001) - 2.0) + 1.0);
+      }
+
+      float3 applyTone(float3 c) {
+          float complement = 1.0 - unit(toneParams.y);
+          if (complement > 0.0) {
+              float luma = dot(LUMA, c);
+              float scale = unit(1.0 - luma * complement);
+              c = mix(float3(scale * luma), scale * c, 1.0 + 0.3 * (1.0 - scale));
+          }
+          return clamp(applyMat(face0, face1, face2, c), float3(0.0), float3(1.0));
+      }
+
+      float3 applyTint(float3 c) {
+          float amount = toneParams.w;
+          if (amount <= 0.001) return c;
+          return mix(c, clamp(applyMat(tint0, tint1, tint2, c), float3(0.0), float3(1.0)), amount);
       }
 
       half4 main(float2 coord) {
-          float2 halfSize = panelSize * 0.5;
-          float minHalf = max(min(halfSize.x, halfSize.y), 1.0);
           float safeDensity = max(density, 0.5);
-          float2 p = float2(coord.x, coord.y + coordOffsetY) - halfSize;
+          float pixel = 1.0 / safeDensity;
+          float2 halfSizePx = panelSize * 0.5;
+          float2 halfSize = halfSizePx / safeDensity;
+          float2 localPx = float2(coord.x, coord.y + coordOffsetY) - halfSizePx;
+          float2 local = localPx / safeDensity;
+          float2 side = float2(local.x < 0.0 ? -1.0 : 1.0, local.y < 0.0 ? -1.0 : 1.0);
 
-          float corner = p.y < 0.0 ? (p.x < 0.0 ? corners.x : corners.y)
-              : (p.x < 0.0 ? corners.w : corners.z);
-          float r = clamp(corner, 0.0, minHalf);
-          float sd = sdRoundedRect(p, halfSize, r);
+          float cornerPx = side.y < 0.0
+              ? (side.x < 0.0 ? corners.x : corners.y)
+              : (side.x < 0.0 ? corners.w : corners.z);
+          float minHalf = max(min(halfSize.x, halfSize.y), 1.0);
+          float radius = clamp(cornerPx / safeDensity, 0.0, minHalf);
 
-          float baseHeight = clamp(minHalf * 0.52, 8.0 * safeDensity, 24.0 * safeDensity);
-          float refractionHeight = max(1.0, min(minHalf, baseHeight * clamp(reach, 0.35, 1.65)));
-          float refractionAmount = -min(
-              refractionHeight * 0.88,
-              refractionHeight * clamp(bend, 0.0, 1.8) * 0.68
-          );
+          float3 shape = appleCorner(abs(local), halfSize, radius);
+          float sd = shape.x;
+          float2 normal = shape.yz * side;
 
-          // Smooth corner normal blended with subtle 3D convex depth eliminates 45-degree creases.
-          float gradRadius = min(max(r * 1.5, refractionHeight * 0.85), minHalf);
-          float2 grad = gradSdRoundedRect(p, halfSize, gradRadius);
-          float2 depthEffect = 0.16 * normalize(p + float2(0.0001));
-          float2 normal = normalize(grad + depthEffect);
-
-          float edge = clamp(1.0 - max(0.0, -sd) / refractionHeight, 0.0, 1.0);
-          float d = circleMap(edge) * refractionAmount;
-          float2 shift = normal * d;
-
-          half4 middle = backdrop.eval(bounded(coord + shift));
-          half alpha = middle.a;
-          half3 colour = middle.rgb;
-
-          float chromaticStrength = clamp(dispersion, 0.0, 1.0) * 0.22;
-          float cornerWeight = 0.28 + 0.72 * abs(p.x * p.y) / max(halfSize.x * halfSize.y, 1.0);
-          float2 dispShift = shift * (chromaticStrength * cornerWeight);
-
-          // 7-band prismatic spectral dispersion active only inside the curved bevel zone.
-          if (edge > 0.001 && dispersion > 0.001 && dot(dispShift, dispShift) > 0.0025) {
-              half3 sRed = backdrop.eval(bounded(coord + shift + dispShift)).rgb;
-              half3 sOrange = backdrop.eval(bounded(coord + shift + dispShift * 0.6667)).rgb;
-              half3 sYellow = backdrop.eval(bounded(coord + shift + dispShift * 0.3333)).rgb;
-              half3 sCyan = backdrop.eval(bounded(coord + shift - dispShift * 0.3333)).rgb;
-              half3 sBlue = backdrop.eval(bounded(coord + shift - dispShift * 0.6667)).rgb;
-              half3 sViolet = backdrop.eval(bounded(coord + shift - dispShift)).rgb;
-
-              half cR = sRed.r * half(0.46) + sOrange.r * half(0.30)
-                  + sYellow.r * half(0.18) + sViolet.r * half(0.06);
-              half cG = sOrange.g * half(0.10) + sYellow.g * half(0.24)
-                  + middle.g * half(0.32) + sCyan.g * half(0.24) + sBlue.g * half(0.10);
-              half cB = sCyan.b * half(0.24) + sBlue.b * half(0.46) + sViolet.b * half(0.30);
-              colour = half3(cR, cG, cB);
+          float oval = toneParams.z;
+          float2 ellipse = float2(local.x, halfSize.x * local.y / max(halfSize.y, 0.001));
+          if (oval > 0.0 && dot(ellipse, ellipse) > 0.0) {
+              normal = normalize(mix(normal, normalize(ellipse), oval));
           }
 
-          // Optical vibrancy around Rec.709 luminance + gentle premultiplied-safe clarity lift.
-          half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
-          float clampedSat = clamp(saturation, 0.0, 2.0);
-          colour = mix(half3(luminance), colour, half(clampedSat));
-          half clarityBoost = half(clamp((clampedSat - 1.0) * 0.12, 0.0, 0.08));
-          half3 midPoint = half3(0.5 * alpha);
-          half3 contrasted = clamp((colour - midPoint) * (half(1.0) + clarityBoost) + midPoint, half3(0.0), half3(alpha));
-          colour = mix(colour, contrasted, half(0.45));
+          float depth = max(0.0, -sd);
+          float inner = bend(depth, refractParams.x, refractParams.y);
+          float2 innerCoord = coord + normal * (inner * safeDensity);
+          float3 c = samplePage(innerCoord);
 
-          // 45-degree directional Fresnel rim specular + soft ambient inner rim reflection.
-          float nd = dot(grad, float2(-0.70710678, -0.70710678));
-          float absNd = abs(nd);
-          float fresnel = pow(max(absNd, 0.0001), 2.2) * (nd >= 0.0 ? 1.0 : 0.74);
-          float rimWidth = max(1.0, 1.8 * safeDensity);
-          float outerRim = 1.0 - smoothstep(0.0, rimWidth, abs(sd));
-          float ambientRim = (1.0 - smoothstep(0.0, rimWidth * 2.4, max(0.0, -sd))) * 0.22;
-          float gleam = (outerRim * fresnel + ambientRim * (0.35 + 0.65 * absNd)) * clamp(rimShine, 0.0, 1.0);
-          colour = mix(colour, half3(alpha), half(clamp(gleam, 0.0, 0.85)));
+          // Optional lifted-lens chromatic fringe (ONLY active when finger lifts a lens).
+          float fringe = lightGainParams.z;
+          if (fringe > 0.001) {
+              float band = unit(1.0 + sd / lightGainParams.w);
+              if (band > 0.0) {
+                  float a = -0.26179939; // -PI / 12
+                  float2 spread = (fringe * safeDensity) * float2(
+                      sin(a) * normal.x + cos(a) * normal.y,
+                      cos(a) * normal.x - sin(a) * normal.y
+                  );
+                  float3 sum = float3(0.0);
+                  for (int i = -3; i <= 3; i++) {
+                      float s = float(i) / 3.0;
+                      float3 sc = (i == 0) ? c : samplePage(innerCoord + spread * s);
+                      sum += sc * float3(max(0.0, s), 1.0 - abs(s), max(0.0, -s));
+                  }
+                  c = mix(c, sum * float3(0.5, 0.33333334, 0.5), band);
+              }
+          }
 
-          return half4(clamp(colour, half3(0.0), half3(alpha)), alpha);
+          // Unbent blurred fill for QuartzCore Regular contrast preservation over bright/dark wallpapers.
+          float fillNormal = toneParams.x;
+          if (fillNormal > 0.001) {
+              float3 fill = sampleFillDisk(coord, fillParams.y * safeDensity);
+              float fl = fillParams.w;
+              float fd = fillParams.z;
+              c = fl * max(c, fill) + fd * min(c, fill) + (1.0 - fl - fd) * c;
+              c = mix(c, fill, fillNormal);
+          }
+
+          // Second outward bevel ray over the outermost 1dp rim.
+          float outerEdge = unit(sd + 1.0);
+          float outerOpacity = fillParams.x;
+          if (outerOpacity * outerEdge > 0.001) {
+              float outer = bend(depth, refractParams.z, refractParams.w);
+              float3 outerSample = samplePage(coord + normal * (outer * safeDensity));
+              c = mix(c, outerSample, outerOpacity * outerEdge);
+          }
+
+          c = applyTone(c);
+
+          // Large-glass color bleed from surrounding backdrop.
+          float bleedOpacity = bleedParams.z;
+          if (bleedOpacity > 0.001) {
+              float shift = bend(depth, bleedParams.x, bleedParams.x);
+              float2 bleedCoord = coord + normal * (shift * safeDensity);
+              float3 beyond = clamp(
+                  applyMat(bleed0, bleed1, bleed2, sampleBleedDisk(bleedCoord, bleedParams.y * safeDensity)),
+                  float3(0.0),
+                  float3(1.0)
+              );
+              float luma = unit(dot(c, LUMA));
+              float amount = mix(1.0 - luma, luma, bleedParams.w);
+              amount *= amount;
+              c = mix(c, beyond, amount * amount * bleedOpacity * unit(1.0 - sd));
+          }
+
+          c = applyTint(c);
+
+          // Subtle QuartzCore inner shadow ring.
+          float ringOpacity = ringParams.w;
+          if (ringOpacity > 0.001) {
+              float2 offsetLocal = local - float2(0.0, ringParams.z);
+              float offsetR = clamp(cornerPx / safeDensity, 0.0, minHalf);
+              float dRing = appleCorner(abs(offsetLocal), halfSize, offsetR).x / ringParams.y;
+              float band = unit(
+                  falloff(dRing * 0.70710678) - falloff((dRing + ringParams.x / ringParams.y) * 0.70710678)
+              );
+              float ring = ringOpacity * band;
+              c = c * (1.0 - ring);
+          }
+
+          // QuartzCore left/right edge-deepening dark hairline (`rimBias = -0.3`), kept inside clipped bounds.
+          float rimH = rimParams.y;
+          if (rimH > 0.001 && depth <= rimH + pixel) {
+              float openMask = 1.0;
+              if (openEdges.x > 0.5 && local.x < 0.0 && normal.x < -0.5) openMask = 0.0;
+              if (openEdges.y > 0.5 && local.x > 0.0 && normal.x > 0.5) openMask = 0.0;
+              float envelope = unit((rimH - depth) / pixel + 0.5) * openMask;
+              float cosine = cos(rimParams.z);
+              float2 lobes = unit2((float2(normal.x, -normal.x) - cosine) / max(1.0 - cosine, 0.0001)) * envelope;
+              float hairline = shine(lobes.x, rimParams.x) + shine(lobes.y, rimParams.x);
+              if (hairline > 0.0001) {
+                  c = c * (1.0 + lightParams.x * hairline * (3.0 - 2.0 * c));
+              }
+          }
+
+          // QuartzCore top/bottom color-boosting highlight (never flat opaque white chalk).
+          float hl = lightParams.y;
+          if (hl > 0.001 && depth <= 8.5) {
+              float cosine = cos(lightParams.z);
+              float soft = cos(lightParams.z * 0.65);
+              float light = 0.0;
+              // Skip top highlight on punch-hole-hiding top-flush headers (`extraFlags.y > 0.5`).
+              if (extraFlags.y < 0.5) {
+                  light += shine(lobe(depth, 1.0, cosine, -normal.y, 1.0, pixel), 0.5);
+                  light += shine(lobe(depth, 8.0, soft, -normal.y, 0.0, pixel), 0.5 * 0.15);
+              }
+              light += shine(lobe(depth, 1.0, cosine, normal.y, 1.0, pixel), 0.5);
+              light += shine(lobe(depth, 8.0, soft, normal.y, 0.0, pixel), 0.5 * 0.15);
+              light = unit(light * hl);
+              float luma = dot(c, LUMA);
+              float3 vivid = lightParams.w * (c - luma) + lightGainParams.x * luma + lightGainParams.y;
+              c = mix(c, clamp(vivid, float3(0.0), float3(1.0)), light);
+          }
+
+          float alphaScale = extraFlags.z;
+          if (alphaScale < 0.999) {
+              float3 raw = samplePage(coord);
+              c = mix(raw, c, alphaScale);
+          }
+
+          half4 base = backdrop.eval(bounded(coord));
+          half outA = base.a;
+          return half4(clamp(half3(c), half3(0.0), half3(1.0)) * outA, outA);
       }
     """
   }
