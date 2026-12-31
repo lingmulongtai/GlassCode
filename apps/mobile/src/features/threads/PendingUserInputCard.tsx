@@ -625,7 +625,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             }
             icon={canScrollToUnanswered ? "arrow.down" : undefined}
             fullWidth
-            tone={props.answers ? "primary" : "secondary"}
+            loading={isResponding}
+            tone={props.answers !== null ? "primary" : "secondary"}
             disabled={
               !props.canOperateThread ||
               responseDisabled ||
