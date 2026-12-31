@@ -47,9 +47,8 @@ import {
   computeVoiceGlowLevel,
   type ComposerEnergySpec,
 } from "../features/threads/effortEnergy";
+import { createSeasonPointerChannel } from "../features/threads/composerSeasonPhysics";
 import {
-  computeSeasonSwipeWind,
-  normalizeSeasonImpulseX,
   type ComposerSeason,
   type ComposerSeasonImpulse,
 } from "../features/threads/composerSeasons";
@@ -72,7 +71,11 @@ import {
   computeExpandedEditorFrame,
   shouldCommitComposerContentSize,
 } from "./composerMotion";
-import { ComposerSeasonInterior, ComposerSeasonTopCap } from "./ui/ComposerSeasonEffect";
+import {
+  ComposerSeasonInterior,
+  ComposerSeasonTopCap,
+  ComposerSeasonTouchHost,
+} from "./ui/ComposerSeasonEffect";
 import { EnergyGlow } from "./ui/EnergyGlow";
 import { GlassSurface } from "./ui/GlassSurface";
 
@@ -557,10 +560,6 @@ export interface ComposerSeasonEffectSpec {
   readonly activitySignal?: ComposerSeasonActivitySignal;
 }
 
-const SEASON_TAP_THROTTLE_MS = 140;
-const SEASON_SWIPE_THROTTLE_MS = 160;
-const SEASON_SWIPE_THRESHOLD_DP = 18;
-
 function useComposerSeasonInteraction(
   seasonEffect: ComposerSeasonEffectSpec | null | undefined,
   reducedMotion: boolean,
@@ -627,25 +626,16 @@ function useComposerSeasonInteraction(
 
   const surfaceWidthRef = useRef(340);
   const surfacePageXRef = useRef<number | null>(null);
-  const lastTapAtRef = useRef(0);
-  const lastSwipeAtRef = useRef(0);
-  const lastSwipePageXRef = useRef<number | null>(null);
+  const lastPointerXRef = useRef<number | null>(null);
+  const [pointerChannel] = useState(() => createSeasonPointerChannel());
 
-  const emitImpulse = (xNorm: number, windX: number, kind: ComposerSeasonImpulse["kind"]) => {
-    setTracker((previous) => ({
-      sendCount: previous.sendCount,
-      typeCount: previous.typeCount,
-      nextId: previous.nextId + 1,
-      impulse: { id: previous.nextId, xNorm, windX, kind },
-    }));
-  };
-
-  const resolveTouchXNorm = (event: GestureResponderEvent): number => {
+  const resolveTouchLocalX = (event: GestureResponderEvent): number => {
     const pageX = event.nativeEvent.pageX;
     const hostLeft = surfacePageXRef.current;
+    const width = Math.max(160, surfaceWidthRef.current);
     const localX =
       hostLeft !== null && Number.isFinite(pageX) ? pageX - hostLeft : event.nativeEvent.locationX;
-    return normalizeSeasonImpulseX(localX, surfaceWidthRef.current);
+    return Math.min(width, Math.max(0, Number.isFinite(localX) ? localX : width * 0.5));
   };
 
   const handleHostLayout = (event: LayoutChangeEvent) => {
@@ -667,38 +657,33 @@ function useComposerSeasonInteraction(
   };
 
   const handleTouchStart = (event: GestureResponderEvent) => {
-    const pageX = event.nativeEvent.pageX;
-    lastSwipePageXRef.current = Number.isFinite(pageX) ? pageX : null;
-    const now = Date.now();
-    if (now - lastTapAtRef.current < SEASON_TAP_THROTTLE_MS) return;
-    lastTapAtRef.current = now;
-    emitImpulse(resolveTouchXNorm(event), 0, "tap");
+    const x = resolveTouchLocalX(event);
+    lastPointerXRef.current = x;
+    pointerChannel.emit({ phase: "start", x, dx: 0, width: surfaceWidthRef.current });
   };
 
   const handleTouchMove = (event: GestureResponderEvent) => {
-    const pageX = event.nativeEvent.pageX;
-    if (!Number.isFinite(pageX)) return;
-    const originX = lastSwipePageXRef.current;
-    if (originX === null) {
-      lastSwipePageXRef.current = pageX;
-      return;
-    }
-    const dx = pageX - originX;
-    if (Math.abs(dx) < SEASON_SWIPE_THRESHOLD_DP) return;
-    const now = Date.now();
-    if (now - lastSwipeAtRef.current < SEASON_SWIPE_THROTTLE_MS) return;
-    lastSwipeAtRef.current = now;
-    lastSwipePageXRef.current = pageX;
-    emitImpulse(resolveTouchXNorm(event), computeSeasonSwipeWind(dx), "swipe");
+    const x = resolveTouchLocalX(event);
+    const prevX = lastPointerXRef.current;
+    lastPointerXRef.current = x;
+    const dx = prevX === null ? 0 : x - prevX;
+    if (Math.abs(dx) < 0.75) return;
+    pointerChannel.emit({ phase: "move", x, dx, width: surfaceWidthRef.current });
   };
 
-  const handleTouchEnd = () => {
-    lastSwipePageXRef.current = null;
+  const handleTouchEnd = (event: GestureResponderEvent) => {
+    const x = lastPointerXRef.current ?? resolveTouchLocalX(event);
+    lastPointerXRef.current = null;
+    pointerChannel.emit({ phase: "end", x, dx: 0, width: surfaceWidthRef.current });
   };
+
+  const getWidth = () => surfaceWidthRef.current;
 
   return {
     seasonActive,
     impulse: seasonActive ? tracker.impulse : null,
+    pointerChannel: seasonActive ? pointerChannel : null,
+    getWidth,
     onHostLayout: seasonActive ? handleHostLayout : undefined,
     onTouchStart: seasonActive ? handleTouchStart : undefined,
     onTouchMove: seasonActive ? handleTouchMove : undefined,
@@ -803,130 +788,138 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const auraPadding = energyFade.glow?.auraPadding ?? 0;
 
   return (
-    <View
-      ref={hostRef}
-      collapsable={false}
-      onLayout={seasonInteraction.onHostLayout}
-      onTouchStart={seasonInteraction.onTouchStart}
-      onTouchMove={seasonInteraction.onTouchMove}
-      onTouchEnd={seasonInteraction.onTouchEnd}
-      onTouchCancel={seasonInteraction.onTouchCancel}
-      style={ANDROID_AURA_HOST_STYLE}
+    <ComposerSeasonTouchHost
+      enabled={seasonInteraction.seasonActive}
+      pointerChannel={seasonInteraction.pointerChannel}
+      getWidth={seasonInteraction.getWidth}
     >
-      {energyFade.glow && auraPadding > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: "absolute",
-              top: -auraPadding,
-              bottom: -auraPadding,
-              left: -auraPadding,
-              right: -auraPadding,
-            },
-            energyFade.glowStyle,
-          ]}
-        >
-          <EnergyGlow
-            colors={energyFade.glow.colors}
-            variant="halftone-aura"
-            flowMode={energyFade.glow.flowMode}
-            cornerRadius={compactRadius}
-            animatedCornerRadius={animatedBorderRadius}
-            auraPadding={auraPadding}
-            dotStrength={energyFade.glow.dotStrength}
-            periodMs={energyFade.glow.periodMs}
-            running={energyFade.glow.running && energyFade.glowActive}
+      <View
+        ref={hostRef}
+        collapsable={false}
+        onLayout={seasonInteraction.onHostLayout}
+        onTouchStart={seasonInteraction.onTouchStart}
+        onTouchMove={seasonInteraction.onTouchMove}
+        onTouchEnd={seasonInteraction.onTouchEnd}
+        onTouchCancel={seasonInteraction.onTouchCancel}
+        style={ANDROID_AURA_HOST_STYLE}
+      >
+        {energyFade.glow && auraPadding > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: "absolute",
+                top: -auraPadding,
+                bottom: -auraPadding,
+                left: -auraPadding,
+                right: -auraPadding,
+              },
+              energyFade.glowStyle,
+            ]}
+          >
+            <EnergyGlow
+              colors={energyFade.glow.colors}
+              variant="halftone-aura"
+              flowMode={energyFade.glow.flowMode}
+              cornerRadius={compactRadius}
+              animatedCornerRadius={animatedBorderRadius}
+              auraPadding={auraPadding}
+              dotStrength={energyFade.glow.dotStrength}
+              periodMs={energyFade.glow.periodMs}
+              running={energyFade.glow.running && energyFade.glowActive}
+            />
+          </Animated.View>
+        ) : null}
+        <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
+          <AndroidComposerGlassBackdrop
+            compactRadius={compactRadius}
+            isDark={isDark}
+            fallbackColor={colors["--color-composer-surface"]}
+            animatedBorderRadius={animatedBorderRadius}
           />
+          {props.seasonEffect ? (
+            <ComposerSeasonInterior
+              season={props.seasonEffect.season}
+              running={props.seasonEffect.running && !reducedMotion}
+              cornerRadius={compactRadius}
+              isDark={isDark}
+              compact={props.seasonEffect.compact}
+              impulse={seasonInteraction.impulse}
+              pointerChannel={seasonInteraction.pointerChannel}
+            />
+          ) : null}
+          {energyFade.glow ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[ANDROID_GLASS_FILL_STYLE, energyFade.glowStyle]}
+            >
+              <EnergyGlow
+                colors={energyFade.glow.colors}
+                variant={energyFade.glow.variant}
+                flowMode={energyFade.glow.flowMode}
+                cornerRadius={compactRadius}
+                animatedCornerRadius={animatedBorderRadius}
+                strokeWidth={energyFade.glow.stroke}
+                glowWidth={energyFade.glow.glow}
+                fillAlpha={energyFade.glow.fillAlpha}
+                periodMs={energyFade.glow.periodMs}
+                running={energyFade.glow.running && energyFade.glowActive}
+              />
+            </Animated.View>
+          ) : null}
+          {props.voiceRecording ? (
+            <EnergyGlow
+              colors={VOICE_LIQUID_GLOW_COLORS}
+              variant="voice-glow"
+              cornerRadius={compactRadius}
+              animatedCornerRadius={animatedBorderRadius}
+              animatedVoiceLevel={voiceLevel}
+              periodMs={3600}
+              running={!reducedMotion}
+            />
+          ) : null}
+          {energyFade.borderColor ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                ANDROID_GLASS_FILL_STYLE,
+                androidInnerRadiusStyle,
+                { borderWidth: 1.25, borderColor: energyFade.borderColor },
+                energyFade.borderStyle,
+              ]}
+            />
+          ) : null}
+          <Animated.View
+            collapsable={false}
+            className={props.tone === "warning" ? "bg-warning" : undefined}
+            onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
+            style={
+              usesExternalHeight
+                ? [props.style, ANDROID_EXTERNAL_CONTENT_STYLE]
+                : [
+                    props.style,
+                    ANDROID_CLIP_BASE_STYLE,
+                    androidInnerRadiusStyle,
+                    usesMeasuredClip ? ANDROID_GLASS_BASE_STYLE : undefined,
+                  ]
+            }
+          >
+            {props.children}
+          </Animated.View>
         </Animated.View>
-      ) : null}
-      <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
-        <AndroidComposerGlassBackdrop
-          compactRadius={compactRadius}
-          isDark={isDark}
-          fallbackColor={colors["--color-composer-surface"]}
-          animatedBorderRadius={animatedBorderRadius}
-        />
         {props.seasonEffect ? (
-          <ComposerSeasonInterior
+          <ComposerSeasonTopCap
             season={props.seasonEffect.season}
             running={props.seasonEffect.running && !reducedMotion}
             cornerRadius={compactRadius}
             isDark={isDark}
             compact={props.seasonEffect.compact}
             impulse={seasonInteraction.impulse}
+            pointerChannel={seasonInteraction.pointerChannel}
           />
         ) : null}
-        {energyFade.glow ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[ANDROID_GLASS_FILL_STYLE, energyFade.glowStyle]}
-          >
-            <EnergyGlow
-              colors={energyFade.glow.colors}
-              variant={energyFade.glow.variant}
-              flowMode={energyFade.glow.flowMode}
-              cornerRadius={compactRadius}
-              animatedCornerRadius={animatedBorderRadius}
-              strokeWidth={energyFade.glow.stroke}
-              glowWidth={energyFade.glow.glow}
-              fillAlpha={energyFade.glow.fillAlpha}
-              periodMs={energyFade.glow.periodMs}
-              running={energyFade.glow.running && energyFade.glowActive}
-            />
-          </Animated.View>
-        ) : null}
-        {props.voiceRecording ? (
-          <EnergyGlow
-            colors={VOICE_LIQUID_GLOW_COLORS}
-            variant="voice-glow"
-            cornerRadius={compactRadius}
-            animatedCornerRadius={animatedBorderRadius}
-            animatedVoiceLevel={voiceLevel}
-            periodMs={3600}
-            running={!reducedMotion}
-          />
-        ) : null}
-        {energyFade.borderColor ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              ANDROID_GLASS_FILL_STYLE,
-              androidInnerRadiusStyle,
-              { borderWidth: 1.25, borderColor: energyFade.borderColor },
-              energyFade.borderStyle,
-            ]}
-          />
-        ) : null}
-        <Animated.View
-          collapsable={false}
-          className={props.tone === "warning" ? "bg-warning" : undefined}
-          onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
-          style={
-            usesExternalHeight
-              ? [props.style, ANDROID_EXTERNAL_CONTENT_STYLE]
-              : [
-                  props.style,
-                  ANDROID_CLIP_BASE_STYLE,
-                  androidInnerRadiusStyle,
-                  usesMeasuredClip ? ANDROID_GLASS_BASE_STYLE : undefined,
-                ]
-          }
-        >
-          {props.children}
-        </Animated.View>
-      </Animated.View>
-      {props.seasonEffect ? (
-        <ComposerSeasonTopCap
-          season={props.seasonEffect.season}
-          running={props.seasonEffect.running && !reducedMotion}
-          cornerRadius={compactRadius}
-          isDark={isDark}
-          compact={props.seasonEffect.compact}
-          impulse={seasonInteraction.impulse}
-        />
-      ) : null}
-    </View>
+      </View>
+    </ComposerSeasonTouchHost>
   );
 }
 
@@ -972,141 +965,149 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   // renders the shadow without CALayer clipping. Outer shadow, clip mask, and glass backdrop
   // animate height together so none snaps to the target Yoga frame ahead of the others.
   return (
-    <Animated.View
-      ref={hostRef}
-      collapsable={false}
-      className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
-      layout={layoutTransition}
-      onLayout={seasonInteraction.onHostLayout}
-      onTouchStart={seasonInteraction.onTouchStart}
-      onTouchMove={seasonInteraction.onTouchMove}
-      onTouchEnd={seasonInteraction.onTouchEnd}
-      onTouchCancel={seasonInteraction.onTouchCancel}
-      style={[ANDROID_AURA_HOST_STYLE, animatedShapeStyle]}
+    <ComposerSeasonTouchHost
+      enabled={seasonInteraction.seasonActive}
+      pointerChannel={seasonInteraction.pointerChannel}
+      getWidth={seasonInteraction.getWidth}
     >
-      {energyFade.glow && auraColor ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            animatedShapeStyle,
-            energyFade.glowStyle,
-            {
-              shadowColor: auraColor,
-              shadowOpacity: isDark ? 0.72 : 0.45,
-              shadowRadius: 18,
-              shadowOffset: { width: 0, height: 0 },
-              backgroundColor: isDark ? "rgba(0, 0, 0, 0.01)" : "rgba(255, 255, 255, 0.01)",
-            },
-          ]}
-        />
-      ) : null}
       <Animated.View
+        ref={hostRef}
+        collapsable={false}
+        className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
         layout={layoutTransition}
-        style={[
-          animatedShapeStyle,
-          {
-            overflow: "hidden",
-          },
-        ]}
+        onLayout={seasonInteraction.onHostLayout}
+        onTouchStart={seasonInteraction.onTouchStart}
+        onTouchMove={seasonInteraction.onTouchMove}
+        onTouchEnd={seasonInteraction.onTouchEnd}
+        onTouchCancel={seasonInteraction.onTouchCancel}
+        style={[ANDROID_AURA_HOST_STYLE, animatedShapeStyle]}
       >
-        <AnimatedGlassSurface
-          chrome="none"
-          tuningGroup="controls"
-          backdropChannel="content"
-          forceNested={false}
-          sampleSiblingScopes
-          cornerRadius={targetBorderRadius || 27}
-          blurRadius={4}
-          refraction={0.45}
-          dispersion={0.4}
-          bendReachScale={3.5}
-          shaderRimShine={0.12}
-          tintColor={isDark ? "rgba(14, 20, 34, 0.36)" : "rgba(255, 255, 255, 0.56)"}
-          fallbackColor={colors["--color-composer-surface"]}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
-          fallbackClassName="border border-composer-border"
-          glassEffectStyle="clear"
-          pointerEvents="none"
+        {energyFade.glow && auraColor ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              animatedShapeStyle,
+              energyFade.glowStyle,
+              {
+                shadowColor: auraColor,
+                shadowOpacity: isDark ? 0.72 : 0.45,
+                shadowRadius: 18,
+                shadowOffset: { width: 0, height: 0 },
+                backgroundColor: isDark ? "rgba(0, 0, 0, 0.01)" : "rgba(255, 255, 255, 0.01)",
+              },
+            ]}
+          />
+        ) : null}
+        <Animated.View
           layout={layoutTransition}
           style={[
-            {
-              position: "absolute",
-              inset: 0,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(17, 17, 20, 0.10)",
-            },
             animatedShapeStyle,
+            {
+              overflow: "hidden",
+            },
           ]}
         >
-          {null}
-        </AnimatedGlassSurface>
+          <AnimatedGlassSurface
+            chrome="none"
+            tuningGroup="controls"
+            backdropChannel="content"
+            forceNested={false}
+            sampleSiblingScopes
+            cornerRadius={targetBorderRadius || 27}
+            blurRadius={4}
+            refraction={0.45}
+            dispersion={0.4}
+            bendReachScale={3.5}
+            shaderRimShine={0.12}
+            tintColor={isDark ? "rgba(14, 20, 34, 0.36)" : "rgba(255, 255, 255, 0.56)"}
+            fallbackColor={colors["--color-composer-surface"]}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
+            fallbackClassName="border border-composer-border"
+            glassEffectStyle="clear"
+            pointerEvents="none"
+            layout={layoutTransition}
+            style={[
+              {
+                position: "absolute",
+                inset: 0,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(17, 17, 20, 0.10)",
+              },
+              animatedShapeStyle,
+            ]}
+          >
+            {null}
+          </AnimatedGlassSurface>
+          {props.seasonEffect ? (
+            <ComposerSeasonInterior
+              season={props.seasonEffect.season}
+              running={props.seasonEffect.running && !reducedMotion}
+              cornerRadius={targetBorderRadius || 27}
+              isDark={isDark}
+              compact={props.seasonEffect.compact}
+              impulse={seasonInteraction.impulse}
+              pointerChannel={seasonInteraction.pointerChannel}
+            />
+          ) : null}
+          {energyFade.glow ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
+            >
+              <EnergyGlow
+                colors={energyFade.glow.colors}
+                variant={energyFade.glow.variant}
+                cornerRadius={targetBorderRadius || 27}
+                strokeWidth={Math.max(energyFade.glow.stroke, 2)}
+                glowWidth={energyFade.glow.glow}
+                fillAlpha={energyFade.glow.fillAlpha}
+                periodMs={energyFade.glow.periodMs}
+                running={energyFade.glow.running && energyFade.glowActive}
+              />
+            </Animated.View>
+          ) : null}
+          {props.voiceRecording ? (
+            <EnergyGlow
+              colors={VOICE_LIQUID_GLOW_COLORS}
+              variant="voice-glow"
+              cornerRadius={targetBorderRadius || 27}
+              periodMs={3600}
+              running={!reducedMotion}
+            />
+          ) : null}
+          {energyFade.borderColor ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                ANDROID_GLASS_FILL_STYLE,
+                animatedShapeStyle,
+                { borderWidth: 1.5, borderColor: energyFade.borderColor },
+                energyFade.borderStyle,
+              ]}
+            />
+          ) : null}
+          <View
+            collapsable={false}
+            className={props.tone === "warning" ? "bg-warning" : undefined}
+            style={props.style}
+          >
+            {props.children}
+          </View>
+        </Animated.View>
         {props.seasonEffect ? (
-          <ComposerSeasonInterior
+          <ComposerSeasonTopCap
             season={props.seasonEffect.season}
             running={props.seasonEffect.running && !reducedMotion}
             cornerRadius={targetBorderRadius || 27}
             isDark={isDark}
             compact={props.seasonEffect.compact}
             impulse={seasonInteraction.impulse}
+            pointerChannel={seasonInteraction.pointerChannel}
           />
         ) : null}
-        {energyFade.glow ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
-          >
-            <EnergyGlow
-              colors={energyFade.glow.colors}
-              variant={energyFade.glow.variant}
-              cornerRadius={targetBorderRadius || 27}
-              strokeWidth={Math.max(energyFade.glow.stroke, 2)}
-              glowWidth={energyFade.glow.glow}
-              fillAlpha={energyFade.glow.fillAlpha}
-              periodMs={energyFade.glow.periodMs}
-              running={energyFade.glow.running && energyFade.glowActive}
-            />
-          </Animated.View>
-        ) : null}
-        {props.voiceRecording ? (
-          <EnergyGlow
-            colors={VOICE_LIQUID_GLOW_COLORS}
-            variant="voice-glow"
-            cornerRadius={targetBorderRadius || 27}
-            periodMs={3600}
-            running={!reducedMotion}
-          />
-        ) : null}
-        {energyFade.borderColor ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              ANDROID_GLASS_FILL_STYLE,
-              animatedShapeStyle,
-              { borderWidth: 1.5, borderColor: energyFade.borderColor },
-              energyFade.borderStyle,
-            ]}
-          />
-        ) : null}
-        <View
-          collapsable={false}
-          className={props.tone === "warning" ? "bg-warning" : undefined}
-          style={props.style}
-        >
-          {props.children}
-        </View>
       </Animated.View>
-      {props.seasonEffect ? (
-        <ComposerSeasonTopCap
-          season={props.seasonEffect.season}
-          running={props.seasonEffect.running && !reducedMotion}
-          cornerRadius={targetBorderRadius || 27}
-          isDark={isDark}
-          compact={props.seasonEffect.compact}
-          impulse={seasonInteraction.impulse}
-        />
-      ) : null}
-    </Animated.View>
+    </ComposerSeasonTouchHost>
   );
 }
 

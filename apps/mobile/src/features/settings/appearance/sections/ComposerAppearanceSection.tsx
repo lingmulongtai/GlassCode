@@ -1,6 +1,6 @@
 import { msg, type Msg, useGT, useMessages } from "gt-react-native";
-import { useId, useState } from "react";
-import { Platform, Pressable, TextInput, View } from "react-native";
+import { useId, useRef, useState } from "react";
+import { Platform, Pressable, TextInput, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { SymbolView, type AppSymbolName } from "../../../../components/ui/AppSymbol";
@@ -9,8 +9,11 @@ import { Button } from "../../../../components/ui/Button";
 import {
   ComposerSeasonInterior,
   ComposerSeasonTopCap,
+  ComposerSeasonTouchHost,
 } from "../../../../components/ui/ComposerSeasonEffect";
+import { createSeasonPointerChannel } from "../../../threads/composerSeasonPhysics";
 import { GlassSurface } from "../../../../components/ui/GlassSurface";
+import { SegmentedControl } from "../../../../components/ui/SegmentedControl";
 import { cn } from "../../../../lib/cn";
 import { normalizeCustomAccentHex } from "../../../../lib/liquidGlassTheme";
 import {
@@ -52,12 +55,6 @@ const EFFECT_STYLE_LABELS: Readonly<Record<ComposerEffectStyle, string | Msg>> =
   energy: msg({ context: "composer visual effect mode" })`Effort glow`,
   seasons: msg({ context: "composer visual effect mode" })`Seasons`,
   none: msg({ context: "composer visual effect mode" })`Off`,
-};
-
-const EFFECT_STYLE_ICONS: Readonly<Record<ComposerEffectStyle, AppSymbolName>> = {
-  energy: "bolt.fill",
-  seasons: "leaf",
-  none: "slash.circle",
 };
 
 const SEASON_PREFERENCE_LABELS: Readonly<Record<ComposerSeasonPreference, string | Msg>> = {
@@ -163,80 +160,96 @@ function ComposerSeasonLivePreview(props: {
 }) {
   const previewRadius = 22;
   const palette = COMPOSER_SEASON_PALETTES[props.season];
+  const [pointerChannel] = useState(() => createSeasonPointerChannel());
+  const previewWidthRef = useRef(300);
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const w = event.nativeEvent.layout.width;
+    if (w > 0) previewWidthRef.current = w;
+  };
+
   return (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{
-        borderRadius: 20,
-        backgroundColor: "#0B0D12",
-        borderWidth: 1,
-        borderColor: props.isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.10)",
-        paddingHorizontal: 14,
-        paddingTop: 72,
-        paddingBottom: 14,
-        overflow: "hidden",
-      }}
+    <ComposerSeasonTouchHost
+      enabled={true}
+      pointerChannel={pointerChannel}
+      getWidth={() => previewWidthRef.current}
+      insetX={14}
+      enableTap={true}
     >
-      <View collapsable={false} style={{ position: "relative" }}>
-        <View
-          style={{
-            height: 76,
-            borderRadius: previewRadius,
-            overflow: "hidden",
-            backgroundColor: "rgba(24, 27, 35, 0.90)",
-            borderWidth: 1,
-            borderColor: palette.rimColor,
-            justifyContent: "space-between",
-            paddingHorizontal: 15,
-            paddingVertical: 11,
-          }}
-        >
-          <ComposerSeasonInterior
+      <View
+        collapsable={false}
+        style={{
+          borderRadius: 20,
+          backgroundColor: "#0B0D12",
+          borderWidth: 1,
+          borderColor: props.isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.10)",
+          paddingHorizontal: 14,
+          paddingTop: 72,
+          paddingBottom: 14,
+          overflow: "hidden",
+        }}
+      >
+        <View collapsable={false} onLayout={handleLayout} style={{ position: "relative" }}>
+          <View
+            style={{
+              height: 76,
+              borderRadius: previewRadius,
+              overflow: "hidden",
+              backgroundColor: "rgba(24, 27, 35, 0.90)",
+              borderWidth: 1,
+              borderColor: palette.rimColor,
+              justifyContent: "space-between",
+              paddingHorizontal: 15,
+              paddingVertical: 11,
+            }}
+          >
+            <ComposerSeasonInterior
+              season={props.season}
+              running={true}
+              cornerRadius={previewRadius}
+              isDark={true}
+              compact={true}
+              pointerChannel={pointerChannel}
+            />
+            <Text
+              numberOfLines={1}
+              style={{
+                color: "rgba(255, 255, 255, 0.44)",
+                fontSize: 13,
+              }}
+            >
+              {props.promptLabel}
+            </Text>
+            <View className="flex-row items-center justify-between">
+              <SymbolView name="plus" size={14} tintColor="rgba(255, 255, 255, 0.62)" />
+              <View className="flex-row items-center gap-2.5">
+                <SymbolView name="mic" size={13} tintColor="rgba(255, 255, 255, 0.56)" />
+                <View
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: "rgba(255, 255, 255, 0.14)",
+                  }}
+                >
+                  <SymbolView name="arrow.up" size={12} tintColor="rgba(255, 255, 255, 0.78)" />
+                </View>
+              </View>
+            </View>
+          </View>
+          <ComposerSeasonTopCap
             season={props.season}
             running={true}
             cornerRadius={previewRadius}
             isDark={true}
             compact={true}
+            pointerChannel={pointerChannel}
           />
-          <Text
-            numberOfLines={1}
-            style={{
-              color: "rgba(255, 255, 255, 0.44)",
-              fontSize: 13,
-            }}
-          >
-            {props.promptLabel}
-          </Text>
-          <View className="flex-row items-center justify-between">
-            <SymbolView name="plus" size={14} tintColor="rgba(255, 255, 255, 0.62)" />
-            <View className="flex-row items-center gap-2.5">
-              <SymbolView name="mic" size={13} tintColor="rgba(255, 255, 255, 0.56)" />
-              <View
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: "rgba(255, 255, 255, 0.14)",
-                }}
-              >
-                <SymbolView name="arrow.up" size={12} tintColor="rgba(255, 255, 255, 0.78)" />
-              </View>
-            </View>
-          </View>
         </View>
-        <ComposerSeasonTopCap
-          season={props.season}
-          running={true}
-          cornerRadius={previewRadius}
-          isDark={true}
-          compact={true}
-        />
       </View>
-    </View>
+    </ComposerSeasonTouchHost>
   );
 }
 
@@ -330,53 +343,19 @@ export function ComposerAppearanceSection() {
             <Text className="text-xs text-foreground-muted">{effectDescription}</Text>
           </View>
 
-          <View
-            className="flex-row items-center gap-1 rounded-2xl p-1"
-            style={{
-              backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.05)",
-              borderWidth: 1,
-              borderColor: dividerColor,
-            }}
-          >
-            {COMPOSER_EFFECT_STYLES.map((styleId) => {
-              const selected = composerEffectStyle === styleId;
-              const label = resolve(EFFECT_STYLE_LABELS[styleId]);
-              return (
-                <Pressable
-                  key={styleId}
-                  accessibilityLabel={label}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected, disabled: !isReady }}
-                  disabled={!isReady}
-                  onPress={() => setComposerEffectStyle(styleId)}
-                  className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 active:scale-[0.97]"
-                  style={{
-                    backgroundColor: selected
-                      ? isDark
-                        ? "rgba(255, 255, 255, 0.16)"
-                        : "rgba(0, 0, 0, 0.10)"
-                      : "transparent",
-                    borderWidth: selected ? 1 : 0,
-                    borderColor: selected ? subtleBorder : "transparent",
-                  }}
-                >
-                  <SymbolView
-                    name={EFFECT_STYLE_ICONS[styleId]}
-                    size={13}
-                    tintColor={selected ? foregroundColor : mutedIconColor}
-                  />
-                  <Text
-                    className={cn(
-                      "text-xs font-t3-medium",
-                      selected ? "text-foreground" : "text-foreground-muted",
-                    )}
-                    numberOfLines={1}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View className={isReady ? undefined : "opacity-45"}>
+            <SegmentedControl<ComposerEffectStyle>
+              variant="card"
+              options={COMPOSER_EFFECT_STYLES.map((styleId) => ({
+                label: resolve(EFFECT_STYLE_LABELS[styleId]),
+                value: styleId,
+              }))}
+              selected={composerEffectStyle}
+              onSelect={(styleId) => {
+                if (!isReady) return;
+                setComposerEffectStyle(styleId);
+              }}
+            />
           </View>
         </View>
 

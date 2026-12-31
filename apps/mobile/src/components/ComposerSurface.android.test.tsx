@@ -176,6 +176,7 @@ vi.mock("./ui/ComposerSeasonEffect", () => ({
       />
     );
   },
+  ComposerSeasonTouchHost: (props: { readonly children?: ReactNode }) => props.children,
   ComposerSeasonInterior: (props: Record<string, unknown>) => {
     harness.seasonInteriorPropsList.push(props);
     return (
