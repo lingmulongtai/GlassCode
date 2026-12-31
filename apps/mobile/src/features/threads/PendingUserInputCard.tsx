@@ -271,6 +271,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       transform: [{ translateY: (1 - progress) * travel }],
     };
   });
+  // Fade the collapsed chip out while expanded so iOS Liquid Glass never refracts a ghosted
+  // copy of the collapsed bar behind the Submit button.
+  const barAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - cardProgress.value * 2),
+  }));
   // Android hit-tests inside the parent; its height is also the space the card takes below the feed.
   const androidBoundsStyle = useAnimatedStyle(() => ({
     paddingTop: cardCoverage.value * cardProgress.value,
@@ -294,12 +299,13 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       />
     ) : null;
   const bar = (
-    <View
+    <Animated.View
       onLayout={handleBarLayout}
       pointerEvents={props.collapsed ? "auto" : "none"}
       accessibilityElementsHidden={!props.collapsed}
       importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
       className="flex-row items-center justify-center gap-2"
+      style={barAnimatedStyle}
     >
       <Pressable
         accessibilityRole="button"
@@ -321,7 +327,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         />
       </Pressable>
       {stopButton(true)}
-    </View>
+    </Animated.View>
   );
   const cardContent = (
     <>
