@@ -4,6 +4,11 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 export const MAX_PARALLEL_COMPARE_MODELS = 4;
 
+export interface CompareAttachmentMeta {
+  readonly type: "image" | "file";
+  readonly name: string;
+}
+
 export interface CompareModelEntry {
   readonly selection: ModelSelection;
   readonly label: string;
@@ -45,6 +50,7 @@ export interface ParallelCompareRun {
   readonly projectId: ProjectId;
   readonly sourceThreadId: ThreadId;
   readonly prompt: string;
+  readonly attachments?: ReadonlyArray<CompareAttachmentMeta> | undefined;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
   readonly worktreeIsolated: boolean;

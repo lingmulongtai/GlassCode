@@ -17,6 +17,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { buildDefaultComboName, compareModelKey } from "./compareLogic";
 import {
   MAX_PARALLEL_COMPARE_MODELS,
+  type CompareAttachmentMeta,
   type CompareLaneRecord,
   type CompareLaneStatus,
   type CompareModelEntry,
@@ -227,6 +228,19 @@ function parseCompareLaneRecord(value: unknown): CompareLaneRecord | null {
   };
 }
 
+function parseCompareAttachments(value: unknown): ReadonlyArray<CompareAttachmentMeta> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const parsed: CompareAttachmentMeta[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if ((item.type !== "image" && item.type !== "file") || typeof item.name !== "string") continue;
+    const name = item.name.trim();
+    if (name.length === 0) continue;
+    parsed.push({ type: item.type, name });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 function parseParallelCompareRun(value: unknown): ParallelCompareRun | null {
   if (!isRecord(value)) return null;
   if (
@@ -252,12 +266,14 @@ function parseParallelCompareRun(value: unknown): ParallelCompareRun | null {
     typeof value.runtimeMode === "string" && VALID_RUNTIME_MODES.has(value.runtimeMode)
       ? (value.runtimeMode as RuntimeMode)
       : DEFAULT_RUNTIME_MODE;
+  const attachments = parseCompareAttachments(value.attachments);
   return {
     id: value.id,
     environmentId: EnvironmentId.make(value.environmentId),
     projectId: ProjectId.make(value.projectId),
     sourceThreadId: ThreadId.make(value.sourceThreadId),
     prompt: value.prompt,
+    ...(attachments === undefined ? {} : { attachments }),
     createdAtMs: finiteNumberOr(value.createdAtMs, 0),
     updatedAtMs: finiteNumberOr(value.updatedAtMs, 0),
     worktreeIsolated: value.worktreeIsolated === true,

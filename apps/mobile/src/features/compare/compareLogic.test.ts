@@ -1,10 +1,12 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isAgentBoardSeatThreadTitle,
   isParallelCompareThreadTitle,
 } from "@t3tools/shared/agentBoard";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,10 +14,14 @@ import {
   buildCompareWorkerPrompt,
   buildCompareWorkerTitle,
   buildDefaultComboName,
+  cleanComparePromptForDisplay,
   comboMatchesSelections,
+  comboMatchesSelectionsExact,
   compareRunTimelineTimestampMs,
+  formatCompareSelectionEffortSummary,
   normalizeCompareModels,
   toggleCompareModelSelection,
+  updateCompareModelOptions,
 } from "./compareLogic";
 import { MAX_PARALLEL_COMPARE_MODELS, type CompareLaneRecord } from "./compareMode.types";
 
@@ -237,5 +243,116 @@ describe("compareRunTimelineTimestampMs", () => {
         true,
       ),
     ).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe("updateCompareModelOptions & comboMatchesSelectionsExact", () => {
+  const claude: ModelSelection = {
+    instanceId: ProviderInstanceId.make("claude"),
+    model: "claude-sonnet-4-6",
+    options: [{ id: "effort", value: "medium" }],
+  };
+  const codex: ModelSelection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+
+  it("updates only the targeted model's options in place while preserving lineup order", () => {
+    const lineup = [claude, codex];
+    const updated = updateCompareModelOptions(lineup, codex, [
+      { id: "reasoningEffort", value: "xhigh" },
+      { id: "fastMode", value: true },
+    ]);
+    expect(updated[0]).toBe(claude);
+    expect(updated[1]).toEqual({
+      instanceId: codex.instanceId,
+      model: codex.model,
+      options: [
+        { id: "reasoningEffort", value: "xhigh" },
+        { id: "fastMode", value: true },
+      ],
+    });
+    expect(updateCompareModelOptions(updated, codex, updated[1]?.options)).toBe(updated);
+  });
+
+  it("distinguishes exact saved combos from modified per-model effort options", () => {
+    const combo = {
+      worktreeIsolated: false,
+      models: [
+        { selection: claude, label: "Claude", shortName: "Claude" },
+        { selection: codex, label: "Codex", shortName: "Codex" },
+      ],
+    };
+    expect(comboMatchesSelectionsExact(combo, [codex, claude], false)).toBe(true);
+    expect(comboMatchesSelectionsExact(combo, [claude, codex], true)).toBe(false);
+
+    const tweaked = updateCompareModelOptions([claude, codex], claude, [
+      { id: "effort", value: "high" },
+    ]);
+    expect(comboMatchesSelections(combo, tweaked)).toBe(true);
+    expect(comboMatchesSelectionsExact(combo, tweaked, false)).toBe(false);
+  });
+});
+
+describe("formatCompareSelectionEffortSummary", () => {
+  it("resolves official labels from capabilities and falls back cleanly without capabilities", () => {
+    const capabilities: ModelCapabilities = {
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning effort",
+          type: "select",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Extra High" },
+          ],
+        },
+        {
+          id: "fastMode",
+          label: "Fast",
+          type: "boolean",
+        },
+      ],
+    };
+    const sel: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+      options: [
+        { id: "reasoningEffort", value: "xhigh" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    expect(formatCompareSelectionEffortSummary(sel, capabilities)).toBe("Extra High · Fast");
+    expect(formatCompareSelectionEffortSummary(sel)).toBe("Extra High · Fast");
+  });
+});
+
+describe("cleanComparePromptForDisplay & attachment titles", () => {
+  it("strips inline t3-context image links and bootstrap prompts without losing user text", () => {
+    const raw =
+      "これどう？ ![1000333132.jpg](t3-context://v1/image/4435c6a9-c94f-457f-bbfb-3465c1e21462)";
+    expect(cleanComparePromptForDisplay(raw)).toBe("これどう？");
+    expect(buildCompareWorkerTitle("Neon", raw, "Attached image")).toBe(
+      "Compare [Neon]: これどう？",
+    );
+
+    const imageOnly = "![photo.jpg](t3-context://v1/image/4435c6a9-c94f-457f-bbfb-3465c1e21462)";
+    expect(cleanComparePromptForDisplay(imageOnly)).toBe("");
+    expect(buildCompareWorkerTitle("Neon", imageOnly, "Attached image")).toBe(
+      "Compare [Neon]: Attached image",
+    );
+    expect(cleanComparePromptForDisplay(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT)).toBe("");
+
+    const adopted = buildAdoptedCompareContextPrompt({
+      prompt: imageOnly,
+      modelLabel: "Gemini 4 Neon",
+      replyText: "Looks sharp!",
+      attachments: [{ type: "image", name: "photo.jpg" }],
+    });
+    expect(adopted).toContain("Original request: Attached image");
+    expect(adopted).not.toContain("t3-context://");
   });
 });

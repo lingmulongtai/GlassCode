@@ -1,48 +1,26 @@
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  MessageId,
-  ThreadId,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
+import { prepareTurnAttachments } from "../../lib/attachmentUpload";
+import { retainComposerAttachmentFileForPreview } from "../../lib/composerAttachmentPreviewRetention";
+import {
+  isFileBackedComposerAttachment,
+  type DraftComposerAttachment,
+} from "../../lib/composerImages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
 import { threadEnvironment } from "../../state/threads";
+import type { CompareLaneStatus, ParallelCompareRun } from "./compareMode.types";
 import {
-  buildCompareWorkerPrompt,
-  buildCompareWorkerTitle,
-  type ComparePriorMessage,
-} from "./compareLogic";
-import type {
-  CompareLaneRecord,
-  CompareLaneStatus,
-  CompareModelEntry,
-  ParallelCompareRun,
-} from "./compareMode.types";
+  executeParallelCompareRun,
+  type ExecuteParallelCompareRunInput,
+} from "./compareRunnerCore";
 import { compareStore } from "./compareStore";
 
-export interface LaunchParallelCompareRunInput {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly sourceThreadId: ThreadId;
-  readonly threadKey: string;
-  readonly prompt: string;
-  readonly priorMessages: ReadonlyArray<ComparePriorMessage>;
-  readonly models: ReadonlyArray<CompareModelEntry>;
-  readonly runtimeMode: RuntimeMode;
-  readonly worktreeIsolated: boolean;
-  readonly baseBranch?: string | null;
-  readonly currentBranch?: string | null;
-  readonly currentWorktreePath?: string | null;
-  readonly projectCwd?: string | null;
-}
+export type LaunchParallelCompareRunInput = ExecuteParallelCompareRunInput<DraftComposerAttachment>;
 
 const TERMINAL_LANE_STATUSES: ReadonlySet<CompareLaneStatus> = new Set<CompareLaneStatus>([
   "completed",
@@ -62,114 +40,55 @@ function findThreadKeyForRun(
   return null;
 }
 
-export async function launchParallelCompareRun(
+export function launchParallelCompareRun(
   input: LaunchParallelCompareRunInput,
 ): Promise<ParallelCompareRun> {
-  const nowMs = Date.now();
-  const createdAtIso = new Date(nowMs).toISOString();
-  const runId = uuidv4();
-  const workerPrompt = buildCompareWorkerPrompt(input.prompt, input.priorMessages);
-  const sharedBranch = input.worktreeIsolated ? null : (input.currentBranch ?? null);
-  const sharedWorktreePath = input.worktreeIsolated ? null : (input.currentWorktreePath ?? null);
-
-  const lanes: ReadonlyArray<CompareLaneRecord> = input.models.map((model) => ({
-    id: uuidv4(),
-    threadId: ThreadId.make(uuidv4()),
-    selection: model.selection,
-    label: model.label,
-    shortName: model.shortName,
-    ...(model.providerDriver === undefined ? {} : { providerDriver: model.providerDriver }),
-    ...(model.providerIconUrl === undefined ? {} : { providerIconUrl: model.providerIconUrl }),
-    status: "launching",
-    branch: sharedBranch,
-    worktreePath: sharedWorktreePath,
-  }));
-
-  const initialRun: ParallelCompareRun = {
-    id: runId,
-    environmentId: input.environmentId,
-    projectId: input.projectId,
-    sourceThreadId: input.sourceThreadId,
-    prompt: input.prompt,
-    createdAtMs: nowMs,
-    updatedAtMs: nowMs,
-    worktreeIsolated: input.worktreeIsolated,
-    runtimeMode: input.runtimeMode,
-    lanes,
-  };
-
-  await compareStore.upsertRun(input.threadKey, initialRun);
-
-  const worktreeBaseBranch = input.baseBranch?.trim() || input.currentBranch?.trim() || "HEAD";
-
-  await Promise.all(
-    lanes.map(async (lane) => {
-      const workerTitle = buildCompareWorkerTitle(lane.shortName, input.prompt);
+  return executeParallelCompareRun(input, {
+    now: Date.now,
+    nextId: uuidv4,
+    retainAttachmentFiles: (attachments) =>
+      attachments
+        .filter(isFileBackedComposerAttachment)
+        .map(retainComposerAttachmentFileForPreview),
+    prepareAttachments: (environmentId, attachments) =>
+      Effect.runPromise(
+        prepareTurnAttachments({
+          environmentId,
+          attachments,
+          supportsImageUploads: true,
+          uploadAttachment: (attachment) =>
+            uploadComposerAttachmentShared(environmentId, attachment),
+        }),
+      ),
+    upsertRun: (threadKey, run) => compareStore.upsertRun(threadKey, run),
+    updateLane: (threadKey, runId, laneId, patch) =>
+      compareStore.updateLane(threadKey, runId, laneId, patch),
+    readRun: (threadKey, runId) =>
+      compareStore.getState().runsByThreadKey[threadKey]?.find((entry) => entry.id === runId),
+    startLaneTurn: async (environmentId, payload) => {
       const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: lane.threadId,
-          creationSource: "mobile",
-          modelSelection: lane.selection,
-          runtimeMode: input.runtimeMode,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          createdAt: createdAtIso,
-          message: {
-            messageId: MessageId.make(uuidv4()),
-            role: "user",
-            text: workerPrompt,
-            attachments: [],
-          },
-          bootstrap: {
-            createThread: {
-              projectId: input.projectId,
-              title: workerTitle,
-              modelSelection: lane.selection,
-              runtimeMode: input.runtimeMode,
-              interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-              branch: sharedBranch,
-              worktreePath: sharedWorktreePath,
-              createdAt: createdAtIso,
-            },
-            ...(input.worktreeIsolated
-              ? {
-                  prepareWorktree: {
-                    projectCwd: input.projectCwd ?? "",
-                    baseBranch: worktreeBaseBranch,
-                    startFromOrigin: false,
-                  },
-                }
-              : {}),
-          },
-        },
+        environmentId,
+        input: payload,
       });
-
       if (AsyncResult.isFailure(result)) {
-        await compareStore.updateLane(input.threadKey, initialRun.id, lane.id, {
-          status: "failed",
+        return {
+          ok: false,
           errorMessage: atomCommandFailureMessage(result),
-        });
-        return;
+        };
       }
-
       const launchedThread =
         "projection" in result.value ? result.value.projection.thread : undefined;
-      await compareStore.updateLane(input.threadKey, initialRun.id, lane.id, {
-        status: "running",
+      return {
+        ok: true,
         ...(launchedThread
           ? {
               branch: launchedThread.branch,
               worktreePath: launchedThread.worktreePath,
             }
           : {}),
-      });
-    }),
-  );
-
-  const latest = compareStore
-    .getState()
-    .runsByThreadKey[input.threadKey]?.find((entry) => entry.id === initialRun.id);
-  return latest ?? initialRun;
+      };
+    },
+  });
 }
 
 export async function stopParallelCompareRun(

@@ -215,7 +215,13 @@ describe("compareStore", () => {
       worktreeIsolated: true,
       nowMs: 5_000,
     });
-    const run = makeRun("run-persist", 6_000);
+    const run: ParallelCompareRun = {
+      ...makeRun("run-persist", 6_000),
+      attachments: [
+        { type: "image", name: "photo.jpg" },
+        { type: "file", name: "notes.pdf" },
+      ],
+    };
     await store1.upsertRun(threadKey, run);
     await store1.updateLane(
       threadKey,
@@ -241,6 +247,10 @@ describe("compareStore", () => {
 
     const reloadedRun = hydrated.runsByThreadKey[threadKey]?.[0];
     expect(reloadedRun?.id).toBe("run-persist");
+    expect(reloadedRun?.attachments).toEqual([
+      { type: "image", name: "photo.jpg" },
+      { type: "file", name: "notes.pdf" },
+    ]);
     expect(reloadedRun?.adoptedLaneId).toBe("run-persist-lane-1");
     expect(reloadedRun?.lanes[0]?.status).toBe("completed");
     expect(reloadedRun?.lanes[0]?.cachedReplyText).toBe("Persisted answer");
