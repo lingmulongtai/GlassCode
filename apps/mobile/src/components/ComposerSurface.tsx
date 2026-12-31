@@ -10,14 +10,12 @@ import {
 import {
   I18nManager,
   Platform,
-  Pressable,
   StyleSheet,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
   type ViewStyle,
 } from "react-native";
-import * as Haptics from "expo-haptics";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -562,8 +560,6 @@ export interface ComposerSeasonEffectSpec {
 const SEASON_TAP_THROTTLE_MS = 140;
 const SEASON_SWIPE_THROTTLE_MS = 160;
 const SEASON_SWIPE_THRESHOLD_DP = 18;
-const SEASON_OVERHANG_STRIP_HEIGHT = 28;
-const SEASON_OVERHANG_COMPACT_STRIP_HEIGHT = 22;
 
 function useComposerSeasonInteraction(
   seasonEffect: ComposerSeasonEffectSpec | null | undefined,
@@ -700,16 +696,6 @@ function useComposerSeasonInteraction(
     lastSwipePageXRef.current = null;
   };
 
-  const handleOverhangPoke = (event: GestureResponderEvent) => {
-    const now = Date.now();
-    if (now - lastTapAtRef.current < SEASON_TAP_THROTTLE_MS) return;
-    lastTapAtRef.current = now;
-    const stripWidth = Math.max(surfaceWidthRef.current - 16, 1);
-    const xNorm = normalizeSeasonImpulseX(event.nativeEvent.locationX, stripWidth);
-    emitImpulse(xNorm, xNorm < 0.5 ? 0.36 : -0.36, "tap");
-    void Promise.resolve(Haptics.selectionAsync()).catch(() => undefined);
-  };
-
   return {
     seasonActive,
     impulse: seasonActive ? tracker.impulse : null,
@@ -718,33 +704,7 @@ function useComposerSeasonInteraction(
     onTouchMove: seasonActive ? handleTouchMove : undefined,
     onTouchEnd: seasonActive ? handleTouchEnd : undefined,
     onTouchCancel: seasonActive ? handleTouchEnd : undefined,
-    onOverhangPoke: seasonActive ? handleOverhangPoke : undefined,
   };
-}
-
-function ComposerSeasonOverhangPokeStrip(props: {
-  readonly compact?: boolean;
-  readonly onPressIn: (event: GestureResponderEvent) => void;
-}) {
-  const stripHeight = props.compact
-    ? SEASON_OVERHANG_COMPACT_STRIP_HEIGHT
-    : SEASON_OVERHANG_STRIP_HEIGHT;
-
-  return (
-    <Pressable
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      onPressIn={props.onPressIn}
-      style={{
-        position: "absolute",
-        left: 8,
-        right: 8,
-        top: -stripHeight,
-        height: stripHeight,
-      }}
-    />
-  );
 }
 
 interface ComposerSurfaceProps {
@@ -966,12 +926,6 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
           impulse={seasonInteraction.impulse}
         />
       ) : null}
-      {seasonInteraction.onOverhangPoke ? (
-        <ComposerSeasonOverhangPokeStrip
-          compact={props.seasonEffect?.compact}
-          onPressIn={seasonInteraction.onOverhangPoke}
-        />
-      ) : null}
     </View>
   );
 }
@@ -1150,12 +1104,6 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
           isDark={isDark}
           compact={props.seasonEffect.compact}
           impulse={seasonInteraction.impulse}
-        />
-      ) : null}
-      {seasonInteraction.onOverhangPoke ? (
-        <ComposerSeasonOverhangPokeStrip
-          compact={props.seasonEffect?.compact}
-          onPressIn={seasonInteraction.onOverhangPoke}
         />
       ) : null}
     </Animated.View>
