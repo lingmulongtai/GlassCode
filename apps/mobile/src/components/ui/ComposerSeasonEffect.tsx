@@ -2575,10 +2575,12 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             preserveAspectRatio="none"
           >
             <Defs>
-              <LinearGradient id={`${idPrefix}-beam-wide`} x1="0.72" y1="0" x2="0.48" y2="1">
+              {/* Purely vertical gradients ensure every slanted sunbeam fades cleanly to 0 before y=0. */}
+              <LinearGradient id={`${idPrefix}-beam-wide`} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={beamWarmColor} stopOpacity={0} />
+                <Stop offset="14%" stopColor={beamWarmColor} stopOpacity={0} />
                 <Stop
-                  offset="42%"
+                  offset="54%"
                   stopColor={beamWarmColor}
                   stopOpacity={props.isDark ? 0.14 : 0.1}
                 />
@@ -2589,10 +2591,11 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
                 />
                 <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
               </LinearGradient>
-              <LinearGradient id={`${idPrefix}-beam-core`} x1="0.7" y1="0" x2="0.46" y2="1">
+              <LinearGradient id={`${idPrefix}-beam-core`} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={beamCoreColor} stopOpacity={0} />
+                <Stop offset="14%" stopColor={beamCoreColor} stopOpacity={0} />
                 <Stop
-                  offset="38%"
+                  offset="48%"
                   stopColor={beamWarmColor}
                   stopOpacity={props.isDark ? 0.2 : 0.14}
                 />
@@ -2625,9 +2628,31 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             viewBox="0 0 360 72"
             preserveAspectRatio="none"
           >
-            <Polygon points="204,0 238,0 184,72 150,72" fill={`url(#${idPrefix}-beam-core)`} />
-            <Polygon points="244,0 288,0 234,72 186,72" fill={`url(#${idPrefix}-beam-core)`} />
-            <Ellipse cx={220} cy={69} rx={84} ry={14} fill={`url(#${idPrefix}-sun-kiss)`} />
+            <Defs>
+              <LinearGradient id={`${idPrefix}-flare-core`} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={beamCoreColor} stopOpacity={0} />
+                <Stop offset="14%" stopColor={beamCoreColor} stopOpacity={0} />
+                <Stop
+                  offset="48%"
+                  stopColor={beamWarmColor}
+                  stopOpacity={props.isDark ? 0.22 : 0.15}
+                />
+                <Stop
+                  offset="86%"
+                  stopColor={beamCoreColor}
+                  stopOpacity={props.isDark ? 0.3 : 0.22}
+                />
+                <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
+              </LinearGradient>
+              <RadialGradient id={`${idPrefix}-flare-kiss`} cx="50%" cy="50%" rx="50%" ry="50%">
+                <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.38 : 0.26} />
+                <Stop offset="55%" stopColor="#E6BF72" stopOpacity={props.isDark ? 0.16 : 0.11} />
+                <Stop offset="100%" stopColor="#E6BF72" stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Polygon points="204,0 238,0 184,72 150,72" fill={`url(#${idPrefix}-flare-core)`} />
+            <Polygon points="244,0 288,0 234,72 186,72" fill={`url(#${idPrefix}-flare-core)`} />
+            <Ellipse cx={220} cy={69} rx={84} ry={14} fill={`url(#${idPrefix}-flare-kiss)`} />
           </Svg>
         </Animated.View>
       </Animated.View>
