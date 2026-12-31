@@ -1,12 +1,23 @@
-import { memo, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   I18nManager,
   Platform,
+  Pressable,
   StyleSheet,
   View,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
   type ViewStyle,
 } from "react-native";
+import * as Haptics from "expo-haptics";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -38,7 +49,12 @@ import {
   computeVoiceGlowLevel,
   type ComposerEnergySpec,
 } from "../features/threads/effortEnergy";
-import type { ComposerSeason } from "../features/threads/composerSeasons";
+import {
+  computeSeasonSwipeWind,
+  normalizeSeasonImpulseX,
+  type ComposerSeason,
+  type ComposerSeasonImpulse,
+} from "../features/threads/composerSeasons";
 import {
   useDeviceType,
   useDuoBottomBarInset,
@@ -531,10 +547,204 @@ function useComposerEnergyFade(
   };
 }
 
+export interface ComposerSeasonActivitySignal {
+  readonly sendCount: number;
+  readonly typeCount: number;
+}
+
 export interface ComposerSeasonEffectSpec {
   readonly season: ComposerSeason;
   readonly running: boolean;
   readonly compact?: boolean;
+  readonly activitySignal?: ComposerSeasonActivitySignal;
+}
+
+const SEASON_TAP_THROTTLE_MS = 140;
+const SEASON_SWIPE_THROTTLE_MS = 160;
+const SEASON_SWIPE_THRESHOLD_DP = 18;
+const SEASON_OVERHANG_STRIP_HEIGHT = 28;
+const SEASON_OVERHANG_COMPACT_STRIP_HEIGHT = 22;
+
+function useComposerSeasonInteraction(
+  seasonEffect: ComposerSeasonEffectSpec | null | undefined,
+  reducedMotion: boolean,
+  hostRef: { readonly current: ComponentRef<typeof View> | null },
+) {
+  const seasonActive = Boolean(seasonEffect && seasonEffect.running && !reducedMotion);
+  const sendCount = seasonEffect?.activitySignal?.sendCount ?? 0;
+  const typeCount = seasonEffect?.activitySignal?.typeCount ?? 0;
+
+  const [tracker, setTracker] = useState<{
+    readonly sendCount: number;
+    readonly typeCount: number;
+    readonly nextId: number;
+    readonly impulse: ComposerSeasonImpulse | null;
+  }>(() => ({
+    sendCount,
+    typeCount,
+    nextId: 1,
+    impulse: null,
+  }));
+
+  if (sendCount !== tracker.sendCount || typeCount !== tracker.typeCount) {
+    if (!seasonActive) {
+      setTracker({
+        sendCount,
+        typeCount,
+        nextId: tracker.nextId,
+        impulse: null,
+      });
+    } else if (sendCount > tracker.sendCount) {
+      setTracker({
+        sendCount,
+        typeCount,
+        nextId: tracker.nextId + 1,
+        impulse: {
+          id: tracker.nextId,
+          xNorm: 0.5,
+          windX: tracker.nextId % 2 === 0 ? 0.58 : -0.58,
+          kind: "send",
+        },
+      });
+    } else if (typeCount > tracker.typeCount) {
+      const typeXNorm = 0.22 + ((tracker.nextId * 0.29) % 0.56);
+      setTracker({
+        sendCount,
+        typeCount,
+        nextId: tracker.nextId + 1,
+        impulse: {
+          id: tracker.nextId,
+          xNorm: typeXNorm,
+          windX: tracker.nextId % 2 === 0 ? 0.18 : -0.18,
+          kind: "type",
+        },
+      });
+    } else {
+      setTracker({
+        sendCount,
+        typeCount,
+        nextId: tracker.nextId,
+        impulse: tracker.impulse,
+      });
+    }
+  }
+
+  const surfaceWidthRef = useRef(340);
+  const surfacePageXRef = useRef<number | null>(null);
+  const lastTapAtRef = useRef(0);
+  const lastSwipeAtRef = useRef(0);
+  const lastSwipePageXRef = useRef<number | null>(null);
+
+  const emitImpulse = (xNorm: number, windX: number, kind: ComposerSeasonImpulse["kind"]) => {
+    setTracker((previous) => ({
+      sendCount: previous.sendCount,
+      typeCount: previous.typeCount,
+      nextId: previous.nextId + 1,
+      impulse: { id: previous.nextId, xNorm, windX, kind },
+    }));
+  };
+
+  const resolveTouchXNorm = (event: GestureResponderEvent): number => {
+    const pageX = event.nativeEvent.pageX;
+    const hostLeft = surfacePageXRef.current;
+    const localX =
+      hostLeft !== null && Number.isFinite(pageX) ? pageX - hostLeft : event.nativeEvent.locationX;
+    return normalizeSeasonImpulseX(localX, surfaceWidthRef.current);
+  };
+
+  const handleHostLayout = (event: LayoutChangeEvent) => {
+    const measuredWidth = event.nativeEvent.layout.width;
+    if (measuredWidth > 0) {
+      surfaceWidthRef.current = measuredWidth;
+    }
+    const host = hostRef.current;
+    if (host && typeof host.measureInWindow === "function") {
+      host.measureInWindow((x, _y, width) => {
+        if (Number.isFinite(x)) {
+          surfacePageXRef.current = x;
+        }
+        if (Number.isFinite(width) && width > 0) {
+          surfaceWidthRef.current = width;
+        }
+      });
+    }
+  };
+
+  const handleTouchStart = (event: GestureResponderEvent) => {
+    const pageX = event.nativeEvent.pageX;
+    lastSwipePageXRef.current = Number.isFinite(pageX) ? pageX : null;
+    const now = Date.now();
+    if (now - lastTapAtRef.current < SEASON_TAP_THROTTLE_MS) return;
+    lastTapAtRef.current = now;
+    emitImpulse(resolveTouchXNorm(event), 0, "tap");
+  };
+
+  const handleTouchMove = (event: GestureResponderEvent) => {
+    const pageX = event.nativeEvent.pageX;
+    if (!Number.isFinite(pageX)) return;
+    const originX = lastSwipePageXRef.current;
+    if (originX === null) {
+      lastSwipePageXRef.current = pageX;
+      return;
+    }
+    const dx = pageX - originX;
+    if (Math.abs(dx) < SEASON_SWIPE_THRESHOLD_DP) return;
+    const now = Date.now();
+    if (now - lastSwipeAtRef.current < SEASON_SWIPE_THROTTLE_MS) return;
+    lastSwipeAtRef.current = now;
+    lastSwipePageXRef.current = pageX;
+    emitImpulse(resolveTouchXNorm(event), computeSeasonSwipeWind(dx), "swipe");
+  };
+
+  const handleTouchEnd = () => {
+    lastSwipePageXRef.current = null;
+  };
+
+  const handleOverhangPoke = (event: GestureResponderEvent) => {
+    const now = Date.now();
+    if (now - lastTapAtRef.current < SEASON_TAP_THROTTLE_MS) return;
+    lastTapAtRef.current = now;
+    const stripWidth = Math.max(surfaceWidthRef.current - 16, 1);
+    const xNorm = normalizeSeasonImpulseX(event.nativeEvent.locationX, stripWidth);
+    emitImpulse(xNorm, xNorm < 0.5 ? 0.36 : -0.36, "tap");
+    void Promise.resolve(Haptics.selectionAsync()).catch(() => undefined);
+  };
+
+  return {
+    seasonActive,
+    impulse: seasonActive ? tracker.impulse : null,
+    onHostLayout: seasonActive ? handleHostLayout : undefined,
+    onTouchStart: seasonActive ? handleTouchStart : undefined,
+    onTouchMove: seasonActive ? handleTouchMove : undefined,
+    onTouchEnd: seasonActive ? handleTouchEnd : undefined,
+    onTouchCancel: seasonActive ? handleTouchEnd : undefined,
+    onOverhangPoke: seasonActive ? handleOverhangPoke : undefined,
+  };
+}
+
+function ComposerSeasonOverhangPokeStrip(props: {
+  readonly compact?: boolean;
+  readonly onPressIn: (event: GestureResponderEvent) => void;
+}) {
+  const stripHeight = props.compact
+    ? SEASON_OVERHANG_COMPACT_STRIP_HEIGHT
+    : SEASON_OVERHANG_STRIP_HEIGHT;
+
+  return (
+    <Pressable
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      onPressIn={props.onPressIn}
+      style={{
+        position: "absolute",
+        left: 8,
+        right: 8,
+        top: -stripHeight,
+        height: stripHeight,
+      }}
+    />
+  );
 }
 
 interface ComposerSurfaceProps {
@@ -619,7 +829,13 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const androidInnerRadiusStyle = useAnimatedStyle(() => ({
     borderRadius: animatedBorderRadius.value,
   }));
+  const hostRef = useRef<ComponentRef<typeof View> | null>(null);
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
+  const seasonInteraction = useComposerSeasonInteraction(
+    props.seasonEffect,
+    Boolean(reducedMotion),
+    hostRef,
+  );
   const voiceAudioLevels = props.voiceAudioLevels;
   const voiceLevel = useDerivedValue(() =>
     voiceAudioLevels ? computeVoiceGlowLevel(voiceAudioLevels.value) : 0,
@@ -627,7 +843,16 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const auraPadding = energyFade.glow?.auraPadding ?? 0;
 
   return (
-    <View collapsable={false} style={ANDROID_AURA_HOST_STYLE}>
+    <View
+      ref={hostRef}
+      collapsable={false}
+      onLayout={seasonInteraction.onHostLayout}
+      onTouchStart={seasonInteraction.onTouchStart}
+      onTouchMove={seasonInteraction.onTouchMove}
+      onTouchEnd={seasonInteraction.onTouchEnd}
+      onTouchCancel={seasonInteraction.onTouchCancel}
+      style={ANDROID_AURA_HOST_STYLE}
+    >
       {energyFade.glow && auraPadding > 0 ? (
         <Animated.View
           pointerEvents="none"
@@ -669,6 +894,7 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
             cornerRadius={compactRadius}
             isDark={isDark}
             compact={props.seasonEffect.compact}
+            impulse={seasonInteraction.impulse}
           />
         ) : null}
         {energyFade.glow ? (
@@ -737,6 +963,13 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
           cornerRadius={compactRadius}
           isDark={isDark}
           compact={props.seasonEffect.compact}
+          impulse={seasonInteraction.impulse}
+        />
+      ) : null}
+      {seasonInteraction.onOverhangPoke ? (
+        <ComposerSeasonOverhangPokeStrip
+          compact={props.seasonEffect?.compact}
+          onPressIn={seasonInteraction.onOverhangPoke}
         />
       ) : null}
     </View>
@@ -772,7 +1005,13 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   const layoutTransition = shouldAnimate
     ? createComposerHeightTransition(transitionDurationMs)
     : undefined;
+  const hostRef = useRef<ComponentRef<typeof View> | null>(null);
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
+  const seasonInteraction = useComposerSeasonInteraction(
+    props.seasonEffect,
+    Boolean(reducedMotion),
+    hostRef,
+  );
   const auraColor = energyFade.glow?.colors[0];
 
   // Keep drop shadow on an unclipped host and overflow:hidden on the inner clip layer so iOS
@@ -780,9 +1019,15 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   // animate height together so none snaps to the target Yoga frame ahead of the others.
   return (
     <Animated.View
+      ref={hostRef}
       collapsable={false}
       className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
       layout={layoutTransition}
+      onLayout={seasonInteraction.onHostLayout}
+      onTouchStart={seasonInteraction.onTouchStart}
+      onTouchMove={seasonInteraction.onTouchMove}
+      onTouchEnd={seasonInteraction.onTouchEnd}
+      onTouchCancel={seasonInteraction.onTouchCancel}
       style={[ANDROID_AURA_HOST_STYLE, animatedShapeStyle]}
     >
       {energyFade.glow && auraColor ? (
@@ -849,6 +1094,7 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
             cornerRadius={targetBorderRadius || 27}
             isDark={isDark}
             compact={props.seasonEffect.compact}
+            impulse={seasonInteraction.impulse}
           />
         ) : null}
         {energyFade.glow ? (
@@ -903,6 +1149,13 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
           cornerRadius={targetBorderRadius || 27}
           isDark={isDark}
           compact={props.seasonEffect.compact}
+          impulse={seasonInteraction.impulse}
+        />
+      ) : null}
+      {seasonInteraction.onOverhangPoke ? (
+        <ComposerSeasonOverhangPokeStrip
+          compact={props.seasonEffect?.compact}
+          onPressIn={seasonInteraction.onOverhangPoke}
         />
       ) : null}
     </Animated.View>

@@ -11,11 +11,19 @@ import {
   SPRING_POLLEN,
   SUMMER_MINNOWS,
   WINTER_SNOWFLAKES,
+  buildSeasonBurstParticles,
+  clampSeasonTiltWind,
+  computeSeasonSwipeWind,
   normalizeComposerEffectStyle,
   normalizeComposerSeasonPreference,
+  normalizeSeasonImpulseX,
   resolveComposerEffectStyle,
   resolveComposerSeason,
+  resolveSeasonImpulseLean,
+  smoothSeasonTiltWind,
   type ComposerSeason,
+  type ComposerSeasonImpulse,
+  type ComposerSeasonImpulseKind,
 } from "./composerSeasons";
 
 const HEX_COLOR = /^#[0-9A-F]{6}$/i;
@@ -220,5 +228,178 @@ describe("composerSeasons deterministic geometry and palettes", () => {
       expect(leaf.spinDeg).not.toBe(0);
       expect([1, 2]).toContain(leaf.speed);
     }
+  });
+});
+
+describe("composerSeasons interactive physics and burst particles", () => {
+  it("normalizes touch X coordinates into safe horizontal bounds", () => {
+    expect(normalizeSeasonImpulseX(170, 340)).toBeCloseTo(0.5, 5);
+    expect(normalizeSeasonImpulseX(-40, 340)).toBe(0.05);
+    expect(normalizeSeasonImpulseX(999, 340)).toBe(0.95);
+    expect(normalizeSeasonImpulseX(120, 0)).toBe(0.5);
+    expect(normalizeSeasonImpulseX(120, -100)).toBe(0.5);
+    expect(normalizeSeasonImpulseX(Number.NaN, 340)).toBe(0.5);
+    expect(normalizeSeasonImpulseX(120, Number.POSITIVE_INFINITY)).toBe(0.5);
+  });
+
+  it("maps horizontal swipe deltas into clamped wind impulses", () => {
+    expect(computeSeasonSwipeWind(0)).toBe(0);
+    expect(computeSeasonSwipeWind(40)).toBeCloseTo(0.5, 5);
+    expect(computeSeasonSwipeWind(-40)).toBeCloseTo(-0.5, 5);
+    expect(computeSeasonSwipeWind(400)).toBe(1);
+    expect(computeSeasonSwipeWind(-400)).toBe(-1);
+    expect(computeSeasonSwipeWind(Number.NaN)).toBe(0);
+  });
+
+  it("clamps and low-pass filters accelerometer tilt wind with a center deadzone", () => {
+    expect(clampSeasonTiltWind(0)).toBe(0);
+    expect(clampSeasonTiltWind(0.03)).toBe(0);
+    expect(clampSeasonTiltWind(-0.039)).toBe(0);
+    expect(clampSeasonTiltWind(0.3)).toBeGreaterThan(0);
+    expect(clampSeasonTiltWind(0.3)).toBeLessThan(1);
+    expect(clampSeasonTiltWind(-0.3)).toBeCloseTo(-clampSeasonTiltWind(0.3), 6);
+    expect(clampSeasonTiltWind(1.2)).toBe(1);
+    expect(clampSeasonTiltWind(-2.5)).toBe(-1);
+    expect(clampSeasonTiltWind(Number.NaN)).toBe(0);
+    expect(clampSeasonTiltWind(Number.POSITIVE_INFINITY)).toBe(0);
+
+    const step1 = smoothSeasonTiltWind(0, 1, 0.25);
+    const step2 = smoothSeasonTiltWind(step1, 1, 0.25);
+    expect(step1).toBeCloseTo(0.25, 5);
+    expect(step2).toBeCloseTo(0.4375, 5);
+    expect(smoothSeasonTiltWind(Number.NaN, 0.5, 0.5)).toBeCloseTo(0.25, 5);
+    expect(smoothSeasonTiltWind(0.8, 5, 1)).toBe(1);
+    expect(smoothSeasonTiltWind(-0.8, -5, 1)).toBe(-1);
+  });
+
+  it("resolves directional lean from swipe wind or away from tap position", () => {
+    expect(resolveSeasonImpulseLean({ id: 1, xNorm: 0.2, windX: -0.8, kind: "swipe" })).toBe(-0.8);
+    expect(resolveSeasonImpulseLean({ id: 2, xNorm: 0.2, windX: 0, kind: "tap" })).toBeGreaterThan(
+      0,
+    );
+    expect(resolveSeasonImpulseLean({ id: 3, xNorm: 0.85, windX: 0, kind: "tap" })).toBeLessThan(0);
+    expect(
+      Math.abs(resolveSeasonImpulseLean({ id: 4, xNorm: 0.2, windX: 0, kind: "type" })),
+    ).toBeLessThan(
+      Math.abs(resolveSeasonImpulseLean({ id: 5, xNorm: 0.2, windX: 0, kind: "tap" })),
+    );
+  });
+
+  it("produces deterministic, valid burst particles for every season and impulse kind", () => {
+    const kinds: ReadonlyArray<ComposerSeasonImpulseKind> = ["tap", "swipe", "type", "send"];
+
+    for (const season of COMPOSER_SEASONS) {
+      for (const kind of kinds) {
+        const impulse: ComposerSeasonImpulse = {
+          id: 42,
+          xNorm: 0.35,
+          windX: kind === "swipe" ? 0.75 : 0,
+          kind,
+        };
+        const first = buildSeasonBurstParticles(season, impulse);
+        const second = buildSeasonBurstParticles(season, impulse);
+
+        expect(first).toEqual(second);
+        expect(first.length).toBeGreaterThan(0);
+
+        const uniqueIds = new Set(first.map((particle) => particle.id));
+        expect(uniqueIds.size).toBe(first.length);
+
+        for (const particle of first) {
+          expect(particle.originXNorm).toBeGreaterThanOrEqual(0.04);
+          expect(particle.originXNorm).toBeLessThanOrEqual(0.96);
+          expect(Number.isFinite(particle.dx)).toBe(true);
+          expect(Number.isFinite(particle.liftY)).toBe(true);
+          expect(Number.isFinite(particle.endY)).toBe(true);
+          expect(particle.size).toBeGreaterThan(0);
+          expect(particle.delayMs).toBeGreaterThanOrEqual(0);
+          expect(particle.durationMs).toBeGreaterThan(0);
+          expect(particle.peakOpacity).toBeGreaterThan(0);
+          expect(particle.peakOpacity).toBeLessThanOrEqual(1);
+          expect(particle.color).toMatch(HEX_COLOR);
+          expect(particle.lightColor).toMatch(HEX_COLOR);
+        }
+      }
+    }
+  });
+
+  it("generates season-specific particle kinds and directional wind bias", () => {
+    const winterTap = buildSeasonBurstParticles("winter", {
+      id: 7,
+      xNorm: 0.5,
+      windX: 0,
+      kind: "tap",
+    });
+    expect(winterTap.length).toBeGreaterThanOrEqual(8);
+    expect(winterTap.every((particle) => particle.kind === "snowflake")).toBe(true);
+
+    const springTap = buildSeasonBurstParticles("spring", {
+      id: 8,
+      xNorm: 0.5,
+      windX: 0,
+      kind: "tap",
+    });
+    expect(springTap.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(springTap.map((particle) => particle.kind))).toEqual(
+      new Set(["petal", "pollen"]),
+    );
+
+    const summerTap = buildSeasonBurstParticles("summer", {
+      id: 9,
+      xNorm: 0.4,
+      windX: 0,
+      kind: "tap",
+    });
+    const summerRipples = summerTap.filter((particle) => particle.kind === "ripple");
+    expect(summerRipples.length).toBeGreaterThanOrEqual(2);
+    expect(summerRipples.length).toBeLessThanOrEqual(3);
+    expect(summerTap.some((particle) => particle.kind === "droplet")).toBe(true);
+
+    const autumnTap = buildSeasonBurstParticles("autumn", {
+      id: 10,
+      xNorm: 0.6,
+      windX: 0,
+      kind: "tap",
+    });
+    expect(autumnTap.length).toBeGreaterThanOrEqual(8);
+    expect(autumnTap.every((particle) => particle.kind === "maple-leaf")).toBe(true);
+
+    // Directional swipe gust should bias average horizontal travel in the swipe direction.
+    const rightGust = buildSeasonBurstParticles("autumn", {
+      id: 11,
+      xNorm: 0.5,
+      windX: 0.9,
+      kind: "swipe",
+    });
+    const leftGust = buildSeasonBurstParticles("autumn", {
+      id: 11,
+      xNorm: 0.5,
+      windX: -0.9,
+      kind: "swipe",
+    });
+    const meanDx = (list: ReadonlyArray<{ readonly dx: number }>) =>
+      list.reduce((sum, item) => sum + item.dx, 0) / list.length;
+    expect(meanDx(rightGust)).toBeGreaterThan(20);
+    expect(meanDx(leftGust)).toBeLessThan(-20);
+
+    // Send flurry fans origins broadly across the composer width.
+    const sendFlurry = buildSeasonBurstParticles("winter", {
+      id: 12,
+      xNorm: 0.5,
+      windX: 0.4,
+      kind: "send",
+    });
+    const minOrigin = Math.min(...sendFlurry.map((p) => p.originXNorm));
+    const maxOrigin = Math.max(...sendFlurry.map((p) => p.originXNorm));
+    expect(maxOrigin - minOrigin).toBeGreaterThan(0.55);
+
+    // Typing micro-pulse stays noticeably lighter than a tap burst.
+    const typePulse = buildSeasonBurstParticles("winter", {
+      id: 13,
+      xNorm: 0.5,
+      windX: 0,
+      kind: "type",
+    });
+    expect(typePulse.length).toBeLessThan(winterTap.length);
   });
 });

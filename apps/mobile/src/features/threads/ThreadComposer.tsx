@@ -307,6 +307,7 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+const SEASON_TYPE_THROTTLE_MS = 450;
 
 type ComposerDraftSnapshot = ReturnType<typeof getComposerDraftSnapshot>;
 
@@ -1562,6 +1563,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [hasInteracted, setHasInteracted] = useState(false);
   const reducedMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
+  const [seasonActivity, setSeasonActivity] = useState<{
+    readonly sendCount: number;
+    readonly typeCount: number;
+  }>({ sendCount: 0, typeCount: 0 });
+  const lastSeasonTypeAtRef = useRef(0);
+  const isSeasonActivityEnabled =
+    composerEffectStyle === "seasons" && !props.hidden && isFocusedScreen && !reducedMotion;
+  const emitSeasonTypePulse = () => {
+    if (!isSeasonActivityEnabled) return;
+    const now = Date.now();
+    if (now - lastSeasonTypeAtRef.current < SEASON_TYPE_THROTTLE_MS) return;
+    lastSeasonTypeAtRef.current = now;
+    setSeasonActivity((current) => ({
+      sendCount: current.sendCount,
+      typeCount: current.typeCount + 1,
+    }));
+  };
+  const emitSeasonSendPulse = () => {
+    if (!isSeasonActivityEnabled) return;
+    setSeasonActivity((current) => ({
+      sendCount: current.sendCount + 1,
+      typeCount: current.typeCount,
+    }));
+  };
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
@@ -2583,10 +2608,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (sent.value === null) {
       const afterDraft = getComposerDraftSnapshot(composerDraftKey);
       const consumed = afterDraft.text.trim().length === 0 && afterDraft.attachments.length === 0;
-      return consumed
-        ? { ok: true }
-        : { ok: false, reason: sendBlockedReason ?? m(msg`Could not send the message.`) };
+      if (consumed) {
+        emitSeasonSendPulse();
+        return { ok: true };
+      }
+      return { ok: false, reason: sendBlockedReason ?? m(msg`Could not send the message.`) };
     }
+    emitSeasonSendPulse();
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,
@@ -2946,6 +2974,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           season: activeComposerSeason,
           running: !props.hidden && isFocusedScreen && !reducedMotion,
           compact: offers.length > 0,
+          activitySignal: seasonActivity,
         }
       : null;
 
@@ -3481,6 +3510,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (activeComposerPopover !== null) {
                       setImmediatePopoverClose(false);
                       setActiveComposerPopover(null);
+                    }
+                    if (nextText.length > 0) {
+                      emitSeasonTypePulse();
                     }
                     props.onChangeDraftMessage(nextText);
                   }}

@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Easing,
+  Platform,
   StyleSheet,
   useAnimatedValue,
   View,
@@ -27,8 +28,15 @@ import {
   SPRING_POLLEN,
   SUMMER_MINNOWS,
   WINTER_SNOWFLAKES,
+  buildSeasonBurstParticles,
+  clampSeasonTiltWind,
+  resolveSeasonImpulseLean,
+  smoothSeasonTiltWind,
   type AutumnFallingLeafSpec,
   type ComposerSeason,
+  type ComposerSeasonImpulse,
+  type SeasonBurstParticleKind,
+  type SeasonBurstParticleSpec,
   type SpringButterflySpec,
   type SpringPollenSpec,
   type SummerMinnowSpec,
@@ -43,6 +51,7 @@ export interface ComposerSeasonLayerProps {
   readonly cornerRadius: number;
   readonly isDark: boolean;
   readonly compact?: boolean;
+  readonly impulse?: ComposerSeasonImpulse | null;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -58,6 +67,21 @@ const SPRING_LOOP_MS = 8_000;
 const SUMMER_TOP_LOOP_MS = 9_000;
 const SUMMER_INTERIOR_LOOP_MS = 12_000;
 const AUTUMN_LOOP_MS = 10_500;
+const TILT_UPDATE_INTERVAL_MS = 120;
+const TILT_SMOOTH_MS = 180;
+const TILT_SETTLE_EPSILON = 0.015;
+
+// 6-branch sparkling winter crystal centered at (0, 0) in a 14x14 viewBox.
+const SNOWFLAKE_STAR_PATH =
+  "M 0 -5.6 L 0 5.6 M -4.85 -2.8 L 4.85 2.8 M -4.85 2.8 L 4.85 -2.8 M -1.3 -3.8 L 0 -2.6 L 1.3 -3.8 M -1.3 3.8 L 0 2.6 L 1.3 3.8";
+
+// Delicate notched sakura/blossom petal centered at (0, 0) in a 12x12 viewBox.
+const SPRING_PETAL_PATH =
+  "M 0 -5.1 C 2.9 -4.4 4.3 -1.2 2.8 2.4 C 1.8 4.4 0.7 4.9 0 3.7 C -0.7 4.9 -1.8 4.4 -2.8 2.4 C -4.3 -1.2 -2.9 -4.4 0 -5.1 Z";
+
+// 4-point frost glint diamond centered at (0, 0) in a 10x10 local space.
+const FROST_GLINT_PATH =
+  "M 0 -4.5 Q 0.45 -0.45 4.5 0 Q 0.45 0.45 0 4.5 Q -0.45 0.45 -4.5 0 Q -0.45 -0.45 0 -4.5 Z";
 
 const DECORATIVE_PROPS = {
   pointerEvents: "none",
@@ -426,6 +450,619 @@ function useMeasuredBox(defaultHeight: number) {
   return { width: box.width, height: box.height, onLayout };
 }
 
+interface TiltSubscriptionHandle {
+  readonly remove: () => void;
+}
+
+const sharedTiltListeners = new Set<(wind: number) => void>();
+let sharedTiltGeneration = 0;
+let sharedTiltSubscription: TiltSubscriptionHandle | null = null;
+let sharedTiltFilteredWind = 0;
+
+function safeRemoveTiltSubscription(subscription: TiltSubscriptionHandle | null): void {
+  if (!subscription) return;
+  try {
+    subscription.remove();
+  } catch {
+    // Ignore native sensor teardown errors on unsupported hosts.
+  }
+}
+
+async function startSharedTiltSensor(generation: number): Promise<void> {
+  try {
+    const sensors = await import("expo-sensors");
+    const accelerometer = sensors.Accelerometer;
+    if (!accelerometer || generation !== sharedTiltGeneration || sharedTiltListeners.size === 0) {
+      return;
+    }
+    const available =
+      typeof accelerometer.isAvailableAsync === "function"
+        ? await accelerometer.isAvailableAsync()
+        : true;
+    if (!available || generation !== sharedTiltGeneration || sharedTiltListeners.size === 0) {
+      return;
+    }
+    accelerometer.setUpdateInterval(TILT_UPDATE_INTERVAL_MS);
+    sharedTiltFilteredWind = 0;
+    const subscription = accelerometer.addListener((measurement) => {
+      if (generation !== sharedTiltGeneration) return;
+      // Android TYPE_ACCELEROMETER reports negative X when tilting the right edge down;
+      // flip sign so tilting right blows snow/leaves/minnows rightward on both platforms.
+      const orientedX = Platform.OS === "android" ? -measurement.x : measurement.x;
+      const target = clampSeasonTiltWind(orientedX);
+      sharedTiltFilteredWind = smoothSeasonTiltWind(sharedTiltFilteredWind, target);
+      for (const listener of sharedTiltListeners) {
+        listener(sharedTiltFilteredWind);
+      }
+    });
+    if (generation !== sharedTiltGeneration || sharedTiltListeners.size === 0) {
+      safeRemoveTiltSubscription(subscription);
+      return;
+    }
+    sharedTiltSubscription = subscription;
+  } catch {
+    // Environments without native sensor modules silently remain at zero tilt wind.
+  }
+}
+
+function subscribeSharedTiltWind(listener: (wind: number) => void): () => void {
+  const wasEmpty = sharedTiltListeners.size === 0;
+  sharedTiltListeners.add(listener);
+  if (wasEmpty) {
+    sharedTiltGeneration += 1;
+    void startSharedTiltSensor(sharedTiltGeneration);
+  }
+  return () => {
+    sharedTiltListeners.delete(listener);
+    if (sharedTiltListeners.size === 0) {
+      sharedTiltGeneration += 1;
+      safeRemoveTiltSubscription(sharedTiltSubscription);
+      sharedTiltSubscription = null;
+      sharedTiltFilteredWind = 0;
+    }
+  };
+}
+
+function useSeasonTiltWind(animate: boolean): Animated.Value {
+  const tiltWind = useAnimatedValue(0, { useNativeDriver: true });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Accelerometer only while animating and resets to 0 immediately when paused
+  useEffect(() => {
+    if (!animate) {
+      tiltWind.stopAnimation();
+      tiltWind.setValue(0);
+      return;
+    }
+    let activeAnim: Animated.CompositeAnimation | null = null;
+    let lastTarget = 0;
+    const unsubscribe = subscribeSharedTiltWind((nextWind) => {
+      if (
+        Math.abs(nextWind - lastTarget) < TILT_SETTLE_EPSILON &&
+        Math.abs(nextWind) < TILT_SETTLE_EPSILON &&
+        lastTarget === 0
+      ) {
+        return;
+      }
+      lastTarget = nextWind;
+      activeAnim?.stop();
+      activeAnim = Animated.timing(tiltWind, {
+        toValue: nextWind,
+        duration: TILT_SMOOTH_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      });
+      activeAnim.start();
+    });
+    return () => {
+      unsubscribe();
+      activeAnim?.stop();
+      tiltWind.stopAnimation();
+      tiltWind.setValue(0);
+    };
+  }, [animate, tiltWind]);
+
+  return tiltWind;
+}
+
+function impulseStrength(impulse: ComposerSeasonImpulse): number {
+  switch (impulse.kind) {
+    case "type":
+      return 0.34;
+    case "tap":
+      return 0.85;
+    case "swipe":
+      return 0.92;
+    case "send":
+      return 1.0;
+  }
+}
+
+function useImpulsePulse(
+  animate: boolean,
+  impulse: ComposerSeasonImpulse | null | undefined,
+  inMs: number,
+  outMs: number,
+): Animated.Value {
+  const pulse = useAnimatedValue(0, { useNativeDriver: true });
+  const lastHandledIdRef = useRef<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- plays a one-shot native shimmer pulse when a new composer impulse arrives
+  useEffect(() => {
+    if (!animate) {
+      pulse.stopAnimation();
+      pulse.setValue(0);
+      if (impulse) lastHandledIdRef.current = impulse.id;
+      return;
+    }
+    if (!impulse || impulse.id === lastHandledIdRef.current) return;
+    lastHandledIdRef.current = impulse.id;
+    const peak = impulseStrength(impulse);
+    const fadeOutMs = impulse.kind === "type" ? Math.round(outMs * 0.65) : outMs;
+    const anim = Animated.sequence([
+      Animated.timing(pulse, {
+        toValue: peak,
+        duration: inMs,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(pulse, {
+        toValue: 0,
+        duration: fadeOutMs,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [animate, impulse, inMs, outMs, pulse]);
+
+  return pulse;
+}
+
+function useImpulseSpring(
+  animate: boolean,
+  impulse: ComposerSeasonImpulse | null | undefined,
+  options: {
+    readonly inMs: number;
+    readonly tension: number;
+    readonly friction: number;
+    readonly directional: boolean;
+  },
+): Animated.Value {
+  const value = useAnimatedValue(0, { useNativeDriver: true });
+  const lastHandledIdRef = useRef<number | null>(null);
+  const { directional, friction, inMs, tension } = options;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a one-shot native spring rebound when a new composer impulse arrives
+  useEffect(() => {
+    if (!animate) {
+      value.stopAnimation();
+      value.setValue(0);
+      if (impulse) lastHandledIdRef.current = impulse.id;
+      return;
+    }
+    if (!impulse || impulse.id === lastHandledIdRef.current) return;
+    lastHandledIdRef.current = impulse.id;
+    const target = directional ? resolveSeasonImpulseLean(impulse) : impulseStrength(impulse);
+    const anim = Animated.sequence([
+      Animated.timing(value, {
+        toValue: target,
+        duration: inMs,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.spring(value, {
+        toValue: 0,
+        tension,
+        friction,
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [animate, directional, friction, impulse, inMs, tension, value]);
+
+  return value;
+}
+
+function SeasonBurstParticle(props: {
+  readonly particle: SeasonBurstParticleSpec;
+  readonly progress: Animated.Value;
+  readonly totalDurationMs: number;
+  readonly containerWidth: number;
+  readonly originY: number;
+  readonly isDark: boolean;
+  readonly compact: boolean;
+  readonly rippleShape: "surface" | "interior";
+}) {
+  const { compact, particle, progress, rippleShape, totalDurationMs } = props;
+  const scaleFactor = compact ? 0.8 : 1;
+  const color = props.isDark ? particle.color : particle.lightColor;
+
+  const animatedStyle = useMemo(() => {
+    const safeTotal = Math.max(totalDurationMs, 1);
+    const tStart = particle.delayMs / safeTotal;
+    const tEnd = Math.min(1, (particle.delayMs + particle.durationMs) / safeTotal);
+    const span = Math.max(tEnd - tStart, 0.001);
+
+    const localProgress = (t: number) => {
+      if (t <= tStart) return 0;
+      if (t >= tEnd) return 1;
+      return (t - tStart) / span;
+    };
+
+    const opacityCurve = sampleUnitCurve(20, (t) => {
+      if (t <= tStart || t >= tEnd) return 0;
+      const u = (t - tStart) / span;
+      if (u < 0.14) return particle.peakOpacity * (u / 0.14);
+      if (u < 0.52) return particle.peakOpacity;
+      const fade = (1 - u) / 0.48;
+      return particle.peakOpacity * fade * fade;
+    });
+
+    if (particle.kind === "ripple") {
+      const txCurve = sampleUnitCurve(16, (t) => {
+        const u = localProgress(t);
+        return particle.dx * (1 - (1 - u) * (1 - u));
+      });
+      const scaleXCurve = sampleUnitCurve(16, (t) => {
+        const u = localProgress(t);
+        const eased = 1 - (1 - u) * (1 - u);
+        return 0.24 + 2.35 * eased;
+      });
+      const scaleYCurve = sampleUnitCurve(16, (t) => {
+        const u = localProgress(t);
+        const eased = 1 - (1 - u) * (1 - u);
+        return rippleShape === "interior" ? 0.24 + 1.35 * eased : 0.16 + 0.68 * eased;
+      });
+      return {
+        opacity: progress.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+        transform: [
+          { translateX: progress.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+          { scaleX: progress.interpolate({ ...scaleXCurve, extrapolate: "clamp" as const }) },
+          { scaleY: progress.interpolate({ ...scaleYCurve, extrapolate: "clamp" as const }) },
+        ],
+      };
+    }
+
+    const scaledDx = particle.dx * scaleFactor;
+    const scaledLiftY = particle.liftY * scaleFactor;
+    const scaledEndY = particle.endY * scaleFactor;
+    const controlY = scaledLiftY * 1.9;
+    const flutterAmp =
+      particle.kind === "maple-leaf"
+        ? 5.5
+        : particle.kind === "petal"
+          ? 4.8
+          : particle.kind === "snowflake"
+            ? 3.2
+            : 0;
+
+    const txCurve = sampleUnitCurve(20, (t) => {
+      const u = localProgress(t);
+      const drag = 1 - (1 - u) * (1 - u);
+      const flutter = flutterAmp > 0 ? Math.sin(u * TWO_PI * 1.5) * flutterAmp : 0;
+      return scaledDx * drag + flutter;
+    });
+    const tyCurve = sampleUnitCurve(20, (t) => {
+      const u = localProgress(t);
+      return 2 * (1 - u) * u * controlY + u * u * scaledEndY;
+    });
+    const rotCurve = sampleAngleCurve(16, (t) => {
+      const u = localProgress(t);
+      return particle.startRotateDeg + particle.spinDeg * u;
+    });
+    const tumbles = particle.kind === "maple-leaf" || particle.kind === "petal";
+    const scaleXCurve = sampleUnitCurve(20, (t) => {
+      const u = localProgress(t);
+      const pop = u < 0.16 ? 0.35 + (u / 0.16) * 0.72 : 1.07 - 0.34 * u;
+      if (!tumbles) return pop;
+      return pop * (0.34 + 0.66 * Math.abs(Math.cos(u * TWO_PI * 1.75)));
+    });
+    const scaleYCurve = sampleUnitCurve(20, (t) => {
+      const u = localProgress(t);
+      return u < 0.16 ? 0.35 + (u / 0.16) * 0.72 : 1.07 - 0.34 * u;
+    });
+
+    return {
+      opacity: progress.interpolate({ ...opacityCurve, extrapolate: "clamp" as const }),
+      transform: [
+        { translateX: progress.interpolate({ ...txCurve, extrapolate: "clamp" as const }) },
+        { translateY: progress.interpolate({ ...tyCurve, extrapolate: "clamp" as const }) },
+        { rotate: progress.interpolate({ ...rotCurve, extrapolate: "clamp" as const }) },
+        { scaleX: progress.interpolate({ ...scaleXCurve, extrapolate: "clamp" as const }) },
+        { scaleY: progress.interpolate({ ...scaleYCurve, extrapolate: "clamp" as const }) },
+      ],
+    };
+  }, [particle, progress, rippleShape, scaleFactor, totalDurationMs]);
+
+  const size = particle.size * scaleFactor;
+  const left = Math.round(particle.originXNorm * props.containerWidth - size * 0.5);
+  const top = Math.round(props.originY - size * 0.5);
+
+  if (particle.kind === "ripple") {
+    return (
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[
+          {
+            position: "absolute",
+            left,
+            top,
+            width: size,
+            height: size,
+            borderRadius: size * 0.5,
+            borderWidth: rippleShape === "interior" ? 1.35 : 1.5,
+            borderColor: color,
+            backgroundColor: "transparent",
+          },
+          animatedStyle,
+        ]}
+      />
+    );
+  }
+
+  if (particle.kind === "maple-leaf") {
+    return (
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[{ position: "absolute", left, top, width: size, height: size }, animatedStyle]}
+      >
+        <Svg {...DECORATIVE_PROPS} width={size} height={size} viewBox="-10 -10 20 20">
+          <Path
+            d={MAPLE_LEAF_PATH}
+            fill={color}
+            stroke="rgba(42, 12, 4, 0.32)"
+            strokeWidth={0.65}
+            strokeLinejoin="round"
+          />
+          <Path
+            d={MAPLE_LEAF_VEIN_PATH}
+            stroke="rgba(54, 14, 4, 0.28)"
+            strokeWidth={0.5}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </Svg>
+      </Animated.View>
+    );
+  }
+
+  if (particle.kind === "petal") {
+    return (
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[{ position: "absolute", left, top, width: size, height: size }, animatedStyle]}
+      >
+        <Svg {...DECORATIVE_PROPS} width={size} height={size} viewBox="-6 -6 12 12">
+          <Path d={SPRING_PETAL_PATH} fill={color} />
+          <Path
+            d="M 0 -3.6 L 0 2.6"
+            stroke={props.isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(255, 245, 240, 0.55)"}
+            strokeWidth={0.55}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </Svg>
+      </Animated.View>
+    );
+  }
+
+  if (particle.kind === "snowflake" && particle.size >= 5.2) {
+    return (
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[{ position: "absolute", left, top, width: size, height: size }, animatedStyle]}
+      >
+        <Svg {...DECORATIVE_PROPS} width={size} height={size} viewBox="-7 -7 14 14">
+          <Path
+            d={SNOWFLAKE_STAR_PATH}
+            stroke={color}
+            strokeWidth={1.15}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <Circle cx={0} cy={0} r={1.1} fill={color} />
+        </Svg>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View
+      {...DECORATIVE_PROPS}
+      style={[
+        {
+          position: "absolute",
+          left,
+          top,
+          width: size,
+          height: size,
+          borderRadius: size * 0.5,
+          backgroundColor: color,
+        },
+        animatedStyle,
+      ]}
+    />
+  );
+}
+
+function SeasonBurstGroup(props: {
+  readonly season: ComposerSeason;
+  readonly impulse: ComposerSeasonImpulse;
+  readonly containerWidth: number;
+  readonly originY: number;
+  readonly isDark: boolean;
+  readonly compact: boolean;
+  readonly filterKind?: SeasonBurstParticleKind;
+  readonly rippleShape: "surface" | "interior";
+  readonly onComplete: (impulseId: number) => void;
+}) {
+  const { filterKind, impulse, onComplete, season } = props;
+  const particles = useMemo(() => {
+    const all = buildSeasonBurstParticles(season, impulse);
+    return filterKind ? all.filter((item) => item.kind === filterKind) : all;
+  }, [filterKind, impulse, season]);
+
+  const totalDurationMs = useMemo(
+    () => particles.reduce((max, item) => Math.max(max, item.delayMs + item.durationMs), 420),
+    [particles],
+  );
+
+  const progress = useAnimatedValue(0, { useNativeDriver: true });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a single native-driver timeline for one interactive particle burst and unmounts on finish
+  useEffect(() => {
+    if (particles.length === 0) return;
+    progress.setValue(0);
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: totalDurationMs,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => {
+      if (finished) {
+        onComplete(impulse.id);
+      }
+    });
+    return () => {
+      anim.stop();
+      progress.stopAnimation();
+    };
+  }, [impulse.id, onComplete, particles.length, progress, totalDurationMs]);
+
+  if (particles.length === 0) return null;
+
+  return (
+    <>
+      {particles.map((particle) => (
+        <SeasonBurstParticle
+          key={particle.id}
+          particle={particle}
+          progress={progress}
+          totalDurationMs={totalDurationMs}
+          containerWidth={props.containerWidth}
+          originY={props.originY}
+          isDark={props.isDark}
+          compact={props.compact}
+          rippleShape={props.rippleShape}
+        />
+      ))}
+    </>
+  );
+}
+
+interface BurstRingState {
+  readonly season: ComposerSeason;
+  readonly lastImpulseId: number;
+  readonly nextSlot: 0 | 1;
+  readonly slots: readonly [ComposerSeasonImpulse | null, ComposerSeasonImpulse | null];
+}
+
+function SeasonBurstLayer(props: {
+  readonly season: ComposerSeason;
+  readonly animate: boolean;
+  readonly impulse: ComposerSeasonImpulse | null | undefined;
+  readonly containerWidth: number;
+  readonly originY: number;
+  readonly isDark: boolean;
+  readonly compact: boolean;
+  readonly filterKind?: SeasonBurstParticleKind;
+  readonly rippleShape?: "surface" | "interior";
+}) {
+  const { animate, impulse, season } = props;
+  const [ring, setRing] = useState<BurstRingState>(() => ({
+    season,
+    lastImpulseId: impulse?.id ?? 0,
+    nextSlot: 0,
+    slots: [null, null],
+  }));
+
+  if (ring.season !== season) {
+    setRing({
+      season,
+      lastImpulseId: impulse?.id ?? 0,
+      nextSlot: 0,
+      slots: [null, null],
+    });
+  } else if (!animate) {
+    const latestId = impulse?.id ?? ring.lastImpulseId;
+    if (ring.slots[0] !== null || ring.slots[1] !== null || ring.lastImpulseId !== latestId) {
+      setRing({
+        season,
+        lastImpulseId: latestId,
+        nextSlot: 0,
+        slots: [null, null],
+      });
+    }
+  } else if (impulse != null && impulse.id !== ring.lastImpulseId) {
+    setRing({
+      season,
+      lastImpulseId: impulse.id,
+      nextSlot: ring.nextSlot === 0 ? 1 : 0,
+      slots: ring.nextSlot === 0 ? [impulse, ring.slots[1]] : [ring.slots[0], impulse],
+    });
+  }
+
+  const handleComplete = useCallback((completedId: number) => {
+    setRing((current) => {
+      const slot0 = current.slots[0]?.id === completedId ? null : current.slots[0];
+      const slot1 = current.slots[1]?.id === completedId ? null : current.slots[1];
+      if (slot0 === current.slots[0] && slot1 === current.slots[1]) {
+        return current;
+      }
+      return {
+        ...current,
+        slots: [slot0, slot1],
+      };
+    });
+  }, []);
+
+  if (!animate || (ring.slots[0] === null && ring.slots[1] === null)) {
+    return null;
+  }
+
+  const rippleShape = props.rippleShape ?? "surface";
+
+  return (
+    <>
+      {ring.slots[0] ? (
+        <SeasonBurstGroup
+          key={ring.slots[0].id}
+          season={season}
+          impulse={ring.slots[0]}
+          containerWidth={props.containerWidth}
+          originY={props.originY}
+          isDark={props.isDark}
+          compact={props.compact}
+          filterKind={props.filterKind}
+          rippleShape={rippleShape}
+          onComplete={handleComplete}
+        />
+      ) : null}
+      {ring.slots[1] ? (
+        <SeasonBurstGroup
+          key={ring.slots[1].id}
+          season={season}
+          impulse={ring.slots[1]}
+          containerWidth={props.containerWidth}
+          originY={props.originY}
+          isDark={props.isDark}
+          compact={props.compact}
+          filterKind={props.filterKind}
+          rippleShape={rippleShape}
+          onComplete={handleComplete}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function pillTopEdgeY(x: number, width: number, radius: number, rimY: number): number {
   if (x < radius) {
     const dx = Math.min(radius - x, radius);
@@ -609,6 +1246,9 @@ function WinterSnowflake(props: {
   );
 }
 
+const WINTER_FAR_SNOWFLAKES = WINTER_SNOWFLAKES.filter((spec) => spec.speed === 1);
+const WINTER_NEAR_SNOWFLAKES = WINTER_SNOWFLAKES.filter((spec) => spec.speed !== 1);
+
 function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const topOverhang = compact ? 58 : 78;
@@ -617,8 +1257,89 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const snowSvgHeight = crestHeight + rimOverlap;
   const idPrefix = `season-winter-top-${useId().replaceAll(":", "")}`;
   const animate = useSeasonAnimateFlag(props.running);
+  const tiltWind = useSeasonTiltWind(animate);
+  const driftBounce = useImpulseSpring(animate, props.impulse, {
+    inMs: 70,
+    tension: 210,
+    friction: 8.5,
+    directional: false,
+  });
+  const driftShift = useImpulseSpring(animate, props.impulse, {
+    inMs: 90,
+    tension: 150,
+    friction: 9.5,
+    directional: true,
+  });
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const drift = buildWinterDriftGeometry(width, props.cornerRadius, crestHeight, rimOverlap);
+
+  const farTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-6, 6],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const nearTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-11, 11],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const driftBounceStyle = useMemo(() => {
+    const pivotY = snowSvgHeight * 0.35;
+    return {
+      transform: [
+        {
+          translateX: driftShift.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-2.8, 2.8],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: pivotY },
+        {
+          translateY: driftBounce.interpolate({
+            inputRange: [-0.35, 0, 1],
+            outputRange: [-1.4, 0, 2.1],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          scaleX: driftBounce.interpolate({
+            inputRange: [-0.35, 0, 1],
+            outputRange: [0.994, 1, 1.018],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          scaleY: driftBounce.interpolate({
+            inputRange: [-0.35, 0, 1],
+            outputRange: [1.05, 1, 0.9],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: -pivotY },
+      ],
+    };
+  }, [driftBounce, driftShift, snowSvgHeight]);
 
   return (
     <View
@@ -633,26 +1354,44 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         overflow: "visible",
       }}
     >
-      {WINTER_SNOWFLAKES.map((spec) => (
-        <WinterSnowflake
-          key={spec.id}
-          spec={spec}
-          animate={animate}
-          containerWidth={width}
-          fallDistance={topOverhang - 1}
-          isDark={props.isDark}
-        />
-      ))}
+      <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, farTiltStyle]}>
+        {WINTER_FAR_SNOWFLAKES.map((spec) => (
+          <WinterSnowflake
+            key={spec.id}
+            spec={spec}
+            animate={animate}
+            containerWidth={width}
+            fallDistance={topOverhang - 1}
+            isDark={props.isDark}
+          />
+        ))}
+      </Animated.View>
 
-      <View
+      <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, nearTiltStyle]}>
+        {WINTER_NEAR_SNOWFLAKES.map((spec) => (
+          <WinterSnowflake
+            key={spec.id}
+            spec={spec}
+            animate={animate}
+            containerWidth={width}
+            fallDistance={topOverhang - 1}
+            isDark={props.isDark}
+          />
+        ))}
+      </Animated.View>
+
+      <Animated.View
         {...DECORATIVE_PROPS}
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: topOverhang - crestHeight,
-          height: snowSvgHeight,
-        }}
+        style={[
+          {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: topOverhang - crestHeight,
+            height: snowSvgHeight,
+          },
+          driftBounceStyle,
+        ]}
       >
         <Svg
           {...DECORATIVE_PROPS}
@@ -717,7 +1456,17 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             fill="none"
           />
         </Svg>
-      </View>
+      </Animated.View>
+
+      <SeasonBurstLayer
+        season="winter"
+        animate={animate}
+        impulse={props.impulse}
+        containerWidth={width}
+        originY={topOverhang - crestHeight * 0.35}
+        isDark={props.isDark}
+        compact={compact}
+      />
     </View>
   );
 }
@@ -725,15 +1474,29 @@ function WinterTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
 function WinterInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const idPrefix = `season-winter-int-${useId().replaceAll(":", "")}`;
+  const animate = useSeasonAnimateFlag(props.running);
+  const frostGlint = useImpulsePulse(animate, props.impulse, 115, 580);
   const frostPrimary = props.isDark ? "rgba(232, 244, 255, 0.56)" : "rgba(116, 162, 212, 0.44)";
   const frostSecondary = props.isDark ? "rgba(196, 224, 250, 0.34)" : "rgba(136, 178, 222, 0.30)";
   const frostGlowColor = props.isDark ? "#DAECFF" : "#9DC5EE";
+  const glintStarColor = props.isDark ? "#FFFFFF" : "#5D97D1";
   const topRightW = compact ? 76 : 102;
   const topRightH = compact ? 54 : 72;
   const bottomLeftW = compact ? 66 : 90;
   const bottomLeftH = compact ? 42 : 56;
   const bottomRightW = compact ? 48 : 66;
   const bottomRightH = compact ? 34 : 46;
+
+  const glintOpacityStyle = useMemo(
+    () => ({
+      opacity: frostGlint.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.92],
+        extrapolate: "clamp" as const,
+      }),
+    }),
+    [frostGlint],
+  );
 
   return (
     <View
@@ -873,6 +1636,72 @@ function WinterInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
           />
         </Svg>
       </View>
+
+      {/* Interactive crystalline frost shimmer on tap, typing, or send. */}
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.cornerRadius,
+            borderWidth: 1.25,
+            borderColor: props.isDark ? "rgba(234, 246, 255, 0.58)" : "rgba(114, 172, 232, 0.54)",
+          },
+          glintOpacityStyle,
+        ]}
+      >
+        <View
+          {...DECORATIVE_PROPS}
+          style={{ position: "absolute", top: 0, right: 0, width: topRightW, height: topRightH }}
+        >
+          <Svg {...DECORATIVE_PROPS} width={topRightW} height={topRightH} viewBox="0 0 102 72">
+            <G transform="translate(86 9) scale(1.1)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.9} />
+            </G>
+            <G transform="translate(76 22) scale(0.85)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.82} />
+            </G>
+            <G transform="translate(89 32) scale(0.75)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.78} />
+            </G>
+          </Svg>
+        </View>
+        <View
+          {...DECORATIVE_PROPS}
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: 0,
+            width: bottomLeftW,
+            height: bottomLeftH,
+          }}
+        >
+          <Svg {...DECORATIVE_PROPS} width={bottomLeftW} height={bottomLeftH} viewBox="0 0 90 56">
+            <G transform="translate(14 46) scale(0.95)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.84} />
+            </G>
+            <G transform="translate(16 29) scale(0.72)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.74} />
+            </G>
+          </Svg>
+        </View>
+        <View
+          {...DECORATIVE_PROPS}
+          style={{
+            position: "absolute",
+            bottom: 0,
+            right: 0,
+            width: bottomRightW,
+            height: bottomRightH,
+          }}
+        >
+          <Svg {...DECORATIVE_PROPS} width={bottomRightW} height={bottomRightH} viewBox="0 0 66 46">
+            <G transform="translate(53 37) scale(0.78)">
+              <Path d={FROST_GLINT_PATH} fill={glintStarColor} opacity={0.78} />
+            </G>
+          </Svg>
+        </View>
+      </Animated.View>
     </View>
   );
 }
@@ -880,12 +1709,46 @@ function WinterInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
 function SpringCritter(props: {
   readonly spec: SpringButterflySpec;
   readonly cycle: Animated.Value;
+  readonly dartLift: Animated.Value;
+  readonly dartSide: Animated.Value;
+  readonly tiltWind: Animated.Value;
   readonly containerWidth: number;
   readonly topOverhang: number;
   readonly compact: boolean;
 }) {
-  const { cycle, spec } = props;
-  const { orbitX, orbitY, phaseOffset, scale, kind } = spec;
+  const { cycle, dartLift, dartSide, spec, tiltWind } = props;
+  const { id, orbitX, orbitY, phaseOffset, scale, kind } = spec;
+
+  const dartStyle = useMemo(() => {
+    const liftPx = kind === "bee" ? -16 : -12 - id * 2.5;
+    const sidePx = id === 1 ? 18 : id === 2 ? -15 : 13;
+    const tiltPx = kind === "bee" ? 10 : 8;
+    return {
+      transform: [
+        {
+          translateX: dartSide.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-sidePx, sidePx],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-tiltPx, tiltPx],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateY: dartLift.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, liftPx],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    };
+  }, [dartLift, dartSide, id, kind, tiltWind]);
 
   const animatedStyle = useMemo(() => {
     const txCurve = sampleUnitCurve(20, (u) => {
@@ -936,62 +1799,64 @@ function SpringCritter(props: {
           width: 16,
           height: 12,
         },
-        animatedStyle,
+        dartStyle,
       ]}
     >
-      {spec.kind === "butterfly" ? (
-        <Svg {...DECORATIVE_PROPS} width={16} height={12} viewBox="0 0 16 12">
-          <Path
-            d="M 8 5.6 C 6.2 1.8 1.5 1.0 1.4 4.4 C 1.3 6.2 4.2 7.2 7.6 6.4 Z"
-            fill={spec.wingColor}
-            stroke={spec.accentColor}
-            strokeWidth={0.55}
-          />
-          <Path
-            d="M 8 5.6 C 9.8 1.8 14.5 1.0 14.6 4.4 C 14.7 6.2 11.8 7.2 8.4 6.4 Z"
-            fill={spec.wingColor}
-            stroke={spec.accentColor}
-            strokeWidth={0.55}
-          />
-          <Path
-            d="M 7.8 6.4 C 5.6 6.8 3.2 8.2 4.2 10.2 C 5.2 11.2 7.4 9.6 7.8 7.6 Z"
-            fill={spec.wingColor}
-            opacity={0.9}
-          />
-          <Path
-            d="M 8.2 6.4 C 10.4 6.8 12.8 8.2 11.8 10.2 C 10.8 11.2 8.6 9.6 8.2 7.6 Z"
-            fill={spec.wingColor}
-            opacity={0.9}
-          />
-          <Rect x={7.4} y={3.4} width={1.2} height={5.2} rx={0.6} fill={spec.accentColor} />
-        </Svg>
-      ) : (
-        <Svg {...DECORATIVE_PROPS} width={16} height={12} viewBox="0 0 16 12">
-          <Ellipse
-            cx={6.6}
-            cy={3.6}
-            rx={2.8}
-            ry={1.9}
-            fill="rgba(242, 248, 255, 0.72)"
-            transform="rotate(-18 6.6 3.6)"
-          />
-          <Ellipse
-            cx={9.6}
-            cy={3.5}
-            rx={2.5}
-            ry={1.7}
-            fill="rgba(242, 248, 255, 0.62)"
-            transform="rotate(16 9.6 3.5)"
-          />
-          <Ellipse cx={8} cy={7.1} rx={4.1} ry={2.4} fill={spec.wingColor} />
-          <Path
-            d="M 6.2 4.9 L 6.2 9.3 M 8.2 4.7 L 8.2 9.5 M 10.2 5.1 L 10.2 9.1"
-            stroke={spec.accentColor}
-            strokeWidth={0.95}
-          />
-          <Circle cx={11.2} cy={6.7} r={0.55} fill={spec.accentColor} />
-        </Svg>
-      )}
+      <Animated.View {...DECORATIVE_PROPS} style={[{ width: 16, height: 12 }, animatedStyle]}>
+        {spec.kind === "butterfly" ? (
+          <Svg {...DECORATIVE_PROPS} width={16} height={12} viewBox="0 0 16 12">
+            <Path
+              d="M 8 5.6 C 6.2 1.8 1.5 1.0 1.4 4.4 C 1.3 6.2 4.2 7.2 7.6 6.4 Z"
+              fill={spec.wingColor}
+              stroke={spec.accentColor}
+              strokeWidth={0.55}
+            />
+            <Path
+              d="M 8 5.6 C 9.8 1.8 14.5 1.0 14.6 4.4 C 14.7 6.2 11.8 7.2 8.4 6.4 Z"
+              fill={spec.wingColor}
+              stroke={spec.accentColor}
+              strokeWidth={0.55}
+            />
+            <Path
+              d="M 7.8 6.4 C 5.6 6.8 3.2 8.2 4.2 10.2 C 5.2 11.2 7.4 9.6 7.8 7.6 Z"
+              fill={spec.wingColor}
+              opacity={0.9}
+            />
+            <Path
+              d="M 8.2 6.4 C 10.4 6.8 12.8 8.2 11.8 10.2 C 10.8 11.2 8.6 9.6 8.2 7.6 Z"
+              fill={spec.wingColor}
+              opacity={0.9}
+            />
+            <Rect x={7.4} y={3.4} width={1.2} height={5.2} rx={0.6} fill={spec.accentColor} />
+          </Svg>
+        ) : (
+          <Svg {...DECORATIVE_PROPS} width={16} height={12} viewBox="0 0 16 12">
+            <Ellipse
+              cx={6.6}
+              cy={3.6}
+              rx={2.8}
+              ry={1.9}
+              fill="rgba(242, 248, 255, 0.72)"
+              transform="rotate(-18 6.6 3.6)"
+            />
+            <Ellipse
+              cx={9.6}
+              cy={3.5}
+              rx={2.5}
+              ry={1.7}
+              fill="rgba(242, 248, 255, 0.62)"
+              transform="rotate(16 9.6 3.5)"
+            />
+            <Ellipse cx={8} cy={7.1} rx={4.1} ry={2.4} fill={spec.wingColor} />
+            <Path
+              d="M 6.2 4.9 L 6.2 9.3 M 8.2 4.7 L 8.2 9.5 M 10.2 5.1 L 10.2 9.1"
+              stroke={spec.accentColor}
+              strokeWidth={0.95}
+            />
+            <Circle cx={11.2} cy={6.7} r={0.55} fill={spec.accentColor} />
+          </Svg>
+        )}
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -1059,10 +1924,113 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const mossHeight = mossAboveRim + rimOverlap;
   const animate = useSeasonAnimateFlag(props.running);
   const cycle = useNativeSeasonCycle(animate, SPRING_LOOP_MS);
+  const tiltWind = useSeasonTiltWind(animate);
+  const meadowGust = useImpulseSpring(animate, props.impulse, {
+    inMs: 115,
+    tension: 76,
+    friction: 6.2,
+    directional: true,
+  });
+  const critterDart = useImpulseSpring(animate, props.impulse, {
+    inMs: 155,
+    tension: 58,
+    friction: 6.8,
+    directional: false,
+  });
+  const critterLean = useImpulseSpring(animate, props.impulse, {
+    inMs: 155,
+    tension: 58,
+    friction: 6.8,
+    directional: true,
+  });
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const insetX = Math.min(Math.round(props.cornerRadius * 0.34), 10);
   const meadowWidth = Math.max(140, width - insetX * 2);
   const pivotHalfH = topOverhang * 0.5;
+
+  const backGustStyle = useMemo(
+    () => ({
+      transform: [
+        { translateY: pivotHalfH },
+        {
+          translateX: meadowGust.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-2.4, 2.4],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-2.0, 2.0],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          rotate: meadowGust.interpolate({
+            inputRange: [-1, 1],
+            outputRange: ["-2.8deg", "2.8deg"],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: -pivotHalfH },
+      ],
+    }),
+    [meadowGust, pivotHalfH, tiltWind],
+  );
+
+  const frontGustStyle = useMemo(
+    () => ({
+      transform: [
+        { translateY: pivotHalfH },
+        {
+          translateX: meadowGust.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-4.4, 4.4],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-3.4, 3.4],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          rotate: meadowGust.interpolate({
+            inputRange: [-1, 1],
+            outputRange: ["-5.0deg", "5.0deg"],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: -pivotHalfH },
+      ],
+    }),
+    [meadowGust, pivotHalfH, tiltWind],
+  );
+
+  const pollenDriftStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-10, 10],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateX: meadowGust.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-7, 7],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [meadowGust, tiltWind],
+  );
 
   const backSwayStyle = useMemo(() => {
     const txCurve = sampleUnitCurve(16, (u) => Math.sin(u * TWO_PI) * 1.2);
@@ -1103,7 +2071,7 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         overflow: "visible",
       }}
     >
-      {/* Back botanical foliage layer sways gently as one GPU-composited bitmap. */}
+      {/* Back botanical foliage layer sways gently and leans into interactive gusts. */}
       <Animated.View
         {...DECORATIVE_PROPS}
         style={[
@@ -1114,31 +2082,42 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             width: meadowWidth,
             height: topOverhang,
           },
-          backSwayStyle,
+          backGustStyle,
         ]}
       >
-        <Svg
+        <Animated.View
           {...DECORATIVE_PROPS}
-          width={meadowWidth}
-          height={topOverhang}
-          viewBox="0 0 360 58"
-          preserveAspectRatio="none"
+          style={[
+            {
+              width: meadowWidth,
+              height: topOverhang,
+            },
+            backSwayStyle,
+          ]}
         >
-          {/* Deep shadow grass blades & fern fronds across asymmetric left + right clusters */}
-          <Path
-            d="M 16 58 Q 10 46 6 38 Q 13 45 20 58 Z M 28 58 Q 22 41 18 31 Q 27 40 33 58 Z M 40 58 Q 36 37 30 27 Q 40 37 46 58 Z M 56 58 Q 52 34 46 23 Q 56 33 62 58 Z M 68 58 Q 70 30 66 19 Q 74 30 74 58 Z M 84 58 Q 88 26 95 16 Q 91 31 90 58 Z M 100 58 Q 108 32 118 22 Q 110 38 106 58 Z M 118 58 Q 127 38 138 30 Q 128 44 124 58 Z M 142 58 Q 146 49 150 45 Q 148 51 146 58 Z M 164 58 Q 167 48 172 44 Q 169 51 168 58 Z M 188 58 Q 192 48 197 44 Q 194 51 192 58 Z M 208 58 Q 204 38 198 28 Q 208 38 214 58 Z M 224 58 Q 220 32 213 21 Q 225 32 230 58 Z M 242 58 Q 238 28 232 17 Q 244 28 248 58 Z M 258 58 Q 260 22 256 12 Q 265 24 265 58 Z M 278 58 Q 282 20 288 10 Q 285 26 284 58 Z M 298 58 Q 305 25 316 15 Q 307 31 304 58 Z M 316 58 Q 325 31 336 23 Q 326 38 322 58 Z M 334 58 Q 342 38 351 32 Q 343 44 339 58 Z"
-            fill="#233C1E"
-          />
-          <Path
-            d="M 22 58 Q 26 42 32 34 Q 29 45 27 58 Z M 46 58 Q 52 37 60 28 Q 54 41 51 58 Z M 74 58 Q 80 31 87 22 Q 82 37 80 58 Z M 94 58 Q 102 35 112 27 Q 104 42 100 58 Z M 112 58 Q 118 42 126 36 Q 120 46 117 58 Z M 154 58 Q 158 50 163 46 Q 160 52 158 58 Z M 216 58 Q 222 36 229 26 Q 224 41 221 58 Z M 236 58 Q 243 30 252 21 Q 245 36 242 58 Z M 266 58 Q 272 24 279 14 Q 274 30 272 58 Z M 288 58 Q 296 27 306 18 Q 297 34 294 58 Z M 308 58 Q 317 34 328 26 Q 318 41 314 58 Z M 326 58 Q 335 40 344 34 Q 335 46 331 58 Z"
-            fill="#2F5227"
-          />
-          {/* Broad botanical leaves nestled inside the clusters */}
-          <Path
-            d="M 62 54 Q 52 44 48 35 Q 60 40 66 52 Z M 96 54 Q 106 43 114 36 Q 104 48 98 55 Z M 232 54 Q 220 42 214 33 Q 228 38 236 52 Z M 266 54 Q 256 40 252 30 Q 264 36 270 52 Z M 298 54 Q 310 42 320 34 Q 308 48 300 55 Z"
-            fill="#4A7638"
-          />
-        </Svg>
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={meadowWidth}
+            height={topOverhang}
+            viewBox="0 0 360 58"
+            preserveAspectRatio="none"
+          >
+            {/* Deep shadow grass blades & fern fronds across asymmetric left + right clusters */}
+            <Path
+              d="M 16 58 Q 10 46 6 38 Q 13 45 20 58 Z M 28 58 Q 22 41 18 31 Q 27 40 33 58 Z M 40 58 Q 36 37 30 27 Q 40 37 46 58 Z M 56 58 Q 52 34 46 23 Q 56 33 62 58 Z M 68 58 Q 70 30 66 19 Q 74 30 74 58 Z M 84 58 Q 88 26 95 16 Q 91 31 90 58 Z M 100 58 Q 108 32 118 22 Q 110 38 106 58 Z M 118 58 Q 127 38 138 30 Q 128 44 124 58 Z M 142 58 Q 146 49 150 45 Q 148 51 146 58 Z M 164 58 Q 167 48 172 44 Q 169 51 168 58 Z M 188 58 Q 192 48 197 44 Q 194 51 192 58 Z M 208 58 Q 204 38 198 28 Q 208 38 214 58 Z M 224 58 Q 220 32 213 21 Q 225 32 230 58 Z M 242 58 Q 238 28 232 17 Q 244 28 248 58 Z M 258 58 Q 260 22 256 12 Q 265 24 265 58 Z M 278 58 Q 282 20 288 10 Q 285 26 284 58 Z M 298 58 Q 305 25 316 15 Q 307 31 304 58 Z M 316 58 Q 325 31 336 23 Q 326 38 322 58 Z M 334 58 Q 342 38 351 32 Q 343 44 339 58 Z"
+              fill="#233C1E"
+            />
+            <Path
+              d="M 22 58 Q 26 42 32 34 Q 29 45 27 58 Z M 46 58 Q 52 37 60 28 Q 54 41 51 58 Z M 74 58 Q 80 31 87 22 Q 82 37 80 58 Z M 94 58 Q 102 35 112 27 Q 104 42 100 58 Z M 112 58 Q 118 42 126 36 Q 120 46 117 58 Z M 154 58 Q 158 50 163 46 Q 160 52 158 58 Z M 216 58 Q 222 36 229 26 Q 224 41 221 58 Z M 236 58 Q 243 30 252 21 Q 245 36 242 58 Z M 266 58 Q 272 24 279 14 Q 274 30 272 58 Z M 288 58 Q 296 27 306 18 Q 297 34 294 58 Z M 308 58 Q 317 34 328 26 Q 318 41 314 58 Z M 326 58 Q 335 40 344 34 Q 335 46 331 58 Z"
+              fill="#2F5227"
+            />
+            {/* Broad botanical leaves nestled inside the clusters */}
+            <Path
+              d="M 62 54 Q 52 44 48 35 Q 60 40 66 52 Z M 96 54 Q 106 43 114 36 Q 104 48 98 55 Z M 232 54 Q 220 42 214 33 Q 228 38 236 52 Z M 266 54 Q 256 40 252 30 Q 264 36 270 52 Z M 298 54 Q 310 42 320 34 Q 308 48 300 55 Z"
+              fill="#4A7638"
+            />
+          </Svg>
+        </Animated.View>
       </Animated.View>
 
       {/* Foreground blooms, sunlit grass tips, daisies, and coral-peach wildflower buds. */}
@@ -1152,86 +2131,97 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             width: meadowWidth,
             height: topOverhang,
           },
-          frontSwayStyle,
+          frontGustStyle,
         ]}
       >
-        <Svg
+        <Animated.View
           {...DECORATIVE_PROPS}
-          width={meadowWidth}
-          height={topOverhang}
-          viewBox="0 0 360 58"
-          preserveAspectRatio="none"
+          style={[
+            {
+              width: meadowWidth,
+              height: topOverhang,
+            },
+            frontSwayStyle,
+          ]}
         >
-          {/* Sunlit mid & tip grass blades */}
-          <Path
-            d="M 32 58 Q 28 45 24 38 Q 31 45 36 58 Z M 52 58 Q 56 41 64 33 Q 58 44 56 58 Z M 82 58 Q 84 36 82 27 Q 87 38 87 58 Z M 106 58 Q 114 40 123 34 Q 115 45 111 58 Z M 134 58 Q 139 48 145 44 Q 141 51 138 58 Z M 182 58 Q 186 49 191 46 Q 188 52 186 58 Z M 212 58 Q 217 41 224 34 Q 219 44 216 58 Z M 248 58 Q 254 35 262 27 Q 256 40 253 58 Z M 278 58 Q 286 32 295 24 Q 287 39 283 58 Z M 304 58 Q 312 37 322 31 Q 313 43 309 58 Z M 328 58 Q 334 44 342 39 Q 335 48 332 58 Z"
-            fill="#629444"
-          />
-          <Path
-            d="M 38 56 Q 34 47 32 42 Q 37 47 41 56 Z M 78 56 Q 74 42 70 35 Q 78 42 81 56 Z M 102 56 Q 108 44 115 39 Q 109 47 105 56 Z M 224 56 Q 229 42 235 36 Q 230 46 227 56 Z M 262 56 Q 268 38 274 32 Q 269 44 266 56 Z M 292 56 Q 299 40 307 34 Q 300 45 296 56 Z M 322 56 Q 328 45 335 41 Q 328 49 325 56 Z"
-            fill="#86B65C"
-          />
-          <Path
-            d="M 65 46 Q 68 41 71 38 Q 69 43 67 47 Z M 114 48 Q 119 43 123 40 Q 119 45 116 49 Z M 252 44 Q 257 38 261 35 Q 257 41 254 45 Z M 286 43 Q 292 37 297 34 Q 292 40 288 44 Z M 318 47 Q 323 42 328 39 Q 323 45 320 48 Z"
-            fill="#A9CE74"
-          />
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={meadowWidth}
+            height={topOverhang}
+            viewBox="0 0 360 58"
+            preserveAspectRatio="none"
+          >
+            {/* Sunlit mid & tip grass blades */}
+            <Path
+              d="M 32 58 Q 28 45 24 38 Q 31 45 36 58 Z M 52 58 Q 56 41 64 33 Q 58 44 56 58 Z M 82 58 Q 84 36 82 27 Q 87 38 87 58 Z M 106 58 Q 114 40 123 34 Q 115 45 111 58 Z M 134 58 Q 139 48 145 44 Q 141 51 138 58 Z M 182 58 Q 186 49 191 46 Q 188 52 186 58 Z M 212 58 Q 217 41 224 34 Q 219 44 216 58 Z M 248 58 Q 254 35 262 27 Q 256 40 253 58 Z M 278 58 Q 286 32 295 24 Q 287 39 283 58 Z M 304 58 Q 312 37 322 31 Q 313 43 309 58 Z M 328 58 Q 334 44 342 39 Q 335 48 332 58 Z"
+              fill="#629444"
+            />
+            <Path
+              d="M 38 56 Q 34 47 32 42 Q 37 47 41 56 Z M 78 56 Q 74 42 70 35 Q 78 42 81 56 Z M 102 56 Q 108 44 115 39 Q 109 47 105 56 Z M 224 56 Q 229 42 235 36 Q 230 46 227 56 Z M 262 56 Q 268 38 274 32 Q 269 44 266 56 Z M 292 56 Q 299 40 307 34 Q 300 45 296 56 Z M 322 56 Q 328 45 335 41 Q 328 49 325 56 Z"
+              fill="#86B65C"
+            />
+            <Path
+              d="M 65 46 Q 68 41 71 38 Q 69 43 67 47 Z M 114 48 Q 119 43 123 40 Q 119 45 116 49 Z M 252 44 Q 257 38 261 35 Q 257 41 254 45 Z M 286 43 Q 292 37 297 34 Q 292 40 288 44 Z M 318 47 Q 323 42 328 39 Q 323 45 320 48 Z"
+              fill="#A9CE74"
+            />
 
-          {/* Blush-coral & peach wildflower buds */}
-          {SPRING_BUDS.map((bud) => (
-            <G key={bud.id}>
-              <Path d={bud.stemPath} stroke="#4A7638" strokeWidth={1.15} fill="none" />
-              <G
-                transform={`translate(${bud.cx} ${bud.cy}) rotate(${bud.tiltDeg}) scale(${bud.scale})`}
-              >
-                <Ellipse
-                  cx={-1.6}
-                  cy={0.2}
-                  rx={1.7}
-                  ry={2.8}
-                  fill={bud.fill}
-                  transform="rotate(-18 -1.6 0.2)"
-                />
-                <Ellipse
-                  cx={1.6}
-                  cy={0.2}
-                  rx={1.7}
-                  ry={2.8}
-                  fill={bud.fill}
-                  transform="rotate(18 1.6 0.2)"
-                />
-                <Ellipse cx={0} cy={-0.6} rx={1.6} ry={2.9} fill={bud.highlight} />
-                <Path d="M -2.2 2.4 Q 0 3.6 2.2 2.4 L 0 4.2 Z" fill="#4A7638" />
-              </G>
-            </G>
-          ))}
-
-          {/* 8-petal white meadow daisies with golden-amber centers */}
-          {SPRING_DAISIES.map((daisy) => (
-            <G key={daisy.id}>
-              <Path d={daisy.stemPath} stroke="#53853E" strokeWidth={1.25} fill="none" />
-              <G transform={`translate(${daisy.cx} ${daisy.cy}) rotate(${daisy.tiltDeg})`}>
-                {DAISY_PETAL_ANGLES.map((angle, index) => (
+            {/* Blush-coral & peach wildflower buds */}
+            {SPRING_BUDS.map((bud) => (
+              <G key={bud.id}>
+                <Path d={bud.stemPath} stroke="#4A7638" strokeWidth={1.15} fill="none" />
+                <G
+                  transform={`translate(${bud.cx} ${bud.cy}) rotate(${bud.tiltDeg}) scale(${bud.scale})`}
+                >
                   <Ellipse
-                    key={angle}
-                    cx={0}
-                    cy={-daisy.radius * 0.62}
-                    rx={daisy.radius * 0.25}
-                    ry={daisy.radius * 0.56}
-                    fill={index % 2 === 0 ? "#F7F6F0" : "#E8E5DA"}
-                    transform={`rotate(${angle})`}
+                    cx={-1.6}
+                    cy={0.2}
+                    rx={1.7}
+                    ry={2.8}
+                    fill={bud.fill}
+                    transform="rotate(-18 -1.6 0.2)"
                   />
-                ))}
-                <Circle cx={0} cy={0} r={daisy.radius * 0.36} fill="#E4AE3A" />
-                <Circle
-                  cx={-daisy.radius * 0.08}
-                  cy={-daisy.radius * 0.08}
-                  r={daisy.radius * 0.14}
-                  fill="#F7DA78"
-                />
+                  <Ellipse
+                    cx={1.6}
+                    cy={0.2}
+                    rx={1.7}
+                    ry={2.8}
+                    fill={bud.fill}
+                    transform="rotate(18 1.6 0.2)"
+                  />
+                  <Ellipse cx={0} cy={-0.6} rx={1.6} ry={2.9} fill={bud.highlight} />
+                  <Path d="M -2.2 2.4 Q 0 3.6 2.2 2.4 L 0 4.2 Z" fill="#4A7638" />
+                </G>
               </G>
-            </G>
-          ))}
-        </Svg>
+            ))}
+
+            {/* 8-petal white meadow daisies with golden-amber centers */}
+            {SPRING_DAISIES.map((daisy) => (
+              <G key={daisy.id}>
+                <Path d={daisy.stemPath} stroke="#53853E" strokeWidth={1.25} fill="none" />
+                <G transform={`translate(${daisy.cx} ${daisy.cy}) rotate(${daisy.tiltDeg})`}>
+                  {DAISY_PETAL_ANGLES.map((angle, index) => (
+                    <Ellipse
+                      key={angle}
+                      cx={0}
+                      cy={-daisy.radius * 0.62}
+                      rx={daisy.radius * 0.25}
+                      ry={daisy.radius * 0.56}
+                      fill={index % 2 === 0 ? "#F7F6F0" : "#E8E5DA"}
+                      transform={`rotate(${angle})`}
+                    />
+                  ))}
+                  <Circle cx={0} cy={0} r={daisy.radius * 0.36} fill="#E4AE3A" />
+                  <Circle
+                    cx={-daisy.radius * 0.08}
+                    cy={-daisy.radius * 0.08}
+                    r={daisy.radius * 0.14}
+                    fill="#F7DA78"
+                  />
+                </G>
+              </G>
+            ))}
+          </Svg>
+        </Animated.View>
       </Animated.View>
 
       {/* Static mossy rim cushion and delicate vines draping over the front edge. */}
@@ -1293,28 +2283,43 @@ function SpringTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         </Svg>
       </View>
 
-      {SPRING_POLLEN.map((spec) => (
-        <SpringPollenMote
-          key={spec.id}
-          spec={spec}
-          cycle={cycle}
-          containerWidth={width}
-          topOverhang={topOverhang}
-          compact={compact}
-          isDark={props.isDark}
-        />
-      ))}
+      <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, pollenDriftStyle]}>
+        {SPRING_POLLEN.map((spec) => (
+          <SpringPollenMote
+            key={spec.id}
+            spec={spec}
+            cycle={cycle}
+            containerWidth={width}
+            topOverhang={topOverhang}
+            compact={compact}
+            isDark={props.isDark}
+          />
+        ))}
+      </Animated.View>
 
       {SPRING_CRITTERS.map((spec) => (
         <SpringCritter
           key={spec.id}
           spec={spec}
           cycle={cycle}
+          dartLift={critterDart}
+          dartSide={critterLean}
+          tiltWind={tiltWind}
           containerWidth={width}
           topOverhang={topOverhang}
           compact={compact}
         />
       ))}
+
+      <SeasonBurstLayer
+        season="spring"
+        animate={animate}
+        impulse={props.impulse}
+        containerWidth={width}
+        originY={topOverhang - (compact ? 14 : 20)}
+        isDark={props.isDark}
+        compact={compact}
+      />
     </View>
   );
 }
@@ -1323,7 +2328,20 @@ function SpringInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const shadowHeight = compact ? 14 : 17;
   const idPrefix = `season-spring-int-${useId().replaceAll(":", "")}`;
+  const animate = useSeasonAnimateFlag(props.running);
+  const canopyPulse = useImpulsePulse(animate, props.impulse, 120, 540);
   const { width, onLayout } = useMeasuredBox(shadowHeight);
+
+  const canopyShimmerStyle = useMemo(
+    () => ({
+      opacity: canopyPulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.8],
+        extrapolate: "clamp" as const,
+      }),
+    }),
+    [canopyPulse],
+  );
 
   return (
     <View
@@ -1370,6 +2388,19 @@ function SpringInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
           fill={props.isDark ? "rgba(154, 212, 114, 0.18)" : "rgba(96, 162, 66, 0.2)"}
         />
       </Svg>
+
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.cornerRadius,
+            borderWidth: 1.2,
+            borderColor: props.isDark ? "rgba(182, 232, 134, 0.45)" : "rgba(104, 174, 72, 0.44)",
+          },
+          canopyShimmerStyle,
+        ]}
+      />
     </View>
   );
 }
@@ -1391,7 +2422,56 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const idPrefix = `season-summer-top-${useId().replaceAll(":", "")}`;
   const animate = useSeasonAnimateFlag(props.running);
   const cycle = useNativeSeasonCycle(animate, SUMMER_TOP_LOOP_MS);
+  const tiltWind = useSeasonTiltWind(animate);
+  const beamPulse = useImpulsePulse(animate, props.impulse, 130, 640);
+  const waveBob = useImpulseSpring(animate, props.impulse, {
+    inMs: 95,
+    tension: 115,
+    friction: 6.5,
+    directional: false,
+  });
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
+
+  const beamTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-8, 8],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const beamFlareStyle = useMemo(
+    () => ({
+      opacity: beamPulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.58],
+        extrapolate: "clamp" as const,
+      }),
+    }),
+    [beamPulse],
+  );
+
+  const meniscusBobStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateY: waveBob.interpolate({
+            inputRange: [-0.4, 0, 1],
+            outputRange: [-1.2, 0, 2.2],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [waveBob],
+  );
 
   const beamStyle = useMemo(() => {
     const opacityCurve = sampleUnitCurve(
@@ -1474,73 +2554,100 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             top: 0,
             height: beamHeight,
           },
-          beamStyle,
+          beamTiltStyle,
         ]}
       >
-        <Svg
+        <Animated.View
           {...DECORATIVE_PROPS}
-          width={width}
-          height={beamHeight}
-          viewBox="0 0 360 72"
-          preserveAspectRatio="none"
+          style={[
+            {
+              width,
+              height: beamHeight,
+            },
+            beamStyle,
+          ]}
         >
-          <Defs>
-            <LinearGradient id={`${idPrefix}-beam-wide`} x1="0.72" y1="0" x2="0.48" y2="1">
-              <Stop offset="0%" stopColor={beamWarmColor} stopOpacity={0} />
-              <Stop
-                offset="42%"
-                stopColor={beamWarmColor}
-                stopOpacity={props.isDark ? 0.14 : 0.1}
-              />
-              <Stop
-                offset="88%"
-                stopColor={beamCoreColor}
-                stopOpacity={props.isDark ? 0.2 : 0.14}
-              />
-              <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
-            </LinearGradient>
-            <LinearGradient id={`${idPrefix}-beam-core`} x1="0.7" y1="0" x2="0.46" y2="1">
-              <Stop offset="0%" stopColor={beamCoreColor} stopOpacity={0} />
-              <Stop
-                offset="38%"
-                stopColor={beamWarmColor}
-                stopOpacity={props.isDark ? 0.2 : 0.14}
-              />
-              <Stop
-                offset="86%"
-                stopColor={beamCoreColor}
-                stopOpacity={props.isDark ? 0.28 : 0.2}
-              />
-              <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
-            </LinearGradient>
-            <RadialGradient id={`${idPrefix}-sun-kiss`} cx="50%" cy="50%" rx="50%" ry="50%">
-              <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.34 : 0.24} />
-              <Stop offset="55%" stopColor="#E6BF72" stopOpacity={props.isDark ? 0.14 : 0.1} />
-              <Stop offset="100%" stopColor="#E6BF72" stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={width}
+            height={beamHeight}
+            viewBox="0 0 360 72"
+            preserveAspectRatio="none"
+          >
+            <Defs>
+              <LinearGradient id={`${idPrefix}-beam-wide`} x1="0.72" y1="0" x2="0.48" y2="1">
+                <Stop offset="0%" stopColor={beamWarmColor} stopOpacity={0} />
+                <Stop
+                  offset="42%"
+                  stopColor={beamWarmColor}
+                  stopOpacity={props.isDark ? 0.14 : 0.1}
+                />
+                <Stop
+                  offset="88%"
+                  stopColor={beamCoreColor}
+                  stopOpacity={props.isDark ? 0.2 : 0.14}
+                />
+                <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
+              </LinearGradient>
+              <LinearGradient id={`${idPrefix}-beam-core`} x1="0.7" y1="0" x2="0.46" y2="1">
+                <Stop offset="0%" stopColor={beamCoreColor} stopOpacity={0} />
+                <Stop
+                  offset="38%"
+                  stopColor={beamWarmColor}
+                  stopOpacity={props.isDark ? 0.2 : 0.14}
+                />
+                <Stop
+                  offset="86%"
+                  stopColor={beamCoreColor}
+                  stopOpacity={props.isDark ? 0.28 : 0.2}
+                />
+                <Stop offset="100%" stopColor={beamCoreColor} stopOpacity={0} />
+              </LinearGradient>
+              <RadialGradient id={`${idPrefix}-sun-kiss`} cx="50%" cy="50%" rx="50%" ry="50%">
+                <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.34 : 0.24} />
+                <Stop offset="55%" stopColor="#E6BF72" stopOpacity={props.isDark ? 0.14 : 0.1} />
+                <Stop offset="100%" stopColor="#E6BF72" stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
 
-          <Polygon points="196,0 326,0 272,72 140,72" fill={`url(#${idPrefix}-beam-wide)`} />
-          <Polygon points="204,0 238,0 184,72 150,72" fill={`url(#${idPrefix}-beam-core)`} />
-          <Polygon points="244,0 288,0 234,72 186,72" fill={`url(#${idPrefix}-beam-core)`} />
-          <Polygon points="292,0 322,0 268,72 238,72" fill={`url(#${idPrefix}-beam-wide)`} />
-          <Ellipse cx={220} cy={69} rx={76} ry={13} fill={`url(#${idPrefix}-sun-kiss)`} />
-        </Svg>
+            <Polygon points="196,0 326,0 272,72 140,72" fill={`url(#${idPrefix}-beam-wide)`} />
+            <Polygon points="204,0 238,0 184,72 150,72" fill={`url(#${idPrefix}-beam-core)`} />
+            <Polygon points="244,0 288,0 234,72 186,72" fill={`url(#${idPrefix}-beam-core)`} />
+            <Polygon points="292,0 322,0 268,72 238,72" fill={`url(#${idPrefix}-beam-wide)`} />
+            <Ellipse cx={220} cy={69} rx={76} ry={13} fill={`url(#${idPrefix}-sun-kiss)`} />
+          </Svg>
+        </Animated.View>
+        <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, beamFlareStyle]}>
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={width}
+            height={beamHeight}
+            viewBox="0 0 360 72"
+            preserveAspectRatio="none"
+          >
+            <Polygon points="204,0 238,0 184,72 150,72" fill={`url(#${idPrefix}-beam-core)`} />
+            <Polygon points="244,0 288,0 234,72 186,72" fill={`url(#${idPrefix}-beam-core)`} />
+            <Ellipse cx={220} cy={69} rx={84} ry={14} fill={`url(#${idPrefix}-sun-kiss)`} />
+          </Svg>
+        </Animated.View>
       </Animated.View>
 
       {/* Undulating translucent ocean surface meniscus hugging the rounded top shoulders. */}
-      <View
+      <Animated.View
         {...DECORATIVE_PROPS}
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: topOverhang - meniscusLift,
-          height: meniscusHeight,
-          borderTopLeftRadius: props.cornerRadius,
-          borderTopRightRadius: props.cornerRadius,
-          overflow: "hidden",
-        }}
+        style={[
+          {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: topOverhang - meniscusLift,
+            height: meniscusHeight,
+            borderTopLeftRadius: props.cornerRadius,
+            borderTopRightRadius: props.cornerRadius,
+            overflow: "hidden",
+          },
+          meniscusBobStyle,
+        ]}
       >
         <Animated.View
           {...DECORATIVE_PROPS}
@@ -1657,7 +2764,18 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             />
           </Svg>
         </Animated.View>
-      </View>
+      </Animated.View>
+
+      <SeasonBurstLayer
+        season="summer"
+        animate={animate}
+        impulse={props.impulse}
+        containerWidth={width}
+        originY={topOverhang + 2}
+        isDark={props.isDark}
+        compact={compact}
+        rippleShape="surface"
+      />
     </View>
   );
 }
@@ -1665,13 +2783,46 @@ function SummerTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
 function SummerMinnow(props: {
   readonly spec: SummerMinnowSpec;
   readonly animate: boolean;
+  readonly dart: Animated.Value;
+  readonly tiltWind: Animated.Value;
   readonly containerWidth: number;
   readonly containerHeight: number;
   readonly isDark: boolean;
 }) {
-  const { animate, containerWidth, spec } = props;
-  const { bobPx, direction, opacity, phaseOffset, scale, speed, yPct } = spec;
+  const { animate, containerWidth, dart, spec, tiltWind } = props;
+  const { bobPx, direction, id, opacity, phaseOffset, scale, speed, yPct } = spec;
   const progress = useNativeParticleProgress(animate, SUMMER_INTERIOR_LOOP_MS, speed, phaseOffset);
+
+  const dartStyle = useMemo(() => {
+    const burstDx = direction * (16 + id * 3.5);
+    const wiggleDy = (id % 2 === 0 ? -1 : 1) * (2.6 + id * 0.5);
+    const tiltAmp = 7 + id * 1.2;
+    return {
+      transform: [
+        {
+          translateX: dart.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, burstDx],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-tiltAmp, tiltAmp],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          translateY: dart.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, wiggleDy],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    };
+  }, [dart, direction, id, tiltWind]);
 
   const animatedStyle = useMemo(() => {
     const startX = direction === 1 ? -14 : containerWidth + 14;
@@ -1718,21 +2869,23 @@ function SummerMinnow(props: {
           width: 15,
           height: 7,
         },
-        animatedStyle,
+        dartStyle,
       ]}
     >
-      <Svg {...DECORATIVE_PROPS} width={15} height={7} viewBox="0 0 15 7">
-        <Path d="M 4.7 3.5 L 1.0 1.0 L 2.4 3.5 L 1.0 6.0 Z" fill={tailFill} />
-        <Path
-          d="M 4.2 3.5 C 6.2 1.1 10.6 1.0 14.3 3.4 C 10.8 5.9 6.2 5.8 4.2 3.5 Z"
-          fill={bodyFill}
-        />
-        <Path
-          d="M 5.4 3.0 C 7.4 1.5 10.8 1.5 13.7 3.2 C 10.7 2.8 7.6 2.8 5.4 3.0 Z"
-          fill={dorsalFill}
-        />
-        <Circle cx={12.0} cy={3.1} r={0.55} fill={eyeFill} />
-      </Svg>
+      <Animated.View {...DECORATIVE_PROPS} style={[{ width: 15, height: 7 }, animatedStyle]}>
+        <Svg {...DECORATIVE_PROPS} width={15} height={7} viewBox="0 0 15 7">
+          <Path d="M 4.7 3.5 L 1.0 1.0 L 2.4 3.5 L 1.0 6.0 Z" fill={tailFill} />
+          <Path
+            d="M 4.2 3.5 C 6.2 1.1 10.6 1.0 14.3 3.4 C 10.8 5.9 6.2 5.8 4.2 3.5 Z"
+            fill={bodyFill}
+          />
+          <Path
+            d="M 5.4 3.0 C 7.4 1.5 10.8 1.5 13.7 3.2 C 10.7 2.8 7.6 2.8 5.4 3.0 Z"
+            fill={dorsalFill}
+          />
+          <Circle cx={12.0} cy={3.1} r={0.55} fill={eyeFill} />
+        </Svg>
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -1743,8 +2896,42 @@ function SummerInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
   const idPrefix = `season-summer-int-${useId().replaceAll(":", "")}`;
   const animate = useSeasonAnimateFlag(props.running);
   const cycle = useNativeSeasonCycle(animate, SUMMER_INTERIOR_LOOP_MS);
+  const tiltWind = useSeasonTiltWind(animate);
+  const minnowDart = useImpulseSpring(animate, props.impulse, {
+    inMs: 135,
+    tension: 46,
+    friction: 7.2,
+    directional: false,
+  });
+  const causticPulse = useImpulsePulse(animate, props.impulse, 120, 620);
   const { width, height, onLayout } = useMeasuredBox(defaultHeight);
   const waterBandHeight = Math.min(height, compact ? 58 : 80);
+
+  const causticsTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-6, 6],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const causticShimmerStyle = useMemo(
+    () => ({
+      opacity: causticPulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.78],
+        extrapolate: "clamp" as const,
+      }),
+    }),
+    [causticPulse],
+  );
 
   const causticsStyle = useMemo(() => {
     const opacityCurve = sampleUnitCurve(
@@ -1817,61 +3004,114 @@ function SummerInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
             right: 0,
             height: waterBandHeight,
           },
-          causticsStyle,
+          causticsTiltStyle,
         ]}
       >
-        <Svg
+        <Animated.View
           {...DECORATIVE_PROPS}
-          width={width}
-          height={waterBandHeight}
-          viewBox="0 0 360 80"
-          preserveAspectRatio="none"
+          style={[
+            {
+              width,
+              height: waterBandHeight,
+            },
+            causticsStyle,
+          ]}
         >
-          <Defs>
-            <LinearGradient id={`${idPrefix}-ray`} x1="0.6" y1="0" x2="0.4" y2="1">
-              <Stop
-                offset="0%"
-                stopColor={props.isDark ? "#C4F0EC" : "#62BFC8"}
-                stopOpacity={props.isDark ? 0.2 : 0.14}
-              />
-              <Stop
-                offset="55%"
-                stopColor={props.isDark ? "#8EDCE0" : "#4CA8B4"}
-                stopOpacity={props.isDark ? 0.08 : 0.06}
-              />
-              <Stop offset="100%" stopColor="#6BC5CE" stopOpacity={0} />
-            </LinearGradient>
-            <LinearGradient id={`${idPrefix}-caustic-gold`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={0} />
-              <Stop offset="50%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.24 : 0.16} />
-              <Stop offset="100%" stopColor="#FFF2C4" stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={width}
+            height={waterBandHeight}
+            viewBox="0 0 360 80"
+            preserveAspectRatio="none"
+          >
+            <Defs>
+              <LinearGradient id={`${idPrefix}-ray`} x1="0.6" y1="0" x2="0.4" y2="1">
+                <Stop
+                  offset="0%"
+                  stopColor={props.isDark ? "#C4F0EC" : "#62BFC8"}
+                  stopOpacity={props.isDark ? 0.2 : 0.14}
+                />
+                <Stop
+                  offset="55%"
+                  stopColor={props.isDark ? "#8EDCE0" : "#4CA8B4"}
+                  stopOpacity={props.isDark ? 0.08 : 0.06}
+                />
+                <Stop offset="100%" stopColor="#6BC5CE" stopOpacity={0} />
+              </LinearGradient>
+              <LinearGradient id={`${idPrefix}-caustic-gold`} x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={0} />
+                <Stop offset="50%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.24 : 0.16} />
+                <Stop offset="100%" stopColor="#FFF2C4" stopOpacity={0} />
+              </LinearGradient>
+            </Defs>
 
-          <Polygon points="154,0 184,0 144,74 114,74" fill={`url(#${idPrefix}-ray)`} />
-          <Polygon points="196,0 238,0 198,78 158,78" fill={`url(#${idPrefix}-ray)`} />
-          <Polygon points="248,0 278,0 242,72 214,72" fill={`url(#${idPrefix}-ray)`} />
+            <Polygon points="154,0 184,0 144,74 114,74" fill={`url(#${idPrefix}-ray)`} />
+            <Polygon points="196,0 238,0 198,78 158,78" fill={`url(#${idPrefix}-ray)`} />
+            <Polygon points="248,0 278,0 242,72 214,72" fill={`url(#${idPrefix}-ray)`} />
 
-          <Path
-            d="M 118 6 Q 152 10 186 5 T 254 6 T 308 7"
-            stroke={`url(#${idPrefix}-caustic-gold)`}
-            strokeWidth={1.6}
-            fill="none"
-          />
-          <Path
-            d="M 134 12 Q 170 8 206 13 T 282 11"
-            stroke={props.isDark ? "rgba(176, 238, 240, 0.22)" : "rgba(74, 174, 188, 0.18)"}
-            strokeWidth={1.1}
-            fill="none"
-          />
-        </Svg>
+            <Path
+              d="M 118 6 Q 152 10 186 5 T 254 6 T 308 7"
+              stroke={`url(#${idPrefix}-caustic-gold)`}
+              strokeWidth={1.6}
+              fill="none"
+            />
+            <Path
+              d="M 134 12 Q 170 8 206 13 T 282 11"
+              stroke={props.isDark ? "rgba(176, 238, 240, 0.22)" : "rgba(74, 174, 188, 0.18)"}
+              strokeWidth={1.1}
+              fill="none"
+            />
+          </Svg>
+        </Animated.View>
+
+        <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, causticShimmerStyle]}>
+          <Svg
+            {...DECORATIVE_PROPS}
+            width={width}
+            height={waterBandHeight}
+            viewBox="0 0 360 80"
+            preserveAspectRatio="none"
+          >
+            <Defs>
+              <LinearGradient id={`${idPrefix}-shimmer-gold`} x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0%" stopColor="#FFF2C4" stopOpacity={0} />
+                <Stop offset="50%" stopColor="#FFF2C4" stopOpacity={props.isDark ? 0.42 : 0.28} />
+                <Stop offset="100%" stopColor="#FFF2C4" stopOpacity={0} />
+              </LinearGradient>
+            </Defs>
+            <Path
+              d="M 96 6 Q 146 11 194 5 T 278 7"
+              stroke={`url(#${idPrefix}-shimmer-gold)`}
+              strokeWidth={2.2}
+              fill="none"
+            />
+            <Polygon
+              points="196,0 238,0 198,78 158,78"
+              fill={props.isDark ? "rgba(255, 242, 196, 0.10)" : "rgba(224, 182, 92, 0.08)"}
+            />
+          </Svg>
+        </Animated.View>
       </Animated.View>
+
+      <SeasonBurstLayer
+        season="summer"
+        animate={animate}
+        impulse={props.impulse}
+        containerWidth={width}
+        originY={compact ? 16 : 22}
+        isDark={props.isDark}
+        compact={compact}
+        filterKind="ripple"
+        rippleShape="interior"
+      />
 
       {SUMMER_MINNOWS.map((spec) => (
         <SummerMinnow
           key={spec.id}
           spec={spec}
           animate={animate}
+          dart={minnowDart}
+          tiltWind={tiltWind}
           containerWidth={width}
           containerHeight={height}
           isDark={props.isDark}
@@ -1968,6 +3208,9 @@ function AutumnFallingLeaf(props: {
   );
 }
 
+const AUTUMN_FAR_LEAVES = AUTUMN_FALLING_LEAVES.filter((spec) => spec.speed === 1);
+const AUTUMN_NEAR_LEAVES = AUTUMN_FALLING_LEAVES.filter((spec) => spec.speed !== 1);
+
 function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const topOverhang = compact ? 54 : 74;
@@ -1976,9 +3219,97 @@ function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
   const pileAboveRim = compact ? 18 : 24;
   const pileSvgHeight = pileAboveRim + rimOverlap;
   const animate = useSeasonAnimateFlag(props.running);
+  const tiltWind = useSeasonTiltWind(animate);
+  const pileHop = useImpulseSpring(animate, props.impulse, {
+    inMs: 85,
+    tension: 185,
+    friction: 7.4,
+    directional: false,
+  });
+  const pileSway = useImpulseSpring(animate, props.impulse, {
+    inMs: 95,
+    tension: 140,
+    friction: 8.0,
+    directional: true,
+  });
   const { width, onLayout } = useMeasuredBox(topOverhang + rimOverlap);
   const insetX = Math.min(Math.round(props.cornerRadius * 0.22), 7);
   const pileWidth = Math.max(146, width - insetX * 2);
+
+  const farTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-6, 6],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const nearTiltStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: tiltWind.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-10, 10],
+            extrapolate: "clamp" as const,
+          }),
+        },
+      ],
+    }),
+    [tiltWind],
+  );
+
+  const pileRustleStyle = useMemo(() => {
+    const pivotY = pileSvgHeight * 0.4;
+    return {
+      transform: [
+        {
+          translateX: pileSway.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-2.6, 2.6],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: pivotY },
+        {
+          translateY: pileHop.interpolate({
+            inputRange: [-0.3, 0, 1],
+            outputRange: [0.9, 0, -3.4],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          rotate: pileSway.interpolate({
+            inputRange: [-1, 1],
+            outputRange: ["-1.6deg", "1.6deg"],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          scaleX: pileHop.interpolate({
+            inputRange: [-0.3, 0, 1],
+            outputRange: [1.01, 1, 0.985],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        {
+          scaleY: pileHop.interpolate({
+            inputRange: [-0.3, 0, 1],
+            outputRange: [0.96, 1, 1.09],
+            extrapolate: "clamp" as const,
+          }),
+        },
+        { translateY: -pivotY },
+      ],
+    };
+  }, [pileHop, pileSvgHeight, pileSway]);
 
   return (
     <View
@@ -1993,25 +3324,42 @@ function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
         overflow: "visible",
       }}
     >
-      {AUTUMN_FALLING_LEAVES.map((spec) => (
-        <AutumnFallingLeaf
-          key={spec.id}
-          spec={spec}
-          animate={animate}
-          containerWidth={width}
-          fallDistance={topOverhang - 2}
-        />
-      ))}
+      <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, farTiltStyle]}>
+        {AUTUMN_FAR_LEAVES.map((spec) => (
+          <AutumnFallingLeaf
+            key={spec.id}
+            spec={spec}
+            animate={animate}
+            containerWidth={width}
+            fallDistance={topOverhang - 2}
+          />
+        ))}
+      </Animated.View>
 
-      <View
+      <Animated.View {...DECORATIVE_PROPS} style={[StyleSheet.absoluteFill, nearTiltStyle]}>
+        {AUTUMN_NEAR_LEAVES.map((spec) => (
+          <AutumnFallingLeaf
+            key={spec.id}
+            spec={spec}
+            animate={animate}
+            containerWidth={width}
+            fallDistance={topOverhang - 2}
+          />
+        ))}
+      </Animated.View>
+
+      <Animated.View
         {...DECORATIVE_PROPS}
-        style={{
-          position: "absolute",
-          left: insetX,
-          top: topOverhang - pileAboveRim,
-          width: pileWidth,
-          height: pileSvgHeight,
-        }}
+        style={[
+          {
+            position: "absolute",
+            left: insetX,
+            top: topOverhang - pileAboveRim,
+            width: pileWidth,
+            height: pileSvgHeight,
+          },
+          pileRustleStyle,
+        ]}
       >
         <Svg
           {...DECORATIVE_PROPS}
@@ -2058,7 +3406,17 @@ function AutumnTopCap(props: Omit<ComposerSeasonLayerProps, "season">) {
             </G>
           ))}
         </Svg>
-      </View>
+      </Animated.View>
+
+      <SeasonBurstLayer
+        season="autumn"
+        animate={animate}
+        impulse={props.impulse}
+        containerWidth={width}
+        originY={topOverhang - (compact ? 8 : 11)}
+        isDark={props.isDark}
+        compact={compact}
+      />
     </View>
   );
 }
@@ -2067,7 +3425,20 @@ function AutumnInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
   const compact = props.compact === true;
   const shadowHeight = compact ? 15 : 19;
   const idPrefix = `season-autumn-int-${useId().replaceAll(":", "")}`;
+  const animate = useSeasonAnimateFlag(props.running);
+  const amberPulse = useImpulsePulse(animate, props.impulse, 120, 580);
   const { width, onLayout } = useMeasuredBox(shadowHeight);
+
+  const amberShimmerStyle = useMemo(
+    () => ({
+      opacity: amberPulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.82],
+        extrapolate: "clamp" as const,
+      }),
+    }),
+    [amberPulse],
+  );
 
   return (
     <View
@@ -2119,6 +3490,19 @@ function AutumnInterior(props: Omit<ComposerSeasonLayerProps, "season">) {
           fill={props.isDark ? "rgba(240, 148, 66, 0.2)" : "rgba(202, 106, 30, 0.22)"}
         />
       </Svg>
+
+      <Animated.View
+        {...DECORATIVE_PROPS}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.cornerRadius,
+            borderWidth: 1.2,
+            borderColor: props.isDark ? "rgba(247, 190, 96, 0.5)" : "rgba(216, 120, 38, 0.46)",
+          },
+          amberShimmerStyle,
+        ]}
+      />
     </View>
   );
 }
