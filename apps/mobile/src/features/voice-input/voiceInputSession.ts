@@ -59,6 +59,7 @@ export type VoiceProcessingJobSnapshot = {
   readonly phase: VoiceProcessingJobPhase;
   readonly finishAction: VoiceFinishAction;
   readonly detached?: boolean;
+  readonly previewText?: string | null;
   readonly error: string | null;
   readonly errorCode?: VoiceInputErrorCode;
   readonly errorAction: VoiceInputState["errorAction"];
@@ -337,6 +338,21 @@ function computeNonYankingSelection(
   return { start, end };
 }
 
+function resolveVoiceJobPreviewText(input: {
+  readonly draftText?: string | null;
+  readonly partialText?: string | null;
+  readonly transcript?: string | null;
+}): string | null {
+  const draft = input.draftText?.trim() ?? "";
+  const spoken = (input.transcript ?? input.partialText)?.trim() ?? "";
+  if (draft.length > 0 && spoken.length > 0) {
+    return draft.includes(spoken) ? draft : `${draft} ${spoken}`;
+  }
+  if (spoken.length > 0) return spoken;
+  if (draft.length > 0) return draft;
+  return null;
+}
+
 function lastMapKey<K, V>(map: ReadonlyMap<K, V>): K | null {
   let last: K | null = null;
   for (const key of map.keys()) last = key;
@@ -466,6 +482,7 @@ export class VoiceInputSession {
         const postProcess = this.activePostProcess;
         const autoStopMinutes = this.pendingAutoStop?.minutes ?? null;
         const startResetGeneration = this.startResetGeneration;
+        const capturedPartialTranscript = this.snapshot.partialTranscript;
         this.pendingAutoStop = null;
         this.activePostProcess = undefined;
         if (!target) {
@@ -480,6 +497,7 @@ export class VoiceInputSession {
           autoStopMinutes,
           detachedSnapshot: null,
           startResetGeneration,
+          initialPartialTranscript: capturedPartialTranscript,
         });
         return job.completion;
       },
@@ -1549,6 +1567,7 @@ export class VoiceInputSession {
     const postProcess = this.activePostProcess;
     const autoStopMinutes = this.pendingAutoStop?.minutes ?? null;
     const startResetGeneration = this.startResetGeneration;
+    const capturedPartialTranscript = this.snapshot.partialTranscript;
     this.pendingAutoStop = null;
     this.activePostProcess = undefined;
 
@@ -1580,6 +1599,7 @@ export class VoiceInputSession {
         autoStopMinutes,
         detachedSnapshot,
         startResetGeneration,
+        initialPartialTranscript: capturedPartialTranscript,
       });
     } finally {
       this.pendingDetaches = Math.max(0, this.pendingDetaches - 1);
@@ -1597,6 +1617,7 @@ export class VoiceInputSession {
     readonly autoStopMinutes: number | null;
     readonly detachedSnapshot: VoiceDetachedSendSnapshot | null;
     readonly startResetGeneration: number | undefined;
+    readonly initialPartialTranscript?: string | null;
   }): BackgroundJobRecord {
     const id = `voice-job-${++this.nextJobSequence}`;
     const ownerKey = input.target.ownerKey;
@@ -1609,6 +1630,10 @@ export class VoiceInputSession {
       input.finishAction === "send" && input.detachedSnapshot === null
         ? (input.target.readDraft()?.text ?? null)
         : null;
+    const initialPreviewText = resolveVoiceJobPreviewText({
+      draftText: input.detachedSnapshot?.text ?? draftTextAtStop,
+      partialText: input.initialPartialTranscript,
+    });
 
     const jobSnapshot: VoiceProcessingJobSnapshot = {
       id,
@@ -1617,6 +1642,7 @@ export class VoiceInputSession {
       phase: "transcribing",
       finishAction: input.finishAction,
       ...(input.detachedSnapshot !== null ? { detached: true } : {}),
+      ...(initialPreviewText !== null ? { previewText: initialPreviewText } : {}),
       error: null,
       errorAction: null,
       canRetryAudio: false,
@@ -1693,6 +1719,9 @@ export class VoiceInputSession {
         label: input.target.label ?? null,
         phase: "sending",
         finishAction: "send",
+        ...(input.detachedSnapshot?.text.trim()
+          ? { previewText: input.detachedSnapshot.text.trim() }
+          : {}),
         error: null,
         errorAction: null,
         canRetryAudio: false,
@@ -1773,6 +1802,7 @@ export class VoiceInputSession {
         phase: "error",
         finishAction: "send",
         detached: true,
+        ...(input.text.trim() ? { previewText: input.text.trim() } : {}),
         error: input.reason,
         errorAction: "retry",
         canRetryAudio: false,
@@ -1819,6 +1849,16 @@ export class VoiceInputSession {
       onPhaseChange: (phase) => {
         if (job.disposed || job.cancelled) return;
         this.updateJobSnapshot(job, { phase });
+      },
+      onTranscript: (rawTranscript) => {
+        if (job.disposed || job.cancelled) return;
+        const previewText = resolveVoiceJobPreviewText({
+          draftText: job.detachedSnapshot?.text ?? job.draftTextAtStop,
+          transcript: rawTranscript,
+        });
+        if (previewText !== null) {
+          this.updateJobSnapshot(job, { previewText });
+        }
       },
     });
     job.pipeline = pipeline;
@@ -2245,6 +2285,7 @@ export class VoiceInputSession {
 
     this.updateJobSnapshot(job, {
       phase: "sending",
+      ...(finalText.trim() ? { previewText: finalText.trim() } : {}),
       error: null,
       errorCode: undefined,
       errorAction: null,

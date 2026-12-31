@@ -740,6 +740,7 @@ describe("VoiceInputController", () => {
     expect(harness.deleted).toEqual([]);
 
     const phases1: string[] = [];
+    const rawTranscripts1: string[] = [];
     const pipeline1 = runVoiceTranscriptionPipeline({
       uri: captured1!.uri,
       transcription: captured1!.transcription,
@@ -748,6 +749,7 @@ describe("VoiceInputController", () => {
       capturedDraft: captured1!.capturedDraft,
       postProcess: () => c1.promise,
       onPhaseChange: (phase) => phases1.push(phase),
+      onTranscript: (text) => rawTranscripts1.push(text),
     });
 
     // Immediately start and detach a second recording while pipeline 1 is still transcribing.
@@ -780,6 +782,7 @@ describe("VoiceInputController", () => {
     t1.resolve("first prompt");
     await Promise.resolve();
     await Promise.resolve();
+    expect(rawTranscripts1).toEqual(["first prompt"]);
     expect(phases1).toEqual(["post-processing"]);
     pipeline1.skipPostProcessing();
     expect(await pipeline1.promise).toEqual({

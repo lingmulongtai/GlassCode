@@ -20,6 +20,9 @@ export interface ActivePreSendMachineUpdate {
   readonly environmentId: EnvironmentId;
   readonly machineLabel: string;
   readonly stage: PreSendMachineUpdateStage;
+  readonly previewText: string;
+  readonly attachmentCount: number;
+  readonly imagePreviewUris: ReadonlyArray<string>;
 }
 
 export const activePreSendMachineUpdatesAtom = Atom.make<
@@ -78,6 +81,7 @@ export interface StartPreSendMachineUpdateInput {
 export interface PreSendMachineUpdateDeps {
   readonly executeUpdate: (input: {
     readonly plan: MachineUpdatePlan;
+    readonly signal?: AbortSignal;
     readonly onStageChange?: (stage: PreSendMachineUpdateStage) => void;
   }) => Promise<PreSendUpdateRunOutcome>;
   readonly readDraftSnapshot: (draftKey: string) => ComposerDraft;
@@ -97,6 +101,7 @@ export interface PreSendMachineUpdateDeps {
 
 const activeJobTokens = new Map<string, object>();
 const activeJobPromises = new Map<string, Promise<void>>();
+const activeJobAbortControllers = new Map<string, AbortController>();
 
 type BackgroundDraftDispatchedListener = (target: {
   readonly environmentId: EnvironmentId;
@@ -221,10 +226,24 @@ function releaseActiveJob(scopeKey: string, token: object): void {
   if (activeJobTokens.get(scopeKey) !== token) return;
   activeJobTokens.delete(scopeKey);
   activeJobPromises.delete(scopeKey);
+  activeJobAbortControllers.delete(scopeKey);
   const current = appAtomRegistry.get(activePreSendMachineUpdatesAtom);
   if (!(scopeKey in current)) return;
   const { [scopeKey]: _removed, ...rest } = current;
   appAtomRegistry.set(activePreSendMachineUpdatesAtom, rest);
+}
+
+/**
+ * Cancels waiting to auto-send after a pre-send update, unlocking the composer while leaving the
+ * user's draft intact.
+ */
+export function cancelPreSendMachineUpdate(scopeKey: string): boolean {
+  const token = activeJobTokens.get(scopeKey);
+  if (!token) return false;
+  const controller = activeJobAbortControllers.get(scopeKey);
+  releaseActiveJob(scopeKey, token);
+  controller?.abort();
+  return true;
 }
 
 async function dispatchPreSendBackgroundTarget(
@@ -265,14 +284,23 @@ export function startPreSendMachineUpdate(
 
   const resolve = input.resolve ?? m;
   const token = {};
+  const abortController = new AbortController();
   const capturedFingerprint = createPreSendDraftFingerprint(input.capturedDraft);
+  const imagePreviewUris = input.capturedDraft.attachments
+    .filter((attachment) => attachment.type === "image" && Boolean(attachment.previewUri))
+    .slice(0, 3)
+    .map((attachment) => attachment.previewUri);
 
   activeJobTokens.set(input.scopeKey, token);
+  activeJobAbortControllers.set(input.scopeKey, abortController);
   setActiveJobRecord(input.scopeKey, {
     scopeKey: input.scopeKey,
     environmentId: input.plan.environmentId,
     machineLabel: input.machineLabel,
     stage: "updating",
+    previewText: input.capturedDraft.text.trim(),
+    attachmentCount: input.capturedDraft.attachments.length,
+    imagePreviewUris,
   });
 
   let resolveCaller!: (result: StartPreSendMachineUpdateResult) => void;
@@ -301,11 +329,18 @@ export function startPreSendMachineUpdate(
       const settled = await settlePromise(() =>
         deps.executeUpdate({
           plan: input.plan,
+          signal: abortController.signal,
           onStageChange: (stage) => {
             updateActiveJobStage(input.scopeKey, token, stage);
           },
         }),
       );
+
+      if (abortController.signal.aborted) {
+        releaseActiveJob(input.scopeKey, token);
+        settleCaller({ kind: "failed" });
+        return;
+      }
 
       if (AsyncResult.isFailure(settled)) {
         releaseActiveJob(input.scopeKey, token);
@@ -400,8 +435,12 @@ export function waitForPreSendMachineUpdateForTesting(scopeKey: string): Promise
 }
 
 export function resetPreSendMachineUpdatesForTesting(): void {
+  for (const controller of activeJobAbortControllers.values()) {
+    controller.abort();
+  }
   activeJobTokens.clear();
   activeJobPromises.clear();
+  activeJobAbortControllers.clear();
   backgroundDraftDispatchedListeners.clear();
   appAtomRegistry.set(activePreSendMachineUpdatesAtom, {});
 }

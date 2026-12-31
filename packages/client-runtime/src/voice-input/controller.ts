@@ -445,6 +445,7 @@ export function runVoiceTranscriptionPipeline(input: {
   readonly postProcess?: VoiceInputControllerDependencies["postProcess"];
   readonly onPostProcessingError?: VoiceInputControllerDependencies["onPostProcessingError"];
   readonly onPhaseChange?: (phase: VoiceTranscriptionPipelinePhase) => void;
+  readonly onTranscript?: (transcript: string) => void;
   readonly retryFailedRecording?: boolean;
   readonly resolve?: M;
 }): VoiceTranscriptionPipelineHandle {
@@ -541,6 +542,10 @@ export function runVoiceTranscriptionPipeline(input: {
 
       if (cancelled || signal.aborted) {
         return { ok: false, cancelled: true, error: "", errorAction: null, canRetryAudio: false };
+      }
+
+      if (transcript.trim().length > 0) {
+        input.onTranscript?.(transcript);
       }
 
       const cleanupController = new AbortController();

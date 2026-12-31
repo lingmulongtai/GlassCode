@@ -7,6 +7,7 @@ import type { PreSendUpdateRunOutcome } from "../features/threads/environmentUpd
 import { appAtomRegistry } from "./atom-registry";
 import {
   activePreSendMachineUpdatesAtom,
+  cancelPreSendMachineUpdate,
   createPreSendDraftFingerprint,
   getActivePreSendMachineUpdate,
   hasActivePreSendMachineUpdate,
@@ -219,6 +220,9 @@ describe("startPreSendMachineUpdate", () => {
       environmentId: ENV_OMBP,
       machineLabel: "OMBP",
       stage: "updating",
+      previewText: "Run the deploy check",
+      attachmentCount: 0,
+      imagePreviewUris: [],
     });
     expect(hasActivePreSendMachineUpdate(scopeKey)).toBe(true);
     expect(hasActivePreSendMachineUpdateForEnvironment(ENV_OMBP)).toBe(true);
@@ -774,5 +778,59 @@ describe("startPreSendMachineUpdate", () => {
       "Message was not sent because the draft changed during the update.",
     );
     expect(getActivePreSendMachineUpdate(scopeKey)).toBeNull();
+  });
+
+  it("exposes captured draft preview metadata and supports cancelling wait-and-send without alerting", async () => {
+    const scopeKey = `${ENV_OMBP}:${THREAD_1}`;
+    const draft = makeDraft({ text: "  もっとリアルに  " });
+    const controller = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+    const update = createDeferredUpdate();
+    const sendThreadDraft = vi.fn();
+    const showAlert = vi.fn();
+
+    const callerPromise = startPreSendMachineUpdate(
+      {
+        scopeKey,
+        draftKey: scopeKey,
+        plan: makePlan(),
+        machineLabel: "OMBP",
+        capturedDraft: draft,
+        mountedSignal: controller.signal,
+        target: {
+          kind: "thread",
+          environmentId: ENV_OMBP,
+          threadId: THREAD_1,
+          threadTitle: "Thread",
+        },
+      },
+      {
+        executeUpdate: (input) => {
+          capturedSignal = input.signal;
+          return update.executeUpdate(input);
+        },
+        readDraftSnapshot: () => draft,
+        sendThreadDraft,
+        showAlert,
+      },
+    );
+
+    expect(getActivePreSendMachineUpdate(scopeKey)).toMatchObject({
+      scopeKey,
+      machineLabel: "OMBP",
+      stage: "updating",
+      previewText: "もっとリアルに",
+      attachmentCount: 0,
+      imagePreviewUris: [],
+    });
+
+    expect(cancelPreSendMachineUpdate(scopeKey)).toBe(true);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(getActivePreSendMachineUpdate(scopeKey)).toBeNull();
+
+    update.resolve({ kind: "aborted" });
+    await expect(callerPromise).resolves.toEqual({ kind: "failed" });
+    expect(sendThreadDraft).not.toHaveBeenCalled();
+    expect(showAlert).not.toHaveBeenCalled();
   });
 });

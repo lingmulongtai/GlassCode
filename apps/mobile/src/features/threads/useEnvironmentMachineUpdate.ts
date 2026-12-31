@@ -143,12 +143,14 @@ export function executePreSendMachineUpdate(input: {
   });
 }
 
+export { cancelPreSendMachineUpdate } from "../../state/pre-send-machine-update";
+
 export function startMobilePreSendMachineUpdate(
   input: StartPreSendMachineUpdateInput,
 ): Promise<StartPreSendMachineUpdateResult> {
   return startPreSendMachineUpdate(input, {
-    executeUpdate: ({ plan, onStageChange }) =>
-      executePreSendMachineUpdate({ plan, onStageChange }),
+    executeUpdate: ({ plan, signal, onStageChange }) =>
+      executePreSendMachineUpdate({ plan, signal, onStageChange }),
     readDraftSnapshot: getComposerDraftSnapshot,
     sendThreadDraft: sendThreadComposerDraft,
     showAlert: Dialog.alert,
