@@ -1235,6 +1235,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
           keyboardInset: keyboardVisible ? keyboardHeight : Math.max(insets.bottom, 12),
           gap: ANCHOR_GAP,
           margin: SCREEN_MARGIN,
+          topMargin: Math.max(SCREEN_MARGIN, insets.top + 8),
           minHeight: Math.round(160 * scale),
         });
   const origin =

@@ -68,6 +68,17 @@ describe("deriveMenuVerticalPlacement", () => {
       input: { anchorY: 400, anchorHeight: 40, overlayHeight: 800, keyboardInset: 300 },
       expected: { maxHeight: 382, bottom: 406 },
     },
+    {
+      name: "respects topMargin when opening up above keyboard",
+      input: {
+        anchorY: 500,
+        anchorHeight: 36,
+        overlayHeight: 874,
+        keyboardInset: 336,
+        topMargin: 67,
+      },
+      expected: { maxHeight: 427, bottom: 380 },
+    },
   ])("$name", ({ input, expected }) => {
     expect(deriveMenuVerticalPlacement({ ...base, ...input })).toEqual(expected);
   });
