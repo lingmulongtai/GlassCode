@@ -44,7 +44,7 @@ export function LiquidGlassAppearanceSection() {
   const renderTier = isIos
     ? gt`iOS Liquid Glass`
     : capabilities.supportsRefraction
-      ? gt`QuartzCore AGSL (API ${{ api: capabilities.apiLevel }})`
+      ? gt`QuartzCore (API ${{ api: capabilities.apiLevel }})`
       : capabilities.supportsBlur
         ? gt`Backdrop Blur (API ${{ api: capabilities.apiLevel }})`
         : gt`Tinted Fallback`;

@@ -163,19 +163,19 @@ export function Button(props: ButtonProps) {
       ? "rgba(0, 0, 0, 0)"
       : disabled
         ? isDark
-          ? "rgba(255, 255, 255, 0.22)"
-          : "rgba(15, 23, 42, 0.14)"
+          ? "rgba(255, 255, 255, 0.10)"
+          : "rgba(15, 23, 42, 0.10)"
         : tone === "primary"
-          ? "rgba(255, 255, 255, 0.44)"
+          ? "rgba(255, 255, 255, 0.36)"
           : tone === "contrast"
             ? isDark
-              ? "rgba(255, 255, 255, 0.44)"
-              : "rgba(255, 255, 255, 0.34)"
-            : tone === "danger"
               ? "rgba(255, 255, 255, 0.36)"
+              : "rgba(255, 255, 255, 0.28)"
+            : tone === "danger"
+              ? "rgba(255, 255, 255, 0.30)"
               : isDark
-                ? "rgba(255, 255, 255, 0.32)"
-                : "rgba(17, 17, 20, 0.16)";
+                ? "rgba(255, 255, 255, 0.14)"
+                : "rgba(17, 17, 20, 0.12)";
 
   const contentColor =
     tone === "contrast"

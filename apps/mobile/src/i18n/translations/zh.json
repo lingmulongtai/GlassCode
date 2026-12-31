@@ -7563,7 +7563,7 @@
   "3b27a6a490c52fa4": "Apply",
   "559c37afefc148be": [["preset"], " effort color preset"],
   "b1559a713946fe18": "iOS Liquid Glass",
-  "df700a83e5712c0c": ["QuartzCore AGSL (API ", ["api"], ")"],
+  "38316e59a2bd3100": ["QuartzCore (API ", ["api"], ")"],
   "cc43846b066810ce": ["Backdrop Blur (API ", ["api"], ")"],
   "880d86904de4317d": "Tinted Fallback",
   "7652eb55530bcfd1": "GlassCode uses Apple native Liquid Glass materials with concentric display-corner headers.",

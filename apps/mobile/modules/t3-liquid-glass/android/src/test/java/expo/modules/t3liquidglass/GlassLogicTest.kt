@@ -2716,11 +2716,11 @@ class GlassLogicTest {
   @Test
   fun quartzCoreRecipesMatchAppleSmallLargeClearAndLiftedOptics() {
     val smallDark = quartzCoreRegular(sideDp = 44f, dark = true, density = 3f)
-    assertEquals(0f, smallDark.preBlurDp, 0.0001f)
-    assertEquals(8f, smallDark.fillBlurDp, 0.0001f)
+    assertEquals(1.8f, smallDark.preBlurDp, 0.0001f)
+    assertEquals(6.5f, smallDark.fillBlurDp, 0.0001f)
     assertEquals(0.9f, smallDark.fillDarken, 0.0001f)
     assertEquals(0f, smallDark.fillLighten, 0.0001f)
-    assertEquals(0.60f, smallDark.maxLuma, 0.0001f)
+    assertEquals(0.46f, smallDark.maxLuma, 0.0001f)
     assertEquals(0f, smallDark.bleedOpacity, 0.0001f)
     assertEquals(-0.30f, smallDark.rimBias, 0.0001f)
 
@@ -2729,26 +2729,33 @@ class GlassLogicTest {
     assertEquals(0.35f, largeDark.maxLuma, 0.0001f)
     assertEquals(0.80f, largeDark.bleedOpacity, 0.0001f)
     assertEquals(0.5f, largeDark.ovalization, 0.0001f)
-    assertTrue(largeDark.fillDiskRadiusDp() > 7f)
+    assertTrue(largeDark.fillDiskRadiusDp() > 5.5f)
 
     val smallLight = quartzCoreRegular(sideDp = 56f, dark = false, density = 3f)
-    assertEquals(0f, smallLight.preBlurDp, 0.0001f)
+    assertEquals(1.8f, smallLight.preBlurDp, 0.0001f)
     assertEquals(0f, smallLight.fillDarken, 0.0001f)
     assertEquals(0.9f, smallLight.fillLighten, 0.0001f)
     assertEquals(0.20f, smallLight.faceVeil, 0.0001f)
     assertEquals(0.94f, smallLight.maxLuma, 0.0001f)
 
-    val clear = quartzCoreClear(sideDp = 56f, density = 3f)
-    assertEquals(0.75f, clear.preBlurDp, 0.0001f)
-    assertEquals(0f, clear.fillNormal, 0.0001f)
-    assertEquals(1f, clear.maxLuma, 0.0001f)
-    assertEquals(1.2667f, clear.highlightGain, 0.0001f)
-    assertEquals(0.20f, clear.highlightLift, 0.0001f)
+    val clearDark = quartzCoreClear(sideDp = 56f, density = 3f, dark = true)
+    assertEquals(0.75f, clearDark.preBlurDp, 0.0001f)
+    assertEquals(0f, clearDark.fillNormal, 0.0001f)
+    assertEquals(0.54f, clearDark.maxLuma, 0.0001f)
+    assertEquals(0.02f, clearDark.faceBlack, 0.0001f)
+    assertEquals(1.2667f, clearDark.highlightGain, 0.0001f)
+    assertEquals(0.20f, clearDark.highlightLift, 0.0001f)
+
+    val clearLargeDark = quartzCoreClear(sideDp = 240f, density = 3f, dark = true)
+    assertEquals(0.42f, clearLargeDark.maxLuma, 0.0001f)
+
+    val clearLight = quartzCoreClear(sideDp = 56f, density = 3f, dark = false)
+    assertEquals(0.95f, clearLight.maxLuma, 0.0001f)
 
     val mid = resolveQuartzCoreRecipe(sideDp = 56f, dark = true, density = 3f, clarity = 0.5f)
-    assertEquals(0.375f, mid.preBlurDp, 0.0001f)
+    assertEquals(1.275f, mid.preBlurDp, 0.0001f)
     assertEquals(0.25f, mid.fillNormal, 0.0001f)
-    assertEquals(0.80f, mid.maxLuma, 0.0001f)
+    assertEquals(0.50f, mid.maxLuma, 0.0001f)
 
     val liftedLens = quartzCoreLifted(sideDp = 52f, mode = QuartzCoreGlassMode.LIFTED_LENS, dark = true, density = 3f)
     assertEquals(0f, liftedLens.preBlurDp, 0.0001f)

@@ -429,16 +429,16 @@ class GlassLens {
           return clamp(float3(s.rgb) / a, float3(0.0), float3(1.0));
       }
 
-      // 16-tap Gaussian-weighted Golden-Angle Vogel Disk for smooth unbent fillBlur.
+      // 24-tap Gaussian-weighted Golden-Angle Vogel Disk for smooth unbent fillBlur without stippling.
       float3 sampleFillDisk(float2 centerPx, float radiusPx) {
           if (radiusPx <= 0.4) return samplePage(centerPx);
           float3 acc = float3(0.0);
           float wSum = 0.0;
-          for (int i = 0; i < 16; i++) {
+          for (int i = 0; i < 24; i++) {
               float fi = float(i) + 0.5;
-              float r = sqrt(fi / 16.0);
+              float r = sqrt(fi / 24.0);
               float theta = fi * 2.39996323;
-              float w = exp(-2.0 * r * r);
+              float w = exp(-2.2 * r * r);
               float2 ofs = float2(cos(theta), sin(theta)) * (r * radiusPx);
               acc += samplePage(centerPx + ofs) * w;
               wSum += w;

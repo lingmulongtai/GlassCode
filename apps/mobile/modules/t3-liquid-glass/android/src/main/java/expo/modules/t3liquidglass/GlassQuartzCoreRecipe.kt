@@ -108,9 +108,10 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
     outerAmount = max(16f, side * 0.25f),
     outerHeight = max(16f, side * 0.20f),
     outerOpacity = 0.6f,
-    // Small regular glass (<= 64dp) stays 100% sharp (0dp pre-blur); large cards ramp to ~3.2dp.
-    preBlurDp = 3.2f * large,
-    fillBlurDp = 8f,
+    // Subtle hardware Gaussian pre-blur (1.8dp small -> 3.2dp large) satisfies Nyquist sampling
+    // for the 24-tap fillBlur Vogel disk over fine 2px text without softening outer bevel edges.
+    preBlurDp = lerpF(1.8f, 3.2f, large),
+    fillBlurDp = 6.5f,
     fillDarken = if (dark) 0.9f else 0f,
     fillLighten = if (dark) 0f else 0.9f,
     fillNormal = 0.5f,
@@ -118,7 +119,7 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
     faceBlack = if (dark) 0.125f else 0.40f,
     faceSaturation = if (dark) 1.3f else 1.2f,
     faceVeil = if (dark) 0f else 0.20f,
-    maxLuma = if (dark) max(0.35f, 0.60f * (1f - large)) else 0.94f,
+    maxLuma = if (dark) lerpF(0.46f, 0.35f, large) else 0.94f,
     bleed = 0.35f * side,
     bleedBlurDp = if (large > 0f) min(0.35f * side, 160f) else 0f,
     bleedOpacity = (if (dark) 0.8f else 0.5f) * large,
@@ -146,8 +147,9 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
   )
 }
 
-fun quartzCoreClear(sideDp: Float, density: Float): QuartzCoreRecipe {
+fun quartzCoreClear(sideDp: Float, density: Float, dark: Boolean = false): QuartzCoreRecipe {
   val side = sideDp.coerceAtLeast(1f)
+  val large = clamp01((side - 64f) / 96f)
   val (rimH, rimOff, rimBias) = rimParams(density)
   return QuartzCoreRecipe(
     innerAmount = -min(0.65f * side, 60f),
@@ -160,11 +162,13 @@ fun quartzCoreClear(sideDp: Float, density: Float): QuartzCoreRecipe {
     fillDarken = 0f,
     fillLighten = 0f,
     fillNormal = 0f,
-    faceWhite = 1.08f,
-    faceBlack = 0.125f,
-    faceSaturation = 1.06f,
+    // Dark-mode Clear preserves razor-crisp crystal refraction while compressing blinding bright
+    // photo highlights so white labels and icons stay readable without adding frost blur.
+    faceWhite = if (dark) 0.92f else 1.05f,
+    faceBlack = if (dark) 0.02f else 0.10f,
+    faceSaturation = if (dark) 1.12f else 1.06f,
     faceVeil = 0f,
-    maxLuma = 1f,
+    maxLuma = if (dark) lerpF(0.54f, 0.42f, large) else 0.95f,
     bleed = 0f,
     bleedBlurDp = 0f,
     bleedOpacity = 0f,
@@ -300,15 +304,15 @@ fun resolveQuartzCoreRecipe(
   clarity: Float,
   mode: QuartzCoreGlassMode = QuartzCoreGlassMode.REGULAR,
 ): QuartzCoreRecipe = when (mode) {
-  QuartzCoreGlassMode.CLEAR -> quartzCoreClear(sideDp, density)
+  QuartzCoreGlassMode.CLEAR -> quartzCoreClear(sideDp, density, dark)
   QuartzCoreGlassMode.REGULAR -> {
     val c = clamp01(clarity)
     when {
       c <= 0.001f -> quartzCoreRegular(sideDp, dark, density)
-      c >= 0.999f -> quartzCoreClear(sideDp, density)
+      c >= 0.999f -> quartzCoreClear(sideDp, density, dark)
       else -> mixQuartzCoreRecipes(
         quartzCoreRegular(sideDp, dark, density),
-        quartzCoreClear(sideDp, density),
+        quartzCoreClear(sideDp, density, dark),
         c,
       )
     }

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -569,6 +570,33 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           elevation = if (dark) 6.dp else 8.dp,
           isMoving = isBarSliding,
         ) {}
+        val restingPillAlpha = (1f - lensStrength).coerceIn(0f, 1f)
+        if (restingPillAlpha > 0.005f) {
+          Box(
+            Modifier
+              .align(AbsoluteAlignment.TopLeft)
+              .liquidLensLayout {
+                computeLiquidLensFrame(
+                  centerX = pillSpan.center,
+                  centerY = resolvedHeightPx * 0.5f,
+                  baseWidth = pillSpan.width.coerceAtLeast(1f),
+                  baseHeight = pillBaseHeightPx,
+                  lift = 0f,
+                  liftWidthAdd = 0f,
+                  liftHeightAdd = 0f,
+                  stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+                )
+              }
+              .background(
+                if (dark) {
+                  Color.White.copy(alpha = 0.12f * restingPillAlpha)
+                } else {
+                  Color.Black.copy(alpha = 0.075f * restingPillAlpha)
+                },
+                CircleShape,
+              ),
+          )
+        }
         Row(Modifier.fillMaxSize().padding(horizontal = rowPadH, vertical = 4.dp)) {
           val highlightedIndex = resolveGlassTabHighlightIndex(logical, tabs.size)
           tabs.forEachIndexed { index, tab ->
@@ -628,39 +656,40 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         }
       }
 
-      ComposeGlassSurface(
-        tuningGroup = GlassSurfaceGroup.NAVIGATION,
-        localBackdrop = if (lensActive) lensBackdrop else null,
-        nativeChannel = if (lensActive) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
-        compositeNativeBehindLocal = false,
-        dark = dark,
-        glassMode = QuartzCoreGlassMode.LIFTED_LENS,
-        shape = CircleShape,
-        tint = Color.Transparent,
-        // Borderless recessed pill at rest; crystal-clear QuartzCore lifted lens while pressed/dragged.
-        fallback = if (dark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.075f),
-        rim = Color.Transparent,
-        blurRadius = 0.1.dp,
-        refraction = 0.65f,
-        bendReachScale = 1.35f,
-        elevation = visualLift.dp * if (dark) 4 else 7,
-        lensStrength = lensStrength,
-        isMoving = pillMoving || isBarSliding,
-        modifier = Modifier
-          .align(AbsoluteAlignment.TopLeft)
-          .liquidLensLayout {
-            computeLiquidLensFrame(
-              centerX = pillSpan.center,
-              centerY = resolvedHeightPx * 0.5f,
-              baseWidth = pillSpan.width.coerceAtLeast(1f),
-              baseHeight = pillBaseHeightPx,
-              lift = visualLift,
-              liftWidthAdd = liftWidthAddPx,
-              liftHeightAdd = liftHeightAddPx,
-              stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
-            )
-          },
-      ) {}
+      if (lensActive) {
+        ComposeGlassSurface(
+          tuningGroup = GlassSurfaceGroup.NAVIGATION,
+          localBackdrop = lensBackdrop,
+          nativeChannel = GlassBackdropChannel.CONTENT,
+          compositeNativeBehindLocal = false,
+          dark = dark,
+          glassMode = QuartzCoreGlassMode.LIFTED_LENS,
+          shape = CircleShape,
+          tint = Color.Transparent,
+          fallback = Color.Transparent,
+          rim = Color.Transparent,
+          blurRadius = 0.1.dp,
+          refraction = 0.65f,
+          bendReachScale = 1.35f,
+          elevation = visualLift.dp * if (dark) 4 else 7,
+          lensStrength = lensStrength,
+          isMoving = pillMoving || isBarSliding,
+          modifier = Modifier
+            .align(AbsoluteAlignment.TopLeft)
+            .liquidLensLayout {
+              computeLiquidLensFrame(
+                centerX = pillSpan.center,
+                centerY = resolvedHeightPx * 0.5f,
+                baseWidth = pillSpan.width.coerceAtLeast(1f),
+                baseHeight = pillBaseHeightPx,
+                lift = visualLift,
+                liftWidthAdd = liftWidthAddPx,
+                liftHeightAdd = liftHeightAddPx,
+                stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+              )
+            },
+        ) {}
+      }
     }
   }
 
@@ -1052,58 +1081,89 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
               }
             },
           ) {
-            Column(Modifier.composeGlassBackdropSource(railIndicatorBackdrop, active = railLensActive)) {
-              tabs.forEachIndexed { index, tab ->
-                RailItem(
-                  tab = tab,
-                  fraction = fraction,
-                  highlighted = index == highlightedIndex,
-                  selectedColor = selectedColor,
-                  unselectedColor = unselectedColor,
-                  onMeasuredSpan = { span ->
-                    if (index < railItemSpans.size && railItemSpans[index] != span) {
-                      railItemSpans[index] = span
+            Box(Modifier.composeGlassBackdropSource(railIndicatorBackdrop, active = railLensActive)) {
+              val restingRailAlpha = (1f - lensStrength).coerceIn(0f, 1f)
+              if (restingRailAlpha > 0.005f) {
+                Box(
+                  Modifier
+                    .align(AbsoluteAlignment.TopLeft)
+                    .liquidLensLayout {
+                      computeLiquidLensFrame(
+                        centerX = railInsetPx + pillWidthPx * 0.5f,
+                        centerY = verticalSpan.center,
+                        baseWidth = pillWidthPx,
+                        baseHeight = verticalSpan.width.coerceAtLeast(1f),
+                        lift = 0f,
+                        liftWidthAdd = 0f,
+                        liftHeightAdd = 0f,
+                        stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+                      )
                     }
-                  },
-                ) {
-                  expanded = false
-                  releasedTab = index
-                  onTabSelected(mapOf("tab" to tab))
+                    .background(
+                      if (dark) {
+                        Color.White.copy(alpha = 0.12f * restingRailAlpha)
+                      } else {
+                        Color.Black.copy(alpha = 0.075f * restingRailAlpha)
+                      },
+                      CircleShape,
+                    ),
+                )
+              }
+              Column {
+                tabs.forEachIndexed { index, tab ->
+                  RailItem(
+                    tab = tab,
+                    fraction = fraction,
+                    highlighted = index == highlightedIndex,
+                    selectedColor = selectedColor,
+                    unselectedColor = unselectedColor,
+                    onMeasuredSpan = { span ->
+                      if (index < railItemSpans.size && railItemSpans[index] != span) {
+                        railItemSpans[index] = span
+                      }
+                    },
+                  ) {
+                    expanded = false
+                    releasedTab = index
+                    onTabSelected(mapOf("tab" to tab))
+                  }
                 }
               }
             }
-            ComposeGlassSurface(
-              tuningGroup = GlassSurfaceGroup.NAVIGATION,
-              localBackdrop = if (railLensActive) railIndicatorBackdrop else null,
-              nativeChannel = if (railLensActive) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
-              compositeNativeBehindLocal = false,
-              dark = dark,
-              glassMode = QuartzCoreGlassMode.LIFTED_LENS,
-              shape = CircleShape,
-              tint = Color.Transparent,
-              fallback = if (dark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.075f),
-              rim = Color.Transparent,
-              blurRadius = 0.1.dp,
-              refraction = 0.62f,
-              bendReachScale = 1.35f,
-              elevation = visualLift.dp * if (dark) 4 else 6,
-              lensStrength = lensStrength,
-              isMoving = railPillMoving || railMoving,
-              modifier = Modifier
-                .align(AbsoluteAlignment.TopLeft)
-                .liquidLensLayout {
-                  computeLiquidLensFrame(
-                    centerX = railInsetPx + pillWidthPx * 0.5f,
-                    centerY = verticalSpan.center,
-                    baseWidth = pillWidthPx,
-                    baseHeight = verticalSpan.width.coerceAtLeast(1f),
-                    lift = visualLift,
-                    liftWidthAdd = with(density) { 10.dp.toPx() },
-                    liftHeightAdd = with(density) { 14.dp.toPx() },
-                    stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
-                  )
-                },
-            ) {}
+            if (railLensActive) {
+              ComposeGlassSurface(
+                tuningGroup = GlassSurfaceGroup.NAVIGATION,
+                localBackdrop = railIndicatorBackdrop,
+                nativeChannel = GlassBackdropChannel.CONTENT,
+                compositeNativeBehindLocal = false,
+                dark = dark,
+                glassMode = QuartzCoreGlassMode.LIFTED_LENS,
+                shape = CircleShape,
+                tint = Color.Transparent,
+                fallback = Color.Transparent,
+                rim = Color.Transparent,
+                blurRadius = 0.1.dp,
+                refraction = 0.62f,
+                bendReachScale = 1.35f,
+                elevation = visualLift.dp * if (dark) 4 else 6,
+                lensStrength = lensStrength,
+                isMoving = railPillMoving || railMoving,
+                modifier = Modifier
+                  .align(AbsoluteAlignment.TopLeft)
+                  .liquidLensLayout {
+                    computeLiquidLensFrame(
+                      centerX = railInsetPx + pillWidthPx * 0.5f,
+                      centerY = verticalSpan.center,
+                      baseWidth = pillWidthPx,
+                      baseHeight = verticalSpan.width.coerceAtLeast(1f),
+                      lift = visualLift,
+                      liftWidthAdd = with(density) { 10.dp.toPx() },
+                      liftHeightAdd = with(density) { 14.dp.toPx() },
+                      stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+                    )
+                  },
+              ) {}
+            }
           }
           Spacer(Modifier.weight(1f))
         }

@@ -133,6 +133,7 @@ export function AndroidHeaderIconButton(props: {
           forceNested={false}
           cornerRadius={buttonDiameter / 2}
           tintColor={props.selected ? themeColorWithAlpha(selectedAction, 0.92) : null}
+          shadeColor={props.selected ? undefined : isDark ? "rgba(6, 9, 16, 0.42)" : undefined}
           fallbackColor={
             props.selected
               ? themeColorWithAlpha(selectedAction, 0.9)
@@ -271,6 +272,7 @@ export function AndroidHeaderPillButton(props: {
             forceNested={false}
             cornerRadius={pillHeight / 2}
             tintColor={props.selected ? themeColorWithAlpha(selectedAction, 0.92) : null}
+            shadeColor={props.selected ? undefined : isDark ? "rgba(6, 9, 16, 0.42)" : undefined}
             fallbackColor={
               props.selected
                 ? themeColorWithAlpha(selectedAction, 0.9)
