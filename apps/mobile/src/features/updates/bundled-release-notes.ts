@@ -2,6 +2,12 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.93": [
+    "- **High-Fidelity Android Liquid Glass Optics & Nested Button Fix**: Upgrades Android 13+ AGSL refraction to a bounded convex lens model (`sdRoundedRect` + `circleMap`, corner-weighted 7-band spectral dispersion, optical vibrancy, and 45° Fresnel highlight + inner depth bevel) eliminating header text foldover artifacts, fixes nested Android glass buttons (such as **Submit answers**) freezing transparent when animated from `opacity: 0`, and fades the collapsed iOS question bar while expanded to stop glass ghosting.",
+    "- **Unified Multi-Agent Pill & Tree UI (Compare, Team & Subagents)**: Consolidates Parallel Compare, Team Mode, and in-chat Subagents onto one Liquid Glass `MultiAgentPillCard` that collapses into a 1-row overlapping-avatar progress pill and expands into a curved SVG tree with inline tinted reply bubbles and a 52-column dot-matrix activity bar.",
+    "- **Parallel Compare Per-Model Reasoning Controls & Attachments**: Adds per-model reasoning/effort chips and live sliders in both the Compare popover (clamped below the top safe area when the keyboard is open) and docked Compare strip, and forwards image and file attachments across every Compare lane.",
+    "- **Interactive Four-Season Composer Effects**: Makes Winter, Spring, Summer, and Autumn composer effects react smoothly to passive taps, horizontal swipes, typing pulses, send flurries, and gentle device tilt without blocking inputs or buttons, with smooth vertical fade-out on Summer sunbeams.",
+  ].join("\n"),
   "2.4.92": [
     "- **Fix Heavy Chat Open Freeze & Blank Feed**: Migrates all 4 seasonal composer animations, loading skeleton shimmers, and agent pixel matrices from Reanimated `withRepeat` to React Native's native-driver `Animated`, eliminating Fabric `ShadowTree::commit` contention that froze heavy chats with unresponsive touches.",
     "- **Smoother Chat Rendering & Lower Idle Overhead**: Stabilizes Markdown image/code block renderers, avoids invalidating normal assistant message rows when Study Mode is off, and skips idle 60-second clock and limit work when no Agent Board is active.",
@@ -151,6 +157,12 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.93": [
+    "- **Android Liquid Glass 光学モデルの刷新 & ボタン透明化修正**: Android 13+ の AGSL シェーダーを有界凸レンズ屈折（`sdRoundedRect` + `circleMap`・7バンド分光色収差・彩度補正・45°フレネルハイライト＋内側ベベル）へ刷新してヘッダー下の上下反転・色収差破綻を解消しました。あわせて `Submit answers` などネストされた Android ガラスボタンが透明固定される不具合と、iOS 質問カード展開時の背面バー透けゴーストを修正しました。",
+    "- **マルチエージェント統合ピル＆ツリー UI（Compare / Team / Subagents）**: 並列比較・Team モード・チャット内サブエージェントを共通の Liquid Glass カードへ統合。折りたたみ時は重ねアバター＋ステータスリング＋進捗ブロックの1行ピル、展開時は曲線 SVG ツリー・インライン返信バブル・52列ドットマトリクスバーで一覧できます。",
+    "- **Compare モードのモデル別思考レベル調整 & 画像・ファイル添付対応**: Compare 選択中も各モデルごとに思考レベル（Reasoning / Effort）をポップオーバーおよびドック帯から直接切り替えられ、キーボード展開時のポップオーバー上部はみ出しも解消。画像・ファイル添付も全並列レーンへ確実に送信されるよう修正しました。",
+    "- **4季節コンポーザーエフェクトのインタラクティブ化**: 冬・春・夏・秋のエフェクトがタッチ・横スワイプ・文字入力・送信バースト・端末の傾きに応じて滑らかに反応するよう強化し、操作を妨げず夏の太陽光線上端も自然にフェードするよう仕上げました。",
+  ].join("\n"),
   "2.4.92": [
     "- **重いチャットを開いた際の真っ白・完全フリーズ不具合を修正**: 4季節コンポーザー・読み込みスケルトン・エージェントピクセル表示のループアニメーションを Reanimated `withRepeat` から React Native 標準のネイティブドライバ `Animated` へ移行し、Fabric の `ShadowTree::commit` 競合によるライブロックを解消しました。",
     "- **通常チャットの描画安定化と待機時負荷の削減**: Markdown の画像・コードブロックレンダラを安定化して不要な再マウントを抑え、勉強モード OFF 時のフィード再描画やボード未起動時の60秒タイマー・リミット集計を停止しました。",
