@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.94)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.95)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **QuartzCore-Grade Android Liquid Glass, Live ASCII Backdrop Refraction, Full-Width Physics Seasons & Tablet Device PiP (`v2.4.95`)**: Ports Apple QuartzCore Liquid Glass optics to Android 13+ AGSL with a 24-tap Vogel disk fill blur (eliminating Regular-mode stippling), continuous **Regular / Clear** clarity tuning (`0%`-`100%`), dark-mode Clear whiteout compression, behind-icon resting tab pills with chromatic lifted drag lenses, darker header-button scrims, softer nested rims, and a borderless Liquid Glass **Composer effect** control; streams downscaled live ASCII Animals frames into Android's native `T3GlassWallpaper` `RenderNode` so ASCII backgrounds physically refract across every glass surface without WebView Vulkan crashes; rebuilds all 4 seasonal composer effects for full phone-to-tablet widths (`160`-`1600dp`) with localized horizontal drag physics (roll and stack 3-stage Winter snowmen, part individual Spring wildflowers, splash 1D shallow-water Summer waves with radial caustics and darting minnows with wood planks removed, and rake/flick Autumn maple leaves); and defaults tablet Device previews to floating Picture-in-Picture with a 1-tap **Back to small window** button, unified single overflow menu, and transparent docked pane chrome.
 - **Inline Dashed Pending Turn Bubbles for Queue, Update & Send, Outbox & Voice Waits (`v2.4.94`)**: Renders server-queued follow-up messages directly at the bottom of the mobile chat feed as right-aligned dashed unfilled user bubbles with inline **Send now**, **Edit** (highlighting the active bubble in primary dashed ink), **Remove**, long-press reordering, pause/resume controls, and 3+ collapse toggling; unifies unacknowledged outbox sends, **Update and send** update/reconnect waits (with captured draft/attachment previews and inline cancel), and voice transcription/cleanup/send waits (with live partial/raw transcript previews and inline **Skip** / **Retry** / **Cancel** controls across both threads and new-chat drafts) onto the same dashed bubble design across all 11 locales.
 - **Kyant0-Grade Android Liquid Glass, Unified Multi-Agent Pill & Tree UI, Compare Reasoning/Attachments & Interactive Seasons (`v2.4.93`)**: Upgrades Android 13+ AGSL Liquid Glass optics to a bounded convex refraction model (`sdRoundedRect` + `circleMap`, corner-weighted 7-band spectral dispersion, optical vibrancy, and 45° Fresnel highlight + inner depth bevel) eliminating header foldover artifacts; fixes nested Android glass buttons (such as `Submit answers`) freezing transparent when animated from `opacity: 0` and eliminates iOS expanded `PendingUserInputCard` glass ghosting; unifies Parallel Compare, Team Mode, and in-chat Subagents onto a single Liquid Glass `MultiAgentPillCard` (1-row overlapping-avatar pill + curved SVG tree + inline detail bubbles + 52-column dot-matrix bar); adds per-model reasoning controls, safe-area keyboard popover clamping, and image/file attachment forwarding in Parallel Compare; and makes all 4 seasonal composer effects react smoothly to touches, horizontal swipes, typing, sends, and device tilt without blocking controls.
 - **Chat Open Freeze Fix, Native-Driver Loop Animations & Feed Performance (`v2.4.92`)**: Fixes a Fabric `ShadowTree::commit` livelock that could freeze heavy chats on a blank feed with unresponsive controls whenever looping Reanimated `withRepeat` animations ran alongside `DISABLE_COMMIT_PAUSING_MECHANISM`; migrates all 4 seasonal composer effects, loading skeleton shimmers, and working agent pixel matrices to React Native's native-driver `Animated` (with a CI regression guard banning Reanimated `withRepeat`); stabilizes Markdown image/code renderers and skips idle Agent Board / Study Mode feed overhead on standard chats; and stops bare URL link preview extraction before attached CJK prose.
@@ -309,7 +310,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.94.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.95.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

@@ -2,6 +2,12 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.95": [
+    "- **Apple QuartzCore-Grade Android Liquid Glass & Regular / Clear Tuning**: Ports Apple QuartzCore Liquid Glass optics to Android 13+ AGSL with a 24-tap Vogel disk fill blur (eliminating Regular-mode stippling), continuous **Regular / Clear** clarity tuning (`0%`-`100%`) in **Settings -> Appearance -> Liquid Glass**, dark-mode Clear whiteout compression, behind-icon resting tab pills with chromatic lifted drag lenses, darker header-button scrims, softer nested button rims, and a borderless Liquid Glass **Composer effect** control.",
+    "- **Live ASCII Animals Liquid Glass Refraction**: Streams downscaled animated ASCII Animals canvas frames into Android's native `T3GlassWallpaper` `RenderNode` (without placing WebView inside `RenderNode`), restoring real-time optical refraction across thread cards, headers, composers, tab bars, and the circular Compose button in both Regular and Clear modes.",
+    "- **Full-Width Physics-Driven Four-Season Composer Effects**: Rebuilds Winter, Spring, Summer, and Autumn composer effects to scale across full phone and tablet widths (`160`-`1600dp`) with localized horizontal drag physics: roll and stack 3-stage snowmen with coal eyes, carrot noses, twig arms, scarves, and mini top hats in **Winter**; part individual spring-physics wildflowers in **Spring**; splash true 1D shallow-water waves with soft radial caustics and darting minnows (wood planks removed) in **Summer**; and rake mounds or flick fluttering maple leaves in **Autumn**.",
+    "- **Tablet Device Panel PiP Default & Unified Embedded Chrome**: Defaults tablet Device previews to a floating Picture-in-Picture window instead of taking over a full split column, adds a 1-tap **Back to small window** action when docked, unifies duplicate `ellipsis` overflow menus into a single menu button, and matches docked Device pane surfaces seamlessly to adjacent panes.",
+  ].join("\n"),
   "2.4.94": [
     "- **Inline Dashed Queued Message Bubbles**: Displays queued follow-up turns directly at the end of the mobile chat feed in a right-aligned, unfilled dashed outline with inline **Send now**, **Edit** (highlighting the active bubble while editing in the composer), and **Remove** controls, plus long-press reordering, paused-queue resume, and collapse toggling when more than 3 turns are queued.",
     "- **Unified Dashed Style for Outbox & Update-and-Send Waits**: Styles unacknowledged outbox messages (offline or uploading attachments) and in-flight **Update and send** drafts (showing captured text, image thumbnails, live update/reconnect progress, and an inline cancel control across both threads and new-chat drafts) with the same dashed pending bubble until delivered.",
@@ -162,6 +168,12 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.95": [
+    "- **Apple QuartzCore 準拠の Android Liquid Glass 刷新 & Regular / Clear 調整**: Android 13+ AGSL エンジンを Apple QuartzCore 光学モデルへ刷新し、24 タップ Vogel ディスク補間で Regular 時の粒状ゴーストを解消しました。**設定 → 外観 → Liquid Glass** に **Regular / Clear** 切替と連続透明度スライダー（`0%`〜`100%`）を追加し、暗所 Clear の白飛び圧縮、通常時タブピルの背面配置＋ドラッグ時リフトレンズ色収差、ヘッダー戻るボタンの暗所スクリム、枠線なしのコンポーザーエフェクト切替まで磨き上げています。",
+    "- **ASCII Animals 背景のリアルタイム Liquid Glass 屈折に対応**: これまで ASCII Animals 背景を有効にすると無効化されていた Android の Liquid Glass 屈折を、縮小キャンバスフレームを安全にネイティブ `RenderNode` へ転送する方式で実現しました。Regular / Clear のどちらでも、動く ASCII 蝶や背景グリッドがカード・入力欄・下部タブバーの縁でリアルタイムに歪んで屈折します。",
+    "- **全幅対応・物理演算ベースの四季コンポーザーエフェクト刷新**: タブレットの横長入力欄（`160`〜`1600dp`）でも途中で切れず端まで広がる物理シミュレーションへ刷新しました。**冬**は雪をなぞって削りながら雪玉を転がし、重ねて 3 段階の雪だるま（炭の目・にんじん鼻・枝の手・マフラー・ミニシルクハット）を作れます。**春**はなぞった場所の草花だけをバネ物理でかき分けて花びらが舞い、**夏**は後ろの木板を撤去して浅水波・柔らかな水中コースティクス・逃げる小魚へ刷新、**秋**は落ち葉をゆっくりかき集めたり速く弾いて舞い散らせたりでき、放置すると雪や落ち葉が自然に元へ戻ります。",
+    "- **タブレット版 Device パネルの小窓（PiP）標準化と UI 統一**: タブレットで Device プレビューを開いた際の標準表示をフローティング小窓（PiP）に変更し、ドック表示時もワンタップで小窓へ戻せるボタンを追加しました。狭いペインで `⋮` メニューアイコンが二重表示される不具合と、ドック時の不透明な背景色の浮きも解消しています。",
+  ].join("\n"),
   "2.4.94": [
     "- **チャット内インライン点線キューバブル**: 実行中にキューへ積まれた追従メッセージをチャット末尾に右寄せの点線・中抜きバブルで直接表示し、直下に **今すぐ送信**・**編集**（入力欄で編集中はプライマリ色の点線へハイライト）・**削除** ボタンを配置しました。長押しでの並べ替え、一時停止中の再開、4件以上の折りたたみ表示にも対応します。",
     "- **未承認アウトボックス & 更新して送信の点線待機表示**: オフライン待機や添付アップロード中の未承認メッセージ、および **更新して送信** の待機中メッセージ（送信予定の本文・画像サムネイル・更新／再接続ステータススピナー・キャンセル操作付き）を既存スレッド・新規ドラフトの両方で同じ点線バブルへ統一しました。",
