@@ -10,6 +10,8 @@ export interface TamaCompanionConfig {
   readonly autoCheckFirmwareUpdates: boolean;
   readonly skippedFirmwareVersion: string | null;
   readonly targetThreadId: string;
+  /** "auto" = highest-headroom flagship model, "thread" = keep thread default, or "<instanceId>::<model>". */
+  readonly voiceModelSelection: string;
 }
 
 export const DEFAULT_TAMA_COMPANION_CONFIG: TamaCompanionConfig = {
@@ -21,6 +23,7 @@ export const DEFAULT_TAMA_COMPANION_CONFIG: TamaCompanionConfig = {
   autoCheckFirmwareUpdates: true,
   skippedFirmwareVersion: null,
   targetThreadId: "bot",
+  voiceModelSelection: "auto",
 };
 
 const CONFIG_FILENAME = "config.json";
@@ -66,6 +69,10 @@ export async function loadTamaCompanionConfig(): Promise<TamaCompanionConfig> {
         typeof parsed.targetThreadId === "string" && parsed.targetThreadId
           ? parsed.targetThreadId
           : "bot",
+      voiceModelSelection:
+        typeof parsed.voiceModelSelection === "string" && parsed.voiceModelSelection
+          ? parsed.voiceModelSelection
+          : "auto",
     };
   } catch {
     return DEFAULT_TAMA_COMPANION_CONFIG;

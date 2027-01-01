@@ -30,6 +30,7 @@ import {
   setTamaAutoReconnect,
   setTamaEnvironmentScope,
   setTamaKeepAliveInBackground,
+  setTamaVoiceModel,
   setTamaVoiceTarget,
   startTamaScan,
   stopTamaScan,
@@ -506,6 +507,56 @@ export function SettingsTamaCompanionRouteScreen() {
         </SettingsSection>
 
         <SettingsSection
+          title={gt`Voice Model`}
+          footer={gt`Choose which model runs voice prompts from Tama3code. Auto picks a strong model from the provider with the most quota headroom.`}
+        >
+          <View className="divide-y divide-border/40">
+            <EnvironmentChoiceRow
+              label={gt`Auto (Best available)`}
+              subtitle={
+                state.autoBestModel
+                  ? state.autoBestModel.remainingPercent !== null
+                    ? gt`Currently picks ${{ provider: state.autoBestModel.providerLabel }} ${{ model: state.autoBestModel.label }} (${{ percent: state.autoBestModel.remainingPercent }}% left)`
+                    : gt`Currently picks ${{ provider: state.autoBestModel.providerLabel }} ${{ model: state.autoBestModel.label }}`
+                  : gt`Automatically selects the best model with available quota`
+              }
+              selected={state.config.voiceModelSelection === "auto"}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void setTamaVoiceModel("auto");
+              }}
+            />
+            <EnvironmentChoiceRow
+              label={gt`Thread default`}
+              subtitle={gt`Keep the target chat or Bot's existing model`}
+              selected={state.config.voiceModelSelection === "thread"}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void setTamaVoiceModel("thread");
+              }}
+            />
+            {state.modelChoices.map((choice) => {
+              const subtitle =
+                choice.remainingPercent !== null
+                  ? gt`${{ provider: choice.providerLabel }} · ${{ percent: choice.remainingPercent }}% left`
+                  : choice.providerLabel;
+              return (
+                <EnvironmentChoiceRow
+                  key={choice.id}
+                  label={choice.label}
+                  subtitle={subtitle}
+                  selected={state.config.voiceModelSelection === choice.id}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void setTamaVoiceModel(choice.id);
+                  }}
+                />
+              );
+            })}
+          </View>
+        </SettingsSection>
+
+        <SettingsSection
           title={gt`Synced Environment`}
           footer={gt`Choose which T3 Code environment feeds usage limits, chats, and pull requests to Tama3code.`}
         >
@@ -569,7 +620,7 @@ export function SettingsTamaCompanionRouteScreen() {
                   disabled={!isConnected}
                   onPress={() => {
                     void Haptics.selectionAsync();
-                    void syncTamaNow();
+                    void syncTamaNow(true);
                   }}
                 />
               </View>

@@ -46,6 +46,7 @@ import {
   isTamaVisibleMainThread,
   isThreadRunningForTama,
 } from "./tamaBleProtocol";
+import { resolveTamaVoiceModelSelection } from "./tamaModelRouting";
 
 interface ResolvedSpeechRoute {
   readonly environmentId: EnvironmentId;
@@ -858,6 +859,7 @@ export async function handleTamaVoiceSend(params: {
   readonly voiceId: number;
   readonly mode: "steer" | "queue" | "";
   readonly targetThreadHint: string;
+  readonly voiceModelSelection?: string;
   readonly scopedEnvironmentId: EnvironmentId | null;
 }): Promise<void> {
   const pending = lastCompletedSession;
@@ -890,6 +892,14 @@ export async function handleTamaVoiceSend(params: {
     return;
   }
 
+  const providersForEnv =
+    appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom).get(environmentId)
+      ?.serverConfig?.providers ?? [];
+  const { modelSelection } = resolveTamaVoiceModelSelection(
+    params.voiceModelSelection ?? "auto",
+    providersForEnv,
+  );
+
   try {
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -904,6 +914,7 @@ export async function handleTamaVoiceSend(params: {
             text: pending.text,
             attachments: [],
           },
+          ...(modelSelection ? { modelSelection } : {}),
           runtimeMode: resolved?.runtimeMode ?? pending.targetRuntimeMode,
           interactionMode: "default",
           dispatchMode: params.mode || "auto",
