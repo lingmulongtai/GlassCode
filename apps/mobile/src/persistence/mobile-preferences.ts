@@ -238,6 +238,15 @@ export interface StoredGitHubDashboardLayout {
 }
 
 export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues" | "machines";
+
+export interface StoredThreebotGateway {
+  readonly baseUrl: string;
+  readonly label?: string;
+  readonly environmentId?: EnvironmentId;
+  readonly autoRefreshSeconds?: 0 | 30 | 60 | 300;
+  readonly showHiddenBots?: boolean;
+  readonly defaultSection?: "bots" | "needsYou" | "routines";
+}
 export type TailscalePromptMode = "prompt" | "auto" | "off";
 
 export function isTailscalePromptMode(value: unknown): value is TailscalePromptMode {
@@ -404,6 +413,8 @@ export interface Preferences {
   readonly environmentsViewMode?: EnvironmentsViewMode;
   /** Per-environment custom hardware illustration overrides keyed by environment ID. */
   readonly environmentDeviceIcons?: Readonly<Record<string, DeviceHardwareIconId>>;
+  /** Connected Threebot gateway configuration (URL, label, and host T3 environment ID). */
+  readonly threebotGateway?: StoredThreebotGateway | null;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -571,6 +582,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     tailscalePromptMode?: TailscalePromptMode;
     environmentsViewMode?: EnvironmentsViewMode;
     environmentDeviceIcons?: Readonly<Record<string, DeviceHardwareIconId>>;
+    threebotGateway?: StoredThreebotGateway | null;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -1137,6 +1149,47 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const sanitizedIcons = sanitizeEnvironmentDeviceIcons(parsed.environmentDeviceIcons);
   if (sanitizedIcons !== undefined) {
     preferences.environmentDeviceIcons = sanitizedIcons;
+  }
+  if (parsed.threebotGateway === null) {
+    preferences.threebotGateway = null;
+  } else if (
+    typeof parsed.threebotGateway === "object" &&
+    parsed.threebotGateway !== null &&
+    typeof parsed.threebotGateway.baseUrl === "string" &&
+    /^https?:\/\//i.test(parsed.threebotGateway.baseUrl.trim())
+  ) {
+    const rawGateway = parsed.threebotGateway;
+    const baseUrl = rawGateway.baseUrl.trim().replace(/\/+$/, "");
+    const label =
+      typeof rawGateway.label === "string" && rawGateway.label.trim().length > 0
+        ? rawGateway.label.trim()
+        : undefined;
+    const environmentId = isEnvironmentId(rawGateway.environmentId)
+      ? rawGateway.environmentId
+      : undefined;
+    const autoRefreshSeconds =
+      rawGateway.autoRefreshSeconds === 0 ||
+      rawGateway.autoRefreshSeconds === 30 ||
+      rawGateway.autoRefreshSeconds === 60 ||
+      rawGateway.autoRefreshSeconds === 300
+        ? rawGateway.autoRefreshSeconds
+        : undefined;
+    const showHiddenBots =
+      typeof rawGateway.showHiddenBots === "boolean" ? rawGateway.showHiddenBots : undefined;
+    const defaultSection =
+      rawGateway.defaultSection === "bots" ||
+      rawGateway.defaultSection === "needsYou" ||
+      rawGateway.defaultSection === "routines"
+        ? rawGateway.defaultSection
+        : undefined;
+    preferences.threebotGateway = {
+      baseUrl,
+      ...(label !== undefined ? { label } : {}),
+      ...(environmentId !== undefined ? { environmentId } : {}),
+      ...(autoRefreshSeconds !== undefined ? { autoRefreshSeconds } : {}),
+      ...(showHiddenBots !== undefined ? { showHiddenBots } : {}),
+      ...(defaultSection !== undefined ? { defaultSection } : {}),
+    };
   }
   return preferences;
 }

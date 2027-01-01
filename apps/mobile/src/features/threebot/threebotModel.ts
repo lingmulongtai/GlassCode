@@ -1,0 +1,339 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+
+import type { useThreadShells } from "../../state/entities";
+import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
+
+export type ThreadShellLike = ReturnType<typeof useThreadShells>[number];
+import { normalizeThreebotGatewayUrl } from "./threebotClient";
+import type {
+  EnrichedThreebotBot,
+  ThreebotBot,
+  ThreebotDraftContent,
+  ThreebotNeedsYouItem,
+  ThreebotPendingDraft,
+  ThreebotReviewedAction,
+  ThreebotRoutineItem,
+} from "./threebotTypes";
+
+export interface GatewayUrlSuggestion {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly url: string;
+}
+
+/**
+ * Derives candidate Threebot gateway URLs (`:3780`) from already-connected T3 Code environments so
+ * mobile users can pair a host like OAP16 in one tap instead of typing a Tailscale address.
+ */
+export function suggestThreebotGatewayUrls(
+  environments: ReadonlyArray<ConnectedEnvironmentSummary>,
+): readonly GatewayUrlSuggestion[] {
+  const seen = new Set<string>();
+  const suggestions: GatewayUrlSuggestion[] = [];
+
+  for (const environment of environments) {
+    if (environment.isRelayManaged) continue;
+    const rawUrl = environment.displayUrl;
+    if (!rawUrl) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    if (
+      parsed.hostname.endsWith(".t3.codes") ||
+      parsed.hostname === "t3.codes" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1"
+    ) {
+      continue;
+    }
+    const isTailnetHost = parsed.hostname.toLowerCase().endsWith(".ts.net");
+    const candidates = isTailnetHost
+      ? [`https://${parsed.hostname}:8444`, `http://${parsed.hostname}:3780`]
+      : [`${parsed.protocol}//${parsed.hostname}:3780`];
+
+    for (const candidate of candidates) {
+      const normalized = normalizeThreebotGatewayUrl(candidate);
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      suggestions.push({
+        environmentId: environment.environmentId,
+        label:
+          isTailnetHost && candidate.endsWith(":8444")
+            ? `${environment.environmentLabel} (Tailscale)`
+            : environment.environmentLabel,
+        url: normalized,
+      });
+    }
+  }
+
+  return suggestions;
+}
+
+export function resolveBotEnvironmentId(
+  bot: Pick<ThreebotBot, "environmentId" | "activeEnvironmentId">,
+  gatewayEnvironmentId: EnvironmentId | null | undefined,
+  environments: ReadonlyArray<Pick<ConnectedEnvironmentSummary, "environmentId">>,
+): EnvironmentId | null {
+  const raw = bot.activeEnvironmentId ?? bot.environmentId ?? "local";
+  if (raw === "local") {
+    if (gatewayEnvironmentId) return gatewayEnvironmentId;
+    return environments.length === 1 ? environments[0]!.environmentId : null;
+  }
+  const match = environments.find((env) => env.environmentId === raw);
+  if (match) return match.environmentId;
+  return raw.trim().length > 0 ? EnvironmentId.make(raw) : null;
+}
+
+function threadShellPendingCount(shell: ThreadShellLike): number {
+  let count = 0;
+  if (shell.hasPendingApprovals) count += 1;
+  if (shell.hasPendingUserInput) count += 1;
+  if (shell.pendingSubagentRequest) count += 1;
+  return count;
+}
+
+function threadShellIsWorking(shell: ThreadShellLike): boolean {
+  const runStatus = shell.latestRun?.status;
+  const runtimeStatus = shell.runtime?.status;
+  return (
+    shell.remoteWorking === true ||
+    runtimeStatus === "running" ||
+    runStatus === "running" ||
+    runStatus === "starting" ||
+    runStatus === "preparing"
+  );
+}
+
+export function enrichThreebotBots(input: {
+  readonly bots: ReadonlyArray<ThreebotBot>;
+  readonly pendingDrafts: ReadonlyArray<ThreebotPendingDraft>;
+  readonly threadShells: ReadonlyArray<ThreadShellLike>;
+  readonly gatewayEnvironmentId: EnvironmentId | null | undefined;
+  readonly environments: ReadonlyArray<Pick<ConnectedEnvironmentSummary, "environmentId">>;
+  readonly includeHidden?: boolean;
+}): readonly EnrichedThreebotBot[] {
+  const shellByKey = new Map<string, ThreadShellLike>();
+  const shellByThreadId = new Map<string, ThreadShellLike>();
+  for (const shell of input.threadShells) {
+    shellByKey.set(`${shell.environmentId}:${shell.id}`, shell);
+    if (!shellByThreadId.has(shell.id)) {
+      shellByThreadId.set(shell.id, shell);
+    }
+  }
+
+  const draftCountByThread = new Map<string, number>();
+  for (const draft of input.pendingDrafts) {
+    draftCountByThread.set(
+      draft.source.threadId,
+      (draftCountByThread.get(draft.source.threadId) ?? 0) + 1,
+    );
+  }
+
+  return input.bots
+    .filter((bot) => input.includeHidden === true || !bot.hidden)
+    .map((bot): EnrichedThreebotBot => {
+      const resolvedEnvironmentId = resolveBotEnvironmentId(
+        bot,
+        input.gatewayEnvironmentId,
+        input.environments,
+      );
+      const matchedShell =
+        bot.mainThreadId && resolvedEnvironmentId
+          ? (shellByKey.get(`${resolvedEnvironmentId}:${bot.mainThreadId}`) ??
+            shellByThreadId.get(bot.mainThreadId) ??
+            null)
+          : bot.mainThreadId
+            ? (shellByThreadId.get(bot.mainThreadId) ?? null)
+            : null;
+      const effectiveEnvId = matchedShell?.environmentId ?? resolvedEnvironmentId;
+      const resolvedThreadId = bot.mainThreadId ? ThreadId.make(bot.mainThreadId) : null;
+      const resolvedProjectId = bot.projectId ? ProjectId.make(bot.projectId) : null;
+      const pendingDraftCount = bot.mainThreadId
+        ? (draftCountByThread.get(bot.mainThreadId) ?? 0)
+        : 0;
+      const pendingApprovalCount = matchedShell ? threadShellPendingCount(matchedShell) : 0;
+
+      const activity =
+        pendingDraftCount > 0 || pendingApprovalCount > 0
+          ? "needs_you"
+          : matchedShell && threadShellIsWorking(matchedShell)
+            ? "working"
+            : effectiveEnvId && resolvedThreadId
+              ? "idle"
+              : "unlinked";
+
+      return {
+        bot,
+        resolvedEnvironmentId: effectiveEnvId,
+        resolvedProjectId,
+        resolvedThreadId,
+        activity,
+        pendingDraftCount,
+        pendingApprovalCount,
+        latestActivityAt: matchedShell?.updatedAt ?? bot.updatedAt ?? bot.createdAt ?? null,
+        lastTitle: matchedShell?.title ?? null,
+        canOpenChat: Boolean(effectiveEnvId && resolvedThreadId),
+      };
+    });
+}
+
+export interface ThreebotSectionGroup {
+  readonly id: string;
+  readonly kind: "pinned" | "default" | "custom";
+  readonly customTitle: string | null;
+  readonly bots: readonly EnrichedThreebotBot[];
+}
+
+export function groupThreebotBots(
+  bots: ReadonlyArray<EnrichedThreebotBot>,
+): readonly ThreebotSectionGroup[] {
+  const pinned: EnrichedThreebotBot[] = [];
+  const sectionOrder: string[] = [];
+  const bySection = new Map<string, EnrichedThreebotBot[]>();
+
+  for (const item of bots) {
+    if (item.bot.pinned || item.bot.primary) {
+      pinned.push(item);
+      continue;
+    }
+    const sectionKey = item.bot.section?.trim() || "";
+    if (!bySection.has(sectionKey)) {
+      sectionOrder.push(sectionKey);
+      bySection.set(sectionKey, []);
+    }
+    bySection.get(sectionKey)!.push(item);
+  }
+
+  const groups: ThreebotSectionGroup[] = [];
+  if (pinned.length > 0) {
+    groups.push({ id: "__pinned__", kind: "pinned", customTitle: null, bots: pinned });
+  }
+  for (const sectionKey of sectionOrder) {
+    const items = bySection.get(sectionKey) ?? [];
+    if (items.length === 0) continue;
+    groups.push({
+      id: sectionKey || "__default__",
+      kind: sectionKey ? "custom" : "default",
+      customTitle: sectionKey || null,
+      bots: items,
+    });
+  }
+  return groups;
+}
+
+export function summarizeDraftContent(content: ThreebotDraftContent): {
+  readonly recipient: string;
+  readonly preview: string;
+} {
+  if (content.kind === "bot") {
+    return {
+      recipient: content.to.name,
+      preview: content.text.trim(),
+    };
+  }
+  if (content.kind === "email") {
+    return {
+      recipient: content.to,
+      preview: content.subject ? `${content.subject}: ${content.text.trim()}` : content.text.trim(),
+    };
+  }
+  return {
+    recipient: content.to,
+    preview: content.text.trim(),
+  };
+}
+
+export function buildNeedsYouItems(input: {
+  readonly bots: ReadonlyArray<EnrichedThreebotBot>;
+  readonly pendingDrafts: ReadonlyArray<ThreebotPendingDraft>;
+  readonly draftDetailsById: ReadonlyMap<string, ThreebotReviewedAction>;
+}): readonly ThreebotNeedsYouItem[] {
+  const botByThreadId = new Map<string, EnrichedThreebotBot>();
+  for (const entry of input.bots) {
+    if (entry.bot.mainThreadId) {
+      botByThreadId.set(entry.bot.mainThreadId, entry);
+    }
+  }
+
+  const items: ThreebotNeedsYouItem[] = [];
+  for (const draft of input.pendingDrafts) {
+    const bot = botByThreadId.get(draft.source.threadId) ?? null;
+    const detail = input.draftDetailsById.get(draft.id);
+    const summary = detail ? summarizeDraftContent(detail.content) : null;
+    items.push({
+      id: `draft:${draft.id}`,
+      kind: "reviewed_draft",
+      bot,
+      pendingDraft: draft,
+      reviewedAction: detail,
+      recipient: summary?.recipient ?? draft.to,
+      preview: summary?.preview ?? null,
+      createdAt: draft.createdAt,
+    });
+  }
+
+  for (const entry of input.bots) {
+    if (entry.pendingApprovalCount <= 0) continue;
+    items.push({
+      id: `thread:${entry.bot.slug}`,
+      kind: "thread_request",
+      bot: entry,
+      recipient: null,
+      preview: entry.lastTitle ?? (entry.bot.label || null),
+      createdAt: entry.latestActivityAt,
+    });
+  }
+
+  return items;
+}
+
+export function matchBotRoutines(input: {
+  readonly tasks: ReadonlyArray<ScheduledTask>;
+  readonly environmentId: EnvironmentId;
+  readonly bots: ReadonlyArray<EnrichedThreebotBot>;
+}): readonly ThreebotRoutineItem[] {
+  const botByProjectId = new Map<string, EnrichedThreebotBot>();
+  const botByThreadId = new Map<string, EnrichedThreebotBot>();
+  for (const entry of input.bots) {
+    if (entry.bot.projectId) {
+      botByProjectId.set(entry.bot.projectId, entry);
+    }
+    if (entry.bot.mainThreadId) {
+      botByThreadId.set(entry.bot.mainThreadId, entry);
+    }
+  }
+
+  const matched: ThreebotRoutineItem[] = [];
+  for (const task of input.tasks) {
+    const bot =
+      (task.threadId ? botByThreadId.get(task.threadId) : undefined) ??
+      botByProjectId.get(task.projectId) ??
+      null;
+    if (!bot) continue;
+    matched.push({
+      task,
+      environmentId: input.environmentId,
+      bot,
+    });
+  }
+  return matched;
+}
+
+export function formatRelativeBotActivity(iso: string | null, nowMs: number): string | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return null;
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1_000));
+  if (diffSec < 60) return "now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d`;
+  return `${Math.floor(diffDays / 30)}mo`;
+}

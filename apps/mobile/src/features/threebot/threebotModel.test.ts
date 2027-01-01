@@ -1,0 +1,215 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
+import {
+  buildNeedsYouItems,
+  enrichThreebotBots,
+  groupThreebotBots,
+  matchBotRoutines,
+  suggestThreebotGatewayUrls,
+  type ThreadShellLike,
+} from "./threebotModel";
+import type { ThreebotBot, ThreebotPendingDraft, ThreebotReviewedAction } from "./threebotTypes";
+
+const ENV_OAP16 = EnvironmentId.make("env-oap16");
+const ENV_OMBP = EnvironmentId.make("env-ombp");
+
+function makeBot(overrides: Partial<ThreebotBot> = {}): ThreebotBot {
+  return {
+    slug: "ship",
+    workspaceRoot: "C:\\Users\\user\\.threebot\\bots\\ship",
+    name: "Ship",
+    label: "Release helper",
+    shape: "circle",
+    color: "#6E9BFF",
+    section: null,
+    pinned: false,
+    hidden: false,
+    primary: false,
+    notifications: true,
+    projectId: "proj-ship",
+    mainThreadId: "thread-ship",
+    createdAt: "2027-01-01T00:00:00.000Z",
+    environmentId: "local",
+    ...overrides,
+  };
+}
+
+describe("suggestThreebotGatewayUrls", () => {
+  it("builds :8444 (Tailscale) and :3780 candidates from connected environments and skips relays", () => {
+    const envs = [
+      {
+        environmentId: ENV_OAP16,
+        environmentLabel: "OAP16",
+        displayUrl: "https://oap16.tail4204cd.ts.net",
+        isRelayManaged: false,
+      },
+      {
+        environmentId: ENV_OMBP,
+        environmentLabel: "Cloud Relay",
+        displayUrl: "https://abc.t3.codes",
+        isRelayManaged: true,
+      },
+    ] as unknown as ConnectedEnvironmentSummary[];
+
+    expect(suggestThreebotGatewayUrls(envs)).toEqual([
+      {
+        environmentId: ENV_OAP16,
+        label: "OAP16 (Tailscale)",
+        url: "https://oap16.tail4204cd.ts.net:8444",
+      },
+      {
+        environmentId: ENV_OAP16,
+        label: "OAP16",
+        url: "http://oap16.tail4204cd.ts.net:3780",
+      },
+    ]);
+  });
+});
+
+describe("enrichThreebotBots & grouping", () => {
+  it("resolves local bots against the gateway environment and merges live thread state", () => {
+    const bots = [
+      makeBot({ slug: "ship", pinned: true, mainThreadId: "thread-ship" }),
+      makeBot({
+        slug: "digest",
+        name: "Digest",
+        section: "Daily",
+        projectId: "proj-digest",
+        mainThreadId: "thread-digest",
+      }),
+      makeBot({ slug: "hidden-one", hidden: true }),
+    ];
+    const shells = [
+      {
+        environmentId: ENV_OAP16,
+        id: ThreadId.make("thread-ship"),
+        title: "Release checklist",
+        updatedAt: "2027-01-01T12:00:00.000Z",
+        runtime: { status: "running" },
+        latestRun: { status: "running" },
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+      {
+        environmentId: ENV_OAP16,
+        id: ThreadId.make("thread-digest"),
+        title: "Morning digest",
+        updatedAt: "2027-01-01T08:00:00.000Z",
+        runtime: { status: "ready" },
+        latestRun: null,
+        hasPendingApprovals: true,
+        hasPendingUserInput: false,
+      },
+    ] as unknown as ThreadShellLike[];
+
+    const enriched = enrichThreebotBots({
+      bots,
+      pendingDrafts: [],
+      threadShells: shells,
+      gatewayEnvironmentId: ENV_OAP16,
+      environments: [{ environmentId: ENV_OAP16 }],
+    });
+
+    expect(enriched).toHaveLength(2);
+    expect(enriched[0]?.activity).toBe("working");
+    expect(enriched[0]?.resolvedEnvironmentId).toBe(ENV_OAP16);
+    expect(enriched[0]?.canOpenChat).toBe(true);
+    expect(enriched[1]?.activity).toBe("needs_you");
+
+    const grouped = groupThreebotBots(enriched);
+    expect(grouped.map((g) => g.customTitle ?? g.kind)).toEqual(["pinned", "Daily"]);
+  });
+
+  it("aggregates reviewed drafts and thread approvals into Needs You items", () => {
+    const bot = enrichThreebotBots({
+      bots: [makeBot({ slug: "ship", mainThreadId: "thread-ship" })],
+      pendingDrafts: [],
+      threadShells: [
+        {
+          environmentId: ENV_OAP16,
+          id: ThreadId.make("thread-ship"),
+          title: "Waiting for confirm",
+          updatedAt: "2027-01-01T12:00:00.000Z",
+          hasPendingApprovals: true,
+          hasPendingUserInput: false,
+        } as unknown as ThreadShellLike,
+      ],
+      gatewayEnvironmentId: ENV_OAP16,
+      environments: [{ environmentId: ENV_OAP16 }],
+    });
+
+    const pendingDrafts: ThreebotPendingDraft[] = [
+      {
+        id: "draft-1",
+        source: { threadId: "thread-ship", environmentId: "local" },
+        createdAt: "2027-01-01T12:05:00.000Z",
+        state: "draft",
+        to: "alice@example.com",
+      },
+    ];
+    const detail: ThreebotReviewedAction = {
+      id: "draft-1",
+      source: { threadId: "thread-ship", environmentId: "local" },
+      itemId: null,
+      revision: 2,
+      content: {
+        kind: "email",
+        to: "alice@example.com",
+        cc: "",
+        subject: "Status update",
+        text: "All green!",
+      },
+      sender: null,
+      state: "draft",
+      createdAt: "2027-01-01T12:05:00.000Z",
+      updatedAt: "2027-01-01T12:05:00.000Z",
+    };
+
+    const needsYou = buildNeedsYouItems({
+      bots: bot,
+      pendingDrafts,
+      draftDetailsById: new Map([["draft-1", detail]]),
+    });
+
+    expect(needsYou).toHaveLength(2);
+    expect(needsYou[0]?.kind).toBe("reviewed_draft");
+    expect(needsYou[0]?.recipient).toBe("alice@example.com");
+    expect(needsYou[0]?.preview).toBe("Status update: All green!");
+    expect(needsYou[1]?.kind).toBe("thread_request");
+  });
+
+  it("matches T3 scheduled tasks to Bots by projectId or threadId", () => {
+    const bots = enrichThreebotBots({
+      bots: [makeBot({ slug: "ship", projectId: "proj-ship", mainThreadId: "thread-ship" })],
+      pendingDrafts: [],
+      threadShells: [],
+      gatewayEnvironmentId: ENV_OAP16,
+      environments: [{ environmentId: ENV_OAP16 }],
+    });
+
+    const tasks = [
+      {
+        id: "task-1",
+        title: "Morning triage",
+        projectId: ProjectId.make("proj-ship"),
+        threadId: null,
+        enabled: true,
+      },
+      {
+        id: "task-2",
+        title: "Unrelated task",
+        projectId: ProjectId.make("proj-other"),
+        threadId: null,
+        enabled: true,
+      },
+    ] as unknown as ScheduledTask[];
+
+    const matched = matchBotRoutines({ tasks, environmentId: ENV_OAP16, bots });
+    expect(matched).toHaveLength(1);
+    expect(matched[0]?.task.title).toBe("Morning triage");
+    expect(matched[0]?.bot?.bot.slug).toBe("ship");
+  });
+});
