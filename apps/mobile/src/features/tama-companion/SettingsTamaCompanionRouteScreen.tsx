@@ -4,12 +4,12 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
 import { Platform, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { formatBytes } from "../../lib/formatBytes";
@@ -59,6 +59,7 @@ function rssiBars(rssi: number): string {
 
 export function SettingsTamaCompanionRouteScreen() {
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   const state = useTamaCompanionState();
   const firmware = useTamaFirmwareUpdateState();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -116,56 +117,61 @@ export function SettingsTamaCompanionRouteScreen() {
 
   return (
     <SettingsScreen title={gt`Tama3code`}>
-      <ScrollView contentContainerClassName="gap-4 px-4 pb-8 pt-2">
-        <GlassSurface className="rounded-3xl p-4">
-          <View className="flex-row items-center justify-between gap-3">
-            <View className="flex-row items-center gap-3 flex-1">
-              <View className="h-11 w-11 items-center justify-center rounded-2xl bg-primary/15">
-                <SymbolView name="robot" size={22} tintColor="#6E9BFF" />
+      <ScrollView
+        contentContainerClassName="gap-4 px-4 pt-2"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 96 }}
+      >
+        <SettingsSection>
+          <View className="p-4">
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="flex-row items-center gap-3 flex-1">
+                <View className="h-11 w-11 items-center justify-center rounded-2xl bg-primary/15">
+                  <SymbolView name="robot" size={22} tintColor="#6E9BFF" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-base font-semibold text-foreground">
+                    {state.config.deviceName ?? gt`Tama3code`}
+                  </Text>
+                  <Text className={cn("text-xs font-medium", statusToneClass)}>
+                    {isConnected && firmware.deviceInfo
+                      ? gt`${{ status: statusLabel }} · v${{ version: firmware.deviceInfo.fw }}`
+                      : isConnected && state.ble.mtu > 23
+                        ? gt`${{ status: statusLabel }} (MTU ${{ mtu: state.ble.mtu }})`
+                        : statusLabel}
+                  </Text>
+                </View>
               </View>
-              <View className="flex-1">
-                <Text className="text-base font-semibold text-foreground">
-                  {state.config.deviceName ?? gt`Tama3code`}
-                </Text>
-                <Text className={cn("text-xs font-medium", statusToneClass)}>
-                  {isConnected && firmware.deviceInfo
-                    ? gt`${{ status: statusLabel }} · v${{ version: firmware.deviceInfo.fw }}`
-                    : isConnected && state.ble.mtu > 23
-                      ? gt`${{ status: statusLabel }} (MTU ${{ mtu: state.ble.mtu }})`
-                      : statusLabel}
-                </Text>
-              </View>
+              {isConnecting ? <AppActivityIndicator size="small" /> : null}
             </View>
-            {isConnecting ? <AppActivityIndicator size="small" /> : null}
+
+            {isConnected ? (
+              <View className="mt-3 flex-row flex-wrap gap-x-4 gap-y-1 border-t border-border/40 pt-3">
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Limits`}: {state.stats.providerCount}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Chats`}: {state.stats.threadCount}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  {gt`PRs`}: {state.stats.prCount}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Synced`}: {formatRelativeSync(state.stats.lastSyncedAt)}
+                </Text>
+              </View>
+            ) : null}
+
+            {state.ble.error ? (
+              <Text className="mt-2 text-xs text-red-400">{state.ble.error}</Text>
+            ) : null}
+
+            {!isAndroid ? (
+              <Text className="mt-3 text-xs text-foreground-muted">
+                {gt`Tama3code Bluetooth pairing is currently supported on Android first. iOS CoreBluetooth support will follow in the next phase.`}
+              </Text>
+            ) : null}
           </View>
-
-          {isConnected ? (
-            <View className="mt-3 flex-row flex-wrap gap-x-4 gap-y-1 border-t border-border/40 pt-3">
-              <Text className="text-xs text-foreground-muted">
-                {gt`Limits`}: {state.stats.providerCount}
-              </Text>
-              <Text className="text-xs text-foreground-muted">
-                {gt`Chats`}: {state.stats.threadCount}
-              </Text>
-              <Text className="text-xs text-foreground-muted">
-                {gt`PRs`}: {state.stats.prCount}
-              </Text>
-              <Text className="text-xs text-foreground-muted">
-                {gt`Synced`}: {formatRelativeSync(state.stats.lastSyncedAt)}
-              </Text>
-            </View>
-          ) : null}
-
-          {state.ble.error ? (
-            <Text className="mt-2 text-xs text-red-400">{state.ble.error}</Text>
-          ) : null}
-
-          {!isAndroid ? (
-            <Text className="mt-3 text-xs text-foreground-muted">
-              {gt`Tama3code Bluetooth pairing is currently supported on Android first. iOS CoreBluetooth support will follow in the next phase.`}
-            </Text>
-          ) : null}
-        </GlassSurface>
+        </SettingsSection>
 
         {isAndroid ? (
           <SettingsSection
@@ -173,58 +179,63 @@ export function SettingsTamaCompanionRouteScreen() {
             footer={gt`Open Settings → Bluetooth setup on your Tama3code device, then tap Scan. No Wi-Fi hotspot or PC bridge required.`}
           >
             <View className="gap-3 p-3.5">
-              {!state.ble.permissionsGranted ? (
-                <Button
-                  fullWidth
-                  tone="primary"
-                  label={gt`Grant Bluetooth Permission`}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void requestTamaBlePermissions();
-                  }}
-                />
-              ) : null}
-
               {!state.ble.bluetoothEnabled && state.ble.supported ? (
                 <Text className="text-xs text-amber-400">
                   {gt`Bluetooth is turned off. Enable Bluetooth on your phone to connect.`}
                 </Text>
               ) : null}
 
-              <View className="flex-row gap-2">
-                <View className="flex-1">
+              {!state.ble.permissionsGranted ? (
+                <View className="gap-2.5">
+                  <Text className="text-xs text-foreground-muted">
+                    {gt`Allow Bluetooth access to discover and pair with Tama3code nearby.`}
+                  </Text>
                   <Button
                     fullWidth
-                    label={state.ble.scanning ? gt`Stop Scan` : gt`Scan Nearby`}
-                    tone={state.ble.scanning ? "secondary" : "primary"}
+                    tone="primary"
+                    label={gt`Grant Bluetooth Permission`}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      if (state.ble.scanning) {
-                        void stopTamaScan();
-                      } else {
-                        void startTamaScan();
-                      }
+                      void requestTamaBlePermissions();
                     }}
                   />
                 </View>
-                {hasSavedDevice ? (
+              ) : (
+                <View className="flex-row gap-2">
                   <View className="flex-1">
                     <Button
                       fullWidth
-                      label={isConnected || isConnecting ? gt`Disconnect` : gt`Reconnect`}
-                      tone="secondary"
+                      label={state.ble.scanning ? gt`Stop Scan` : gt`Scan Nearby`}
+                      tone={state.ble.scanning ? "secondary" : "primary"}
                       onPress={() => {
                         void Haptics.selectionAsync();
-                        if (isConnected || isConnecting) {
-                          void disconnectTamaDevice();
+                        if (state.ble.scanning) {
+                          void stopTamaScan();
                         } else {
-                          void reconnectSavedTamaDevice();
+                          void startTamaScan();
                         }
                       }}
                     />
                   </View>
-                ) : null}
-              </View>
+                  {hasSavedDevice ? (
+                    <View className="flex-1">
+                      <Button
+                        fullWidth
+                        label={isConnected || isConnecting ? gt`Disconnect` : gt`Reconnect`}
+                        tone="secondary"
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          if (isConnected || isConnecting) {
+                            void disconnectTamaDevice();
+                          } else {
+                            void reconnectSavedTamaDevice();
+                          }
+                        }}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              )}
 
               {state.ble.scanning ? (
                 <View className="flex-row items-center gap-2 pt-1">
@@ -283,8 +294,8 @@ export function SettingsTamaCompanionRouteScreen() {
             footer={gt`Checks GitHub Releases automatically when Tama3code connects and flashes verified firmware wirelessly over Bluetooth.`}
           >
             <SettingsSwitchRow
-              label={gt`Auto-check on connect`}
-              subtitle={gt`Notify when new Tama3code firmware is released`}
+              label={gt`Auto-check`}
+              subtitle={gt`Check and notify when Tama3code connects`}
               value={state.config.autoCheckFirmwareUpdates}
               onValueChange={(value) => {
                 void setTamaAutoCheckFirmwareUpdates(value);
