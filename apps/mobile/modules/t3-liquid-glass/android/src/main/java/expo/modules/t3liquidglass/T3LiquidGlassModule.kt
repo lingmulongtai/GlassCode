@@ -1,5 +1,7 @@
 package expo.modules.t3liquidglass
 
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -117,6 +119,55 @@ class T3LiquidGlassModule : Module() {
       val context = appContext.reactContext ?: return@Function false
       GlassCodeApkUpdater.canRequestPackageInstalls(context)
     }
+
+    Function("supportsAppIconSwitching") {
+      val context = appContext.reactContext ?: return@Function false
+      val pm = context.packageManager
+      val light = ComponentName(context.packageName, "${context.packageName}.MainActivityLight")
+      val dark = ComponentName(context.packageName, "${context.packageName}.MainActivityDark")
+      runCatching {
+        pm.getActivityInfo(light, PackageManager.MATCH_DISABLED_COMPONENTS)
+        pm.getActivityInfo(dark, PackageManager.MATCH_DISABLED_COMPONENTS)
+        true
+      }.getOrDefault(false)
+    }
+
+    Function("getAppIcon") {
+      val context = appContext.reactContext ?: return@Function "light"
+      val darkComponent = ComponentName(context.packageName, "${context.packageName}.MainActivityDark")
+      val state = runCatching {
+        context.packageManager.getComponentEnabledSetting(darkComponent)
+      }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+      if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) "dark" else "light"
+    }
+
+    AsyncFunction("setAppIcon") { mode: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction "light"
+      val pm = context.packageManager
+      val lightComponent = ComponentName(context.packageName, "${context.packageName}.MainActivityLight")
+      val darkComponent = ComponentName(context.packageName, "${context.packageName}.MainActivityDark")
+      val hasAliases = runCatching {
+        pm.getActivityInfo(lightComponent, PackageManager.MATCH_DISABLED_COMPONENTS)
+        pm.getActivityInfo(darkComponent, PackageManager.MATCH_DISABLED_COMPONENTS)
+        true
+      }.getOrDefault(false)
+      if (!hasAliases) return@AsyncFunction "light"
+      val targetDark = mode == "dark"
+      val toEnable = if (targetDark) darkComponent else lightComponent
+      val toDisable = if (targetDark) lightComponent else darkComponent
+      // Enable the new launcher alias before disabling the previous one so a launcher entry always exists.
+      pm.setComponentEnabledSetting(
+        toEnable,
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        PackageManager.DONT_KILL_APP,
+      )
+      pm.setComponentEnabledSetting(
+        toDisable,
+        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+        PackageManager.DONT_KILL_APP,
+      )
+      if (targetDark) "dark" else "light"
+    }.runOnQueue(Queues.MAIN)
 
     Function("prepareApkDownload") {
       versionName: String?,

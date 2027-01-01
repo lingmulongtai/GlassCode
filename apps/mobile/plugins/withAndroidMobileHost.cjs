@@ -94,7 +94,7 @@ function withMobileHostManifest(config) {
         "android:name": ACCESSIBILITY_SERVICE_NAME,
         "android:exported": "true",
         "android:permission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
-        "android:label": "GlassCode Phone Control",
+        "android:label": "trine Phone Control",
       },
       "intent-filter": [
         {

@@ -87,6 +87,26 @@ public final class T3NativeControlsModule: Module {
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
+    AsyncFunction("getAppIcon") { () -> String in
+      guard UIApplication.shared.supportsAlternateIcons else { return "light" }
+      return UIApplication.shared.alternateIconName == "AppIconDark" ? "dark" : "light"
+    }.runOnQueue(.main)
+
+    AsyncFunction("setAppIcon") { (mode: String, promise: Promise) in
+      guard UIApplication.shared.supportsAlternateIcons else {
+        promise.resolve("light")
+        return
+      }
+      let targetName: String? = mode == "dark" ? "AppIconDark" : nil
+      UIApplication.shared.setAlternateIconName(targetName) { error in
+        if let error {
+          promise.reject("ERR_APP_ICON", error.localizedDescription)
+        } else {
+          promise.resolve(mode == "dark" ? "dark" : "light")
+        }
+      }
+    }.runOnQueue(.main)
+
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
       try T3DpopKeys.matches(privateKey: privateKey, publicKey: publicKey)
     }

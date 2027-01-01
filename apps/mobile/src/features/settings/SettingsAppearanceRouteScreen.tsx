@@ -11,6 +11,7 @@ import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttribution
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { AppIconAppearanceSection } from "./appearance/sections/AppIconAppearanceSection";
 import { CodeAppearanceSection } from "./appearance/sections/CodeAppearanceSection";
 import { ComposerAppearanceSection } from "./appearance/sections/ComposerAppearanceSection";
 import { LiquidGlassAppearanceSection } from "./appearance/sections/LiquidGlassAppearanceSection";
@@ -39,6 +40,7 @@ export function SettingsAppearanceRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
+        <AppIconAppearanceSection />
         <ThemeAppearanceSection />
         <ComposerAppearanceSection />
         {Platform.OS === "android" || Platform.OS === "ios" ? (
