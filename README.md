@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v3.0.0)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v3.1.0)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·

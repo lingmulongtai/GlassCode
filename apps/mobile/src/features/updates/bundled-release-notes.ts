@@ -2,6 +2,10 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "3.1.0": [
+    "- **Tama3code BLE Companion, Automatic Firmware Update Checks & Wireless Phone OTA**: Pairs directly with Tama3code ESP32-S3 displays over Bluetooth LE (syncing usage limits, chats, pull requests, and streaming IMA ADPCM voice captions without a Wi-Fi hotspot or PC bridge), automatically checks GitHub Releases on connect, posts a tappable OS update notification + Liquid Glass update sheet, verifies SHA-256 on the phone before transfer, and flashes verified firmware wirelessly over BLE with sliding-window NAK recovery and automatic ESP-IDF rollback protection.",
+    "- **Seamless Repository Rename Bridge (`lingmulongtai/GlassCode` -> `lingmulongtai/trine`)**: Trusts release assets and API endpoints across both `lingmulongtai/trine` and `lingmulongtai/GlassCode` in JS and native Android Kotlin updaters so existing installs keep auto-updating smoothly across the repository rename.",
+  ].join("\n"),
   "3.0.0": [
     "- **Rebranded to trine (`01` Minimal Identity + Light & Dark App Icons)**: Introduces the **trine** name, C1-tangent `01` icon mark, font-locked `Inter-Bold` brand header, and in-app Light / Dark app icon switching across Android (`activity-alias`) and iOS (`AppIconDark`), while preserving seamless in-place upgrades from `v2.4.x`.",
     "- **Floating Threebot Companion & Customizable Look Studio**: Pins a personal luminous **Violet Glow** Threebot companion orb below the Chats header with zero idle GPU animation overhead, tap squish + wink, 1-finger magnetic droplet drag with 3D gaze tracking, 2-finger pinch-to-resize (`44`-`96dp`), and a long-press **Look Studio** supporting 8 skins (`Violet Glow`, `Pearl Aurora`, `Misty Cat`, `Emerald Jelly`, `Mirror Disco`, `Cozy Plush`, `Liquid Glass`, `Candy Swirl`), seamless 96-segment organic cat ears (`Round` / `Cat ears` / `Droopy`), 24 expressions, and Japanese/English natural-language look prompts.",
@@ -179,6 +183,10 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "3.1.0": [
+    "- **Tama3code BLE 連携・自動ファームウェア更新通知・スマホ経由ワイヤレス OTA**: Tama3code（ESP32-S3）と Bluetooth LE で直接ペアリングして使用量・チャット・PR・リアルタイム音声入力を同期し、接続時に GitHub Releases の最新ファームウェアを自動確認。新バージョンがあれば OS 通知と Liquid Glass 更新シートを表示し、スマホ側で SHA-256 事前検証のうえ BLE 経由でそのままワイヤレス書き込みできます（NAK 巻き戻し再送・ESP-IDF 自動ロールバック対応）。",
+    "- **リポジトリ名移行ブリッジ（`lingmulongtai/GlassCode` → `lingmulongtai/trine`）**: JS および Android ネイティブ（Kotlin）アップデータの双方で新旧リポジトリのリリース URL と API フォールバックを許可し、リポジトリ名変更後も既存アプリが途切れず自動アップデートを受け取れるようにしました。",
+  ].join("\n"),
   "3.0.0": [
     "- **新ブランド「trine」へ全面刷新（ライト／ダークアプリアイコン切替対応）**: アプリ名・ロゴマーク（C1 連続曲線の `01` シンボル）・Inter-Bold 固定ヘッダー・全 11 言語 UI・ウィジェット・通知・ドキュメントを **trine** へ統一し、設定からライト／ダークのアプリアイコンを切り替えられるようにしました（既存 `v2.4.x` からの上書きアップデート互換を維持）。",
     "- **フローティング Threebot コンパニオン & Look Studio**: チャット一覧ヘッダー下に発光オーブ型の Threebot コンパニオンを常駐表示（常時ループなしの省電力設計）。タップでのぷにっと反応＆ウィンク、1 本指マグネットドラッグと視線追従、2 本指ピンチでのサイズ調整（44〜96dp 永続化）に加え、長押しで開く **Look Studio** から 8 種のスキン・滑らかな 96 分割シームレス猫耳／たれ耳・24 表情・日英自然文カスタムを即座に切り替えられます。",
