@@ -6,6 +6,20 @@ import type { ThreebotAppearanceSpec } from "./threebotAppearance";
 export type ThreebotAutoRefreshSeconds = 0 | 30 | 60 | 300;
 export type ThreebotDefaultSection = "bots" | "needsYou" | "routines";
 
+export interface ThreebotCompanionDockAnchor {
+  readonly side: "left" | "right";
+  /** Normalized vertical ratio in [0, 1] between safe top and bottom dock bounds. */
+  readonly yRatio: number;
+}
+
+export interface ThreebotMachineInfo {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly local: boolean;
+  readonly status: string;
+  readonly canHandoff?: boolean;
+}
+
 export interface ThreebotGatewayConfig {
   readonly baseUrl: string;
   readonly label?: string | null;
@@ -16,7 +30,10 @@ export interface ThreebotGatewayConfig {
   readonly defaultSection?: ThreebotDefaultSection;
   readonly primaryBotSlug?: string | null;
   readonly companionSize?: number | null;
+  readonly companionDock?: ThreebotCompanionDockAnchor | null;
   readonly companionAppearance?: ThreebotAppearanceSpec | null;
+  /** Lightweight cached Bot roster used for frame-0 thread detection and Home filtering. */
+  readonly cachedBots?: readonly ThreebotBot[];
 }
 
 export interface ThreebotSessionStatus {
@@ -197,6 +214,8 @@ export interface ThreebotCreateBotInput {
   readonly shape?: string;
   readonly color?: string;
   readonly section?: string | null;
+  /** Target T3 environment id on the gateway (`"local"` or omitted creates on the gateway host). */
+  readonly environmentId?: string | null;
 }
 
 export type ThreebotBotActivityState = "working" | "needs_you" | "idle" | "unlinked";

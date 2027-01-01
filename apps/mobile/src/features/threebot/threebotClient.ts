@@ -8,6 +8,7 @@ import type {
   ThreebotDraftContent,
   ThreebotGatewaySettings,
   ThreebotInstructionsFile,
+  ThreebotMachineInfo,
   ThreebotMemoryFiles,
   ThreebotMemorySaveResult,
   ThreebotMemoryScope,
@@ -280,7 +281,32 @@ export function createThreebotClient(options: ThreebotClientOptions) {
       return Array.isArray(record.bots) ? (record.bots as ThreebotBot[]) : [];
     },
 
+    async fetchMachines(): Promise<readonly ThreebotMachineInfo[]> {
+      const { data } = await requestRaw("/api/machines");
+      const record = (data ?? {}) as { readonly machines?: unknown };
+      if (!Array.isArray(record.machines)) return [];
+      return record.machines
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).environmentId === "string" &&
+            ((entry as Record<string, unknown>).environmentId as string).trim().length > 0,
+        )
+        .map((entry): ThreebotMachineInfo => ({
+          environmentId: (entry.environmentId as string).trim(),
+          label:
+            typeof entry.label === "string" && entry.label.trim().length > 0
+              ? entry.label.trim()
+              : (entry.environmentId as string).trim(),
+          local: entry.local === true,
+          status: typeof entry.status === "string" ? entry.status : "unknown",
+          ...(typeof entry.canHandoff === "boolean" ? { canHandoff: entry.canHandoff } : {}),
+        }));
+    },
+
     async createBot(input: ThreebotCreateBotInput): Promise<ThreebotBot> {
+      const targetEnv = input.environmentId?.trim();
       const { data } = await requestRaw("/api/bots", {
         method: "POST",
         body: {
@@ -289,6 +315,7 @@ export function createThreebotClient(options: ThreebotClientOptions) {
           ...(input.shape ? { shape: input.shape } : {}),
           ...(input.color ? { color: input.color } : {}),
           ...(input.section !== undefined ? { section: input.section } : {}),
+          ...(targetEnv && targetEnv !== "local" ? { environmentId: targetEnv } : {}),
         },
       });
       return data as ThreebotBot;

@@ -7,10 +7,13 @@ import {
   buildNeedsYouItems,
   clampThreebotCompanionSize,
   enrichThreebotBots,
+  filterHomeThreebotItems,
   groupThreebotBots,
+  hydrateCachedThreebotBots,
   matchBotRoutines,
   matchThreebotCompanionForThread,
   selectPrimaryThreebotCompanion,
+  serializeCachedThreebotBots,
   suggestThreebotGatewayUrls,
   THREEBOT_COMPANION_DEFAULT_SIZE,
   THREEBOT_COMPANION_MAX_SIZE,
@@ -273,5 +276,54 @@ describe("enrichThreebotBots & grouping", () => {
     expect(matchThreebotCompanionForThread(bots, ENV_OAP16, ThreadId.make("thread-other"))).toBe(
       null,
     );
+  });
+
+  it("hides Threebot bot threads and dedicated bot projects from Home while preserving same-named coding projects", () => {
+    const bot = makeBot({
+      slug: "trine",
+      name: "trine",
+      projectId: "proj-bot-trine",
+      mainThreadId: "thread-bot-trine",
+      adopted: false,
+    });
+    const adoptedBot = makeBot({
+      slug: "helper",
+      name: "helper",
+      projectId: "proj-coding-trine",
+      mainThreadId: "thread-adopted-bot",
+      adopted: true,
+    });
+    const filtered = filterHomeThreebotItems({
+      threads: [
+        { id: "thread-bot-trine", projectId: "proj-bot-trine" },
+        { id: "thread-bot-sub", projectId: "proj-bot-trine" },
+        { id: "thread-adopted-bot", projectId: "proj-coding-trine" },
+        { id: "thread-real-work", projectId: "proj-coding-trine" },
+      ],
+      projects: [{ id: "proj-bot-trine" }, { id: "proj-coding-trine" }],
+      bots: [bot, adoptedBot],
+    });
+
+    expect(filtered.threads.map((t) => t.id)).toEqual(["thread-real-work"]);
+    expect(filtered.projects.map((p) => p.id)).toEqual(["proj-coding-trine"]);
+  });
+
+  it("round-trips compact cached bots cleanly for synchronous startup hydration", () => {
+    const original = [
+      makeBot({
+        slug: "trine",
+        name: "trine",
+        primary: true,
+        projectId: "proj-1",
+        mainThreadId: "thread-1",
+      }),
+    ];
+    const cached = serializeCachedThreebotBots(original);
+    const hydrated = hydrateCachedThreebotBots(cached);
+    expect(hydrated).toHaveLength(1);
+    expect(hydrated[0]?.slug).toBe("trine");
+    expect(hydrated[0]?.mainThreadId).toBe("thread-1");
+    expect(hydrated[0]?.projectId).toBe("proj-1");
+    expect(hydrated[0]?.primary).toBe(true);
   });
 });

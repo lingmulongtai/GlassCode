@@ -1,10 +1,12 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
+import type { StoredThreebotCachedBot } from "../../persistence/mobile-preferences";
 import type { useThreadShells } from "../../state/entities";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 
 export type ThreadShellLike = ReturnType<typeof useThreadShells>[number];
+import { sanitizeThreebotAppearance } from "./threebotAppearance";
 import { normalizeThreebotGatewayUrl } from "./threebotClient";
 import type {
   EnrichedThreebotBot,
@@ -386,4 +388,106 @@ export function formatRelativeBotActivity(iso: string | null, nowMs: number): st
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) return `${diffDays}d`;
   return `${Math.floor(diffDays / 30)}mo`;
+}
+
+export function serializeCachedThreebotBots(
+  bots: ReadonlyArray<ThreebotBot>,
+): readonly StoredThreebotCachedBot[] {
+  return bots.slice(0, 40).map((bot) => ({
+    slug: bot.slug,
+    name: bot.name,
+    ...(bot.label ? { label: bot.label } : {}),
+    ...(bot.color ? { color: bot.color } : {}),
+    ...(bot.shape ? { shape: bot.shape } : {}),
+    ...(bot.avatarImage ? { avatarImage: bot.avatarImage } : {}),
+    ...(bot.pinned ? { pinned: true } : {}),
+    ...(bot.hidden ? { hidden: true } : {}),
+    ...(bot.primary ? { primary: true } : {}),
+    ...(bot.notifications ? { notifications: true } : {}),
+    ...(bot.projectId ? { projectId: bot.projectId } : {}),
+    ...(bot.mainThreadId ? { mainThreadId: bot.mainThreadId } : {}),
+    ...(bot.environmentId ? { environmentId: bot.environmentId } : {}),
+    ...(bot.activeEnvironmentId ? { activeEnvironmentId: bot.activeEnvironmentId } : {}),
+    ...(bot.appearance ? { appearance: bot.appearance } : {}),
+  }));
+}
+
+export function hydrateCachedThreebotBots(
+  cached: ReadonlyArray<StoredThreebotCachedBot> | undefined,
+): readonly ThreebotBot[] {
+  if (!cached || cached.length === 0) return [];
+  return cached.map((entry) => ({
+    slug: entry.slug,
+    workspaceRoot: "",
+    name: entry.name,
+    label: entry.label ?? "",
+    shape: entry.shape ?? "circle",
+    color: entry.color ?? "#6E9BFF",
+    avatarImage: entry.avatarImage ?? null,
+    section: null,
+    pinned: entry.pinned === true,
+    hidden: entry.hidden === true,
+    primary: entry.primary === true,
+    notifications: entry.notifications === true,
+    projectId: entry.projectId ?? null,
+    mainThreadId: entry.mainThreadId ?? null,
+    createdAt: "",
+    ...(entry.environmentId ? { environmentId: entry.environmentId } : {}),
+    ...(entry.activeEnvironmentId ? { activeEnvironmentId: entry.activeEnvironmentId } : {}),
+    ...(entry.appearance ? { appearance: sanitizeThreebotAppearance(entry.appearance) ?? null } : {}),
+  }));
+}
+
+export function cachedThreebotBotsSignature(
+  bots: ReadonlyArray<Pick<ThreebotBot, "slug" | "name" | "label" | "mainThreadId" | "projectId" | "primary" | "pinned" | "hidden" | "environmentId" | "activeEnvironmentId">>,
+): string {
+  return bots
+    .map(
+      (bot) =>
+        `${bot.slug}|${bot.name}|${bot.label}|${bot.mainThreadId ?? ""}|${bot.projectId ?? ""}|${bot.primary ? 1 : 0}|${bot.pinned ? 1 : 0}|${bot.hidden ? 1 : 0}|${bot.environmentId ?? ""}|${bot.activeEnvironmentId ?? ""}`,
+    )
+    .join(";");
+}
+
+/**
+ * Hides Threebot Bot threads and non-adopted Bot-only projects from the Home Chats list so
+ * companions live exclusively behind the floating companion orb instead of duplicating rows.
+ */
+export function filterHomeThreebotItems<
+  TThread extends { readonly id: string; readonly projectId: string },
+  TProject extends { readonly id: string },
+>(input: {
+  readonly threads: ReadonlyArray<TThread>;
+  readonly projects: ReadonlyArray<TProject>;
+  readonly bots: ReadonlyArray<Pick<ThreebotBot, "mainThreadId" | "projectId" | "adopted">>;
+}): {
+  readonly threads: ReadonlyArray<TThread>;
+  readonly projects: ReadonlyArray<TProject>;
+} {
+  if (input.bots.length === 0) {
+    return { threads: input.threads, projects: input.projects };
+  }
+
+  const hiddenThreadIds = new Set<string>();
+  const dedicatedBotProjectIds = new Set<string>();
+  for (const bot of input.bots) {
+    if (bot.mainThreadId) hiddenThreadIds.add(bot.mainThreadId);
+    if (bot.projectId && bot.adopted !== true) {
+      dedicatedBotProjectIds.add(bot.projectId);
+    }
+  }
+
+  if (hiddenThreadIds.size === 0 && dedicatedBotProjectIds.size === 0) {
+    return { threads: input.threads, projects: input.projects };
+  }
+
+  const threads = input.threads.filter(
+    (thread) =>
+      !hiddenThreadIds.has(String(thread.id)) &&
+      !dedicatedBotProjectIds.has(String(thread.projectId)),
+  );
+  const projects = input.projects.filter(
+    (project) => !dedicatedBotProjectIds.has(String(project.id)),
+  );
+  return { threads, projects };
 }

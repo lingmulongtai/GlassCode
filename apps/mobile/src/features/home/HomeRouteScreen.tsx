@@ -89,6 +89,10 @@ import { buildHomeAgentFilterOptions } from "./homeAgentFilter";
 import { isTemporaryChatProject, isTemporaryChatScope } from "../threads/temporaryChat";
 import { ensureTemporaryChatProject } from "../threads/temporaryChatProvisioning";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { filterHomeThreebotItems, hydrateCachedThreebotBots } from "../threebot/threebotModel";
+import { useThreebotStoreState } from "../threebot/threebotStore";
 
 const homePendingOutboxAtom = Atom.make((get) => {
   const connected = get(workspaceConnections.environmentsAtom).flatMap((environment) =>
@@ -149,7 +153,19 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
   const selectDetail = useSelectWorkspaceDetail();
   // Stop rebuilding the thread list and workspace metadata while Thread covers Home.
   const visible = useHomeRouteVisible();
-  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, visible);
+  const rawProjects = useAtomValueWhileVisible(environmentProjects.projectsAtom, visible);
+  const preferencesResult = useAtomValueWhileVisible(mobilePreferencesAtom, visible);
+  const threebotStore = useThreebotStoreState();
+  const knownThreebotBots = useMemo(() => {
+    const cached = AsyncResult.isSuccess(preferencesResult)
+      ? hydrateCachedThreebotBots(preferencesResult.value.threebotGateway?.cachedBots)
+      : [];
+    if (threebotStore.bots.length === 0) return cached;
+    if (cached.length === 0) return threebotStore.bots;
+    const bySlug = new Map(cached.map((bot) => [bot.slug, bot]));
+    for (const bot of threebotStore.bots) bySlug.set(bot.slug, bot);
+    return [...bySlug.values()];
+  }, [preferencesResult, threebotStore.bots]);
   // Split views keep the thread open beside the list, so nothing marks the end of reading it.
   const listAlone = visible && !layout.usesSplitView;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if the list is covered first
@@ -174,7 +190,7 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
     visible,
   );
   const pendingOutbox = useAtomValueWhileVisible(homePendingOutboxAtom, visible);
-  const threads = useMemo(() => {
+  const rawLaunchedThreads = useMemo(() => {
     const launches = [
       ...flattenQueuedThreadMessages(pendingOutbox.queuedMessagesByThreadKey).filter((message) =>
         isQueuedCreationSending(message, pendingOutbox.sendGate),
@@ -192,6 +208,15 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
       m,
     );
   }, [m, pendingOutbox, rawThreads]);
+  const { threads, projects } = useMemo(
+    () =>
+      filterHomeThreebotItems({
+        threads: rawLaunchedThreads,
+        projects: rawProjects,
+        bots: knownThreebotBots,
+      }),
+    [knownThreebotBots, rawLaunchedThreads, rawProjects],
+  );
   const [prefetchViewport] = useState(createThreadPrefetchViewport);
   usePrewarmVisibleThreads(threads, visible, { viewport: prefetchViewport });
   const workspaceEnvironments = useAtomValueWhileVisible(

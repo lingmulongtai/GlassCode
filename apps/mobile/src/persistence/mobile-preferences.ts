@@ -243,6 +243,29 @@ export interface StoredGitHubDashboardLayout {
 
 export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues" | "machines";
 
+export interface StoredThreebotCompanionDock {
+  readonly side: "left" | "right";
+  readonly yRatio: number;
+}
+
+export interface StoredThreebotCachedBot {
+  readonly slug: string;
+  readonly name: string;
+  readonly label?: string;
+  readonly color?: string;
+  readonly shape?: string;
+  readonly avatarImage?: string | null;
+  readonly pinned?: boolean;
+  readonly hidden?: boolean;
+  readonly primary?: boolean;
+  readonly notifications?: boolean;
+  readonly projectId?: string | null;
+  readonly mainThreadId?: string | null;
+  readonly environmentId?: string;
+  readonly activeEnvironmentId?: string;
+  readonly appearance?: ThreebotAppearanceSpec;
+}
+
 export interface StoredThreebotGateway {
   readonly baseUrl: string;
   readonly label?: string;
@@ -252,7 +275,9 @@ export interface StoredThreebotGateway {
   readonly defaultSection?: "bots" | "needsYou" | "routines";
   readonly primaryBotSlug?: string;
   readonly companionSize?: number;
+  readonly companionDock?: StoredThreebotCompanionDock;
   readonly companionAppearance?: ThreebotAppearanceSpec;
+  readonly cachedBots?: ReadonlyArray<StoredThreebotCachedBot>;
 }
 export type TailscalePromptMode = "prompt" | "auto" | "off";
 
@@ -1197,7 +1222,72 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       typeof rawGateway.companionSize === "number" && Number.isFinite(rawGateway.companionSize)
         ? Math.min(96, Math.max(44, Math.round(rawGateway.companionSize)))
         : undefined;
+    const rawDock =
+      typeof rawGateway.companionDock === "object" && rawGateway.companionDock !== null
+        ? (rawGateway.companionDock as Record<string, unknown>)
+        : null;
+    const companionDock =
+      rawDock &&
+      (rawDock.side === "left" || rawDock.side === "right") &&
+      typeof rawDock.yRatio === "number" &&
+      Number.isFinite(rawDock.yRatio)
+        ? {
+            side: rawDock.side,
+            yRatio: Math.round(Math.max(0, Math.min(1, rawDock.yRatio)) * 10_000) / 10_000,
+          }
+        : undefined;
     const companionAppearance = sanitizeThreebotAppearance(rawGateway.companionAppearance);
+    const cachedBots = Array.isArray(rawGateway.cachedBots)
+      ? rawGateway.cachedBots
+          .filter(
+            (entry): entry is Record<string, unknown> =>
+              typeof entry === "object" &&
+              entry !== null &&
+              typeof (entry as Record<string, unknown>).slug === "string" &&
+              ((entry as Record<string, unknown>).slug as string).trim().length > 0,
+          )
+          .slice(0, 40)
+          .map((entry): StoredThreebotCachedBot => {
+            const botAppearance = sanitizeThreebotAppearance(entry.appearance);
+            return {
+              slug: (entry.slug as string).trim(),
+              name:
+                typeof entry.name === "string" && entry.name.trim().length > 0
+                  ? entry.name.trim()
+                  : (entry.slug as string).trim(),
+              ...(typeof entry.label === "string" && entry.label.trim().length > 0
+                ? { label: entry.label.trim() }
+                : {}),
+              ...(typeof entry.color === "string" && entry.color.trim().length > 0
+                ? { color: entry.color.trim() }
+                : {}),
+              ...(typeof entry.shape === "string" && entry.shape.trim().length > 0
+                ? { shape: entry.shape.trim() }
+                : {}),
+              ...(typeof entry.avatarImage === "string" ? { avatarImage: entry.avatarImage } : {}),
+              ...(typeof entry.pinned === "boolean" ? { pinned: entry.pinned } : {}),
+              ...(typeof entry.hidden === "boolean" ? { hidden: entry.hidden } : {}),
+              ...(typeof entry.primary === "boolean" ? { primary: entry.primary } : {}),
+              ...(typeof entry.notifications === "boolean"
+                ? { notifications: entry.notifications }
+                : {}),
+              ...(typeof entry.projectId === "string" && entry.projectId.trim().length > 0
+                ? { projectId: entry.projectId.trim() }
+                : {}),
+              ...(typeof entry.mainThreadId === "string" && entry.mainThreadId.trim().length > 0
+                ? { mainThreadId: entry.mainThreadId.trim() }
+                : {}),
+              ...(typeof entry.environmentId === "string" && entry.environmentId.trim().length > 0
+                ? { environmentId: entry.environmentId.trim() }
+                : {}),
+              ...(typeof entry.activeEnvironmentId === "string" &&
+              entry.activeEnvironmentId.trim().length > 0
+                ? { activeEnvironmentId: entry.activeEnvironmentId.trim() }
+                : {}),
+              ...(botAppearance ? { appearance: botAppearance } : {}),
+            };
+          })
+      : undefined;
     preferences.threebotGateway = {
       baseUrl,
       ...(label !== undefined ? { label } : {}),
@@ -1207,7 +1297,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ...(defaultSection !== undefined ? { defaultSection } : {}),
       ...(primaryBotSlug !== undefined ? { primaryBotSlug } : {}),
       ...(companionSize !== undefined ? { companionSize } : {}),
+      ...(companionDock !== undefined ? { companionDock } : {}),
       ...(companionAppearance !== undefined ? { companionAppearance } : {}),
+      ...(cachedBots && cachedBots.length > 0 ? { cachedBots } : {}),
     };
   }
   return preferences;
