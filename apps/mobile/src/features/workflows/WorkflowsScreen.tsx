@@ -22,6 +22,7 @@ import { use, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { CompactBrandTitle } from "../../components/CompactBrandTitle";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -260,7 +261,20 @@ export function WorkflowsScreen() {
   const gt = useGT();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   if (headerOnly) {
-    return <AppBar title={gt({ context: "navigation tab, durable workflow runs" })`Workflows`} />;
+    const title = gt({ context: "navigation tab, durable workflow runs" })`Workflows`;
+    return (
+      <AppBar
+        title={title}
+        titleContent={
+          <CompactBrandTitle
+            allowFontScaling={Platform.OS === "ios"}
+            label={title}
+            accessibilityLabel={title}
+            fit
+          />
+        }
+      />
+    );
   }
   return <WorkflowsScreenContent />;
 }
@@ -393,12 +407,19 @@ function WorkflowsScreenContent() {
       : null,
   );
 
+  const workflowsTitle = gt({ context: "navigation tab, durable workflow runs" })`Workflows`;
   const appBar = (
     <AppBar
-      title={
-        usesSidebarSections
-          ? m(activeTabLabel)
-          : gt({ context: "navigation tab, durable workflow runs" })`Workflows`
+      title={usesSidebarSections ? m(activeTabLabel) : workflowsTitle}
+      titleContent={
+        !usesSidebarSections ? (
+          <CompactBrandTitle
+            allowFontScaling={Platform.OS === "ios"}
+            label={workflowsTitle}
+            accessibilityLabel={workflowsTitle}
+            fit
+          />
+        ) : undefined
       }
     />
   );

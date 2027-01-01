@@ -20,6 +20,9 @@ export function brandTitleOffset(): number {
 
 export function CompactBrandTitle(
   props: {
+    /** Optional section title shown beside the persistent trine mark (defaults to `"trine"`). */
+    readonly label?: string;
+    readonly showStageBadge?: boolean;
     readonly allowFontScaling?: boolean;
     readonly accessibilityLabel?: string;
     /** Fills the row and hides the stage badge when the full title does not fit. */
@@ -27,7 +30,11 @@ export function CompactBrandTitle(
   } = {},
 ) {
   const gt = useGT();
-  const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
+  const displayTitle = props.label ?? BRAND_WORDMARK;
+  const stageAllowed = props.showStageBadge ?? props.label === undefined;
+  const stageLabel = stageAllowed
+    ? resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant)
+    : null;
   const titleOffset = brandTitleOffset();
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
@@ -48,34 +55,36 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`trine, Threads`}
+      accessibilityLabel={props.accessibilityLabel ?? (props.label ?? gt`trine, Threads`)}
       accessible
       role="heading"
-      className="flex-row items-center gap-1.5"
+      className="flex-row items-center gap-2"
       style={[
         { marginLeft: titleOffset },
-        useGlassBrandStyle && { gap: 7 * scale },
-        props.fit && { flexShrink: 0 },
+        useGlassBrandStyle && { gap: 8 * scale },
+        props.fit && { flexShrink: 1, minWidth: 0 },
       ]}
     >
       <TrineMark
         color={useGlassBrandStyle ? ink : undefined}
         colorClassName={useGlassBrandStyle ? undefined : "accent-icon"}
-        height={Math.round((useGlassBrandStyle ? 27 : 21) * scale)}
+        height={Math.round((useGlassBrandStyle ? 32 : 24) * scale)}
       />
       <RNText
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
+        numberOfLines={1}
         className={useGlassBrandStyle ? undefined : "text-foreground"}
         style={{
           fontFamily: TRINE_BRAND_WORDMARK_FONT,
-          fontSize: (useGlassBrandStyle ? 26 : 20) * scale,
-          lineHeight: useGlassBrandStyle ? Math.round(32 * scale) : undefined,
-          letterSpacing: (useGlassBrandStyle ? -0.65 : -0.45) * scale,
+          fontSize: Math.round((useGlassBrandStyle ? 30 : 22) * scale),
+          lineHeight: useGlassBrandStyle ? Math.round(36 * scale) : undefined,
+          letterSpacing: (useGlassBrandStyle ? -0.75 : -0.45) * scale,
+          flexShrink: 1,
           ...(useGlassBrandStyle ? { color: ink } : null),
         }}
       >
-        {BRAND_WORDMARK}
+        {displayTitle}
       </RNText>
       {showStage ? (
         <View

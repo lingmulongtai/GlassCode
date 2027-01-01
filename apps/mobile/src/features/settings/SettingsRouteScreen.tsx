@@ -28,6 +28,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { CompactBrandTitle } from "../../components/CompactBrandTitle";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -112,11 +113,24 @@ export function SettingsListScreen(props: {
       return true;
     },
   );
+  const isWorkspaceRoot = props.workspaceRoot ?? (props.sidebar || workspace !== null);
+  const settingsTitle = gt`Settings`;
+
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-transparent">
         <SettingsScreen
-          title={gt`Settings`}
+          title={settingsTitle}
+          titleContent={
+            isWorkspaceRoot ? (
+              <CompactBrandTitle
+                allowFontScaling={Platform.OS === "ios"}
+                label={settingsTitle}
+                accessibilityLabel={settingsTitle}
+                fit
+              />
+            ) : undefined
+          }
           workspaceRoot={props.workspaceRoot ?? props.sidebar}
           menus={[environmentMenu]}
           search={

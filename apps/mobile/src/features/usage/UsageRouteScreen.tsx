@@ -61,6 +61,7 @@ import {
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 
+import { CompactBrandTitle } from "../../components/CompactBrandTitle";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -560,9 +561,21 @@ function UsageScreen(props: {
       : null,
   );
 
+  const usageRootTitle = gt({ context: "screen title" })`Usage`;
+
   return (
     <SettingsScreen
-      title={usesSidebarSections ? activeSectionTitle : gt({ context: "screen title" })`Usage`}
+      title={usesSidebarSections ? activeSectionTitle : usageRootTitle}
+      titleContent={
+        props.workspace && !usesSidebarSections ? (
+          <CompactBrandTitle
+            allowFontScaling={Platform.OS === "ios"}
+            label={usageRootTitle}
+            accessibilityLabel={usageRootTitle}
+            fit
+          />
+        ) : undefined
+      }
       menus={showEnvironmentFilter ? [filterMenu] : undefined}
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}

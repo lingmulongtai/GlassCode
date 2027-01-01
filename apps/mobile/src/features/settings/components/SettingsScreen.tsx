@@ -31,6 +31,7 @@ export function SettingsScreen(
   props: Pick<
     AppBarProps,
     | "title"
+    | "titleContent"
     | "subtitle"
     | "actions"
     | "refresh"
@@ -71,6 +72,7 @@ export function SettingsScreen(
   const appBar = (
     <AppBar
       title={props.title}
+      titleContent={props.titleContent}
       subtitle={props.subtitle}
       actions={props.actions}
       refresh={props.refresh}

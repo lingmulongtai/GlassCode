@@ -1,13 +1,14 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Platform, Pressable } from "react-native";
+import { Platform, Pressable, Text as RNText, View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 
+import { TrineMark } from "../../../components/T3Wordmark";
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
+import { TRINE_BRAND_WORDMARK_FONT } from "../../../lib/mobileBranding";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { isSharedSlotTab, type SharedSlotTab } from "./navigation-tab-order";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
@@ -19,7 +20,7 @@ const TITLES = {
   machines: msg({ context: "screen title, connected machines" })`Machines`,
 } as const;
 
-/** The header title of the tab pull requests and issues share: names the list and switches it. */
+/** The header title of the shared workspace slot: keeps the trine mark and locked header font. */
 export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const gt = useGT();
   const messages = useMessages();
@@ -32,25 +33,42 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
     ? (preferences.value.hiddenNavigationTabs ?? [])
     : [];
   const isGlassHeader = Platform.OS === "android" || Platform.OS === "ios";
-  const title = (
-    <Text
-      allowFontScaling={Platform.OS === "ios"}
-      maxFontSizeMultiplier={1.4}
-      numberOfLines={1}
-      className="font-t3-bold text-foreground"
-      style={
-        isGlassHeader
-          ? {
-              color: ink,
-              fontSize: Math.round((Platform.OS === "android" ? 28 : 24) * scale),
-              lineHeight: Math.round((Platform.OS === "android" ? 34 : 30) * scale),
-              letterSpacing: -0.5,
-            }
-          : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }
-      }
+  const titleRow = (
+    <View
+      className="min-w-0 flex-row items-center"
+      style={{ gap: Math.round((isGlassHeader ? 8 : 6) * scale) }}
     >
-      {messages(TITLES[props.tab])}
-    </Text>
+      <TrineMark
+        color={isGlassHeader ? ink : undefined}
+        colorClassName={isGlassHeader ? undefined : "accent-icon"}
+        height={Math.round((isGlassHeader ? 32 : 24) * scale)}
+      />
+      <RNText
+        allowFontScaling={Platform.OS === "ios"}
+        maxFontSizeMultiplier={1.4}
+        numberOfLines={1}
+        className={isGlassHeader ? undefined : "text-foreground"}
+        style={
+          isGlassHeader
+            ? {
+                fontFamily: TRINE_BRAND_WORDMARK_FONT,
+                color: ink,
+                fontSize: Math.round((Platform.OS === "android" ? 30 : 27) * scale),
+                lineHeight: Math.round((Platform.OS === "android" ? 36 : 33) * scale),
+                letterSpacing: -0.75 * scale,
+                flexShrink: 1,
+              }
+            : {
+                fontFamily: TRINE_BRAND_WORDMARK_FONT,
+                fontSize: Math.round(22 * scale),
+                letterSpacing: -0.45 * scale,
+                flexShrink: 1,
+              }
+        }
+      >
+        {messages(TITLES[props.tab])}
+      </RNText>
+    </View>
   );
   const menuActions = Object.entries(TITLES)
     .filter(([id]) => !hidden.includes(id))
@@ -59,7 +77,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
       title: messages(entryTitle),
       state: id === props.tab ? ("on" as const) : ("off" as const),
     }));
-  if (menuActions.length <= 1) return title;
+  if (menuActions.length <= 1) return titleRow;
   return (
     <Menu
       actions={menuActions}
@@ -72,12 +90,12 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         accessibilityRole="button"
         accessibilityLabel={gt`${{ list: messages(TITLES[props.tab]) }}, switch list`}
         hitSlop={8}
-        className="flex-row items-center gap-1.5"
+        className="min-w-0 flex-row items-center gap-1.5"
       >
-        {title}
+        {titleRow}
         <SymbolView
           name="chevron.down"
-          size={Math.round((isGlassHeader ? 14 : 12) * scale)}
+          size={Math.round((isGlassHeader ? 16 : 13) * scale)}
           tintColor={isGlassHeader ? ink : undefined}
           tintColorClassName={isGlassHeader ? undefined : "accent-icon-muted"}
           type="monochrome"

@@ -76,13 +76,20 @@ function WorkspaceRootTitle(props: {
       ? m(TAB_TITLES[state.selectedTab])
       : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`;
   return (
-    <View style={{ width: maxWidth, minHeight: 32, justifyContent: "center" }}>
+    <View style={{ width: maxWidth, minHeight: 36, justifyContent: "center" }}>
       <WorkspaceConnectionTitle
         brand={
           !settingsOpen && isSharedSlotTab(state.selectedTab) ? (
             <SharedSlotTitle tab={state.selectedTab} />
           ) : (
             <CompactBrandTitle
+              label={
+                settingsOpen
+                  ? gt`Settings`
+                  : state.selectedTab === "threads"
+                    ? undefined
+                    : tabTitle
+              }
               accessibilityLabel={gt`${{ product: "trine" }}, ${{ title: tabTitle }}`}
               fit
             />
