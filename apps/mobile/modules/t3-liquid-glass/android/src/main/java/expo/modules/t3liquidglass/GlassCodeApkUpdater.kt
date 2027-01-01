@@ -40,7 +40,10 @@ private class ApkDownloadCancelledException : IOException("APK download cancelle
  */
 object GlassCodeApkUpdater {
   private const val UPDATES_SUBDIR = "glasscode-updates"
-  private const val TRUSTED_PREFIX = "/lingmulongtai/GlassCode/releases/download/"
+  private val TRUSTED_PREFIXES = listOf(
+    "/lingmulongtai/trine/releases/download/",
+    "/lingmulongtai/GlassCode/releases/download/",
+  )
   private const val MAX_APK_BYTES = 250L * 1024L * 1024L
   private const val MAX_REDIRECTS = 5
   private const val MAX_TRANSIENT_RETRIES = 2
@@ -77,7 +80,7 @@ object GlassCodeApkUpdater {
       uri.query == null &&
       uri.fragment == null &&
       uri.path != null &&
-      uri.path.startsWith(TRUSTED_PREFIX) &&
+      TRUSTED_PREFIXES.any { uri.path.startsWith(it) } &&
       !uri.path.contains("..") &&
       uri.path.endsWith(".apk", ignoreCase = true)
   }.getOrDefault(false)
@@ -93,7 +96,7 @@ object GlassCodeApkUpdater {
     val base = rawName.substringAfterLast('/').substringAfterLast('\\')
     val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.')
     val withSuffix = if (cleaned.endsWith(".apk", ignoreCase = true)) cleaned else "$cleaned.apk"
-    return if (withSuffix.length <= 4) "GlassCode-update.apk" else withSuffix
+    return if (withSuffix.length <= 4) "trine-update.apk" else withSuffix
   }
 
   fun normalizeSha256(raw: String?): String? {
@@ -516,7 +519,7 @@ object GlassCodeApkUpdater {
         readTimeout = READ_TIMEOUT_MS
         requestMethod = "GET"
         setRequestProperty("Accept", "application/octet-stream")
-        setRequestProperty("User-Agent", "GlassCode-Android-Updater")
+        setRequestProperty("User-Agent", "trine-Android-Updater")
         if (rangeStart > 0L) {
           setRequestProperty("Range", "bytes=$rangeStart-")
         }

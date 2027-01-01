@@ -13,14 +13,20 @@ import {
   normalizeReleaseVersion,
 } from "./release-notes";
 
-export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
+export const TRINE_REPOSITORY = "lingmulongtai/trine";
+export const LEGACY_GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
+export const GLASSCODE_REPOSITORY = LEGACY_GLASSCODE_REPOSITORY;
+const TRUSTED_REPOSITORIES = [TRINE_REPOSITORY, LEGACY_GLASSCODE_REPOSITORY] as const;
+const RELEASE_API_REPOSITORIES = [LEGACY_GLASSCODE_REPOSITORY, TRINE_REPOSITORY] as const;
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
 export const GLASSCODE_RELEASES_PAGE_URL = `${GLASSCODE_PROJECT_URL}/releases/latest`;
 export const GLASSCODE_TESTFLIGHT_APP_URL = "itms-beta://";
 export const GLASSCODE_TESTFLIGHT_STORE_URL = "https://apps.apple.com/app/testflight/id899247664";
 export const GLASSCODE_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/latest`;
 const GLASSCODE_RELEASE_BY_TAG_API_PREFIX = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/tags/`;
-const TRUSTED_RELEASE_PATH_PREFIX = `/${GLASSCODE_REPOSITORY}/releases/`;
+const TRUSTED_RELEASE_PATH_PREFIXES = TRUSTED_REPOSITORIES.map(
+  (repository) => `/${repository}/releases/`,
+);
 const CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt";
 
 const STABLE_VERSION_REGEX = /^v?(\d+(?:\.\d+){1,3})$/;
@@ -114,7 +120,9 @@ export function trustedGlassCodeReleaseUrl(rawUrl: string | null | undefined): s
     if (url.protocol !== "https:") return null;
     if (url.hostname !== "github.com") return null;
     if (url.port && url.port !== "443") return null;
-    if (!url.pathname.startsWith(TRUSTED_RELEASE_PATH_PREFIX)) return null;
+    if (!TRUSTED_RELEASE_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+      return null;
+    }
     return rawUrl;
   } catch {
     return null;
@@ -134,7 +142,9 @@ export function isTrustedGlassCodeApkUrl(
       url.password === "" &&
       url.search === "" &&
       url.hash === "" &&
-      url.pathname === `${TRUSTED_RELEASE_PATH_PREFIX}download/${tagName}/${assetName}`
+      TRUSTED_RELEASE_PATH_PREFIXES.some(
+        (prefix) => url.pathname === `${prefix}download/${tagName}/${assetName}`,
+      )
     );
   } catch {
     return false;
@@ -327,40 +337,55 @@ export async function fetchGitHubReleaseNotesForVersion(
   const apiUrl = glassCodeReleaseByTagApiUrl(version);
   const normalized = normalizeReleaseVersion(version);
   if (!apiUrl || !normalized) return { kind: "unavailable" };
-  try {
-    const response = await fetchImpl(apiUrl, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
-        "User-Agent": `trine-Android/${normalized}`,
-      },
-    });
-    if (!response.ok) return { kind: "unavailable" };
-    const payload = (await response.json()) as unknown;
-    return parseGitHubReleaseNotes(payload, normalized);
-  } catch {
-    return { kind: "unavailable" };
+  const candidateUrls = [
+    apiUrl,
+    ...RELEASE_API_REPOSITORIES.filter((repo) => repo !== GLASSCODE_REPOSITORY).map(
+      (repo) => `https://api.github.com/repos/${repo}/releases/tags/v${normalized}`,
+    ),
+  ];
+  for (const url of candidateUrls) {
+    try {
+      const response = await fetchImpl(url, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2026-03-10",
+          "User-Agent": `trine-Android/${normalized}`,
+        },
+      });
+      if (!response.ok) continue;
+      const payload = (await response.json()) as unknown;
+      return parseGitHubReleaseNotes(payload, normalized);
+    } catch {
+      continue;
+    }
   }
+  return { kind: "unavailable" };
 }
 
 export async function checkForGitHubApkUpdate(
   currentVersion: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitHubApkUpdateCheckResult> {
-  try {
-    const response = await fetchImpl(GLASSCODE_LATEST_RELEASE_API_URL, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
-        "User-Agent": `trine-Android/${currentVersion}`,
-      },
-    });
-    if (!response.ok) return { kind: "unavailable" };
-    const payload = (await response.json()) as unknown;
-    return parseGitHubReleaseUpdate(payload, currentVersion);
-  } catch {
-    return { kind: "unavailable" };
+  const candidateUrls = RELEASE_API_REPOSITORIES.map(
+    (repo) => `https://api.github.com/repos/${repo}/releases/latest`,
+  );
+  for (const url of candidateUrls) {
+    try {
+      const response = await fetchImpl(url, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2026-03-10",
+          "User-Agent": `trine-Android/${currentVersion}`,
+        },
+      });
+      if (!response.ok) continue;
+      const payload = (await response.json()) as unknown;
+      return parseGitHubReleaseUpdate(payload, currentVersion);
+    } catch {
+      continue;
+    }
   }
+  return { kind: "unavailable" };
 }
 
 interface T3LiquidGlassPrepareModule {

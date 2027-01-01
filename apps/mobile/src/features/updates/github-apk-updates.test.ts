@@ -12,6 +12,7 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 }));
 
 import {
+  checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk,
   fetchGitHubReleaseNotesForVersion,
   GLASSCODE_RELEASES_PAGE_URL,
@@ -55,11 +56,68 @@ describe("github-apk-updates", () => {
     ).toBe(true);
     expect(
       isTrustedGlassCodeApkUrl(
+        "https://github.com/lingmulongtai/trine/releases/download/v3.1.0/trine-v3.1.0.apk",
+        "v3.1.0",
+        "trine-v3.1.0.apk",
+      ),
+    ).toBe(true);
+    expect(
+      trustedGlassCodeReleaseUrl("https://github.com/lingmulongtai/trine/releases/tag/v3.1.0"),
+    ).toBe("https://github.com/lingmulongtai/trine/releases/tag/v3.1.0");
+    expect(
+      isTrustedGlassCodeApkUrl(
+        "https://github.com/other/trine/releases/download/v3.1.0/trine-v3.1.0.apk",
+        "v3.1.0",
+        "trine-v3.1.0.apk",
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedGlassCodeApkUrl(
         "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/GlassCode-v2.5.0.apk?evil=1",
         "v2.5.0",
         "GlassCode-v2.5.0.apk",
       ),
     ).toBe(false);
+  });
+
+  it("falls back to lingmulongtai/trine releases API when the legacy repo URL fails", async () => {
+    const requestedUrls: string[] = [];
+    const result = await checkForGitHubApkUpdate("3.0.1", (async (url: string) => {
+      requestedUrls.push(url);
+      if (url.includes("/GlassCode/")) {
+        return { ok: false, status: 404 };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          tag_name: "v3.1.0",
+          html_url: "https://github.com/lingmulongtai/trine/releases/tag/v3.1.0",
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: "trine-v3.1.0.apk",
+              browser_download_url:
+                "https://github.com/lingmulongtai/trine/releases/download/v3.1.0/trine-v3.1.0.apk",
+              size: 48_123_456,
+              digest: `sha256:${"d".repeat(64)}`,
+            },
+          ],
+        }),
+      };
+    }) as unknown as typeof fetch);
+
+    expect(requestedUrls).toEqual([
+      "https://api.github.com/repos/lingmulongtai/GlassCode/releases/latest",
+      "https://api.github.com/repos/lingmulongtai/trine/releases/latest",
+    ]);
+    expect(result.kind).toBe("available");
+    if (result.kind === "available") {
+      expect(result.update.releasePageUrl).toBe(
+        "https://github.com/lingmulongtai/trine/releases/tag/v3.1.0",
+      );
+      expect(result.update.artifact?.assetName).toBe("trine-v3.1.0.apk");
+    }
   });
 
   it("prefers trine-v<version>.apk over legacy GlassCode and app-release asset names", () => {

@@ -264,6 +264,16 @@ class GlassLogicTest {
         "https://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk",
       ),
     )
+    assertTrue(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/lingmulongtai/trine/releases/download/v3.1.0/trine-v3.1.0.apk",
+      ),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/other/trine/releases/download/v3.1.0/trine-v3.1.0.apk",
+      ),
+    )
     assertFalse(
       GlassCodeApkUpdater.isTrustedDownloadUrl(
         "http://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk",
@@ -297,7 +307,7 @@ class GlassLogicTest {
 
     assertEquals("GlassCode-v2.4.5.apk", GlassCodeApkUpdater.sanitizeApkFileName("GlassCode-v2.4.5.apk"))
     assertEquals("evil_name.apk", GlassCodeApkUpdater.sanitizeApkFileName("../../evil name.apk"))
-    assertEquals("GlassCode-update.apk", GlassCodeApkUpdater.sanitizeApkFileName("..."))
+    assertEquals("trine-update.apk", GlassCodeApkUpdater.sanitizeApkFileName("..."))
 
     val hex = "a".repeat(64)
     assertEquals(hex, GlassCodeApkUpdater.normalizeSha256("sha256:" + "A".repeat(64)))
