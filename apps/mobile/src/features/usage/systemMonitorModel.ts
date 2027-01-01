@@ -1276,3 +1276,124 @@ export function lookupNearestSample(
   const left = samples[lo - 1]!;
   return Math.abs(targetTimeMs - left.t) <= Math.abs(right.t - targetTimeMs) ? left : right;
 }
+
+/** Binary-searches the trailing slice of ordered samples inside `[endMs - windowMs - padMs, endMs]`. */
+export function sliceSamplesForTimeWindow<T extends { readonly t: number }>(
+  samples: readonly T[],
+  windowMs: number,
+  padMs = 2_000,
+): readonly T[] {
+  const len = samples.length;
+  if (len <= 2) return samples;
+  const endMs = samples[len - 1]!.t;
+  const cutoff = endMs - Math.max(1_000, windowMs) - Math.max(0, padMs);
+  if (samples[0]!.t >= cutoff) return samples;
+  let lo = 0;
+  let hi = len - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid]!.t < cutoff) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const startIndex = Math.max(0, lo - 1);
+  return startIndex === 0 ? samples : samples.slice(startIndex);
+}
+
+/** Downsamples an ordered sample list to at most `maxPoints`, preserving both endpoints. */
+export function decimateOrderedSamples<T>(samples: readonly T[], maxPoints: number): readonly T[] {
+  const cap = Math.max(2, Math.floor(maxPoints));
+  const len = samples.length;
+  if (len <= cap) return samples;
+  const out: T[] = new Array<T>(cap);
+  const lastIdx = len - 1;
+  const denom = cap - 1;
+  out[0] = samples[0]!;
+  for (let i = 1; i < denom; i += 1) {
+    out[i] = samples[Math.round((i * lastIdx) / denom)]!;
+  }
+  out[denom] = samples[lastIdx]!;
+  return out;
+}
+
+/** Lightweight linear SVG path builder for compact sparklines and dense logical-core grids. */
+export function buildLinearSeriesPaths(input: {
+  readonly samples: readonly ChartDataSample[];
+  readonly originMs: number;
+  readonly pxPerMs: number;
+  readonly height: number;
+  readonly minValue?: number;
+  readonly maxValue: number;
+  readonly padTop?: number;
+  readonly padBottom?: number;
+  readonly maxGapMs?: number | null;
+  readonly isGap?: SampleGapPredicate | null;
+  readonly showSinglePoints?: boolean;
+}): readonly MonotoneCubicSegmentPaths[] {
+  const { samples, originMs, pxPerMs, height, maxValue } = input;
+  const minValue = input.minValue ?? 0;
+  const padTop = input.padTop ?? 2;
+  const padBottom = input.padBottom ?? 1;
+  const maxGapMs = input.maxGapMs ?? null;
+  const isGap = input.isGap ?? null;
+  const showSinglePoints = input.showSinglePoints ?? false;
+  if (samples.length === 0 || height <= 0 || pxPerMs <= 0) return [];
+  const range = Math.max(1e-6, maxValue - minValue);
+  const innerH = Math.max(1, height - padTop - padBottom);
+  const bottomY = height - padBottom;
+  const toY = (v: number): number => {
+    const frac = Math.min(1, Math.max(0, (v - minValue) / range));
+    return padTop + (1 - frac) * innerH;
+  };
+
+  const runs: ChartPoint[][] = [];
+  let current: ChartPoint[] = [];
+  let prevSample: ChartDataSample | null = null;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i]!;
+    if (s.value === null || !Number.isFinite(s.value)) {
+      if (current.length > 0) {
+        runs.push(current);
+        current = [];
+      }
+      prevSample = null;
+      continue;
+    }
+    if (
+      prevSample !== null &&
+      ((isGap !== null && isGap(prevSample.t, s.t)) ||
+        (maxGapMs !== null && s.t - prevSample.t > maxGapMs))
+    ) {
+      if (current.length > 0) {
+        runs.push(current);
+        current = [];
+      }
+    }
+    current.push({ x: (s.t - originMs) * pxPerMs, y: toY(s.value) });
+    prevSample = s;
+  }
+  if (current.length > 0) runs.push(current);
+
+  const out: MonotoneCubicSegmentPaths[] = [];
+  for (const pts of runs) {
+    if (pts.length === 1) {
+      if (!showSinglePoints) continue;
+      const p = pts[0]!;
+      const strokePath = `M ${(p.x - 1.5).toFixed(1)} ${p.y.toFixed(1)} L ${(p.x + 1.5).toFixed(1)} ${p.y.toFixed(1)}`;
+      out.push({ strokePath, areaPath: "", points: pts });
+      continue;
+    }
+    const first = pts[0]!;
+    let stroke = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+    for (let i = 1; i < pts.length; i += 1) {
+      const p = pts[i]!;
+      stroke += ` L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+    }
+    const last = pts[pts.length - 1]!;
+    const areaPath = `${stroke} L ${last.x.toFixed(1)} ${bottomY.toFixed(1)} L ${first.x.toFixed(1)} ${bottomY.toFixed(1)} Z`;
+    out.push({ strokePath: stroke, areaPath, points: pts });
+  }
+  return out;
+}

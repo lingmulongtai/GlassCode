@@ -4,6 +4,7 @@ import { themeColorContrastRatio } from "../../lib/mobileTheme";
 import type { SystemMonitorHistoryPoint, SystemMonitorSample } from "./systemMonitor";
 import {
   aggregateHistoryForRange,
+  buildLinearSeriesPaths,
   buildMonotoneCubicForRun,
   buildMonotoneSeriesPaths,
   buildSystemMonitorDevices,
@@ -14,6 +15,7 @@ import {
   computeScaleTransitionStart,
   computeSvgAnchoredLeft,
   createLiveClockState,
+  decimateOrderedSamples,
   DISPLAY_CLOCK_LAG_MS,
   evaluateRunningClockMs,
   extractProcessTrend,
@@ -32,6 +34,7 @@ import {
   normalizeProcessRows,
   planLiveClockTiming,
   resolveSelectedDevice,
+  sliceSamplesForTimeWindow,
   dropStaleLiveSamples,
   trimSamplesForLiveWindow,
   updateRateScaleWithHysteresis,
@@ -944,5 +947,40 @@ describe("history range filtering, mixed-bucket gap detection, and cursor lookup
     expect(isClientDeviceHistoryPairGap(now - 15 * 60_000, now)).toBe(false);
     expect(isClientDeviceHistoryPairGap(now - 30 * 60_000, now)).toBe(false);
     expect(isClientDeviceHistoryPairGap(now - 40 * 60_000, now)).toBe(true);
+  });
+
+  it("slices time windows, decimates ordered samples, and builds fast linear sparkline paths", () => {
+    const samples = Array.from({ length: 180 }, (_, idx) => ({
+      t: 1_000_000 + idx * 1_000,
+      value: (idx * 7) % 100,
+    }));
+
+    const sliced = sliceSamplesForTimeWindow(samples, 60_000, 1_000);
+    expect(sliced.length).toBeGreaterThanOrEqual(61);
+    expect(sliced.length).toBeLessThanOrEqual(64);
+    expect(sliced.at(-1)?.t).toBe(samples.at(-1)?.t);
+
+    const decimated = decimateOrderedSamples(sliced, 32);
+    expect(decimated).toHaveLength(32);
+    expect(decimated[0]).toEqual(sliced[0]);
+    expect(decimated.at(-1)).toEqual(sliced.at(-1));
+
+    const segments = buildLinearSeriesPaths({
+      samples: [
+        { t: 0, value: 25 },
+        { t: 1000, value: 75 },
+        { t: 2000, value: null },
+        { t: 3000, value: 50 },
+        { t: 4000, value: 100 },
+      ],
+      originMs: 0,
+      pxPerMs: 0.02,
+      height: 40,
+      maxValue: 100,
+    });
+    expect(segments).toHaveLength(2);
+    expect(segments[0]!.strokePath).toMatch(/^M 0\.0 .* L 20\.0 /);
+    expect(segments[0]!.areaPath).toMatch(/Z$/);
+    expect(segments[1]!.points).toHaveLength(2);
   });
 });

@@ -32,6 +32,7 @@ import {
   formatSystemMonitorSeriesValue,
 } from "./system-monitor-scrub";
 import {
+  buildLinearSeriesPaths,
   buildMonotoneSeriesPaths,
   computeAnchoredVerticalGridX,
   computeScaleTransitionStart,
@@ -396,6 +397,8 @@ export interface SystemMonitorChartProps {
   readonly formatScrubTimestamp?: (timeMs: number) => string;
   /** Render the clamped floating scrub readout pill when scrubbing tall charts (default true). */
   readonly showScrubReadout?: boolean;
+  /** Use fast linear polylines instead of cubic splines (ideal for compact mini-sparklines). */
+  readonly fastLinear?: boolean;
   readonly accessibilityLabel?: string;
   readonly className?: string;
 }
@@ -423,6 +426,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   onScrubTimeChange,
   formatScrubTimestamp,
   showScrubReadout = true,
+  fastLinear = false,
   accessibilityLabel,
   className,
 }: SystemMonitorChartProps) {
@@ -568,9 +572,10 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   const builtSeries = useMemo(() => {
     if (width <= 0 || svgEndMs <= 0) return [];
     const origin = isLiveClock ? svgOriginMs : effectiveEndMs - safeWindowMs;
+    const buildPaths = fastLinear ? buildLinearSeriesPaths : buildMonotoneSeriesPaths;
     return effectiveSeries.map((s) => ({
       ...s,
-      segments: buildMonotoneSeriesPaths({
+      segments: buildPaths({
         samples: s.samples,
         originMs: origin,
         pxPerMs,
@@ -587,6 +592,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   }, [
     effectiveEndMs,
     effectiveSeries,
+    fastLinear,
     framed,
     height,
     isGap,
@@ -995,7 +1001,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
       isLiveClock ? (
         <NativeAnimated.View
           pointerEvents="none"
-          renderToHardwareTextureAndroid
+          renderToHardwareTextureAndroid={height > 48}
           style={{
             position: "absolute",
             left: 0,

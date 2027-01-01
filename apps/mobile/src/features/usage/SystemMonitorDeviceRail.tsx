@@ -17,7 +17,6 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { scaleSpringConfig } from "../../lib/liquidGlass";
-import { cn } from "../../lib/cn";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import {
@@ -48,6 +47,7 @@ export interface SystemMonitorDeviceRailEntry {
   readonly accessibilityLabel: string;
   readonly series: readonly SystemMonitorChartSeries[];
   readonly maxValue: number;
+  readonly staticEndMs?: number;
 }
 
 export interface SystemMonitorDeviceRailProps {
@@ -209,15 +209,21 @@ const DeviceRailRow = memo(function DeviceRailRow(props: {
             {entry.title}
           </Text>
           <View className="flex-row items-baseline gap-1">
-            <RollingNumber
-              value={entry.numericPrimary}
-              formatted={entry.primary}
-              className={cn(
-                "shrink-0 text-xs tabular-nums",
-                props.highlighted ? "font-t3-medium text-foreground" : "text-foreground-muted",
-              )}
-              numberOfLines={1}
-            />
+            {props.highlighted ? (
+              <RollingNumber
+                value={entry.numericPrimary}
+                formatted={entry.primary}
+                className="shrink-0 text-xs font-t3-medium tabular-nums text-foreground"
+                numberOfLines={1}
+              />
+            ) : (
+              <Text
+                className="shrink-0 text-xs tabular-nums text-foreground-muted"
+                numberOfLines={1}
+              >
+                {entry.primary}
+              </Text>
+            )}
             {entry.summary ? (
               <Text
                 className="min-w-0 flex-1 text-xs tabular-nums text-foreground-muted"
@@ -234,7 +240,8 @@ const DeviceRailRow = memo(function DeviceRailRow(props: {
             height={34}
             maxValue={entry.maxValue}
             windowMs={60_000}
-            clock={props.clock}
+            staticEndMs={entry.staticEndMs}
+            fastLinear
             framed
             frameBorderColor={props.highlighted ? colors.line : props.palette.frameBorder}
             gridColor="transparent"

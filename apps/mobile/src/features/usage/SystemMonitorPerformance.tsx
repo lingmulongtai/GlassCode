@@ -7,6 +7,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import Svg, { Path } from "react-native-svg";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -45,14 +46,17 @@ import {
   type SystemMonitorDeviceRailEntry,
 } from "./SystemMonitorDeviceRail";
 import {
+  buildLinearSeriesPaths,
   buildSystemMonitorDevices,
   chooseCoreGridColumns,
+  decimateOrderedSamples,
   formatCacheSize,
   formatCompactRate,
   formatDurationShort,
   formatGigabytesCompact,
   lookupNearestSample,
   resolveSelectedDevice,
+  sliceSamplesForTimeWindow,
   updateRateScaleWithHysteresis,
   type ChartDataSample,
   type SystemMonitorDevice,
@@ -506,7 +510,6 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
   readonly device: SystemMonitorDevice;
   readonly latest: SystemMonitorSample;
   readonly samples: readonly SystemMonitorSample[];
-  readonly clock: SystemMonitorDisplayClock;
   readonly selected: boolean;
   readonly fullWidth: boolean;
   readonly isClientDevice?: boolean;
@@ -544,45 +547,48 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
       accessibilityState={{ selected: props.selected }}
       accessibilityLabel={copy.accessibilityLabel}
       onPress={() => props.onSelect(props.device.id)}
-      className={cn("min-w-0", props.fullWidth ? "w-full" : "flex-1")}
+      className={cn(
+        "min-w-0 overflow-hidden rounded-2xl active:opacity-80",
+        props.fullWidth ? "w-full" : "flex-1",
+      )}
+      style={{
+        backgroundColor: props.selected
+          ? `rgba(${colors.heatRgb}, 0.10)`
+          : "rgba(128, 138, 158, 0.06)",
+        borderWidth: props.selected ? 1.5 : 1,
+        borderColor: props.selected ? colors.line : props.palette.frameBorder,
+      }}
     >
-      <MonitorCard
-        cornerRadius={16}
-        className="gap-0 p-0"
-        style={{
-          borderWidth: props.selected ? 1.5 : 1,
-          borderColor: props.selected ? colors.line : props.palette.frameBorder,
-        }}
-      >
-        {props.selected ? (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 10,
-              bottom: 10,
-              width: 3,
-              borderRadius: 2,
-              backgroundColor: colors.line,
-            }}
-          />
-        ) : null}
+      {props.selected ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 10,
+            bottom: 10,
+            width: 3,
+            borderRadius: 2,
+            backgroundColor: colors.line,
+          }}
+        />
+      ) : null}
 
-        <View className="gap-0.5 px-3 pt-2 pb-1">
-          <View className="flex-row items-center gap-1.5">
-            <View
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: colors.line }}
-            />
-            <Text
-              className="min-w-0 flex-1 text-xs font-t3-medium text-foreground-muted"
-              numberOfLines={1}
-            >
-              {copy.title}
-            </Text>
-          </View>
-          <View className="flex-row items-baseline gap-1.5">
+      <View className="gap-0.5 px-3 pt-2 pb-1">
+        <View className="flex-row items-center gap-1.5">
+          <View
+            className="size-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: colors.line }}
+          />
+          <Text
+            className="min-w-0 flex-1 text-xs font-t3-medium text-foreground-muted"
+            numberOfLines={1}
+          >
+            {copy.title}
+          </Text>
+        </View>
+        <View className="flex-row items-baseline gap-1.5">
+          {props.selected ? (
             <RollingNumber
               value={copy.numericPrimary}
               formatted={copy.primary}
@@ -590,24 +596,33 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
               style={{ fontWeight: "300" }}
               numberOfLines={1}
             />
-            {copy.summary ? (
-              <Text
-                className="min-w-0 flex-1 text-[11px] tabular-nums text-foreground-muted"
-                numberOfLines={1}
-              >
-                {copy.summary}
-              </Text>
-            ) : null}
-          </View>
+          ) : (
+            <Text
+              className="shrink-0 text-lg font-sans tabular-nums text-foreground"
+              style={{ fontWeight: "300" }}
+              numberOfLines={1}
+            >
+              {copy.primary}
+            </Text>
+          )}
+          {copy.summary ? (
+            <Text
+              className="min-w-0 flex-1 text-[11px] tabular-nums text-foreground-muted"
+              numberOfLines={1}
+            >
+              {copy.summary}
+            </Text>
+          ) : null}
         </View>
-        <SystemMonitorChart
-          series={series}
-          height={28}
-          maxValue={peak}
-          windowMs={60_000}
-          clock={props.clock}
-        />
-      </MonitorCard>
+      </View>
+      <SystemMonitorChart
+        series={series}
+        height={28}
+        maxValue={peak}
+        windowMs={60_000}
+        staticEndMs={props.latest.t}
+        fastLinear
+      />
     </Pressable>
   );
 });
@@ -639,10 +654,57 @@ function ChartLegend(props: {
   );
 }
 
+const LogicalCoreCell = memo(function LogicalCoreCell(props: {
+  readonly coreIndex: number;
+  readonly load: number;
+  readonly strokePath: string;
+  readonly areaPath: string;
+  readonly tileWidth: number;
+  readonly tileHeight: number;
+  readonly lineColor: string;
+  readonly fillOpacity: number;
+  readonly frameBorder: string;
+  readonly accessibilityLabel: string;
+}) {
+  return (
+    <View className="flex-1 gap-0.5" accessible accessibilityLabel={props.accessibilityLabel}>
+      <View className="flex-row items-center justify-between px-0.5">
+        <Text className="text-[10px] tabular-nums text-foreground-muted">{props.coreIndex}</Text>
+        <Text className="text-[10px] font-t3-medium tabular-nums text-foreground">
+          {`${Math.round(props.load)}%`}
+        </Text>
+      </View>
+      <View
+        className="overflow-hidden rounded-lg"
+        style={{
+          height: props.tileHeight,
+          borderWidth: 1,
+          borderColor: props.frameBorder,
+        }}
+      >
+        {props.tileWidth > 2 && props.strokePath ? (
+          <Svg width={props.tileWidth} height={props.tileHeight}>
+            {props.areaPath ? (
+              <Path d={props.areaPath} fill={props.lineColor} fillOpacity={props.fillOpacity} />
+            ) : null}
+            <Path
+              d={props.strokePath}
+              stroke={props.lineColor}
+              strokeWidth={1.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </Svg>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
 const LogicalProcessorGrid = memo(function LogicalProcessorGrid(props: {
   readonly samples: readonly SystemMonitorSample[];
   readonly latest: SystemMonitorSample;
-  readonly clock: SystemMonitorDisplayClock;
   readonly windowMs: number;
   readonly palette: SystemMonitorPalette;
 }) {
@@ -654,12 +716,64 @@ const LogicalProcessorGrid = memo(function LogicalProcessorGrid(props: {
     [coreCount, gridWidth],
   );
   const cpuColor = props.palette.devices.cpu;
-  const tileHeight = useMemo(() => {
-    if (gridWidth <= 0) return 36;
+  const { tileWidth, tileHeight } = useMemo(() => {
+    if (gridWidth <= 0) return { tileWidth: 0, tileHeight: 36 };
     const gap = 6;
-    const tileW = (gridWidth - gap * (columns - 1)) / columns;
-    return Math.max(34, Math.min(64, Math.round(tileW / 1.6)));
+    const rawW = (gridWidth - gap * (columns - 1)) / columns;
+    return {
+      tileWidth: Math.max(0, Math.floor(rawW - 2)),
+      tileHeight: Math.max(34, Math.min(64, Math.round(rawW / 1.6))),
+    };
   }, [columns, gridWidth]);
+
+  // Decimate once across all cores and build lightweight linear paths without per-core 30fps clocks or gradient shaders.
+  const corePaths = useMemo(() => {
+    if (tileWidth <= 2 || coreCount === 0 || props.samples.length === 0) {
+      return [] as ReadonlyArray<{ readonly strokePath: string; readonly areaPath: string }>;
+    }
+    const windowed = sliceSamplesForTimeWindow(props.samples, props.windowMs, 1_000);
+    const decimated = decimateOrderedSamples(windowed, 30);
+    const safeWindowMs = Math.max(1_000, props.windowMs);
+    const originMs = props.latest.t - safeWindowMs;
+    const pxPerMs = tileWidth / safeWindowMs;
+    const out: Array<{ readonly strokePath: string; readonly areaPath: string }> = new Array(
+      coreCount,
+    );
+    const scratch: ChartDataSample[] = new Array(decimated.length);
+    for (let coreIndex = 0; coreIndex < coreCount; coreIndex += 1) {
+      for (let sIdx = 0; sIdx < decimated.length; sIdx += 1) {
+        const sample = decimated[sIdx]!;
+        scratch[sIdx] = { t: sample.t, value: sample.cpu.cores[coreIndex] ?? null };
+      }
+      const segments = buildLinearSeriesPaths({
+        samples: scratch,
+        originMs,
+        pxPerMs,
+        height: tileHeight,
+        minValue: 0,
+        maxValue: 100,
+        padTop: 2,
+        padBottom: 1,
+      });
+      if (segments.length === 0) {
+        out[coreIndex] = { strokePath: "", areaPath: "" };
+      } else if (segments.length === 1) {
+        out[coreIndex] = {
+          strokePath: segments[0]!.strokePath,
+          areaPath: segments[0]!.areaPath,
+        };
+      } else {
+        let stroke = "";
+        let area = "";
+        for (const seg of segments) {
+          if (seg.strokePath) stroke = stroke ? `${stroke} ${seg.strokePath}` : seg.strokePath;
+          if (seg.areaPath) area = area ? `${area} ${seg.areaPath}` : seg.areaPath;
+        }
+        out[coreIndex] = { strokePath: stroke, areaPath: area };
+      }
+    }
+    return out;
+  }, [coreCount, props.latest.t, props.samples, props.windowMs, tileHeight, tileWidth]);
 
   const rows = useMemo(() => {
     const out: number[][] = [];
@@ -674,55 +788,32 @@ const LogicalProcessorGrid = memo(function LogicalProcessorGrid(props: {
   }, [columns, coreCount]);
 
   return (
-    <View className="gap-1.5" onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
+    <View
+      className="gap-1.5"
+      onLayout={(event) => {
+        const nextW = Math.round(event.nativeEvent.layout.width);
+        setGridWidth((prev) => (Math.abs(prev - nextW) < 2 ? prev : nextW));
+      }}
+    >
       {rows.map((row, rowIdx) => (
         <View key={`row-${String(rowIdx)}`} className="flex-row gap-1.5">
           {row.map((coreIndex) => {
             const load = props.latest.cpu.cores[coreIndex] ?? 0;
-            const series: readonly SystemMonitorChartSeries[] = [
-              {
-                id: `core-${String(coreIndex)}`,
-                color: cpuColor.line,
-                fillOpacity: cpuColor.fillTopOpacity,
-                strokeWidth: 1.25,
-                samples: props.samples.map((s) => ({
-                  t: s.t,
-                  value: s.cpu.cores[coreIndex] ?? null,
-                })),
-              },
-            ];
+            const paths = corePaths[coreIndex];
             return (
-              <View
+              <LogicalCoreCell
                 key={`core-${String(coreIndex)}`}
-                className="flex-1 gap-0.5"
-                accessible
+                coreIndex={coreIndex}
+                load={load}
+                strokePath={paths?.strokePath ?? ""}
+                areaPath={paths?.areaPath ?? ""}
+                tileWidth={tileWidth}
+                tileHeight={tileHeight}
+                lineColor={cpuColor.line}
+                fillOpacity={cpuColor.fillTopOpacity * 0.62}
+                frameBorder={props.palette.frameBorder}
                 accessibilityLabel={gt`Logical processor ${{ index: coreIndex }}: ${{ percent: Math.round(load) }}%`}
-              >
-                <View className="flex-row items-center justify-between px-0.5">
-                  <Text className="text-[10px] tabular-nums text-foreground-muted">
-                    {coreIndex}
-                  </Text>
-                  <Text className="text-[10px] font-t3-medium tabular-nums text-foreground">
-                    {`${Math.round(load)}%`}
-                  </Text>
-                </View>
-                <View
-                  className="overflow-hidden rounded-lg"
-                  style={{
-                    height: tileHeight,
-                    borderWidth: 1,
-                    borderColor: props.palette.frameBorder,
-                  }}
-                >
-                  <SystemMonitorChart
-                    series={series}
-                    height={tileHeight}
-                    maxValue={100}
-                    windowMs={props.windowMs}
-                    clock={props.clock}
-                  />
-                </View>
-              </View>
+              />
             );
           })}
           {row.length < columns
@@ -978,6 +1069,11 @@ export function SystemMonitorPerformance(props: {
 
   const scrubAgoSeconds = scrub?.agoSeconds ?? null;
 
+  const recentSparklineSamples = useMemo(
+    () => decimateOrderedSamples(sliceSamplesForTimeWindow(props.samples, 60_000, 1_000), 36),
+    [props.samples],
+  );
+
   const railEntries = useMemo<readonly SystemMonitorDeviceRailEntry[]>(() => {
     if (!props.wide) return [];
     return devices.map((device) => {
@@ -988,7 +1084,7 @@ export function SystemMonitorPerformance(props: {
         props.isClientDevice,
         props.deviceExtra,
       );
-      const { series, maxValue } = seriesForDevice(device, props.samples, props.palette);
+      const { series, maxValue } = seriesForDevice(device, recentSparklineSamples, props.palette);
       let peak: number;
       if (maxValue !== null) {
         peak = maxValue;
@@ -1011,6 +1107,7 @@ export function SystemMonitorPerformance(props: {
         accessibilityLabel: copy.accessibilityLabel,
         series,
         maxValue: peak,
+        staticEndMs: props.latest.t,
       };
     });
   }, [
@@ -1020,8 +1117,8 @@ export function SystemMonitorPerformance(props: {
     props.isClientDevice,
     props.latest,
     props.palette,
-    props.samples,
     props.wide,
+    recentSparklineSamples,
   ]);
 
   const [detailCardWidth, setDetailCardWidth] = useState(0);
@@ -1369,7 +1466,6 @@ export function SystemMonitorPerformance(props: {
               <LogicalProcessorGrid
                 samples={samples}
                 latest={latest}
-                clock={props.clock}
                 windowMs={windowMs}
                 palette={palette}
               />
@@ -2836,7 +2932,7 @@ export function SystemMonitorPerformance(props: {
 
   return (
     <View className="gap-3">
-      <View className="gap-2">
+      <MonitorCard cornerRadius={22} className="gap-2 p-2">
         {tileRows.map((row, rowIndex) => (
           <View key={`tile-row-${String(rowIndex)}`} className="flex-row gap-2">
             {row.map((device) => (
@@ -2844,8 +2940,7 @@ export function SystemMonitorPerformance(props: {
                 key={device.id}
                 device={device}
                 latest={props.latest}
-                samples={props.samples}
-                clock={props.clock}
+                samples={recentSparklineSamples}
                 selected={device.id === selectedDevice.id}
                 fullWidth={row.length === 1}
                 isClientDevice={props.isClientDevice}
@@ -2856,7 +2951,7 @@ export function SystemMonitorPerformance(props: {
             ))}
           </View>
         ))}
-      </View>
+      </MonitorCard>
       <View ref={detailRef} collapsable={false}>
         <MonitorCard>
           <Animated.View style={detailSettleStyle}>{renderDetailContent()}</Animated.View>
