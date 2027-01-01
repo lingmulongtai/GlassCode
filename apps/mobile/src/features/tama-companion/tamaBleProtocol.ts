@@ -11,6 +11,7 @@ export const TAMA_BLE_SERVICE_UUID = "7a6d0001-3c0d-4e5a-9b1f-54616d613301";
 export const TAMA_BLE_RX_UUID = "7a6d0002-3c0d-4e5a-9b1f-54616d613301";
 export const TAMA_BLE_TX_UUID = "7a6d0003-3c0d-4e5a-9b1f-54616d613301";
 export const TAMA_BLE_AUDIO_UUID = "7a6d0004-3c0d-4e5a-9b1f-54616d613301";
+export const TAMA_BLE_OTA_UUID = "7a6d0005-3c0d-4e5a-9b1f-54616d613301";
 
 export type TamaPetMood = "idle" | "running" | "waiting" | "done" | "failed";
 
@@ -72,9 +73,29 @@ export interface TamaVoicePayload {
   };
 }
 
+export interface TamaDeviceInfo {
+  readonly fw: string;
+  readonly hw: string;
+  readonly ota: boolean;
+  readonly mtu: number;
+  readonly slot: string;
+  readonly inferredLegacy?: boolean;
+}
+
+export type TamaOtaEvent =
+  | { readonly st: "ready"; readonly chunk: number; readonly win: number }
+  | { readonly st: "ack"; readonly off: number }
+  | { readonly st: "nak"; readonly off: number }
+  | { readonly st: "done" }
+  | { readonly st: "aborted" }
+  | { readonly st: "idle" }
+  | { readonly st: "err"; readonly code: string; readonly msg: string };
+
 export type TamaDeviceCommand =
   | { readonly kind: "sync" }
   | { readonly kind: "pong" }
+  | { readonly kind: "info"; readonly info: TamaDeviceInfo }
+  | { readonly kind: "ota"; readonly event: TamaOtaEvent }
   | { readonly kind: "detail"; readonly threadId: string }
   | { readonly kind: "target"; readonly targetId: string }
   | { readonly kind: "vstart"; readonly sessionId: number; readonly targetThreadId: string | null }
@@ -189,7 +210,8 @@ export function buildTamaProvidersPayload(
         : 0;
       windows.push({
         label: shortWindowLabel(w.label),
-        used: typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent) ? w.usedPercent : -1,
+        used:
+          typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent) ? w.usedPercent : -1,
         resetIn,
       });
       totalWindows += 1;
@@ -217,9 +239,7 @@ export interface ScopedThreadForTama {
   >;
 }
 
-export function buildTamaThreadsPayload(
-  scopedThreads: ReadonlyArray<ScopedThreadForTama>,
-): {
+export function buildTamaThreadsPayload(scopedThreads: ReadonlyArray<ScopedThreadForTama>): {
   readonly threads: TamaThreadPayload[];
   readonly threadEnvironmentMap: Map<string, EnvironmentId>;
 } {
@@ -391,6 +411,14 @@ export function parseTamaDeviceCommand(line: string): TamaDeviceCommand {
   const trimmed = line.trim();
   if (trimmed === "@@SYNC") return { kind: "sync" };
   if (trimmed === "@@PONG") return { kind: "pong" };
+  if (trimmed.startsWith("@@INFO ")) {
+    const info = parseTamaInfoJson(trimmed.slice(7).trim());
+    if (info) return { kind: "info", info };
+  }
+  if (trimmed.startsWith("@@OTA ")) {
+    const event = parseTamaOtaJson(trimmed.slice(6).trim());
+    if (event) return { kind: "ota", event };
+  }
   if (trimmed.startsWith("@@DETAIL ")) {
     const threadId = trimmed.slice(9).trim();
     if (threadId) return { kind: "detail", threadId };
@@ -435,4 +463,143 @@ export function parseTamaDeviceCommand(line: string): TamaDeviceCommand {
     }
   }
   return { kind: "unknown", raw: trimmed };
+}
+
+function parseTamaInfoJson(raw: string): TamaDeviceInfo | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const fw = typeof parsed.fw === "string" ? parsed.fw.trim() : "";
+    if (!fw) return null;
+    const hw = typeof parsed.hw === "string" && parsed.hw.trim() ? parsed.hw.trim() : "amoled175";
+    const ota = parsed.ota === true || parsed.ota === 1;
+    const mtu =
+      typeof parsed.mtu === "number" && Number.isFinite(parsed.mtu) && parsed.mtu > 0
+        ? Math.floor(parsed.mtu)
+        : 23;
+    const slot =
+      typeof parsed.slot === "string" && parsed.slot.trim() ? parsed.slot.trim() : "unknown";
+    return { fw, hw, ota, mtu, slot };
+  } catch {
+    return null;
+  }
+}
+
+function parseTamaOtaJson(raw: string): TamaOtaEvent | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.st !== "string") return null;
+    switch (parsed.st) {
+      case "ready": {
+        const chunk =
+          typeof parsed.chunk === "number" && Number.isFinite(parsed.chunk) && parsed.chunk >= 16
+            ? Math.floor(parsed.chunk)
+            : 240;
+        const win =
+          typeof parsed.win === "number" && Number.isFinite(parsed.win) && parsed.win >= 1
+            ? Math.floor(parsed.win)
+            : 16;
+        return { st: "ready", chunk, win };
+      }
+      case "ack":
+      case "nak": {
+        const off =
+          typeof parsed.off === "number" && Number.isFinite(parsed.off) && parsed.off >= 0
+            ? Math.floor(parsed.off)
+            : 0;
+        return { st: parsed.st, off };
+      }
+      case "done":
+        return { st: "done" };
+      case "aborted":
+        return { st: "aborted" };
+      case "idle":
+        return { st: "idle" };
+      case "err":
+        return {
+          st: "err",
+          code: typeof parsed.code === "string" && parsed.code ? parsed.code : "unknown",
+          msg: typeof parsed.msg === "string" ? parsed.msg : "OTA failed",
+        };
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function buildTamaOtaInfoCommand(): string {
+  return JSON.stringify({ ota: "info" });
+}
+
+export function buildTamaOtaBeginCommand(params: {
+  readonly size: number;
+  readonly sha256: string;
+  readonly ver: string;
+}): string {
+  return JSON.stringify({
+    ota: "begin",
+    size: Math.floor(params.size),
+    sha256: params.sha256.toLowerCase(),
+    ver: params.ver.slice(0, 23),
+  });
+}
+
+export function buildTamaOtaSyncCommand(): string {
+  return JSON.stringify({ ota: "sync" });
+}
+
+export function buildTamaOtaFinishCommand(): string {
+  return JSON.stringify({ ota: "finish" });
+}
+
+export function buildTamaOtaAbortCommand(): string {
+  return JSON.stringify({ ota: "abort" });
+}
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+export function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let out = "";
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i]!;
+    const hasB1 = i + 1 < len;
+    const hasB2 = i + 2 < len;
+    const b1 = hasB1 ? bytes[i + 1]! : 0;
+    const b2 = hasB2 ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_ALPHABET[(triple >> 18) & 0x3f];
+    out += BASE64_ALPHABET[(triple >> 12) & 0x3f];
+    out += hasB1 ? BASE64_ALPHABET[(triple >> 6) & 0x3f] : "=";
+    out += hasB2 ? BASE64_ALPHABET[triple & 0x3f] : "=";
+  }
+  return out;
+}
+
+export function encodeTamaOtaChunkFrame(offset: number, payload: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(4 + payload.length);
+  const off = offset >>> 0;
+  frame[0] = off & 0xff;
+  frame[1] = (off >>> 8) & 0xff;
+  frame[2] = (off >>> 16) & 0xff;
+  frame[3] = (off >>> 24) & 0xff;
+  frame.set(payload, 4);
+  return frame;
+}
+
+export function encodeTamaOtaChunkFrameBase64(offset: number, payload: Uint8Array): string {
+  return uint8ArrayToBase64(encodeTamaOtaChunkFrame(offset, payload));
+}
+
+export function decodeTamaOtaChunkFrame(
+  frame: Uint8Array,
+): { readonly offset: number; readonly payload: Uint8Array } | null {
+  if (frame.length <= 4) return null;
+  const offset = (frame[0]! | (frame[1]! << 8) | (frame[2]! << 16) | (frame[3]! << 24)) >>> 0;
+  return {
+    offset,
+    payload: frame.subarray(4),
+  };
 }

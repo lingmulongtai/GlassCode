@@ -7,6 +7,8 @@ export interface TamaCompanionConfig {
   readonly environmentId: EnvironmentId | null;
   readonly autoReconnect: boolean;
   readonly keepAliveInBackground: boolean;
+  readonly autoCheckFirmwareUpdates: boolean;
+  readonly skippedFirmwareVersion: string | null;
   readonly targetThreadId: string;
 }
 
@@ -16,6 +18,8 @@ export const DEFAULT_TAMA_COMPANION_CONFIG: TamaCompanionConfig = {
   environmentId: null,
   autoReconnect: true,
   keepAliveInBackground: true,
+  autoCheckFirmwareUpdates: true,
+  skippedFirmwareVersion: null,
   targetThreadId: "latest",
 };
 
@@ -50,6 +54,14 @@ export async function loadTamaCompanionConfig(): Promise<TamaCompanionConfig> {
         typeof parsed.keepAliveInBackground === "boolean"
           ? parsed.keepAliveInBackground
           : DEFAULT_TAMA_COMPANION_CONFIG.keepAliveInBackground,
+      autoCheckFirmwareUpdates:
+        typeof parsed.autoCheckFirmwareUpdates === "boolean"
+          ? parsed.autoCheckFirmwareUpdates
+          : DEFAULT_TAMA_COMPANION_CONFIG.autoCheckFirmwareUpdates,
+      skippedFirmwareVersion:
+        typeof parsed.skippedFirmwareVersion === "string" && parsed.skippedFirmwareVersion
+          ? parsed.skippedFirmwareVersion
+          : null,
       targetThreadId:
         typeof parsed.targetThreadId === "string" && parsed.targetThreadId
           ? parsed.targetThreadId

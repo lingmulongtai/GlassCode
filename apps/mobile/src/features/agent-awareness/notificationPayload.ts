@@ -103,6 +103,9 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
   const data = dataFromNotificationResponse(response);
   const deepLink = data?.deepLink;
   if (typeof deepLink === "string") {
+    if (deepLink === "/settings/tama3code") {
+      return deepLink;
+    }
     const normalizedDeepLink = normalizeThreadDeepLink(deepLink);
     if (normalizedDeepLink) {
       return normalizedDeepLink;

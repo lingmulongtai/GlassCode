@@ -25,6 +25,7 @@ import {
   startTamaBleScan,
   stopTamaBleScan,
   subscribeTamaBleEvents,
+  writeTamaBleOtaChunk,
   type TamaBleDiscoveredDevice,
   type TamaBleNativeStatus,
 } from "./tamaBleNative";
@@ -41,6 +42,14 @@ import {
   saveTamaCompanionConfig,
   type TamaCompanionConfig,
 } from "./tamaCompanionStore";
+import {
+  configureTamaFirmwareUpdaterHooks,
+  handleTamaBleConnectionChange,
+  handleTamaDeviceInfo,
+  handleTamaOtaDeviceEvent,
+  isTamaOtaInProgress,
+  resetTamaFirmwareUpdaterState,
+} from "./tamaFirmwareUpdater";
 import {
   handleTamaAudioChunk,
   handleTamaVoiceAbort,
@@ -165,12 +174,9 @@ function syncShellSubscriptions(): void {
 
   for (const envId of activeIds) {
     if (!shellUnsubscribers.has(envId)) {
-      const unsub = appAtomRegistry.subscribe(
-        environmentShell.stateValueAtom(envId),
-        () => {
-          scheduleStateSync();
-        },
-      );
+      const unsub = appAtomRegistry.subscribe(environmentShell.stateValueAtom(envId), () => {
+        scheduleStateSync();
+      });
       shellUnsubscribers.set(envId, unsub);
     }
   }
@@ -249,7 +255,7 @@ async function refreshPullRequests(force = false): Promise<void> {
 }
 
 export async function syncTamaNow(): Promise<boolean> {
-  if (snapshot.ble.state !== "connected") return false;
+  if (snapshot.ble.state !== "connected" || isTamaOtaInProgress()) return false;
   const payload = buildCurrentStatePayload();
   const ok = await sendTamaBleLine(JSON.stringify(payload));
   if (ok) {
@@ -267,7 +273,7 @@ export async function syncTamaNow(): Promise<boolean> {
 }
 
 function scheduleStateSync(immediate = false): void {
-  if (snapshot.ble.state !== "connected") return;
+  if (snapshot.ble.state !== "connected" || isTamaOtaInProgress()) return;
   if (syncTimer !== null) {
     clearTimeout(syncTimer);
     syncTimer = null;
@@ -326,20 +332,26 @@ async function handleDetailRequest(threadId: string): Promise<void> {
     await sendTamaBleLine(JSON.stringify(detail));
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    await sendTamaBleLine(
-      JSON.stringify({ detail: { id: threadId, err: msg.slice(0, 60) } }),
-    );
+    await sendTamaBleLine(JSON.stringify({ detail: { id: threadId, err: msg.slice(0, 60) } }));
   }
 }
 
 async function handleDeviceLine(line: string): Promise<void> {
   const cmd = parseTamaDeviceCommand(line);
   switch (cmd.kind) {
+    case "info":
+      handleTamaDeviceInfo(cmd.info);
+      break;
+    case "ota":
+      handleTamaOtaDeviceEvent(cmd.event);
+      break;
     case "sync":
+      if (isTamaOtaInProgress()) break;
       void refreshPullRequests(true);
       await syncTamaNow();
       break;
     case "detail":
+      if (isTamaOtaInProgress()) break;
       await handleDetailRequest(cmd.threadId);
       break;
     case "target": {
@@ -389,10 +401,12 @@ function handleBleStateChange(ble: TamaBleNativeStatus): void {
   const wasConnected = snapshot.ble.state === "connected";
   updateSnapshot({ ble });
   if (ble.state === "connected" && !wasConnected) {
+    handleTamaBleConnectionChange(true);
     void refreshPullRequests(true);
     scheduleStateSync(true);
   } else if (ble.state !== "connected" && wasConnected) {
     resetTamaVoiceSessions();
+    handleTamaBleConnectionChange(false);
   }
 }
 
@@ -515,9 +529,38 @@ export async function setTamaKeepAliveInBackground(keepAliveInBackground: boolea
   updateSnapshot({ ble });
 }
 
+export async function setTamaAutoCheckFirmwareUpdates(
+  autoCheckFirmwareUpdates: boolean,
+): Promise<void> {
+  const nextConfig: TamaCompanionConfig = {
+    ...snapshot.config,
+    autoCheckFirmwareUpdates,
+  };
+  updateSnapshot({ config: nextConfig });
+  await saveTamaCompanionConfig(nextConfig);
+}
+
 export function installTamaCompanionRuntime(): () => void {
   if (installed && runtimeCleanup) return runtimeCleanup;
   installed = true;
+
+  configureTamaFirmwareUpdaterHooks({
+    isConnected: () => snapshot.ble.state === "connected",
+    isBleOtaCharacteristicPresent: () => snapshot.ble.otaSupported,
+    getBleMtu: () => snapshot.ble.mtu,
+    getAutoCheckEnabled: () => snapshot.config.autoCheckFirmwareUpdates,
+    getSkippedVersion: () => snapshot.config.skippedFirmwareVersion,
+    setSkippedVersion: async (version) => {
+      const nextConfig: TamaCompanionConfig = {
+        ...snapshot.config,
+        skippedFirmwareVersion: version,
+      };
+      updateSnapshot({ config: nextConfig });
+      await saveTamaCompanionConfig(nextConfig);
+    },
+    sendLine: sendTamaBleLine,
+    writeOtaChunk: writeTamaBleOtaChunk,
+  });
 
   const unsubscribeBle = subscribeTamaBleEvents({
     onStateChange: handleBleStateChange,
@@ -563,6 +606,9 @@ export function installTamaCompanionRuntime(): () => void {
       config,
       ble,
     });
+    if (ble.state === "connected") {
+      handleTamaBleConnectionChange(true);
+    }
     if (
       Platform.OS === "android" &&
       config.autoReconnect &&
@@ -584,6 +630,7 @@ export function installTamaCompanionRuntime(): () => void {
   runtimeCleanup = () => {
     installed = false;
     resetTamaVoiceSessions();
+    resetTamaFirmwareUpdaterState();
     unsubscribeBle();
     unsubscribePresentations();
     for (const unsub of shellUnsubscribers.values()) unsub();

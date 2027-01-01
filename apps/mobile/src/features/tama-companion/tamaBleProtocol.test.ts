@@ -4,9 +4,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildTamaDetailPayload,
+  buildTamaOtaAbortCommand,
+  buildTamaOtaBeginCommand,
+  buildTamaOtaFinishCommand,
+  buildTamaOtaInfoCommand,
+  buildTamaOtaSyncCommand,
   buildTamaStatePayload,
   buildTamaVoicePayload,
   computeTamaPetMood,
+  decodeTamaOtaChunkFrame,
+  encodeTamaOtaChunkFrame,
+  encodeTamaOtaChunkFrameBase64,
   parseTamaDeviceCommand,
 } from "./tamaBleProtocol";
 
@@ -193,5 +201,70 @@ describe("tamaBleProtocol", () => {
         run: 1,
       },
     });
+  });
+
+  it("parses @@INFO and @@OTA device protocol lines", () => {
+    expect(
+      parseTamaDeviceCommand(
+        '@@INFO {"fw":"0.2.0","hw":"amoled175","ota":1,"mtu":517,"slot":"ota_0"}',
+      ),
+    ).toEqual({
+      kind: "info",
+      info: { fw: "0.2.0", hw: "amoled175", ota: true, mtu: 517, slot: "ota_0" },
+    });
+
+    expect(parseTamaDeviceCommand('@@OTA {"st":"ready","chunk":480,"win":16}')).toEqual({
+      kind: "ota",
+      event: { st: "ready", chunk: 480, win: 16 },
+    });
+    expect(parseTamaDeviceCommand('@@OTA {"st":"ack","off":7680}')).toEqual({
+      kind: "ota",
+      event: { st: "ack", off: 7680 },
+    });
+    expect(parseTamaDeviceCommand('@@OTA {"st":"nak","off":4800}')).toEqual({
+      kind: "ota",
+      event: { st: "nak", off: 4800 },
+    });
+    expect(parseTamaDeviceCommand('@@OTA {"st":"done"}')).toEqual({
+      kind: "ota",
+      event: { st: "done" },
+    });
+    expect(
+      parseTamaDeviceCommand('@@OTA {"st":"err","code":"sha_mismatch","msg":"Bad SHA"}'),
+    ).toEqual({
+      kind: "ota",
+      event: { st: "err", code: "sha_mismatch", msg: "Bad SHA" },
+    });
+  });
+
+  it("builds OTA control commands and encodes little-endian binary chunk frames", () => {
+    expect(JSON.parse(buildTamaOtaInfoCommand())).toEqual({ ota: "info" });
+    expect(
+      JSON.parse(
+        buildTamaOtaBeginCommand({
+          size: 1_234_567,
+          sha256: "A".repeat(64),
+          ver: "0.2.1",
+        }),
+      ),
+    ).toEqual({
+      ota: "begin",
+      size: 1_234_567,
+      sha256: "a".repeat(64),
+      ver: "0.2.1",
+    });
+    expect(JSON.parse(buildTamaOtaSyncCommand())).toEqual({ ota: "sync" });
+    expect(JSON.parse(buildTamaOtaFinishCommand())).toEqual({ ota: "finish" });
+    expect(JSON.parse(buildTamaOtaAbortCommand())).toEqual({ ota: "abort" });
+
+    const payload = new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]);
+    const frame = encodeTamaOtaChunkFrame(0x00123456, payload);
+    expect(Array.from(frame.subarray(0, 4))).toEqual([0x56, 0x34, 0x12, 0x00]);
+    const decoded = decodeTamaOtaChunkFrame(frame);
+    expect(decoded?.offset).toBe(0x00123456);
+    expect(Array.from(decoded?.payload ?? [])).toEqual([0x10, 0x20, 0x30, 0x40, 0x50]);
+
+    const b64 = encodeTamaOtaChunkFrameBase64(0x00123456, payload);
+    expect(Buffer.from(b64, "base64").equals(Buffer.from(frame))).toBe(true);
   });
 });
