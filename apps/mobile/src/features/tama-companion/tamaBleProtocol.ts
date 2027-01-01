@@ -30,6 +30,9 @@ export interface TamaThreadPayload {
   readonly id: string;
   readonly t: string;
   readonly r: 0 | 1;
+  readonly e?: string;
+  readonly p?: string;
+  readonly st?: string;
 }
 
 export interface TamaPrPayload {
@@ -46,6 +49,7 @@ export interface TamaStatePayload {
   readonly activity: TamaPetMood;
   readonly threads: ReadonlyArray<TamaThreadPayload>;
   readonly target: string;
+  readonly tname?: string;
   readonly prs: ReadonlyArray<TamaPrPayload>;
   readonly providers: ReadonlyArray<TamaProviderPayload>;
 }
@@ -55,6 +59,10 @@ export interface TamaDetailPayload {
     readonly id: string;
     readonly t?: string;
     readonly st?: string;
+    readonly e?: string;
+    readonly p?: string;
+    readonly b?: string;
+    readonly md?: string;
     readonly m?: ReadonlyArray<readonly ["u" | "a", string]>;
     readonly err?: string;
   };
@@ -147,6 +155,39 @@ function epochMillis(value: unknown): number {
   return 0;
 }
 
+export type TamaFilterableThread = Pick<OrchestrationV2ThreadShell, "archivedAt" | "deletedAt"> & {
+  readonly id?: string;
+  readonly lineage?: { readonly relationshipToParent?: string | null } | null;
+  readonly delegatedFrom?: unknown;
+  readonly workflowRun?: unknown;
+};
+
+/**
+ * Keeps only user-facing primary threads on Tama3code: hides archived/deleted threads,
+ * subagents, remote delegates, workflow runs, and optional hidden Threebot threads.
+ */
+export function isTamaVisibleMainThread(
+  thread: TamaFilterableThread,
+  hiddenThreadIds?: ReadonlySet<string>,
+): boolean {
+  if (thread.archivedAt || thread.deletedAt) return false;
+  if (thread.lineage?.relationshipToParent === "subagent") return false;
+  if (thread.delegatedFrom != null) return false;
+  if (thread.workflowRun != null) return false;
+  if (thread.id && hiddenThreadIds?.has(thread.id)) return false;
+  return true;
+}
+
+function shortThreadStatus(
+  thread: Pick<OrchestrationV2ThreadShell, "status" | "pendingRuntimeRequest">,
+): string {
+  if (Boolean(thread.pendingRuntimeRequest) || thread.status === "waiting") return "wait";
+  if (RUNNING_STATUSES.has(thread.status)) return "run";
+  if (thread.status === "failed") return "fail";
+  if (thread.status === "completed") return "done";
+  return "";
+}
+
 export function isThreadRunningForTama(
   thread: Pick<OrchestrationV2ThreadShell, "status" | "pendingRuntimeRequest">,
 ): boolean {
@@ -162,11 +203,15 @@ export function computeTamaPetMood(
     Pick<
       OrchestrationV2ThreadShell,
       "archivedAt" | "deletedAt" | "pendingRuntimeRequest" | "status" | "latestRunCompletedAt"
-    >
+    > & {
+      readonly lineage?: { readonly relationshipToParent?: string | null } | null;
+      readonly delegatedFrom?: unknown;
+      readonly workflowRun?: unknown;
+    }
   >,
   nowMs: number,
 ): TamaPetMood {
-  const live = threads.filter((t) => !t.archivedAt && !t.deletedAt);
+  const live = threads.filter((t) => isTamaVisibleMainThread(t));
   if (live.some((t) => Boolean(t.pendingRuntimeRequest) || t.status === "waiting")) {
     return "waiting";
   }
@@ -225,6 +270,8 @@ export function buildTamaProvidersPayload(
 
 export interface ScopedThreadForTama {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel?: string;
+  readonly projectName?: string;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "id"
@@ -236,19 +283,45 @@ export interface ScopedThreadForTama {
     | "updatedAt"
     | "latestUserMessageAt"
     | "latestRunCompletedAt"
-  >;
+  > & {
+    readonly lineage?: { readonly relationshipToParent?: string | null } | null;
+    readonly delegatedFrom?: unknown;
+    readonly workflowRun?: unknown;
+    readonly settledAt?: unknown;
+    readonly latestUserAuthoredMessageAt?: unknown;
+  };
 }
 
-export function buildTamaThreadsPayload(scopedThreads: ReadonlyArray<ScopedThreadForTama>): {
+export const TAMA_MAX_THREADS = 16;
+
+function threadActivityStamp(thread: ScopedThreadForTama["thread"]): number {
+  return Math.max(
+    epochMillis(thread.latestUserAuthoredMessageAt),
+    epochMillis(thread.latestUserMessageAt),
+    epochMillis(thread.latestRunCompletedAt),
+    epochMillis(thread.updatedAt),
+  );
+}
+
+export function buildTamaThreadsPayload(
+  scopedThreads: ReadonlyArray<ScopedThreadForTama>,
+  options?: { readonly hiddenThreadIds?: ReadonlySet<string> },
+): {
   readonly threads: TamaThreadPayload[];
   readonly threadEnvironmentMap: Map<string, EnvironmentId>;
 } {
+  const hiddenThreadIds = options?.hiddenThreadIds;
   const live = scopedThreads
-    .filter(({ thread }) => !thread.archivedAt && !thread.deletedAt)
+    .filter(({ thread }) => isTamaVisibleMainThread(thread, hiddenThreadIds))
     .sort((a, b) => {
-      const aStamp = epochMillis(a.thread.latestUserMessageAt) || epochMillis(a.thread.updatedAt);
-      const bStamp = epochMillis(b.thread.latestUserMessageAt) || epochMillis(b.thread.updatedAt);
-      return bStamp - aStamp;
+      // Active / running threads and unsettled threads rank above settled history.
+      const aRun = isThreadRunningForTama(a.thread) ? 1 : 0;
+      const bRun = isThreadRunningForTama(b.thread) ? 1 : 0;
+      if (aRun !== bRun) return bRun - aRun;
+      const aSettled = a.thread.settledAt != null ? 1 : 0;
+      const bSettled = b.thread.settledAt != null ? 1 : 0;
+      if (aSettled !== bSettled) return aSettled - bSettled;
+      return threadActivityStamp(b.thread) - threadActivityStamp(a.thread);
     });
 
   const threadEnvironmentMap = new Map<string, EnvironmentId>();
@@ -258,11 +331,21 @@ export function buildTamaThreadsPayload(scopedThreads: ReadonlyArray<ScopedThrea
     }
   }
 
-  const threads: TamaThreadPayload[] = live.slice(0, 8).map(({ thread }) => ({
-    id: thread.id,
-    t: [...(thread.title || "")].slice(0, 36).join(""),
-    r: isThreadRunningForTama(thread) ? 1 : 0,
-  }));
+  const threads: TamaThreadPayload[] = live
+    .slice(0, TAMA_MAX_THREADS)
+    .map(({ thread, environmentLabel, projectName }) => {
+      const st = shortThreadStatus(thread);
+      const env = environmentLabel ? [...environmentLabel.trim()].slice(0, 12).join("") : "";
+      const proj = projectName ? [...projectName.trim()].slice(0, 18).join("") : "";
+      return {
+        id: thread.id,
+        t: [...(thread.title || "")].slice(0, 36).join(""),
+        r: isThreadRunningForTama(thread) ? 1 : 0,
+        ...(env ? { e: env } : {}),
+        ...(proj ? { p: proj } : {}),
+        ...(st ? { st } : {}),
+      };
+    });
 
   return { threads, threadEnvironmentMap };
 }
@@ -313,26 +396,34 @@ export function buildTamaStatePayload(params: {
     >
   >;
   readonly targetThreadId: string;
+  readonly targetDisplayName?: string;
+  readonly hiddenThreadIds?: ReadonlySet<string>;
   readonly nowMs?: number;
 }): {
   readonly payload: TamaStatePayload;
   readonly threadEnvironmentMap: Map<string, EnvironmentId>;
 } {
   const nowMs = params.nowMs ?? Date.now();
-  const { threads, threadEnvironmentMap } = buildTamaThreadsPayload(params.scopedThreads);
+  const { threads, threadEnvironmentMap } = buildTamaThreadsPayload(params.scopedThreads, {
+    hiddenThreadIds: params.hiddenThreadIds,
+  });
   const activity = computeTamaPetMood(
     params.scopedThreads.map((entry) => entry.thread),
     nowMs,
   );
   const providers = buildTamaProvidersPayload(params.accounts, nowMs);
   const prs = buildTamaPrsPayload(params.pullRequests);
+  const tname = params.targetDisplayName
+    ? [...params.targetDisplayName.trim()].slice(0, 32).join("")
+    : "";
 
   return {
     payload: {
       ok: params.ok,
       activity,
       threads,
-      target: params.targetThreadId || "latest",
+      target: params.targetThreadId || "bot",
+      ...(tname ? { tname } : {}),
       prs,
       providers,
     },
@@ -354,6 +445,10 @@ export function buildTamaDetailPayload(params: {
   readonly threadId: string;
   readonly title: string;
   readonly status: string;
+  readonly environmentLabel?: string;
+  readonly projectName?: string;
+  readonly branch?: string | null;
+  readonly model?: string | null;
   readonly messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "role" | "text">>;
 }): TamaDetailPayload {
   const messagesOut: Array<readonly ["u" | "a", string]> = [];
@@ -373,11 +468,22 @@ export function buildTamaDetailPayload(params: {
     if (budget < 40 || messagesOut.length >= 12) break;
   }
 
+  const env = params.environmentLabel
+    ? [...params.environmentLabel.trim()].slice(0, 16).join("")
+    : "";
+  const proj = params.projectName ? [...params.projectName.trim()].slice(0, 22).join("") : "";
+  const branch = params.branch ? [...params.branch.trim()].slice(0, 28).join("") : "";
+  const model = params.model ? [...params.model.trim()].slice(0, 28).join("") : "";
+
   return {
     detail: {
       id: params.threadId,
       t: [...(params.title || "")].slice(0, 60).join(""),
       st: params.status || "",
+      ...(env ? { e: env } : {}),
+      ...(proj ? { p: proj } : {}),
+      ...(branch ? { b: branch } : {}),
+      ...(model ? { md: model } : {}),
       m: messagesOut,
     },
   };

@@ -128,11 +128,145 @@ describe("tamaBleProtocol", () => {
     expect(payload.providers).toEqual([
       { name: "Codex", windows: [{ label: "5h", used: 32, resetIn: 3600 }] },
     ]);
-    expect(payload.threads).toEqual([{ id: "thr-1", t: "BLE companion design", r: 1 }]);
+    expect(payload.threads).toEqual([{ id: "thr-1", t: "BLE companion design", r: 1, st: "run" }]);
     expect(payload.prs).toEqual([
       { r: "GlassCode", n: 42, t: "Add Tama3code BLE companion", c: "passing", m: 0, rv: 1 },
     ]);
     expect(threadEnvironmentMap.get("thr-1")).toBe(ENV_A);
+  });
+
+  it("filters out subagents, remote delegates, workflow runs, and hidden bot threads while ranking unsettled threads across environments", () => {
+    const ENV_B = "env-b" as EnvironmentId;
+    const { payload } = buildTamaStatePayload({
+      ok: true,
+      accounts: [],
+      scopedThreads: [
+        {
+          environmentId: ENV_A,
+          environmentLabel: "OAP16",
+          projectName: "trine",
+          thread: {
+            id: "sub-1" as ThreadId,
+            title: "Subagent task",
+            status: "running",
+            pendingRuntimeRequest: null,
+            archivedAt: null,
+            deletedAt: null,
+            lineage: { relationshipToParent: "subagent" },
+            updatedAt: "2026-12-30T17:00:00.000Z" as never,
+            latestUserMessageAt: "2026-12-30T17:00:00.000Z" as never,
+            latestRunCompletedAt: null,
+          },
+        },
+        {
+          environmentId: ENV_A,
+          environmentLabel: "OAP16",
+          projectName: "trine",
+          thread: {
+            id: "del-1" as ThreadId,
+            title: "Delegated child",
+            status: "running",
+            pendingRuntimeRequest: null,
+            archivedAt: null,
+            deletedAt: null,
+            delegatedFrom: { environmentId: ENV_B, threadId: "parent-1" },
+            updatedAt: "2026-12-30T16:59:50.000Z" as never,
+            latestUserMessageAt: "2026-12-30T16:59:50.000Z" as never,
+            latestRunCompletedAt: null,
+          },
+        },
+        {
+          environmentId: ENV_A,
+          environmentLabel: "OAP16",
+          projectName: "Threebot",
+          thread: {
+            id: "bot-main" as ThreadId,
+            title: "Bot Main",
+            status: "idle",
+            pendingRuntimeRequest: null,
+            archivedAt: null,
+            deletedAt: null,
+            updatedAt: "2026-12-30T16:59:40.000Z" as never,
+            latestUserMessageAt: "2026-12-30T16:59:40.000Z" as never,
+            latestRunCompletedAt: null,
+          },
+        },
+        {
+          environmentId: ENV_A,
+          environmentLabel: "OAP16",
+          projectName: "GlassCode",
+          thread: {
+            id: "settled-1" as ThreadId,
+            title: "Already settled thread",
+            status: "completed",
+            pendingRuntimeRequest: null,
+            archivedAt: null,
+            deletedAt: null,
+            settledAt: "2026-12-30T16:59:30.000Z",
+            updatedAt: "2026-12-30T16:59:30.000Z" as never,
+            latestUserMessageAt: "2026-12-30T16:59:30.000Z" as never,
+            latestRunCompletedAt: null,
+          },
+        },
+        {
+          environmentId: ENV_B,
+          environmentLabel: "OMBP",
+          projectName: "Tama3code",
+          thread: {
+            id: "main-ombp" as ThreadId,
+            title: "Firmware UI polish",
+            status: "idle",
+            pendingRuntimeRequest: null,
+            archivedAt: null,
+            deletedAt: null,
+            settledAt: null,
+            updatedAt: "2026-12-30T16:40:00.000Z" as never,
+            latestUserMessageAt: "2026-12-30T16:40:00.000Z" as never,
+            latestRunCompletedAt: null,
+          },
+        },
+      ],
+      pullRequests: [],
+      targetThreadId: "bot",
+      targetDisplayName: "Bot: Ship",
+      hiddenThreadIds: new Set(["bot-main"]),
+      nowMs: Date.parse("2026-12-30T17:00:05.000Z"),
+    });
+
+    expect(payload.activity).toBe("idle");
+    expect(payload.target).toBe("bot");
+    expect(payload.tname).toBe("Bot: Ship");
+    expect(payload.threads.map((t) => t.id)).toEqual(["main-ombp", "settled-1"]);
+    expect(payload.threads[0]).toEqual({
+      id: "main-ombp",
+      t: "Firmware UI polish",
+      r: 0,
+      e: "OMBP",
+      p: "Tama3code",
+    });
+  });
+
+  it("includes environment, project, branch, and model metadata in detail payload", () => {
+    const out = buildTamaDetailPayload({
+      threadId: "thr-1",
+      title: "Test thread",
+      status: "running",
+      environmentLabel: "OMBP",
+      projectName: "Tama3code",
+      branch: "main",
+      model: "gemini-4-neon",
+      messages: [{ role: "assistant", text: "Ready" }],
+    });
+    expect(out.detail).toEqual({
+      id: "thr-1",
+      t: "Test thread",
+      st: "running",
+      e: "OMBP",
+      p: "Tama3code",
+      b: "main",
+      md: "gemini-4-neon",
+      m: [["a", "Ready"]],
+    });
   });
 
   it("strips markdown and keeps detail messages within device buffer budget", () => {
