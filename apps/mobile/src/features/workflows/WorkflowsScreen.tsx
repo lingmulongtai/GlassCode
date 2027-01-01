@@ -105,13 +105,13 @@ function RunRow(props: {
   const { run } = props.node;
   const m = useMessages();
   const state = workflowRunState(props.node, m);
-  const iosGlassCard = Platform.OS === "ios";
+  const useGlassCard = Platform.OS === "ios" || Platform.OS === "android";
   const pressable = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${run.title}, ${state.word}`}
       className={
-        iosGlassCard
+        useGlassCard
           ? "gap-1 px-4 py-3 active:opacity-80"
           : "gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
       }
@@ -158,7 +158,7 @@ function RunRow(props: {
       </View>
     </Pressable>
   );
-  if (iosGlassCard) {
+  if (useGlassCard) {
     return (
       <GlassSurface
         tuningGroup="containers"

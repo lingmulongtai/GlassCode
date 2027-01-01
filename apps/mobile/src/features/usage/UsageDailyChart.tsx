@@ -27,6 +27,7 @@ import Svg, {
 } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -498,20 +499,23 @@ export function UsageDailyChart({
         ) : null}
 
         {activePoint !== null && activeSlot !== null && width > 0 ? (
-          <View
+          <GlassSurface
             pointerEvents="none"
             onLayout={handlePillLayout}
+            tuningGroup="controls"
+            backdropChannel="wallpaper"
+            cornerRadius={999}
+            blurRadius={10}
+            refraction={0.22}
+            tintColor={isDark ? "rgba(16, 22, 34, 0.52)" : "rgba(255, 255, 255, 0.72)"}
+            fallbackColor={isDark ? "rgba(16, 22, 34, 0.88)" : "rgba(255, 255, 255, 0.94)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.12)"}
             style={{
               position: "absolute",
               top: 6,
               left: pillLeft,
-              borderRadius: 999,
-              overflow: "hidden",
-              backgroundColor: isDark ? "rgba(16, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)",
-              borderWidth: 1,
-              borderColor: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.12)",
               shadowColor: "#000000",
-              shadowOpacity: isDark ? 0.32 : 0.12,
+              shadowOpacity: isDark ? 0.28 : 0.12,
               shadowRadius: 8,
               shadowOffset: { width: 0, height: 2 },
               elevation: 4,
@@ -542,7 +546,7 @@ export function UsageDailyChart({
                   : formatTokens(activePoint.totalTokens, formattingLocale)}
               </Text>
             </View>
-          </View>
+          </GlassSurface>
         ) : null}
       </View>
     </GestureDetector>

@@ -2048,13 +2048,17 @@ function LiveThreadHeader(props: {
     inlineInOverflow: true,
     items: appBarMenuItemsFromActions(menuActions, selectAction),
   };
+  const dedupedProjectTitle =
+    projectTitle && projectTitle.trim().toLowerCase() === props.title.trim().toLowerCase()
+      ? null
+      : projectTitle;
   const subtitle =
     props.statusLabel ??
     (isTemporaryChat
       ? [gt`Temporary chat`, props.originLabel]
       : machinePill
-        ? [projectTitle, props.originLabel]
-        : [projectTitle, props.environmentLabel, props.originLabel]
+        ? [dedupedProjectTitle, props.originLabel]
+        : [dedupedProjectTitle, props.environmentLabel, props.originLabel]
     )
       .filter(Boolean)
       .join(" · ");

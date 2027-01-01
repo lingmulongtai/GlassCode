@@ -105,7 +105,9 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
   ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS,
@@ -3033,21 +3035,32 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
       {companionBubbleMode ? (
-        <View
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          allowAsymmetricCorners
+          topLeftRadius={22}
+          topRightRadius={22}
+          bottomRightRadius={22}
+          bottomLeftRadius={6}
+          blurRadius={14}
+          refraction={0.22}
+          dispersion={0.28}
+          bendReachScale={1.8}
+          shaderRimShine={0.16}
+          tintColor={isDark ? "rgba(18, 22, 34, 0.46)" : "rgba(255, 255, 255, 0.68)"}
+          fallbackColor={isDark ? "rgba(24, 28, 40, 0.84)" : "rgba(255, 255, 255, 0.90)"}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.12)"}
           style={{
             alignSelf: "flex-start",
             maxWidth: companionBubbleMaxWidth,
             ...(hasWideBlock ? { width: companionBubbleMaxWidth } : {}),
-            borderRadius: 22,
             paddingHorizontal: 15,
             paddingVertical: 12,
-            backgroundColor: isDark ? "rgba(26, 28, 36, 0.88)" : "rgba(255, 255, 255, 0.92)",
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(15, 23, 42, 0.08)",
           }}
         >
           {messageBody}
-        </View>
+        </GlassSurface>
       ) : (
         messageBody
       )}
@@ -3706,6 +3719,160 @@ function renderFeedEntry(
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const isDarkBubble = props.themeAppearance === "dark";
+      const useGlassUserBubble =
+        !voiceOnly &&
+        !isDashedPendingUser &&
+        (Platform.OS === "android" || Platform.OS === "ios");
+      const userBubbleSizingStyle = {
+        maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
+        ...(!bubbleBodyVisible
+          ? null
+          : hasReviewCommentContext
+            ? { width: props.reviewCommentBubbleWidth }
+            : hasWideBlock || foldExpanded || hasLinkPreview
+              ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
+              : null),
+      } as const;
+      const userBubbleInner = (
+        <>
+          {presentation.attribution === "guest" && !isDashedPendingUser ? (
+            <GuestBubbleTint />
+          ) : null}
+          {foldRowId !== null ? (
+            <AgentMessageFoldHeader
+              environmentId={senderRef?.environmentId ?? props.environmentId}
+              senderThreadId={senderRef?.threadId}
+              {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
+              summary={composerFileLinksToPlainText(
+                replaceComposerContextReferences(renderedText, (ref) => ref.label)
+                  .split(/\r?\n/)
+                  .find((line) => line.trim().length > 0)
+                  ?.trim() ?? "",
+              ).trim()}
+              expanded={foldExpanded}
+              onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
+              iconSubtleColor={iconSubtleColor}
+            />
+          ) : null}
+          {bubbleBodyVisible ? (
+            <View
+              className={
+                voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
+              }
+            >
+              {pendingBubbleAttachments.map((attachment) =>
+                attachment.type === "image" && attachment.uploadedAttachmentId ? (
+                  <MessageAttachmentImage
+                    key={attachment.id}
+                    environmentId={props.environmentId}
+                    attachmentId={attachment.uploadedAttachmentId}
+                    name={attachment.name}
+                    mimeType={attachment.mimeType}
+                    className="h-[140px] w-[180px] rounded-[14px]"
+                    onPressPreview={props.onPressPreview}
+                  />
+                ) : attachment.type === "image" ? (
+                  <Pressable
+                    key={attachment.id}
+                    accessibilityRole="imagebutton"
+                    accessibilityLabel={m(msg`Open ${{ name: attachment.name }}`)}
+                    onPress={() => {
+                      const source = composerImageGallery([attachment])[0];
+                      if (source) props.onPressPreview(source);
+                    }}
+                  >
+                    <Image
+                      source={{ uri: attachment.previewUri }}
+                      style={{ width: 180, height: 140, borderRadius: 14 }}
+                    />
+                  </Pressable>
+                ) : voiceMessageDuration(attachment) !== null ? (
+                  <ThreadInlineFilePreview
+                    key={attachment.id}
+                    source={{ kind: "document", attachment }}
+                    voiceDuration={voiceMessageDuration(attachment)}
+                    onPlaybackStart={props.onPlaybackStart}
+                  />
+                ) : (
+                  <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
+                ),
+              )}
+              {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
+              {visibleAttachments.length > 0 ? (
+                <View className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}>
+                  {visibleAttachments.map((attachment) => {
+                    return isImageAttachment(attachment) ? (
+                      <MessageAttachmentImage
+                        key={attachment.id}
+                        environmentId={props.environmentId}
+                        attachmentId={attachment.id}
+                        name={attachment.name}
+                        mimeType={attachment.mimeType}
+                        className={
+                          inlineAttachmentIds.size
+                            ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
+                            : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
+                        }
+                        onPressPreview={props.onPressPreview}
+                      />
+                    ) : isFileAttachment(attachment) ? (
+                      <MessageAttachmentFile
+                        key={attachment.id}
+                        environmentId={props.environmentId}
+                        attachment={attachment}
+                        onPressPreview={props.onPressPreview}
+                        onPlaybackStart={props.onPlaybackStart}
+                      />
+                    ) : (
+                      <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
+                    );
+                  })}
+                </View>
+              ) : null}
+              {hasLinkPreview ? (
+                <MessageLinkPreviews
+                  text={renderedText}
+                  variant={isDashedPendingUser ? "assistant" : "user-bubble"}
+                  onPressPreview={props.onPressPreview}
+                  onPressVideo={props.onPressVideo}
+                />
+              ) : null}
+              {renderedText.trim().length > 0 ? (
+                <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
+                  <CollapsibleUserMessageBody
+                    foldKey={
+                      // Linked titles can change the line count without updating the message.
+                      hasThreadLinks(renderedText)
+                        ? null
+                        : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
+                    }
+                    availableWidth={bubbleContentMaxWidth}
+                    typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
+                    collapsible={foldRowId === null}
+                    expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
+                    onToggle={() => props.onToggleUserMessage(`message:${message.id}`, entry.id)}
+                    bubbleColor={isDashedPendingUser ? props.screenColor : userBubbleColor}
+                  >
+                    <UserMessageContent
+                      text={renderedText}
+                      environmentId={props.environmentId}
+                      context={message.context}
+                      markdownStyles={styles}
+                      reviewCommentColors={props.reviewCommentColors}
+                      skills={props.skills}
+                      linkHandlers={props.markdownLinkHandlers}
+                      renderImage={props.renderMarkdownImage}
+                      onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+                      reply={message.projectedItem}
+                    />
+                  </CollapsibleUserMessageBody>
+                </MarkdownImageAvailableWidthContext>
+              ) : null}
+            </View>
+          ) : null}
+        </>
+      );
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -3766,169 +3933,56 @@ function renderFeedEntry(
             </View>
           ) : null}
           {hasBubble ? (
-            <View
-              className={cn(
-                "min-w-0 rounded-[20px]",
-                isDashedPendingUser && !voiceOnly
-                  ? dashedPendingBubbleBorderClassName(
-                      presentation.attribution === "guest" ? "guest" : "default",
-                    )
-                  : undefined,
-              )}
-              style={{
-                ...(isDashedPendingUser && !voiceOnly
-                  ? DASHED_PENDING_BUBBLE_BORDER_STYLE
-                  : { backgroundColor: voiceOnly ? undefined : userBubbleColor }),
-                maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
-                ...(!bubbleBodyVisible
-                  ? null
-                  : hasReviewCommentContext
-                    ? { width: props.reviewCommentBubbleWidth }
-                    : hasWideBlock || foldExpanded || hasLinkPreview
-                      ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
-                      : null),
-              }}
-            >
-              {presentation.attribution === "guest" && !isDashedPendingUser ? (
-                <GuestBubbleTint />
-              ) : null}
-              {foldRowId !== null ? (
-                <AgentMessageFoldHeader
-                  environmentId={senderRef?.environmentId ?? props.environmentId}
-                  senderThreadId={senderRef?.threadId}
-                  {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
-                  expanded={foldExpanded}
-                  onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
-                  iconSubtleColor={iconSubtleColor}
-                />
-              ) : null}
-              {bubbleBodyVisible ? (
-                <View
-                  className={
-                    voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
-                  }
-                >
-                  {pendingBubbleAttachments.map((attachment) =>
-                    attachment.type === "image" && attachment.uploadedAttachmentId ? (
-                      <MessageAttachmentImage
-                        key={attachment.id}
-                        environmentId={props.environmentId}
-                        attachmentId={attachment.uploadedAttachmentId}
-                        name={attachment.name}
-                        mimeType={attachment.mimeType}
-                        className="h-[140px] w-[180px] rounded-[14px]"
-                        onPressPreview={props.onPressPreview}
-                      />
-                    ) : attachment.type === "image" ? (
-                      <Pressable
-                        key={attachment.id}
-                        accessibilityRole="imagebutton"
-                        accessibilityLabel={m(msg`Open ${{ name: attachment.name }}`)}
-                        onPress={() => {
-                          const source = composerImageGallery([attachment])[0];
-                          if (source) props.onPressPreview(source);
-                        }}
-                      >
-                        <Image
-                          source={{ uri: attachment.previewUri }}
-                          style={{ width: 180, height: 140, borderRadius: 14 }}
-                        />
-                      </Pressable>
-                    ) : voiceMessageDuration(attachment) !== null ? (
-                      <ThreadInlineFilePreview
-                        key={attachment.id}
-                        source={{ kind: "document", attachment }}
-                        voiceDuration={voiceMessageDuration(attachment)}
-                        onPlaybackStart={props.onPlaybackStart}
-                      />
-                    ) : (
-                      <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                    ),
-                  )}
-                  {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
-                  {visibleAttachments.length > 0 ? (
-                    <View
-                      className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
-                    >
-                      {visibleAttachments.map((attachment) => {
-                        return isImageAttachment(attachment) ? (
-                          <MessageAttachmentImage
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachmentId={attachment.id}
-                            name={attachment.name}
-                            mimeType={attachment.mimeType}
-                            className={
-                              inlineAttachmentIds.size
-                                ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
-                                : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
-                            }
-                            onPressPreview={props.onPressPreview}
-                          />
-                        ) : isFileAttachment(attachment) ? (
-                          <MessageAttachmentFile
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachment={attachment}
-                            onPressPreview={props.onPressPreview}
-                            onPlaybackStart={props.onPlaybackStart}
-                          />
-                        ) : (
-                          <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                  {hasLinkPreview ? (
-                    <MessageLinkPreviews
-                      text={renderedText}
-                      variant={isDashedPendingUser ? "assistant" : "user-bubble"}
-                      onPressPreview={props.onPressPreview}
-                      onPressVideo={props.onPressVideo}
-                    />
-                  ) : null}
-                  {renderedText.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
-                      <CollapsibleUserMessageBody
-                        foldKey={
-                          // Linked titles can change the line count without updating the message.
-                          hasThreadLinks(renderedText)
-                            ? null
-                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
-                        }
-                        availableWidth={bubbleContentMaxWidth}
-                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
-                        collapsible={foldRowId === null}
-                        expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                        onToggle={() =>
-                          props.onToggleUserMessage(`message:${message.id}`, entry.id)
-                        }
-                        bubbleColor={isDashedPendingUser ? props.screenColor : userBubbleColor}
-                      >
-                        <UserMessageContent
-                          text={renderedText}
-                          environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-                          reply={message.projectedItem}
-                        />
-                      </CollapsibleUserMessageBody>
-                    </MarkdownImageAvailableWidthContext>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
+            useGlassUserBubble ? (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                allowAsymmetricCorners
+                topLeftRadius={22}
+                topRightRadius={22}
+                bottomLeftRadius={22}
+                bottomRightRadius={6}
+                blurRadius={12}
+                refraction={0.22}
+                dispersion={0.24}
+                bendReachScale={1.6}
+                shaderRimShine={0.18}
+                tintColor={
+                  typeof userBubbleColor === "string"
+                    ? themeColorWithAlpha(userBubbleColor, isDarkBubble ? 0.56 : 0.72)
+                    : undefined
+                }
+                fallbackColor={typeof userBubbleColor === "string" ? userBubbleColor : undefined}
+                rimColor={isDarkBubble ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.12)"}
+                className="min-w-0"
+                style={userBubbleSizingStyle}
+              >
+                {userBubbleInner}
+              </GlassSurface>
+            ) : (
+              <View
+                className={cn(
+                  "min-w-0",
+                  isDashedPendingUser && !voiceOnly
+                    ? dashedPendingBubbleBorderClassName(
+                        presentation.attribution === "guest" ? "guest" : "default",
+                      )
+                    : undefined,
+                )}
+                style={{
+                  borderTopLeftRadius: 22,
+                  borderTopRightRadius: 22,
+                  borderBottomLeftRadius: 22,
+                  borderBottomRightRadius: 6,
+                  ...(isDashedPendingUser && !voiceOnly
+                    ? DASHED_PENDING_BUBBLE_BORDER_STYLE
+                    : { backgroundColor: voiceOnly ? undefined : userBubbleColor }),
+                  ...userBubbleSizingStyle,
+                }}
+              >
+                {userBubbleInner}
+              </View>
+            )
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
           {modelSwitchNote}

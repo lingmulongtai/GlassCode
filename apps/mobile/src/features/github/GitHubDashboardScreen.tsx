@@ -3,7 +3,6 @@ import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
+import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { GlassGitHubDashboardSkeleton } from "../../components/ui/GlassSkeleton";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -29,9 +29,12 @@ import {
   useHasHostedGlassHeaderOverlay,
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { RollingNumber } from "../../components/ui/RollingNumber";
+import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { Sheet } from "../../components/ui/Sheet";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -1171,109 +1174,172 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           <WallpaperAttributionFooter />
         </View>
       </NativeScrollView>
-      <Modal
-        visible={tokenModalOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => {
-          if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
-        }}
-      >
-        <View className="flex-1 items-center justify-center px-6">
-          <Pressable
-            accessible={false}
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: isDark ? "rgba(2, 5, 12, 0.62)" : "rgba(6, 12, 24, 0.28)" },
-            ]}
-            onPress={() => {
+      {tokenModalOpen ? (
+        Platform.OS === "android" ? (
+          <PaneSheet
+            isOpen={tokenModalOpen}
+            detents={[0.54, 0.8]}
+            onDismiss={() => {
               if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
             }}
-          />
-          <GlassSurface
-            tuningGroup="containers"
-            backdropChannel="content"
-            forceNested={false}
-            cornerRadius={28}
-            blurRadius={20}
-            refraction={0.26}
-            tintColor={isDark ? "rgba(22, 26, 38, 0.68)" : "rgba(248, 250, 255, 0.84)"}
-            fallbackColor={isDark ? "rgba(18, 22, 34, 0.94)" : "rgba(255, 255, 255, 0.96)"}
-            rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-            className="w-full max-w-[380px] gap-4 p-6"
+            onNativeDismiss={() => {
+              if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
+            }}
           >
-            <View className="gap-1.5">
-              <Text textRole="headline" className="font-t3-semibold text-foreground">
-                {gt`Sign in to GitHub`}
-              </Text>
-              <Text textRole="footnote" className="text-foreground">
+            <RoutedFormSheetContext value={false}>
+              <BottomSheetContext value>
+                <AppBar
+                  sheet
+                  title={gt`Sign in to GitHub`}
+                  onBack={() => {
+                    if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
+                  }}
+                  hideBottomBorder
+                />
+                <ScreenContent avoidsKeyboard>
+                  <View className="flex-1 gap-4 px-5 pt-2">
+                    <Text textRole="footnote" className="text-foreground-secondary">
+                      {gt`Create a GitHub personal access token with repo & read:user scopes to include private commits and repositories.`}
+                    </Text>
+
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      icon="safari"
+                      label={gt`Open GitHub token page`}
+                      onPress={() => void tryOpenExternalUrl(GITHUB_NEW_TOKEN_URL, "provider-auth")}
+                    />
+
+                    <View className="gap-2">
+                      <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2 android:bg-subtle">
+                        <TextInput
+                          value={tokenInput}
+                          onChangeText={setTokenInput}
+                          placeholder="ghp_..."
+                          placeholderTextColor={
+                            isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.45)"
+                          }
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Paste`}
+                          onPress={() => {
+                            void Clipboard.getStringAsync().then((clipped) => {
+                              if (clipped) setTokenInput(clipped.trim());
+                            });
+                          }}
+                          className="rounded-xl px-2.5 py-1 active:opacity-70"
+                        >
+                          <Text textRole="caption" className="font-t3-semibold text-primary-text">
+                            {gt`Paste`}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      {tokenError ? (
+                        <Text textRole="caption" className="text-danger-foreground">
+                          {tokenError}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    <View className="flex-row justify-end gap-2.5 pt-2">
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        label={gt`Cancel`}
+                        disabled={dashboard.signingInMobileToken}
+                        onPress={() => setTokenModalOpen(false)}
+                      />
+                      <Button
+                        tone="contrast"
+                        size="compact"
+                        label={gt`Sign in`}
+                        loading={dashboard.signingInMobileToken}
+                        disabled={dashboard.signingInMobileToken || !tokenInput.trim()}
+                        onPress={() => void handleSubmitMobileToken()}
+                      />
+                    </View>
+                  </View>
+                </ScreenContent>
+              </BottomSheetContext>
+            </RoutedFormSheetContext>
+          </PaneSheet>
+        ) : (
+          <Sheet
+            title={gt`Sign in to GitHub`}
+            onClose={() => {
+              if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
+            }}
+          >
+            <View className="gap-4 px-5 py-4">
+              <Text textRole="footnote" className="text-foreground-secondary">
                 {gt`Create a GitHub personal access token with repo & read:user scopes to include private commits and repositories.`}
               </Text>
-            </View>
-
-            <Button
-              tone="secondary"
-              size="compact"
-              icon="safari"
-              label={gt`Open GitHub token page`}
-              onPress={() => void tryOpenExternalUrl(GITHUB_NEW_TOKEN_URL, "provider-auth")}
-            />
-
-            <View className="gap-2">
-              <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2 android:bg-subtle">
-                <TextInput
-                  value={tokenInput}
-                  onChangeText={setTokenInput}
-                  placeholder="ghp_..."
-                  placeholderTextColor={isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.45)"}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Paste`}
-                  onPress={() => {
-                    void Clipboard.getStringAsync().then((clipped) => {
-                      if (clipped) setTokenInput(clipped.trim());
-                    });
-                  }}
-                  className="rounded-xl px-2.5 py-1 active:opacity-70"
-                >
-                  <Text textRole="caption" className="font-t3-semibold text-primary-text">
-                    {gt`Paste`}
-                  </Text>
-                </Pressable>
-              </View>
-              {tokenError ? (
-                <Text textRole="caption" className="text-danger-foreground">
-                  {tokenError}
-                </Text>
-              ) : null}
-            </View>
-
-            <View className="flex-row justify-end gap-2.5">
               <Button
                 tone="secondary"
                 size="compact"
-                label={gt`Cancel`}
-                disabled={dashboard.signingInMobileToken}
-                onPress={() => setTokenModalOpen(false)}
+                icon="safari"
+                label={gt`Open GitHub token page`}
+                onPress={() => void tryOpenExternalUrl(GITHUB_NEW_TOKEN_URL, "provider-auth")}
               />
-              <Button
-                tone="contrast"
-                size="compact"
-                label={gt`Sign in`}
-                loading={dashboard.signingInMobileToken}
-                disabled={dashboard.signingInMobileToken || !tokenInput.trim()}
-                onPress={() => void handleSubmitMobileToken()}
-              />
+              <View className="gap-2">
+                <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2">
+                  <TextInput
+                    value={tokenInput}
+                    onChangeText={setTokenInput}
+                    placeholder="ghp_..."
+                    placeholderTextColor={isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.45)"}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Paste`}
+                    onPress={() => {
+                      void Clipboard.getStringAsync().then((clipped) => {
+                        if (clipped) setTokenInput(clipped.trim());
+                      });
+                    }}
+                    className="rounded-xl px-2.5 py-1 active:opacity-70"
+                  >
+                    <Text textRole="caption" className="font-t3-semibold text-primary-text">
+                      {gt`Paste`}
+                    </Text>
+                  </Pressable>
+                </View>
+                {tokenError ? (
+                  <Text textRole="caption" className="text-danger-foreground">
+                    {tokenError}
+                  </Text>
+                ) : null}
+              </View>
+              <View className="flex-row justify-end gap-2.5">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  label={gt`Cancel`}
+                  disabled={dashboard.signingInMobileToken}
+                  onPress={() => setTokenModalOpen(false)}
+                />
+                <Button
+                  tone="contrast"
+                  size="compact"
+                  label={gt`Sign in`}
+                  loading={dashboard.signingInMobileToken}
+                  disabled={dashboard.signingInMobileToken || !tokenInput.trim()}
+                  onPress={() => void handleSubmitMobileToken()}
+                />
+              </View>
             </View>
-          </GlassSurface>
-        </View>
-      </Modal>
+          </Sheet>
+        )
+      ) : null}
     </ScreenContent>
   );
 
