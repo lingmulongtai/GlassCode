@@ -178,4 +178,52 @@ describe("createThreebotClient", () => {
     expect(settings.autoReview).toBe(true);
     expect(settings.rules.alwaysAsk).toEqual(["git push"]);
   });
+
+  it("fetches gateway machines and forwards non-local environmentId on createBot", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            machines: [
+              { environmentId: "env-oap16", label: "OAP16", local: true, status: "online" },
+              { environmentId: "env-ombp", label: "OMBP", local: false, status: "online" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ slug: "scout", name: "Scout" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ slug: "local-bot", name: "Local" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    const client = createThreebotClient({
+      baseUrl: "https://oap16.tail4204cd.ts.net:8444",
+      fetchImpl: fetchMock,
+    });
+
+    const machines = await client.fetchMachines();
+    expect(machines).toEqual([
+      { environmentId: "env-oap16", label: "OAP16", local: true, status: "online" },
+      { environmentId: "env-ombp", label: "OMBP", local: false, status: "online" },
+    ]);
+
+    await client.createBot({ name: "Scout", environmentId: "env-ombp" });
+    const remoteBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? "{}"));
+    expect(remoteBody).toMatchObject({ name: "Scout", environmentId: "env-ombp" });
+
+    await client.createBot({ name: "Local", environmentId: "local" });
+    const localBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body ?? "{}"));
+    expect(localBody.name).toBe("Local");
+    expect(localBody.environmentId).toBeUndefined();
+  });
 });

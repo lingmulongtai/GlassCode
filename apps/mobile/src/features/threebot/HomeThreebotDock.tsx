@@ -3,10 +3,7 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
-  Modal,
   Platform,
-  Pressable,
   StyleSheet,
   TextInput,
   useWindowDimensions,
@@ -22,13 +19,10 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -36,6 +30,7 @@ import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
 import { ThreebotCompanionStudioSheet } from "./ThreebotCompanionStudioSheet";
 import { ThreebotCreateBotSheet, ThreebotGatewayConnectSheet } from "./ThreebotGatewaySheet";
+import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
 import { DEFAULT_THREEBOT_APPEARANCE, type ThreebotAppearanceSpec } from "./threebotAppearance";
 import {
   clampThreebotCompanionSize,
@@ -75,11 +70,24 @@ function DraftReviewModal(props: {
   ) => Promise<unknown>;
   readonly onOpenChat: (environmentId: EnvironmentId, threadId: ThreadId) => void;
 }) {
-  if (!props.item) return null;
-  return <DraftReviewModalInner key={props.item.id} {...props} item={props.item} />;
+  const [lastItem, setLastItem] = useState<ThreebotNeedsYouItem | null>(props.item);
+  if (props.item && props.item !== lastItem) {
+    setLastItem(props.item);
+  }
+  const activeItem = props.item ?? lastItem;
+  if (!activeItem) return null;
+  return (
+    <DraftReviewModalInner
+      key={activeItem.id}
+      {...props}
+      visible={props.item !== null}
+      item={activeItem}
+    />
+  );
 }
 
 function DraftReviewModalInner(props: {
+  readonly visible: boolean;
   readonly item: ThreebotNeedsYouItem;
   readonly baseUrl: string;
   readonly cookieHeader: string | null;
@@ -93,7 +101,6 @@ function DraftReviewModalInner(props: {
   readonly onOpenChat: (environmentId: EnvironmentId, threadId: ThreadId) => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const draft = props.item.reviewedAction;
@@ -127,168 +134,133 @@ function DraftReviewModalInner(props: {
   };
 
   return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={props.onClose}
+    <ThreebotGlassSheet
+      visible={props.visible}
+      onClose={props.onClose}
+      title={
+        draft
+          ? gt`Send to ${{ recipient: props.item.recipient ?? "" }}`
+          : gt`${{ name: props.item.bot?.bot.name ?? "Bot" }} needs your input`
+      }
+      subtitle={props.item.bot?.bot.name}
+      detents={[0.48, 0.78]}
+      footer={
+        <View className="flex-row flex-wrap items-center gap-2">
+          {draft ? (
+            editing ? (
+              <>
+                <Button
+                  tone="primary"
+                  size="compact"
+                  label={gt`Save edit`}
+                  loading={busy}
+                  disabled={!editedText.trim()}
+                  onPress={() => runDecision("edit", { ...draft.content, text: editedText.trim() })}
+                />
+                <Button
+                  tone="text"
+                  size="compact"
+                  label={gt`Cancel`}
+                  onPress={() => {
+                    setEditedText(draft.content.text);
+                    setEditing(false);
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <Button
+                  tone="primary"
+                  size="compact"
+                  icon="checkmark"
+                  label={gt`Send`}
+                  loading={busy}
+                  onPress={() => runDecision("send")}
+                />
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  icon="pencil"
+                  label={gt`Edit`}
+                  disabled={busy}
+                  onPress={() => setEditing(true)}
+                />
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  icon="xmark"
+                  label={gt`Not yet`}
+                  disabled={busy}
+                  onPress={() => runDecision("decline")}
+                />
+              </>
+            )
+          ) : null}
+          {props.item.bot?.canOpenChat &&
+          props.item.bot.resolvedEnvironmentId &&
+          props.item.bot.resolvedThreadId ? (
+            <Button
+              tone={draft ? "text" : "primary"}
+              size="compact"
+              icon="text.bubble"
+              label={gt`Open chat`}
+              onPress={() => {
+                props.onClose();
+                props.onOpenChat(
+                  props.item.bot!.resolvedEnvironmentId!,
+                  props.item.bot!.resolvedThreadId!,
+                );
+              }}
+            />
+          ) : null}
+        </View>
+      }
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        className="flex-1 justify-end"
-        style={{ backgroundColor: isDark ? "rgba(2, 6, 16, 0.72)" : "rgba(15, 23, 42, 0.45)" }}
-      >
-        <Pressable
-          className="flex-1"
-          onPress={props.onClose}
-          accessibilityLabel={gt`Close sheet`}
+      <ThreebotGlassCard className="flex-row items-center gap-3 px-4 py-3">
+        <TamaBotOrb
+          baseUrl={props.baseUrl}
+          cookieHeader={props.cookieHeader}
+          bot={props.item.bot?.bot}
+          appearance={props.appearance}
+          activity="needs_you"
+          size={44}
         />
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={28}
-          blurRadius={20}
-          refraction={0.14}
-          shadeColor={isDark ? "rgba(12, 16, 28, 0.94)" : "rgba(248, 250, 252, 0.96)"}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)"}
-          className="mx-3 mb-3 p-5"
-          style={{ paddingBottom: Math.max(insets.bottom, 18), gap: 14 }}
-        >
-          <View className="flex-row items-center gap-3">
-            <TamaBotOrb
-              baseUrl={props.baseUrl}
-              cookieHeader={props.cookieHeader}
-              bot={props.item.bot?.bot}
-              appearance={props.appearance}
-              activity="needs_you"
-              size={44}
-            />
-            <View className="min-w-0 flex-1">
-              <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-                {draft
-                  ? gt`Send to ${{ recipient: props.item.recipient ?? "" }}`
-                  : gt`${{ name: props.item.bot?.bot.name ?? "Bot" }} needs your input`}
-              </Text>
-              {props.item.bot ? (
-                <Text className="text-xs text-foreground-muted">{props.item.bot.bot.name}</Text>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Close`}
-              onPress={props.onClose}
-              hitSlop={10}
-              className="h-9 w-9 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
-              }}
-            >
-              <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground" />
-            </Pressable>
-          </View>
-
-          {editing && draft ? (
-            <TextInput
-              value={editedText}
-              onChangeText={setEditedText}
-              multiline
-              textAlignVertical="top"
-              className="min-h-[110px] rounded-2xl p-3.5 text-sm leading-5"
-              style={{
-                color: isDark ? "#FFFFFF" : "#0F172A",
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(15, 23, 42, 0.05)",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.14)",
-              }}
-            />
-          ) : (
-            <Text
-              className="rounded-2xl px-3.5 py-3 text-sm leading-5 text-foreground"
-              style={{
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)",
-              }}
-            >
-              {props.item.preview ?? gt`Waiting for your review.`}
+        <View className="min-w-0 flex-1">
+          <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={1}>
+            {props.item.bot?.bot.name ?? "Bot"}
+          </Text>
+          {props.item.recipient ? (
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {props.item.recipient}
             </Text>
-          )}
+          ) : null}
+        </View>
+      </ThreebotGlassCard>
 
-          {error ? <Text className="text-xs text-danger">{error}</Text> : null}
+      {editing && draft ? (
+        <TextInput
+          value={editedText}
+          onChangeText={setEditedText}
+          multiline
+          textAlignVertical="top"
+          className="min-h-[120px] rounded-2xl p-3.5 text-sm leading-5"
+          style={{
+            color: isDark ? "#FFFFFF" : "#0F172A",
+            backgroundColor: isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(15, 23, 42, 0.05)",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.14)",
+          }}
+        />
+      ) : (
+        <ThreebotGlassCard className="p-4">
+          <Text className="text-sm leading-5 text-foreground">
+            {props.item.preview ?? gt`Waiting for your review.`}
+          </Text>
+        </ThreebotGlassCard>
+      )}
 
-          <View className="flex-row flex-wrap items-center gap-2">
-            {draft ? (
-              editing ? (
-                <>
-                  <Button
-                    tone="primary"
-                    size="compact"
-                    label={gt`Save edit`}
-                    loading={busy}
-                    disabled={!editedText.trim()}
-                    onPress={() =>
-                      runDecision("edit", { ...draft.content, text: editedText.trim() })
-                    }
-                  />
-                  <Button
-                    tone="text"
-                    size="compact"
-                    label={gt`Cancel`}
-                    onPress={() => {
-                      setEditedText(draft.content.text);
-                      setEditing(false);
-                    }}
-                  />
-                </>
-              ) : (
-                <>
-                  <Button
-                    tone="primary"
-                    size="compact"
-                    icon="checkmark"
-                    label={gt`Send`}
-                    loading={busy}
-                    onPress={() => runDecision("send")}
-                  />
-                  <Button
-                    tone="secondary"
-                    size="compact"
-                    icon="pencil"
-                    label={gt`Edit`}
-                    disabled={busy}
-                    onPress={() => setEditing(true)}
-                  />
-                  <Button
-                    tone="secondary"
-                    size="compact"
-                    icon="xmark"
-                    label={gt`Not yet`}
-                    disabled={busy}
-                    onPress={() => runDecision("decline")}
-                  />
-                </>
-              )
-            ) : null}
-            {props.item.bot?.canOpenChat &&
-            props.item.bot.resolvedEnvironmentId &&
-            props.item.bot.resolvedThreadId ? (
-              <Button
-                tone={draft ? "text" : "primary"}
-                size="compact"
-                icon="text.bubble"
-                label={gt`Open chat`}
-                onPress={() => {
-                  props.onClose();
-                  props.onOpenChat(
-                    props.item.bot!.resolvedEnvironmentId!,
-                    props.item.bot!.resolvedThreadId!,
-                  );
-                }}
-              />
-            ) : null}
-          </View>
-        </GlassSurface>
-      </KeyboardAvoidingView>
-    </Modal>
+      {error ? <Text className="text-xs text-danger">{error}</Text> : null}
+    </ThreebotGlassSheet>
   );
 }
 
@@ -890,6 +862,10 @@ export function HomeThreebotDock(props: {
       <ThreebotCreateBotSheet
         visible={createBotOpen}
         onClose={() => setCreateBotOpen(false)}
+        machines={gateway.machines}
+        connectedEnvironments={connectedEnvironments}
+        gatewayEnvironmentId={gateway.resolvedGatewayEnvironmentId}
+        gatewayLabel={gateway.config?.label ?? null}
         onCreate={gateway.createBot}
       />
 

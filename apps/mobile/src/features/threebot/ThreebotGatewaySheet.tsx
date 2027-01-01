@@ -1,114 +1,20 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
 import type { GatewayUrlSuggestion } from "./threebotModel";
-import type { ThreebotCreateBotInput, ThreebotGatewayConfig } from "./threebotTypes";
-
-const BOT_COLOR_PALETTE = [
-  "#6E9BFF",
-  "#A97EFE",
-  "#34D399",
-  "#F59E0B",
-  "#F43F5E",
-  "#38BDF8",
-  "#FB7185",
-  "#94A3B8",
-] as const;
-
-const BOT_SHAPES = ["circle", "rounded", "diamond", "hex", "squircle"] as const;
-
-function SheetBackdrop(props: {
-  readonly visible: boolean;
-  readonly onClose: () => void;
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly children: React.ReactNode;
-}) {
-  const gt = useGT();
-  const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
-
-  return (
-    <Modal
-      visible={props.visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={props.onClose}
-    >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        className="flex-1 justify-end"
-        style={{ backgroundColor: isDark ? "rgba(2, 6, 16, 0.72)" : "rgba(15, 23, 42, 0.45)" }}
-      >
-        <Pressable
-          className="flex-1"
-          onPress={props.onClose}
-          accessibilityLabel={gt`Close sheet`}
-        />
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={28}
-          blurRadius={20}
-          refraction={0.14}
-          shadeColor={isDark ? "rgba(12, 16, 28, 0.92)" : "rgba(248, 250, 252, 0.95)"}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)"}
-          className="mx-3 mb-3 max-h-[84%]"
-          style={{ paddingBottom: Math.max(insets.bottom, 16) }}
-        >
-          <View className="flex-row items-center justify-between px-5 pb-3 pt-4">
-            <View className="flex-1 pr-3">
-              <Text className="font-t3-bold text-lg text-foreground">{props.title}</Text>
-              {props.subtitle ? (
-                <Text className="mt-0.5 text-xs text-foreground-muted" numberOfLines={2}>
-                  {props.subtitle}
-                </Text>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Close`}
-              onPress={props.onClose}
-              hitSlop={10}
-              className="h-9 w-9 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
-              }}
-            >
-              <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground" />
-            </Pressable>
-          </View>
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 12, gap: 14 }}
-          >
-            {props.children}
-          </ScrollView>
-        </GlassSurface>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
+import type {
+  ThreebotCreateBotInput,
+  ThreebotGatewayConfig,
+  ThreebotMachineInfo,
+} from "./threebotTypes";
 
 interface GatewayConnectSheetProps {
   readonly visible: boolean;
@@ -126,7 +32,6 @@ interface GatewayConnectSheetProps {
 }
 
 export function ThreebotGatewayConnectSheet(props: GatewayConnectSheetProps) {
-  if (!props.visible) return null;
   return <ThreebotGatewayConnectSheetInner {...props} />;
 }
 
@@ -146,6 +51,23 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [wasVisible, setWasVisible] = useState(props.visible);
+
+  if (props.visible !== wasVisible) {
+    setWasVisible(props.visible);
+    if (props.visible) {
+      setUrl(props.config?.baseUrl ?? props.suggestions[0]?.url ?? "");
+      setLabel(props.config?.label ?? props.suggestions[0]?.label ?? "");
+      setEnvironmentId(
+        props.config?.environmentId ??
+          props.suggestions[0]?.environmentId ??
+          props.connectedEnvironments[0]?.environmentId ??
+          null,
+      );
+      setPassword("");
+      setError(null);
+    }
+  }
 
   const inputStyle = {
     color: isDark ? "#FFFFFF" : "#0F172A",
@@ -177,14 +99,43 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
   };
 
   return (
-    <SheetBackdrop
-      visible
+    <ThreebotGlassSheet
+      visible={props.visible}
       onClose={props.onClose}
       title={gt`Threebot Gateway`}
-      subtitle={gt`Connect to a self-hosted Threebot gateway over Tailscale or LAN.`}
+      subtitle={gt`Connect over Tailscale or LAN`}
+      detents={[0.66, 0.92]}
+      footer={
+        <>
+          <Button
+            tone="primary"
+            fullWidth
+            label={gt`Save & Connect`}
+            loading={busy}
+            disabled={!url.trim()}
+            onPress={handleSubmit}
+          />
+          {props.config ? (
+            <Button
+              tone="danger"
+              fullWidth
+              size="compact"
+              label={gt`Disconnect gateway`}
+              disabled={busy}
+              onPress={() => {
+                setBusy(true);
+                void props
+                  .onDisconnect()
+                  .then(props.onClose)
+                  .finally(() => setBusy(false));
+              }}
+            />
+          ) : null}
+        </>
+      }
     >
       {props.suggestions.length > 0 ? (
-        <View className="gap-2">
+        <ThreebotGlassCard className="gap-2.5 p-4">
           <Text className="font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
             {gt`Detected hosts`}
           </Text>
@@ -199,7 +150,7 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
                     setLabel(item.label);
                     setEnvironmentId(item.environmentId);
                   }}
-                  className="flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
+                  className="flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-80"
                   style={{
                     backgroundColor: selected
                       ? isDark
@@ -222,38 +173,57 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
               );
             })}
           </View>
-        </View>
+        </ThreebotGlassCard>
       ) : null}
 
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Gateway URL`}</Text>
-        <TextInput
-          value={url}
-          onChangeText={setUrl}
-          placeholder="https://oap16.tailxxxx.ts.net:8444"
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
+      <ThreebotGlassCard className="gap-3.5 p-4">
+        <View className="gap-1.5">
+          <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Gateway URL`}</Text>
+          <TextInput
+            value={url}
+            onChangeText={setUrl}
+            placeholder="https://oap16.tailxxxx.ts.net:8444"
+            placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            className="rounded-2xl px-3.5 py-3 text-sm"
+            style={inputStyle}
+          />
+        </View>
 
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Label (optional)`}</Text>
-        <TextInput
-          value={label}
-          onChangeText={setLabel}
-          placeholder="OAP16"
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
+        <View className="gap-1.5">
+          <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Label (optional)`}</Text>
+          <TextInput
+            value={label}
+            onChangeText={setLabel}
+            placeholder="OAP16"
+            placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+            className="rounded-2xl px-3.5 py-3 text-sm"
+            style={inputStyle}
+          />
+        </View>
+
+        <View className="gap-1.5">
+          <Text className="font-t3-medium text-xs text-foreground-muted">
+            {gt`Gateway password (leave empty for Tailscale auth)`}
+          </Text>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            placeholder={gt`Optional`}
+            placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            className="rounded-2xl px-3.5 py-3 text-sm"
+            style={inputStyle}
+          />
+        </View>
+      </ThreebotGlassCard>
 
       {props.connectedEnvironments.length > 0 ? (
-        <View className="gap-1.5">
+        <ThreebotGlassCard className="gap-2.5 p-4">
           <Text className="font-t3-medium text-xs text-foreground-muted">
             {gt`Paired T3 host for Bot chats`}
           </Text>
@@ -264,7 +234,7 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
                 <Pressable
                   key={env.environmentId}
                   onPress={() => setEnvironmentId(env.environmentId)}
-                  className="rounded-full px-3 py-1.5"
+                  className="rounded-full px-3.5 py-1.5 active:opacity-80"
                   style={{
                     backgroundColor: selected
                       ? isDark
@@ -273,6 +243,12 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
                       : isDark
                         ? "rgba(255, 255, 255, 0.08)"
                         : "rgba(15, 23, 42, 0.06)",
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: selected
+                      ? isDark
+                        ? "rgba(110, 155, 255, 0.65)"
+                        : "rgba(47, 107, 255, 0.5)"
+                      : "transparent",
                   }}
                 >
                   <Text className="font-t3-medium text-xs text-foreground">
@@ -282,25 +258,8 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
               );
             })}
           </View>
-        </View>
+        </ThreebotGlassCard>
       ) : null}
-
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
-          {gt`Gateway password (leave empty for Tailscale auth)`}
-        </Text>
-        <TextInput
-          value={password}
-          onChangeText={setPassword}
-          placeholder={gt`Optional`}
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
 
       {error ? (
         <View
@@ -310,45 +269,79 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
           <Text className="text-xs text-danger">{error}</Text>
         </View>
       ) : null}
-
-      <View className="gap-2 pt-1">
-        <Button
-          tone="primary"
-          fullWidth
-          label={gt`Save & Connect`}
-          loading={busy}
-          disabled={!url.trim()}
-          onPress={handleSubmit}
-        />
-        {props.config ? (
-          <Button
-            tone="danger"
-            fullWidth
-            size="compact"
-            label={gt`Disconnect gateway`}
-            disabled={busy}
-            onPress={() => {
-              setBusy(true);
-              void props
-                .onDisconnect()
-                .then(props.onClose)
-                .finally(() => setBusy(false));
-            }}
-          />
-        ) : null}
-      </View>
-    </SheetBackdrop>
+    </ThreebotGlassSheet>
   );
+}
+
+interface BotEnvironmentOption {
+  readonly id: string;
+  readonly label: string;
+  readonly isLocal: boolean;
+  readonly online: boolean;
+}
+
+function buildBotEnvironmentOptions(input: {
+  readonly machines?: ReadonlyArray<ThreebotMachineInfo>;
+  readonly connectedEnvironments?: ReadonlyArray<ConnectedEnvironmentSummary>;
+  readonly gatewayEnvironmentId?: EnvironmentId | null;
+  readonly gatewayLabel?: string | null;
+}): readonly BotEnvironmentOption[] {
+  const options: BotEnvironmentOption[] = [];
+  const seen = new Set<string>();
+
+  for (const machine of input.machines ?? []) {
+    const id = machine.local ? "local" : machine.environmentId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (machine.environmentId) seen.add(machine.environmentId);
+    options.push({
+      id,
+      label: machine.label,
+      isLocal: machine.local,
+      online: machine.status === "online" || machine.local,
+    });
+  }
+
+  for (const env of input.connectedEnvironments ?? []) {
+    const isGatewayHost =
+      input.gatewayEnvironmentId !== null &&
+      input.gatewayEnvironmentId !== undefined &&
+      env.environmentId === input.gatewayEnvironmentId;
+    const id = isGatewayHost ? "local" : String(env.environmentId);
+    if (seen.has(id) || seen.has(String(env.environmentId))) continue;
+    seen.add(id);
+    seen.add(String(env.environmentId));
+    options.push({
+      id,
+      label: env.environmentLabel,
+      isLocal: isGatewayHost,
+      online: true,
+    });
+  }
+
+  if (options.length === 0 && input.gatewayLabel) {
+    options.push({
+      id: "local",
+      label: input.gatewayLabel,
+      isLocal: true,
+      online: true,
+    });
+  }
+
+  return options.sort((a, b) => Number(b.isLocal) - Number(a.isLocal));
 }
 
 interface CreateBotSheetProps {
   readonly visible: boolean;
   readonly onClose: () => void;
+  readonly machines?: ReadonlyArray<ThreebotMachineInfo>;
+  readonly connectedEnvironments?: ReadonlyArray<ConnectedEnvironmentSummary>;
+  readonly gatewayEnvironmentId?: EnvironmentId | null;
+  readonly gatewayLabel?: string | null;
   readonly onCreate: (input: ThreebotCreateBotInput) => Promise<unknown>;
 }
 
 export function ThreebotCreateBotSheet(props: CreateBotSheetProps) {
-  if (!props.visible) return null;
   return <ThreebotCreateBotSheetInner {...props} />;
 }
 
@@ -357,13 +350,30 @@ function ThreebotCreateBotSheetInner(props: CreateBotSheetProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
 
+  const environmentOptions = buildBotEnvironmentOptions({
+    machines: props.machines,
+    connectedEnvironments: props.connectedEnvironments,
+    gatewayEnvironmentId: props.gatewayEnvironmentId,
+    gatewayLabel: props.gatewayLabel,
+  });
+  const defaultEnvId = environmentOptions[0]?.id ?? "local";
+
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
-  const [section, setSection] = useState("");
-  const [color, setColor] = useState<string>(BOT_COLOR_PALETTE[0]);
-  const [shape, setShape] = useState<string>(BOT_SHAPES[0]);
+  const [selectedEnvId, setSelectedEnvId] = useState<string>(defaultEnvId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [wasVisible, setWasVisible] = useState(props.visible);
+
+  if (props.visible !== wasVisible) {
+    setWasVisible(props.visible);
+    if (props.visible) {
+      setName("");
+      setLabel("");
+      setSelectedEnvId(defaultEnvId);
+      setError(null);
+    }
+  }
 
   const inputStyle = {
     color: isDark ? "#FFFFFF" : "#0F172A",
@@ -378,13 +388,13 @@ function ThreebotCreateBotSheetInner(props: CreateBotSheetProps) {
     setBusy(true);
     setError(null);
     const trimmedLabel = label.trim();
-    const trimmedSection = section.trim();
     const payload: ThreebotCreateBotInput = {
       name: trimmedName,
       ...(trimmedLabel ? { label: trimmedLabel } : {}),
-      section: trimmedSection || null,
-      color,
-      shape,
+      section: null,
+      color: "#6E9BFF",
+      shape: "circle",
+      ...(selectedEnvId && selectedEnvId !== "local" ? { environmentId: selectedEnvId } : {}),
     };
     void props.onCreate(payload).then(
       () => {
@@ -399,102 +409,99 @@ function ThreebotCreateBotSheetInner(props: CreateBotSheetProps) {
   };
 
   return (
-    <SheetBackdrop
-      visible
+    <ThreebotGlassSheet
+      visible={props.visible}
       onClose={props.onClose}
       title={gt`New Bot`}
-      subtitle={gt`Creates a long-lived T3 thread with its own Markdown memory on your gateway.`}
+      subtitle={gt`Long-lived companion thread with Markdown memory`}
+      detents={[0.52, 0.8]}
+      footer={
+        <Button
+          tone="primary"
+          fullWidth
+          label={gt`Create Bot`}
+          loading={busy}
+          disabled={!name.trim()}
+          onPress={handleCreate}
+        />
+      }
     >
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Name`}</Text>
-        <TextInput
-          value={name}
-          onChangeText={setName}
-          placeholder={gt`Bot name`}
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
-
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
-          {gt`Role / subtitle (optional)`}
-        </Text>
-        <TextInput
-          value={label}
-          onChangeText={setLabel}
-          placeholder={gt`Daily digest & triage`}
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
-
-      <View className="gap-1.5">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
-          {gt`Section (optional)`}
-        </Text>
-        <TextInput
-          value={section}
-          onChangeText={setSection}
-          placeholder={gt`Work, Daily, Personal`}
-          placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
-          className="rounded-2xl px-3.5 py-3 text-sm"
-          style={inputStyle}
-        />
-      </View>
-
-      <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Accent color`}</Text>
-        <View className="flex-row flex-wrap gap-2.5">
-          {BOT_COLOR_PALETTE.map((swatch) => (
-            <Pressable
-              key={swatch}
-              onPress={() => setColor(swatch)}
-              className="h-8 w-8 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: swatch,
-                borderWidth: color === swatch ? 2.5 : 0,
-                borderColor: "#FFFFFF",
-              }}
-            >
-              {color === swatch ? (
-                <SymbolView name="checkmark" size={14} tintColor="#FFFFFF" />
-              ) : null}
-            </Pressable>
-          ))}
+      <ThreebotGlassCard className="gap-3.5 p-4">
+        <View className="gap-1.5">
+          <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Name`}</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder={gt`Bot name`}
+            placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+            className="rounded-2xl px-3.5 py-3 text-sm"
+            style={inputStyle}
+          />
         </View>
-      </View>
 
-      <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Shape`}</Text>
-        <View className="flex-row flex-wrap gap-2">
-          {BOT_SHAPES.map((candidate) => {
-            const active = shape === candidate;
-            return (
-              <Pressable
-                key={candidate}
-                onPress={() => setShape(candidate)}
-                className="rounded-full px-3 py-1.5"
-                style={{
-                  backgroundColor: active
-                    ? isDark
-                      ? "rgba(110, 155, 255, 0.28)"
-                      : "rgba(47, 107, 255, 0.16)"
-                    : isDark
-                      ? "rgba(255, 255, 255, 0.08)"
-                      : "rgba(15, 23, 42, 0.06)",
-                }}
-              >
-                <Text className="font-t3-medium text-xs capitalize text-foreground">
-                  {candidate}
-                </Text>
-              </Pressable>
-            );
-          })}
+        <View className="gap-1.5">
+          <Text className="font-t3-medium text-xs text-foreground-muted">
+            {gt`Note (optional)`}
+          </Text>
+          <TextInput
+            value={label}
+            onChangeText={setLabel}
+            placeholder={gt`What this Bot helps with`}
+            placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+            className="rounded-2xl px-3.5 py-3 text-sm"
+            style={inputStyle}
+          />
         </View>
-      </View>
+      </ThreebotGlassCard>
+
+      {environmentOptions.length > 0 ? (
+        <ThreebotGlassCard className="gap-2.5 p-4">
+          <Text className="font-t3-medium text-xs text-foreground-muted">{gt`Environment`}</Text>
+          <View className="flex-row flex-wrap gap-2">
+            {environmentOptions.map((option) => {
+              const selected = selectedEnvId === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setSelectedEnvId(option.id)}
+                  className="flex-row items-center gap-2 rounded-full px-3.5 py-2 active:opacity-80"
+                  style={{
+                    backgroundColor: selected
+                      ? isDark
+                        ? "rgba(110, 155, 255, 0.28)"
+                        : "rgba(47, 107, 255, 0.16)"
+                      : isDark
+                        ? "rgba(255, 255, 255, 0.08)"
+                        : "rgba(15, 23, 42, 0.06)",
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: selected
+                      ? isDark
+                        ? "rgba(110, 155, 255, 0.65)"
+                        : "rgba(47, 107, 255, 0.5)"
+                      : isDark
+                        ? "rgba(255, 255, 255, 0.12)"
+                        : "rgba(15, 23, 42, 0.08)",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 999,
+                      backgroundColor: option.online ? "#34D399" : "#94A3B8",
+                    }}
+                  />
+                  <Text className="font-t3-medium text-xs text-foreground">
+                    {option.isLocal ? gt`${{ host: option.label }} · Gateway` : option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ThreebotGlassCard>
+      ) : null}
 
       {error ? (
         <View
@@ -504,15 +511,6 @@ function ThreebotCreateBotSheetInner(props: CreateBotSheetProps) {
           <Text className="text-xs text-danger">{error}</Text>
         </View>
       ) : null}
-
-      <Button
-        tone="primary"
-        fullWidth
-        label={gt`Create Bot`}
-        loading={busy}
-        disabled={!name.trim()}
-        onPress={handleCreate}
-      />
-    </SheetBackdrop>
+    </ThreebotGlassSheet>
   );
 }
