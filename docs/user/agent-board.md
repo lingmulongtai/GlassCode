@@ -4,9 +4,9 @@ Use a board to let a team work through a goal, review changes, and respond to ea
 
 ## Choose where the team runs
 
-Connect to a GlassCode server with Agent Board support for development work. Keep that computer awake and the server running. Closing the client does not stop the board. A server restart pauses unfinished work so you can inspect the last thread before resuming.
+Connect to a trine server with Agent Board support for development work. Keep that computer awake and the server running. Closing the client does not stop the board. A server restart pauses unfinished work so you can inspect the last thread before resuming.
 
-To run the matching server from the source release, follow the [checkout prerequisites](../operations/00_development.md#first-checkout), then run these commands from the GlassCode repository root. The separate data directory keeps projects and credentials apart from other installs.
+To run the matching server from the source release, follow the [checkout prerequisites](../operations/00_development.md#first-checkout), then run these commands from the trine repository root. The separate data directory keeps projects and credentials apart from other installs.
 
 ```sh
 vp i

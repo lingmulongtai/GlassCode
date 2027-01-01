@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="112" height="112" alt="GlassCode icon" />
-  <h1>GlassCode</h1>
+  <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="112" height="112" alt="trine icon" />
+  <h1>trine</h1>
   <p><strong>Your coding agents, behind real Liquid Glass.</strong></p>
   <p>
-    An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> with a native AGSL Liquid Glass UI, a built-in GitHub dashboard, a live PC system monitor, tablet split view, and signed APK releases.
+    An unofficial mobile fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> (formerly GlassCode) with a native AGSL Liquid Glass UI, a floating Threebot companion, a built-in GitHub dashboard, a live PC system monitor, tablet split view, and signed Android &amp; iOS builds.
   </p>
   <p>
     <a href="https://github.com/lingmulongtai/GlassCode/releases/latest"><img src="https://img.shields.io/github/v/release/lingmulongtai/GlassCode?style=for-the-badge&amp;label=APK&amp;color=6E9BFF" alt="Latest APK release" /></a>
@@ -12,13 +12,13 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.96)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v3.0.0)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
-    <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
+    <a href="#original-t3-code-vs-trine-dark-liquid-glass">UI Comparison</a>
     ·
-    <a href="#glasscode-exclusive-features">Exclusive Features</a>
+    <a href="#trine-exclusive-features">Exclusive Features</a>
     ·
     <a href="#ux-improvements--bug-fixes">Fixes</a>
     ·
@@ -55,12 +55,12 @@ Unedited screen recordings of the release build on an Android 15 emulator.
 > [!IMPORTANT]
 > **Unofficial Fork Notice ([TRADEMARK.md](./TRADEMARK.md))**
 >
-> **GlassCode** is an independent, unofficial community fork of **T3 Code** (`pingdotgg/t3code`) and is **not affiliated with, endorsed by, or sponsored by Ping Labs / T3 Tools**.
-> In accordance with [TRADEMARK.md](./TRADEMARK.md), GlassCode uses distinct branding, application package IDs (`com.lingmulongtai.glasscode`), and the name **GlassCode** to avoid any brand confusion with upstream T3 Code releases. All original upstream copyright and license notices remain intact.
+> **trine** (formerly GlassCode) is an independent, unofficial community fork of **T3 Code** (`pingdotgg/t3code`) and is **not affiliated with, endorsed by, or sponsored by Ping Labs / T3 Tools**.
+> In accordance with [TRADEMARK.md](./TRADEMARK.md), trine uses distinct branding, independent application package IDs (`com.lingmulongtai.glasscode` preserved for in-place upgrades), and the name **trine** to avoid any brand confusion with upstream T3 Code releases. All original upstream copyright and license notices remain intact.
 
 ---
 
-## What Makes GlassCode Different
+## What Makes trine Different
 
 <table>
   <tr>
@@ -97,16 +97,16 @@ Unedited screen recordings of the release build on an Android 15 emulator.
 
 ---
 
-## Original T3 Code vs. GlassCode (Dark Liquid Glass)
+## Original T3 Code vs. trine (Dark Liquid Glass)
 
-Side-by-side comparison captured across the same connected showcase environments (`Moonbase Terminal`, `Suspense Station`, `Kernel Cabin`), highlighting GlassCode's Dark Liquid Glass redesign with daily Unsplash wallpapers, pure `#FFFFFF` / `#000000` ink contrast, stationary frosted headers, and bottom-to-top alpha fade gradients.
+Side-by-side comparison captured across the same connected showcase environments (`Moonbase Terminal`, `Suspense Station`, `Kernel Cabin`), highlighting trine's Dark Liquid Glass redesign with daily Unsplash wallpapers, pure `#FFFFFF` / `#000000` ink contrast, stationary frosted headers, and bottom-to-top alpha fade gradients.
 
 <table>
   <thead>
     <tr>
       <th width="16%">Screen</th>
       <th width="42%">Original T3 Code</th>
-      <th width="42%">GlassCode (Dark Liquid Glass)</th>
+      <th width="42%">trine (Dark Liquid Glass)</th>
     </tr>
   </thead>
   <tbody>
@@ -119,7 +119,7 @@ Side-by-side comparison captured across the same connected showcase environments
         <img src="./docs/readme/original-threads.webp" width="240" alt="Original T3 Code threads screen" />
       </td>
       <td align="center">
-        <img src="./docs/readme/glasscode-threads.webp" width="240" alt="GlassCode Dark Liquid Glass chats screen" />
+        <img src="./docs/readme/glasscode-threads.webp" width="240" alt="trine Dark Liquid Glass chats screen" />
       </td>
     </tr>
     <tr>
@@ -131,7 +131,7 @@ Side-by-side comparison captured across the same connected showcase environments
         <img src="./docs/readme/original-thread.webp" width="240" alt="Original T3 Code thread screen" />
       </td>
       <td align="center">
-        <img src="./docs/readme/glasscode-thread.webp" width="240" alt="GlassCode thread screen with fade composer" />
+        <img src="./docs/readme/glasscode-thread.webp" width="240" alt="trine thread screen with fade composer" />
       </td>
     </tr>
     <tr>
@@ -143,7 +143,7 @@ Side-by-side comparison captured across the same connected showcase environments
         <img src="./docs/readme/original-review.webp" width="240" alt="Original T3 Code review screen" />
       </td>
       <td align="center">
-        <img src="./docs/readme/glasscode-review.webp" width="240" alt="GlassCode dark review changes screen" />
+        <img src="./docs/readme/glasscode-review.webp" width="240" alt="trine dark review changes screen" />
       </td>
     </tr>
     <tr>
@@ -155,7 +155,7 @@ Side-by-side comparison captured across the same connected showcase environments
         <img src="./docs/readme/original-environments.webp" width="240" alt="Original T3 Code environments screen" />
       </td>
       <td align="center">
-        <img src="./docs/readme/glasscode-environments.webp" width="240" alt="GlassCode connected environments screen" />
+        <img src="./docs/readme/glasscode-environments.webp" width="240" alt="trine connected environments screen" />
       </td>
     </tr>
     <tr>
@@ -167,7 +167,7 @@ Side-by-side comparison captured across the same connected showcase environments
         <img src="./docs/readme/original-terminal.webp" width="240" alt="Original T3 Code terminal screen" />
       </td>
       <td align="center">
-        <img src="./docs/readme/glasscode-terminal.webp" width="240" alt="GlassCode remote terminal screen" />
+        <img src="./docs/readme/glasscode-terminal.webp" width="240" alt="trine remote terminal screen" />
       </td>
     </tr>
   </tbody>
@@ -177,15 +177,15 @@ Side-by-side comparison captured across the same connected showcase environments
 
 ## Android Tablet Split-View Overhaul
 
-GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows seamlessly across both panes without leftover opaque boxes or harsh header seams, pairing compact grouped list items with a configurable `Left` or `Right` navigation and sidebar placement (`Settings -> General`).
+trine refines landscape tablet layouts so the fullscreen wallpaper flows seamlessly across both panes without leftover opaque boxes or harsh header seams, pairing compact grouped list items with a configurable `Left` or `Right` navigation and sidebar placement (`Settings -> General`).
 
 <div align="center">
-  <img src="./docs/readme/glasscode-tablet-thread.webp" width="760" alt="GlassCode Android tablet split-view layout in Dark Liquid Glass" />
+  <img src="./docs/readme/glasscode-tablet-thread.webp" width="760" alt="trine Android tablet split-view layout in Dark Liquid Glass" />
 </div>
 
 ---
 
-## GlassCode-Exclusive Features
+## trine-Exclusive Features
 
 <table>
   <thead>
@@ -198,16 +198,16 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
   <tbody>
     <tr>
       <td align="center" valign="top">
-        <img src="./docs/readme/glasscode-github.webp" width="220" alt="GlassCode GitHub Dashboard screen" /><br />
+        <img src="./docs/readme/glasscode-github.webp" width="220" alt="trine GitHub Dashboard screen" /><br />
         <sub>Integrated <a href="https://github.com/lingmulongtai/CodexBar-android">CodexBar-android</a> GitHub view reusing your connected T3 Server credentials with header switching (<code>GitHub</code> / <code>Pull requests</code> / <code>Issues</code>)</sub>
       </td>
       <td align="center" valign="top">
-        <img src="./docs/readme/glasscode-usage.webp" width="220" alt="GlassCode Usage All-time window screen" /><br />
+        <img src="./docs/readme/glasscode-usage.webp" width="220" alt="trine Usage All-time window screen" /><br />
         <sub>Added an <code>All</code> lifetime window alongside <code>24h / 7d / 30d / 90d</code> inside Jetpack Compose Liquid Glass segmented controls</sub>
       </td>
       <td align="center" valign="top">
-        <img src="./docs/readme/glasscode-settings.webp" width="220" alt="GlassCode Settings screen with wallpaper and glass tuning" /><br />
-        <img src="./docs/readme/glasscode-settings-general.webp" width="220" alt="GlassCode General settings with Default GitHub tab and Tablet Left/Right toggle" /><br />
+        <img src="./docs/readme/glasscode-settings.webp" width="220" alt="trine Settings screen with wallpaper and glass tuning" /><br />
+        <img src="./docs/readme/glasscode-settings-general.webp" width="220" alt="trine General settings with Default GitHub tab and Tablet Left/Right toggle" /><br />
         <sub>Daily Unsplash wallpapers, <code>Dev glass tuning</code>, <code>Default GitHub tab</code> preference, and <code>Left / Right</code> tablet sidebar placement</sub>
       </td>
     </tr>
@@ -217,6 +217,8 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 ---
 
 ## UX Improvements & Bug Fixes
+
+- **trine Rebrand (`01` Identity + Light/Dark App Icons), Floating Threebot Companion, Muse-Style Bot Threads & Gemini Helium Usage Fix (`v3.0.0`)**: Rebrands the app across all 11 locales, icons, notifications, widgets, and documentation to **trine** with the C1-tangent `01` symbol, font-locked `Inter-Bold` brand header, and in-app Light / Dark app icon switching on Android (`activity-alias`) and iOS (`AppIconDark`) while preserving in-place upgrades from `v2.4.x`; adds a floating luminous Threebot companion orb beneath the Chats header with zero idle GPU animation, tap squish + wink, 1-finger magnetic droplet drag with 3D gaze tracking, 2-finger pinch-to-resize (`44`-`96dp`), and a long-press **Look Studio** (8 skins, seamless 96-segment organic cat/droopy ears, 24 expressions, and Japanese/English natural-language look customization); opens the Bot's Thread directly on 1-tap with a centered floating companion orb + name pill, opposing user/bot chat bubbles, and a `Message <BotName>` composer; and adds full server, mobile, and shared Gemini Helium (`1556`/`1559`/`1562`, `gemini-helium`, `gemini-4-helium`, `-tiered-*`) usage scanning, USD pricing, and display formatting.
 
 - **Tilt-Reactive Apple-Grade Liquid Glass Rim Light, Zero-Lag Live ASCII Refraction & Fast System Monitor (`v2.4.96`)**: Upgrades Android 13+ QuartzCore AGSL Liquid Glass with a native ref-counted gravity/accelerometer specular controller (`T3GlassTiltLight`) that replaces harsh static top/bottom edge bars with a crisp diagonal squircle catchlight and opposing counter-reflection sweeping organically around corners and edges as you tilt (orientation-aware, Reduced-Motion-aware, 0 Hz stationary sleep, updating only the `tiltLight` uniform without re-recording backdrops); eliminates ASCII Animals lag behind Android glass cards at full 30 fps without lowering quality via frame-locked capture, direct native `WebMessagePort` streaming (bypassing the React Native JS thread), triple-buffered `inBitmap` reuse, immediate UI-thread `RenderNode` updates, and live-animated bypass of full-screen blur-cache/output-layer thrashing; and eliminates System Monitor Performance tab lag on high-core/multi-device setups across iOS and Android by consolidating phone tiles into a single Liquid Glass card, replacing 16-32 concurrent animated core charts with decimated linear SVG polylines, and keeping rolling numbers on the active row only.
 - **QuartzCore-Grade Android Liquid Glass, Live ASCII Backdrop Refraction, Full-Width Physics Seasons & Tablet Device PiP (`v2.4.95`)**: Ports Apple QuartzCore Liquid Glass optics to Android 13+ AGSL with a 24-tap Vogel disk fill blur (eliminating Regular-mode stippling), continuous **Regular / Clear** clarity tuning (`0%`-`100%`), dark-mode Clear whiteout compression, behind-icon resting tab pills with chromatic lifted drag lenses, darker header-button scrims, softer nested rims, and a borderless Liquid Glass **Composer effect** control; streams downscaled live ASCII Animals frames into Android's native `T3GlassWallpaper` `RenderNode` so ASCII backgrounds physically refract across every glass surface without WebView Vulkan crashes; rebuilds all 4 seasonal composer effects for full phone-to-tablet widths (`160`-`1600dp`) with localized horizontal drag physics (roll and stack 3-stage Winter snowmen, part individual Spring wildflowers, splash 1D shallow-water Summer waves with radial caustics and darting minnows with wood planks removed, and rake/flick Autumn maple leaves); and defaults tablet Device previews to floating Picture-in-Picture with a 1-tap **Back to small window** button, unified single overflow menu, and transparent docked pane chrome.
@@ -309,9 +311,9 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ### Option 1: Automated Cloud Build (Recommended)
 
-Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
+Signed release APKs (`trine-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.95.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`trine-v3.0.0.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
@@ -350,7 +352,7 @@ If these secrets are not configured, the workflow automatically falls back to de
 
 ## Keeping Up to Date with Upstream
 
-This repository tracks `pingdotgg/t3code` via the `upstream` remote (`upstream/main`) and merges upstream improvements directly into GlassCode while preserving Android Liquid Glass components and CI workflows.
+This repository tracks `pingdotgg/t3code` via the `upstream` remote (`upstream/main`) and merges upstream improvements directly into trine while preserving Android Liquid Glass components and CI workflows.
 
 ---
 
