@@ -83,6 +83,54 @@ let inFlightRefreshKey: string | null = null;
 let inFlightRefreshPromise: Promise<void> | null = null;
 let lastPersistedCachedBotsSig: string | null = null;
 
+function beginScanSeq(): number {
+  activeScanSeq += 1;
+  return activeScanSeq;
+}
+
+function isLatestScanSeq(seq: number): boolean {
+  return activeScanSeq === seq;
+}
+
+function beginRefreshSeq(): number {
+  activeRefreshSeq += 1;
+  return activeRefreshSeq;
+}
+
+function isLatestRefreshSeq(seq: number): boolean {
+  return activeRefreshSeq === seq;
+}
+
+function clearInFlightRefresh() {
+  inFlightRefreshKey = null;
+  inFlightRefreshPromise = null;
+}
+
+function getInFlightRefresh(key: string): Promise<void> | null {
+  return inFlightRefreshKey === key ? inFlightRefreshPromise : null;
+}
+
+function setInFlightRefresh(key: string, promise: Promise<void>) {
+  inFlightRefreshKey = key;
+  inFlightRefreshPromise = promise;
+}
+
+function clearInFlightRefreshIfKey(key: string) {
+  if (inFlightRefreshKey === key) {
+    clearInFlightRefresh();
+  }
+}
+
+function shouldPersistCachedBots(nextSig: string, savedSig: string): boolean {
+  if (nextSig === savedSig || nextSig === lastPersistedCachedBotsSig) return false;
+  lastPersistedCachedBotsSig = nextSig;
+  return true;
+}
+
+function resetPersistedCachedBotsSig() {
+  lastPersistedCachedBotsSig = null;
+}
+
 function ensureCookieHydrated() {
   if (cookieHydrationStarted || getThreebotStoreState().cookieLoaded) return;
   cookieHydrationStarted = true;
@@ -169,7 +217,8 @@ function buildStoredGatewayPatch(next: ThreebotGatewayConfig) {
       ? {
           companionDock: {
             side: next.companionDock.side,
-            yRatio: Math.round(Math.max(0, Math.min(1, next.companionDock.yRatio)) * 10_000) / 10_000,
+            yRatio:
+              Math.round(Math.max(0, Math.min(1, next.companionDock.yRatio)) * 10_000) / 10_000,
           },
         }
       : {}),
@@ -233,7 +282,7 @@ export function useThreebotGateway(
   );
 
   const scanGateways = useCallback(async () => {
-    const seq = ++activeScanSeq;
+    const seq = beginScanSeq();
     if (suggestions.length === 0) {
       setThreebotStoreState({ probeByUrl: new Map(), isScanning: false });
       return;
@@ -245,7 +294,7 @@ export function useThreebotGateway(
         probeThreebotGateway(suggestion.url, { cookieHeader: activeCookie }),
       ),
     );
-    if (activeScanSeq !== seq) return;
+    if (!isLatestScanSeq(seq)) return;
     const nextMap = new Map<string, ThreebotProbeResult>();
     for (const result of results) {
       nextMap.set(result.url, result);
@@ -261,12 +310,13 @@ export function useThreebotGateway(
     }) => {
       const target = overrides && "config" in overrides ? overrides.config : savedConfig;
       const activeCookie =
-        overrides && "cookie" in overrides ? overrides.cookie : getThreebotStoreState().cookieHeader;
+        overrides && "cookie" in overrides
+          ? overrides.cookie
+          : getThreebotStoreState().cookieHeader;
 
       if (!target?.baseUrl) {
-        activeRefreshSeq += 1;
-        inFlightRefreshKey = null;
-        inFlightRefreshPromise = null;
+        beginRefreshSeq();
+        clearInFlightRefresh();
         setThreebotStoreState({
           baseUrl: null,
           phase: "unconfigured",
@@ -283,12 +333,13 @@ export function useThreebotGateway(
       }
 
       const requestKey = `${target.baseUrl}|${activeCookie ?? ""}`;
-      if (!overrides?.force && inFlightRefreshPromise && inFlightRefreshKey === requestKey) {
-        await inFlightRefreshPromise;
+      const existingRefresh = !overrides?.force ? getInFlightRefresh(requestKey) : null;
+      if (existingRefresh) {
+        await existingRefresh;
         return;
       }
 
-      const seq = ++activeRefreshSeq;
+      const seq = beginRefreshSeq();
       const prevState = getThreebotStoreState();
       const baseChanged = prevState.baseUrl !== target.baseUrl;
       setThreebotStoreState({
@@ -301,7 +352,7 @@ export function useThreebotGateway(
       const task = fetchGatewaySnapshot(target.baseUrl, activeCookie ?? null)
         .then(
           (snapshot) => {
-            if (activeRefreshSeq !== seq) return;
+            if (!isLatestRefreshSeq(seq)) return;
             const nextPhase: ThreebotConnectionPhase = snapshot.session.authenticated
               ? "connected"
               : "auth_required";
@@ -324,8 +375,7 @@ export function useThreebotGateway(
             if (snapshot.session.authenticated) {
               const nextSig = cachedThreebotBotsSignature(snapshot.bots);
               const savedSig = cachedThreebotBotsSignature(target.cachedBots ?? []);
-              if (nextSig !== savedSig && nextSig !== lastPersistedCachedBotsSig) {
-                lastPersistedCachedBotsSig = nextSig;
+              if (shouldPersistCachedBots(nextSig, savedSig)) {
                 void persistConfig({
                   ...target,
                   cachedBots: snapshot.bots,
@@ -334,29 +384,24 @@ export function useThreebotGateway(
             }
           },
           (error: unknown) => {
-            if (activeRefreshSeq !== seq) return;
+            if (!isLatestRefreshSeq(seq)) return;
             const message = isThreebotApiError(error)
               ? error.message
               : error instanceof Error
                 ? error.message
                 : "Could not reach Threebot gateway";
             setThreebotStoreState({
-              phase:
-                isThreebotApiError(error) && error.status === 401 ? "auth_required" : "error",
+              phase: isThreebotApiError(error) && error.status === 401 ? "auth_required" : "error",
               errorMessage: message,
               isRefreshing: false,
             });
           },
         )
         .finally(() => {
-          if (inFlightRefreshKey === requestKey) {
-            inFlightRefreshKey = null;
-            inFlightRefreshPromise = null;
-          }
+          clearInFlightRefreshIfKey(requestKey);
         });
 
-      inFlightRefreshKey = requestKey;
-      inFlightRefreshPromise = task;
+      setInFlightRefresh(requestKey, task);
       await task;
     },
     [persistConfig, savedConfig],
@@ -384,7 +429,15 @@ export function useThreebotGateway(
     return () => {
       cancelled = true;
     };
-  }, [enabled, store.cookieLoaded, savedConfig?.baseUrl, refresh, store.baseUrl, store.phase, store.lastSyncedAt]);
+  }, [
+    enabled,
+    store.cookieLoaded,
+    savedConfig?.baseUrl,
+    refresh,
+    store.baseUrl,
+    store.phase,
+    store.lastSyncedAt,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes candidate Tailscale/LAN hosts during setup or settings discovery
   useEffect(() => {
@@ -495,7 +548,7 @@ export function useThreebotGateway(
   );
 
   const disconnectGateway = useCallback(async () => {
-    lastPersistedCachedBotsSig = null;
+    resetPersistedCachedBotsSig();
     await saveThreebotSessionCookie(null);
     await savePreferences({ threebotGateway: null });
     resetThreebotStoreState();
@@ -770,14 +823,13 @@ export function useThreebotGateway(
     [resolvedGatewayEnvironmentId, runScheduledTaskNow],
   );
 
-  const effectivePhase: ThreebotConnectionPhase =
-    !savedConfig?.baseUrl
-      ? "unconfigured"
-      : store.baseUrl === savedConfig.baseUrl
-        ? store.phase
-        : effectiveRawBots.length > 0
-          ? "connected"
-          : "connecting";
+  const effectivePhase: ThreebotConnectionPhase = !savedConfig?.baseUrl
+    ? "unconfigured"
+    : store.baseUrl === savedConfig.baseUrl
+      ? store.phase
+      : effectiveRawBots.length > 0
+        ? "connected"
+        : "connecting";
 
   return {
     config: savedConfig,
