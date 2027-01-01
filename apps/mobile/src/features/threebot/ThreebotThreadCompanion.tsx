@@ -2,19 +2,18 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { createContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
   withSpring,
-  withTiming,
 } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
@@ -27,6 +26,14 @@ import {
   THREEBOT_COMPANION_MAX_SIZE,
   THREEBOT_COMPANION_MIN_SIZE,
 } from "./threebotModel";
+import {
+  computeHomePipBounds,
+  computeThreadPipSnapTarget,
+  pickNextThreebotTapReaction,
+  rubberBandClamp,
+  type ThreebotTapReaction,
+} from "./threebotPhysics";
+import { triggerThreebotTapMotion } from "./threebotTapMotion";
 import type { EnrichedThreebotBot } from "./threebotTypes";
 import { useThreebotGateway } from "./useThreebotGateway";
 
@@ -40,7 +47,8 @@ export const ThreebotCompanionFeedContext = createContext<ThreebotCompanionFeedC
   null,
 );
 
-const GESTURE_TAP_GUARD_MS = 260;
+const GESTURE_TAP_GUARD_MS = 240;
+const PIP_SPRING = { damping: 20, stiffness: 240, mass: 0.9 } as const;
 
 function createPinchGesture() {
   return Gesture.Pinch();
@@ -73,8 +81,10 @@ export function useThreebotThreadCompanion(options: {
   readonly threadId: ThreadId;
 }) {
   const gateway = useThreebotGateway({ enabled: options.enabled, autoProbe: false });
+  // Match synchronously against live or cached gateway bots on frame 0 so opening a Threebot
+  // thread never flashes regular non-bubble layout while the gateway refreshes.
   const matchedBot =
-    options.enabled && gateway.phase === "connected"
+    options.enabled && gateway.bots.length > 0
       ? matchThreebotCompanionForThread(gateway.bots, options.environmentId, options.threadId)
       : null;
 
@@ -88,7 +98,7 @@ export function useThreebotThreadCompanion(options: {
     ? {
         enabled: true,
         botName,
-        topClearance: orbSize + 34,
+        topClearance: orbSize + 36,
       }
     : null;
 
@@ -102,35 +112,41 @@ export function useThreebotThreadCompanion(options: {
 }
 
 /**
- * Muse / Dot-inspired centered floating companion pinned cleanly beneath the Thread header.
- * Tracks header height automatically, shows the bot's floating name pill, and supports tap wink,
- * magnetic droplet pull, pinch-to-resize, and long-press Look Studio customization.
+ * Muse / Dot-inspired floating companion inside a Threebot thread. Starts centered beneath the
+ * Thread header, supports unrestricted iOS PiP damped drag + left/center/right edge snapping,
+ * pinch-to-resize, randomized multi-expression tap reactions, and long-press Look Studio.
  */
 export function ThreebotThreadCompanionOverlay(props: {
   readonly topOffset: number;
+  readonly bottomClearance?: number;
   readonly activeThreadBusy: boolean;
   readonly gateway: ReturnType<typeof useThreebotGateway>;
   readonly companion: EnrichedThreebotBot;
 }) {
   const gt = useGT();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const { gateway, companion } = props;
 
   const [localOrbSize, setLocalOrbSize] = useState<number | null>(null);
   const [localAppearance, setLocalAppearance] = useState<ThreebotAppearanceSpec | null>(null);
-  const [winking, setWinking] = useState(false);
+  const [activeReaction, setActiveReaction] = useState<ThreebotTapReaction | null>(null);
   const [pullGaze, setPullGaze] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [detailBot, setDetailBot] = useState<EnrichedThreebotBot | null>(null);
-  const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReactionIdRef = useRef<string | null>(null);
   const lastGestureEndMsRef = useRef(0);
+  const dockSlotRef = useRef<"left" | "center" | "right">("center");
 
   const defaultOrbSize = THREEBOT_COMPANION_DEFAULT_SIZE;
   const orbSize = clampThreebotCompanionSize(
     localOrbSize ?? gateway.config?.companionSize,
     defaultOrbSize,
   );
+  const pillWidth = Math.max(orbSize, 92);
+  const totalHeight = orbSize + 24;
   const appearance =
     localAppearance ??
     companion.bot.appearance ??
@@ -139,41 +155,85 @@ export function ThreebotThreadCompanionOverlay(props: {
   const botName = companion.bot.name || companion.bot.slug || gt`Bot`;
   const effectiveActivity = props.activeThreadBusy ? "working" : companion.activity;
 
+  const pipBounds = computeHomePipBounds({
+    windowWidth,
+    windowHeight,
+    orbSize: pillWidth,
+    topOffset: props.topOffset,
+    bottomClearance: (props.bottomClearance ?? 120) + Math.max(0, totalHeight - pillWidth),
+    edgeInset: 10,
+  });
+  const initialCenterX = (pipBounds.minX + pipBounds.maxX) * 0.5;
+
   const committedSizeSv = useSharedValue(orbSize);
   const pinchStartSizeSv = useSharedValue(orbSize);
   const liveScaleSv = useSharedValue(1);
   const anchorOffsetYSv = useSharedValue(0);
-  const pullXSv = useSharedValue(0);
-  const pullYSv = useSharedValue(0);
+  const posXSv = useSharedValue(initialCenterX);
+  const posYSv = useSharedValue(pipBounds.minY);
+  const panStartXSv = useSharedValue(initialCenterX);
+  const panStartYSv = useSharedValue(pipBounds.minY);
+  const minXSv = useSharedValue(pipBounds.minX);
+  const maxXSv = useSharedValue(pipBounds.maxX);
+  const minYSv = useSharedValue(pipBounds.minY);
+  const maxYSv = useSharedValue(pipBounds.maxY);
   const squishXSv = useSharedValue(1);
   const squishYSv = useSharedValue(1);
+  const hopYSv = useSharedValue(0);
+  const rotateDegSv = useSharedValue(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs committed orb size into Reanimated shared values for pinch gestures
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs committed orb size and viewport PiP bounds into Reanimated shared values
   useLayoutEffect(() => {
     committedSizeSv.set(orbSize);
-  }, [committedSizeSv, orbSize]);
+    minXSv.set(pipBounds.minX);
+    maxXSv.set(pipBounds.maxX);
+    minYSv.set(pipBounds.minY);
+    maxYSv.set(pipBounds.maxY);
+    if (dockSlotRef.current === "center") {
+      posXSv.set((pipBounds.minX + pipBounds.maxX) * 0.5);
+      posYSv.set(pipBounds.minY);
+    } else {
+      const targetX = dockSlotRef.current === "left" ? pipBounds.minX : pipBounds.maxX;
+      posXSv.set(targetX);
+      posYSv.set(Math.max(pipBounds.minY, Math.min(pipBounds.maxY, posYSv.value)));
+    }
+  }, [
+    committedSizeSv,
+    maxXSv,
+    maxYSv,
+    minXSv,
+    minYSv,
+    orbSize,
+    pipBounds.maxX,
+    pipBounds.maxY,
+    pipBounds.minX,
+    pipBounds.minY,
+    posXSv,
+    posYSv,
+  ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears wink timeout on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears active reaction timeout on unmount
   useEffect(
     () => () => {
-      if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
+      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     },
     [],
   );
 
-  const triggerSquish = () => {
-    squishXSv.set(
-      withSequence(
-        withTiming(1.14, { duration: 90 }),
-        withSpring(1, { damping: 11, stiffness: 260 }),
-      ),
-    );
-    squishYSv.set(
-      withSequence(
-        withTiming(0.86, { duration: 90 }),
-        withSpring(1, { damping: 11, stiffness: 260 }),
-      ),
-    );
+  const playTapReaction = () => {
+    const next = pickNextThreebotTapReaction(lastReactionIdRef.current);
+    lastReactionIdRef.current = next.id;
+    setActiveReaction(next);
+    triggerThreebotTapMotion(next.motion, {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => {
+      setActiveReaction((current) => (current?.id === next.id ? null : current));
+    }, next.durationMs);
   };
 
   const applyOrbSize = useEffectEvent((nextSize: number | null) => {
@@ -187,7 +247,12 @@ export function ThreebotThreadCompanionOverlay(props: {
 
   const applyAppearance = useEffectEvent((next: ThreebotAppearanceSpec) => {
     setLocalAppearance(next);
-    triggerSquish();
+    triggerThreebotTapMotion("pulse", {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
     if (gateway.config) {
       void gateway.updateLocalOptions({ companionAppearance: next });
     }
@@ -208,7 +273,8 @@ export function ThreebotThreadCompanionOverlay(props: {
     applyOrbSize(nextSize);
   });
 
-  const handlePullRelease = useEffectEvent(() => {
+  const handleDockSettled = useEffectEvent((slot: "left" | "center" | "right") => {
+    dockSlotRef.current = slot;
     lastGestureEndMsRef.current = Date.now();
     setPullGaze(null);
     void Haptics.selectionAsync();
@@ -217,16 +283,18 @@ export function ThreebotThreadCompanionOverlay(props: {
   const handleTap = useEffectEvent(() => {
     if (Date.now() - lastGestureEndMsRef.current < GESTURE_TAP_GUARD_MS) return;
     void Haptics.selectionAsync();
-    triggerSquish();
-    setWinking(true);
-    if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
-    winkTimerRef.current = setTimeout(() => setWinking(false), 320);
+    playTapReaction();
   });
 
   const handleLongPress = useEffectEvent(() => {
     if (Date.now() - lastGestureEndMsRef.current < GESTURE_TAP_GUARD_MS) return;
     void Haptics.selectionAsync();
-    triggerSquish();
+    triggerThreebotTapMotion("squish", {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
     setStudioOpen(true);
   });
 
@@ -272,36 +340,51 @@ export function ThreebotThreadCompanionOverlay(props: {
       runOnJS(markGestureEnded)();
     });
 
-  const pullGesture = createPanGesture()
+  const panGesture = createPanGesture()
     .minPointers(1)
     .maxPointers(1)
-    .minDistance(8)
+    .minDistance(6)
     .onStart(() => {
-      cancelAnimation(pullXSv);
-      cancelAnimation(pullYSv);
+      cancelAnimation(posXSv);
+      cancelAnimation(posYSv);
       cancelAnimation(squishXSv);
       cancelAnimation(squishYSv);
+      panStartXSv.set(posXSv.value);
+      panStartYSv.set(posYSv.value);
     })
     .onUpdate((event) => {
-      const maxPull = 18;
-      const tx = Math.max(-maxPull, Math.min(maxPull, event.translationX * 0.34));
-      const ty = Math.max(-maxPull, Math.min(maxPull, event.translationY * 0.34));
-      pullXSv.set(tx);
-      pullYSv.set(ty);
-      squishXSv.set(1 + Math.abs(tx) * 0.008 - Math.abs(ty) * 0.004);
-      squishYSv.set(1 + Math.abs(ty) * 0.008 - Math.abs(tx) * 0.004);
-      runOnJS(updatePullGaze)(
-        Math.max(-0.55, Math.min(0.55, tx / maxPull)),
-        Math.max(-0.48, Math.min(0.48, ty / maxPull)),
-      );
+      const rawX = panStartXSv.value + event.translationX;
+      const rawY = panStartYSv.value + event.translationY;
+      const nextX = rubberBandClamp(rawX, minXSv.value, maxXSv.value, 220);
+      const nextY = rubberBandClamp(rawY, minYSv.value, maxYSv.value, 260);
+      posXSv.set(nextX);
+      posYSv.set(nextY);
+      const vxStretch = Math.min(0.08, Math.abs(event.velocityX) / 8000);
+      const vyStretch = Math.min(0.08, Math.abs(event.velocityY) / 8000);
+      squishXSv.set(1 + vxStretch - vyStretch * 0.45);
+      squishYSv.set(1 + vyStretch - vxStretch * 0.45);
+      const gazeX = Math.max(-0.55, Math.min(0.55, event.velocityX / 1100));
+      const gazeY = Math.max(-0.48, Math.min(0.48, event.velocityY / 1100));
+      runOnJS(updatePullGaze)(gazeX, gazeY);
     })
-    .onEnd(() => {
-      const jellySpring = { damping: 11, stiffness: 220 };
-      pullXSv.set(withSpring(0, jellySpring));
-      pullYSv.set(withSpring(0, jellySpring));
-      squishXSv.set(withSpring(1, jellySpring));
-      squishYSv.set(withSpring(1, jellySpring));
-      runOnJS(handlePullRelease)();
+    .onEnd((event) => {
+      const target = computeThreadPipSnapTarget({
+        x: posXSv.value,
+        y: posYSv.value,
+        vx: event.velocityX,
+        vy: event.velocityY,
+        bounds: {
+          minX: minXSv.value,
+          maxX: maxXSv.value,
+          minY: minYSv.value,
+          maxY: maxYSv.value,
+        },
+      });
+      posXSv.set(withSpring(target.x, PIP_SPRING));
+      posYSv.set(withSpring(target.y, PIP_SPRING));
+      squishXSv.set(withSpring(1, { damping: 14, stiffness: 260 }));
+      squishYSv.set(withSpring(1, { damping: 14, stiffness: 260 }));
+      runOnJS(handleDockSettled)(target.slot);
     });
 
   const longPressGesture = createLongPressGesture()
@@ -321,15 +404,16 @@ export function ThreebotThreadCompanionOverlay(props: {
 
   const companionGesture = createCompanionGesture(
     pinchGesture,
-    pullGesture,
+    panGesture,
     longPressGesture,
     tapGesture,
   );
 
   const animatedOrbStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: pullXSv.value },
-      { translateY: anchorOffsetYSv.value + pullYSv.value },
+      { translateX: posXSv.value },
+      { translateY: posYSv.value + anchorOffsetYSv.value + hopYSv.value },
+      { rotate: `${rotateDegSv.value}deg` },
       { scaleX: liveScaleSv.value * squishXSv.value },
       { scaleY: liveScaleSv.value * squishYSv.value },
     ],
@@ -337,24 +421,27 @@ export function ThreebotThreadCompanionOverlay(props: {
 
   return (
     <>
-      <View
+      <Animated.View
         pointerEvents="box-none"
-        style={{
-          position: "absolute",
-          top: props.topOffset,
-          left: 0,
-          right: 0,
-          alignItems: "center",
-          zIndex: 82,
-        }}
+        style={[
+          {
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: pillWidth,
+            alignItems: "center",
+            zIndex: 82,
+          },
+          animatedOrbStyle,
+        ]}
       >
         <GestureDetector gesture={companionGesture}>
-          <Animated.View
+          <View
             accessible
             accessibilityRole="button"
             accessibilityLabel={botName}
-            accessibilityHint={gt`Tap to interact, long press to customize companion`}
-            style={[{ alignItems: "center" }, animatedOrbStyle]}
+            accessibilityHint={gt`Tap to interact, drag to reposition, long press to customize companion`}
+            style={{ alignItems: "center" }}
           >
             <TamaBotOrb
               baseUrl={gateway.config?.baseUrl}
@@ -362,28 +449,37 @@ export function ThreebotThreadCompanionOverlay(props: {
               bot={companion.bot}
               appearance={appearance}
               activity={effectiveActivity}
-              winking={winking}
+              expressionOverride={activeReaction?.expression}
               gazeOffset={pullGaze}
               size={orbSize}
             />
-            <View
+            <GlassSurface
               pointerEvents="none"
+              tuningGroup="controls"
+              backdropChannel="content"
+              forceNested={false}
+              sampleSiblingScopes
+              cornerRadius={999}
+              blurRadius={6}
+              refraction={0.34}
+              dispersion={0.32}
+              bendReachScale={1.6}
+              shaderRimShine={0.22}
+              tintColor={isDark ? "rgba(14, 18, 30, 0.34)" : "rgba(255, 255, 255, 0.56)"}
+              fallbackColor={isDark ? "rgba(20, 24, 36, 0.84)" : "rgba(255, 255, 255, 0.90)"}
+              rimColor={isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(15, 23, 42, 0.14)"}
               style={{
                 marginTop: -9,
                 paddingHorizontal: 13,
                 paddingVertical: 4,
-                borderRadius: 999,
-                backgroundColor: isDark ? "rgba(26, 28, 38, 0.90)" : "rgba(255, 255, 255, 0.92)",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.10)",
                 ...(Platform.OS === "ios"
                   ? {
                       shadowColor: "#000000",
                       shadowOffset: { width: 0, height: 3 },
-                      shadowOpacity: 0.28,
+                      shadowOpacity: 0.22,
                       shadowRadius: 6,
                     }
-                  : { elevation: 4 }),
+                  : { elevation: 3 }),
               }}
             >
               <Text
@@ -393,10 +489,10 @@ export function ThreebotThreadCompanionOverlay(props: {
               >
                 {botName}
               </Text>
-            </View>
-          </Animated.View>
+            </GlassSurface>
+          </View>
         </GestureDetector>
-      </View>
+      </Animated.View>
 
       {gateway.config ? (
         <>

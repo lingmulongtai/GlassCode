@@ -1221,6 +1221,7 @@ export function HomeScreen(props: HomeScreenProps) {
       visible={props.visible && !hasSearchQuery && !props.searchActive && !selectionMode}
       topOffset={companionTopOffset}
       rightOffset={companionRightOffset}
+      bottomClearance={listPaddingBottom + 12}
       defaultSize={sidebarSurface ? 54 : 64}
     />
   );

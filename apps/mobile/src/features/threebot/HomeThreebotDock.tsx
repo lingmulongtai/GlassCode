@@ -9,6 +9,7 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -43,8 +44,18 @@ import {
   THREEBOT_COMPANION_MAX_SIZE,
   THREEBOT_COMPANION_MIN_SIZE,
 } from "./threebotModel";
+import {
+  computeHomePipBounds,
+  computeHomePipSnapTarget,
+  pickNextThreebotTapReaction,
+  resolveHomePipPosition,
+  rubberBandClamp,
+  type ThreebotTapReaction,
+} from "./threebotPhysics";
+import { triggerThreebotTapMotion } from "./threebotTapMotion";
 import type {
   EnrichedThreebotBot,
+  ThreebotCompanionDockAnchor,
   ThreebotDraftContent,
   ThreebotNeedsYouItem,
   ThreebotReviewedAction,
@@ -296,7 +307,8 @@ const FLOATING_ORB_SHADOW = StyleSheet.create({
         },
 });
 
-const GESTURE_TAP_GUARD_MS = 260;
+const GESTURE_TAP_GUARD_MS = 240;
+const PIP_SPRING = { damping: 20, stiffness: 240, mass: 0.9 } as const;
 
 function createPinchGesture() {
   return Gesture.Pinch();
@@ -324,17 +336,19 @@ function createCompanionGesture(
 }
 
 /**
- * Floating personal Threebot companion orb pinned below the Chats header's Search & Filter
- * buttons. Tapping opens the bot's Thread directly; long-pressing opens the Look Studio and
- * companion switcher. Supports magnetic droplet drag pull and pinch-to-resize.
+ * Floating personal Threebot companion orb on Chats. Supports unrestricted iOS PiP damped drag
+ * with velocity edge-snapping (persisted), pinch-to-resize, randomized multi-expression tap
+ * reactions, tap-to-open-chat, and long-press Look Studio & companion switching.
  */
 export function HomeThreebotDock(props: {
   readonly visible: boolean;
   readonly topOffset: number;
   readonly rightOffset?: number;
+  readonly bottomClearance?: number;
   readonly defaultSize?: number;
 }) {
   const gt = useGT();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const selectDetail = useSelectWorkspaceDetail();
   const { connectedEnvironments } = useRemoteConnections();
 
@@ -343,10 +357,12 @@ export function HomeThreebotDock(props: {
   const defaultOrbSize = props.defaultSize ?? THREEBOT_COMPANION_DEFAULT_SIZE;
   const [localOrbSize, setLocalOrbSize] = useState<number | null>(null);
   const [localAppearance, setLocalAppearance] = useState<ThreebotAppearanceSpec | null>(null);
+  const [localDock, setLocalDock] = useState<ThreebotCompanionDockAnchor | null>(null);
   const orbSize = clampThreebotCompanionSize(
     localOrbSize ?? gateway.config?.companionSize,
     defaultOrbSize,
   );
+  const effectiveDock = localDock ?? gateway.config?.companionDock ?? null;
 
   const detectedHost = gateway.probedSuggestions.find((item) => item.probe?.reachable) ?? null;
   const primaryCompanion = selectPrimaryThreebotCompanion(
@@ -359,9 +375,10 @@ export function HomeThreebotDock(props: {
     gateway.config?.companionAppearance ??
     DEFAULT_THREEBOT_APPEARANCE;
 
-  const [winkingSlug, setWinkingSlug] = useState<string | null>(null);
+  const [activeReaction, setActiveReaction] = useState<ThreebotTapReaction | null>(null);
   const [pullGaze, setPullGaze] = useState<{ readonly x: number; readonly y: number } | null>(null);
-  const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReactionIdRef = useRef<string | null>(null);
   const lastGestureEndMsRef = useRef(0);
   const [gatewaySheetOpen, setGatewaySheetOpen] = useState(false);
   const [createBotOpen, setCreateBotOpen] = useState(false);
@@ -370,47 +387,97 @@ export function HomeThreebotDock(props: {
   const [reviewItem, setReviewItem] = useState<ThreebotNeedsYouItem | null>(null);
   const [quickConnecting, setQuickConnecting] = useState(false);
 
+  const edgeInset = props.rightOffset ?? 14;
+  const pipBounds = computeHomePipBounds({
+    windowWidth,
+    windowHeight,
+    orbSize,
+    topOffset: props.topOffset,
+    bottomClearance: props.bottomClearance ?? 116,
+    edgeInset,
+  });
+  const restingPos = resolveHomePipPosition(effectiveDock, pipBounds);
+
   const committedSizeSv = useSharedValue(orbSize);
   const pinchStartSizeSv = useSharedValue(orbSize);
   const liveScaleSv = useSharedValue(1);
   const anchorOffsetXSv = useSharedValue(0);
   const anchorOffsetYSv = useSharedValue(0);
-  const pullXSv = useSharedValue(0);
-  const pullYSv = useSharedValue(0);
+  const dockedSideSv = useSharedValue<"left" | "right">(restingPos.side);
+  const posXSv = useSharedValue(restingPos.x);
+  const posYSv = useSharedValue(restingPos.y);
+  const panStartXSv = useSharedValue(restingPos.x);
+  const panStartYSv = useSharedValue(restingPos.y);
+  const minXSv = useSharedValue(pipBounds.minX);
+  const maxXSv = useSharedValue(pipBounds.maxX);
+  const minYSv = useSharedValue(pipBounds.minY);
+  const maxYSv = useSharedValue(pipBounds.maxY);
   const squishXSv = useSharedValue(1);
   const squishYSv = useSharedValue(1);
+  const hopYSv = useSharedValue(0);
+  const rotateDegSv = useSharedValue(0);
   const morphFlashSv = useSharedValue(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors committed orb diameter into Reanimated shared values for pinch gestures
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors committed orb diameter and safe PiP bounds into Reanimated shared values
   useLayoutEffect(() => {
     committedSizeSv.set(orbSize);
-  }, [committedSizeSv, orbSize]);
+    minXSv.set(pipBounds.minX);
+    maxXSv.set(pipBounds.maxX);
+    minYSv.set(pipBounds.minY);
+    maxYSv.set(pipBounds.maxY);
+    dockedSideSv.set(restingPos.side);
+    posXSv.set(restingPos.x);
+    posYSv.set(restingPos.y);
+  }, [
+    committedSizeSv,
+    dockedSideSv,
+    maxXSv,
+    maxYSv,
+    minXSv,
+    minYSv,
+    orbSize,
+    pipBounds.maxX,
+    pipBounds.maxY,
+    pipBounds.minX,
+    pipBounds.minY,
+    posXSv,
+    posYSv,
+    restingPos.side,
+    restingPos.x,
+    restingPos.y,
+  ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief tap wink timeout on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief tap reaction timeout on unmount
   useEffect(
     () => () => {
-      if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
+      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     },
     [],
   );
 
-  const triggerSquish = () => {
-    squishXSv.set(
-      withSequence(
-        withTiming(1.14, { duration: 90 }),
-        withSpring(1, { damping: 11, stiffness: 260 }),
-      ),
-    );
-    squishYSv.set(
-      withSequence(
-        withTiming(0.86, { duration: 90 }),
-        withSpring(1, { damping: 11, stiffness: 260 }),
-      ),
-    );
+  const playTapReaction = () => {
+    const next = pickNextThreebotTapReaction(lastReactionIdRef.current);
+    lastReactionIdRef.current = next.id;
+    setActiveReaction(next);
+    triggerThreebotTapMotion(next.motion, {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => {
+      setActiveReaction((current) => (current?.id === next.id ? null : current));
+    }, next.durationMs);
   };
 
   const triggerSkinMorphPulse = () => {
-    triggerSquish();
+    triggerThreebotTapMotion("pulse", {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
     morphFlashSv.set(
       withSequence(withTiming(1, { duration: 130 }), withTiming(0, { duration: 300 })),
     );
@@ -448,10 +515,15 @@ export function HomeThreebotDock(props: {
     applyOrbSize(nextSize);
   });
 
-  const handlePullRelease = useEffectEvent(() => {
+  const commitPipDock = useEffectEvent((side: "left" | "right", yRatio: number) => {
     lastGestureEndMsRef.current = Date.now();
     setPullGaze(null);
     void Haptics.selectionAsync();
+    const nextDock: ThreebotCompanionDockAnchor = { side, yRatio };
+    setLocalDock(nextDock);
+    if (gateway.config) {
+      void gateway.updateLocalOptions({ companionDock: nextDock });
+    }
   });
 
   const isGestureTapGuarded = () => Date.now() - lastGestureEndMsRef.current < GESTURE_TAP_GUARD_MS;
@@ -463,18 +535,9 @@ export function HomeThreebotDock(props: {
     });
   };
 
-  const triggerWink = (slug: string) => {
-    setWinkingSlug(slug);
-    if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
-    winkTimerRef.current = setTimeout(() => {
-      setWinkingSlug((current) => (current === slug ? null : current));
-    }, 320);
-  };
-
   const handleBotPress = (item: EnrichedThreebotBot) => {
     void Haptics.selectionAsync();
-    triggerSquish();
-    triggerWink(item.bot.slug);
+    playTapReaction();
 
     if (item.canOpenChat && item.resolvedEnvironmentId && item.resolvedThreadId) {
       openBotChat(item.resolvedEnvironmentId, item.resolvedThreadId);
@@ -495,7 +558,7 @@ export function HomeThreebotDock(props: {
   const handleOneTapPair = () => {
     if (!detectedHost || quickConnecting) return;
     void Haptics.selectionAsync();
-    triggerSquish();
+    playTapReaction();
     setQuickConnecting(true);
     void gateway
       .configureGateway({
@@ -525,7 +588,7 @@ export function HomeThreebotDock(props: {
       (gateway.phase === "auth_required" || gateway.phase === "error")
     ) {
       void Haptics.selectionAsync();
-      triggerSquish();
+      playTapReaction();
       setGatewaySheetOpen(true);
       return;
     }
@@ -535,7 +598,7 @@ export function HomeThreebotDock(props: {
     }
     if (gateway.phase === "connected") {
       void Haptics.selectionAsync();
-      triggerSquish();
+      playTapReaction();
       setCreateBotOpen(true);
     }
   });
@@ -543,7 +606,12 @@ export function HomeThreebotDock(props: {
   const handleOrbLongPress = useEffectEvent(() => {
     if (isGestureTapGuarded()) return;
     void Haptics.selectionAsync();
-    triggerSquish();
+    triggerThreebotTapMotion("squish", {
+      squishX: squishXSv,
+      squishY: squishYSv,
+      hopY: hopYSv,
+      rotateDeg: rotateDegSv,
+    });
     if (gateway.phase === "connected" && primaryCompanion) {
       setCompanionSheetOpen(true);
       return;
@@ -573,7 +641,7 @@ export function HomeThreebotDock(props: {
       const base = Math.max(1, committedSizeSv.value);
       liveScaleSv.set(visualSize / base);
       const delta = (visualSize - base) / 2;
-      anchorOffsetXSv.set(-delta);
+      anchorOffsetXSv.set(dockedSideSv.value === "left" ? delta : -delta);
       anchorOffsetYSv.set(delta);
     })
     .onEnd((event, success) => {
@@ -598,37 +666,54 @@ export function HomeThreebotDock(props: {
       runOnJS(markGestureEnded)();
     });
 
-  // Magnetic liquid-droplet pull: activates only after 8dp drag so taps and long-press stay crisp.
-  const pullGesture = createPanGesture()
+  // Unrestricted iOS PiP damped drag: tracks finger smoothly across the viewport, rubber-bands
+  // past screen margins, projects momentum on release, and docks softly onto left/right edges.
+  const panGesture = createPanGesture()
     .minPointers(1)
     .maxPointers(1)
-    .minDistance(8)
+    .minDistance(6)
     .onStart(() => {
-      cancelAnimation(pullXSv);
-      cancelAnimation(pullYSv);
+      cancelAnimation(posXSv);
+      cancelAnimation(posYSv);
       cancelAnimation(squishXSv);
       cancelAnimation(squishYSv);
+      panStartXSv.set(posXSv.value);
+      panStartYSv.set(posYSv.value);
     })
     .onUpdate((event) => {
-      const maxPull = 18;
-      const tx = Math.max(-maxPull, Math.min(maxPull, event.translationX * 0.34));
-      const ty = Math.max(-maxPull, Math.min(maxPull, event.translationY * 0.34));
-      pullXSv.set(tx);
-      pullYSv.set(ty);
-      squishXSv.set(1 + Math.abs(tx) * 0.008 - Math.abs(ty) * 0.004);
-      squishYSv.set(1 + Math.abs(ty) * 0.008 - Math.abs(tx) * 0.004);
-      runOnJS(updatePullGaze)(
-        Math.max(-0.55, Math.min(0.55, tx / maxPull)),
-        Math.max(-0.48, Math.min(0.48, ty / maxPull)),
-      );
+      const rawX = panStartXSv.value + event.translationX;
+      const rawY = panStartYSv.value + event.translationY;
+      const nextX = rubberBandClamp(rawX, minXSv.value, maxXSv.value, 220);
+      const nextY = rubberBandClamp(rawY, minYSv.value, maxYSv.value, 260);
+      posXSv.set(nextX);
+      posYSv.set(nextY);
+      const vxStretch = Math.min(0.08, Math.abs(event.velocityX) / 8000);
+      const vyStretch = Math.min(0.08, Math.abs(event.velocityY) / 8000);
+      squishXSv.set(1 + vxStretch - vyStretch * 0.45);
+      squishYSv.set(1 + vyStretch - vxStretch * 0.45);
+      const gazeX = Math.max(-0.55, Math.min(0.55, event.velocityX / 1100));
+      const gazeY = Math.max(-0.48, Math.min(0.48, event.velocityY / 1100));
+      runOnJS(updatePullGaze)(gazeX, gazeY);
     })
-    .onEnd(() => {
-      const jellySpring = { damping: 11, stiffness: 220 };
-      pullXSv.set(withSpring(0, jellySpring));
-      pullYSv.set(withSpring(0, jellySpring));
-      squishXSv.set(withSpring(1, jellySpring));
-      squishYSv.set(withSpring(1, jellySpring));
-      runOnJS(handlePullRelease)();
+    .onEnd((event) => {
+      const target = computeHomePipSnapTarget({
+        x: posXSv.value,
+        y: posYSv.value,
+        vx: event.velocityX,
+        vy: event.velocityY,
+        bounds: {
+          minX: minXSv.value,
+          maxX: maxXSv.value,
+          minY: minYSv.value,
+          maxY: maxYSv.value,
+        },
+      });
+      dockedSideSv.set(target.side);
+      posXSv.set(withSpring(target.x, PIP_SPRING));
+      posYSv.set(withSpring(target.y, PIP_SPRING));
+      squishXSv.set(withSpring(1, { damping: 14, stiffness: 260 }));
+      squishYSv.set(withSpring(1, { damping: 14, stiffness: 260 }));
+      runOnJS(commitPipDock)(target.side, target.yRatio);
     });
 
   const longPressGesture = createLongPressGesture()
@@ -648,15 +733,16 @@ export function HomeThreebotDock(props: {
 
   const companionGesture = createCompanionGesture(
     pinchGesture,
-    pullGesture,
+    panGesture,
     longPressGesture,
     tapGesture,
   );
 
   const orbAnimatedStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: anchorOffsetXSv.value + pullXSv.value },
-      { translateY: anchorOffsetYSv.value + pullYSv.value },
+      { translateX: posXSv.value + anchorOffsetXSv.value },
+      { translateY: posYSv.value + anchorOffsetYSv.value + hopYSv.value },
+      { rotate: `${rotateDegSv.value}deg` },
       { scaleX: liveScaleSv.value * squishXSv.value },
       { scaleY: liveScaleSv.value * squishYSv.value },
     ],
@@ -682,7 +768,6 @@ export function HomeThreebotDock(props: {
     return null;
   }
 
-  const rightOffset = props.rightOffset ?? 16;
   const orbAccessibilityLabel =
     showAutoConnectOrb && detectedHost
       ? gt`Connect Threebot on ${{ host: detectedHost.label }}`
@@ -694,32 +779,34 @@ export function HomeThreebotDock(props: {
 
   return (
     <>
-      <View
-        pointerEvents="box-none"
-        style={{
-          position: "absolute",
-          top: props.topOffset,
-          right: rightOffset,
-          zIndex: 8,
-        }}
+      <Animated.View
+        style={[
+          {
+            position: "absolute",
+            top: 0,
+            left: 0,
+            zIndex: 8,
+          },
+          FLOATING_ORB_SHADOW.shell,
+          orbAnimatedStyle,
+        ]}
       >
         <GestureDetector gesture={companionGesture}>
-          <Animated.View
+          <View
             accessible
             accessibilityRole="button"
             accessibilityLabel={orbAccessibilityLabel}
             accessibilityHint={
               isConnected && primaryCompanion
-                ? gt`Tap to open chat, long press to switch or manage companion`
+                ? gt`Tap to open chat, drag to reposition, long press to switch or manage companion`
                 : undefined
             }
-            style={[FLOATING_ORB_SHADOW.shell, orbAnimatedStyle]}
           >
             {showAutoConnectOrb && detectedHost ? (
               <View className="relative">
                 <TamaBotOrb
                   appearance={appearance}
-                  expressionOverride="happy"
+                  expressionOverride={activeReaction?.expression ?? "happy"}
                   gazeOffset={pullGaze}
                   size={orbSize}
                 />
@@ -733,6 +820,7 @@ export function HomeThreebotDock(props: {
               <TamaBotOrb
                 appearance={appearance}
                 activity="needs_you"
+                expressionOverride={activeReaction?.expression}
                 gazeOffset={pullGaze}
                 size={orbSize}
               />
@@ -744,7 +832,7 @@ export function HomeThreebotDock(props: {
                   bot={primaryCompanion.bot}
                   appearance={appearance}
                   activity={primaryCompanion.activity}
-                  winking={winkingSlug === primaryCompanion.bot.slug}
+                  expressionOverride={activeReaction?.expression}
                   gazeOffset={pullGaze}
                   size={orbSize}
                 />
@@ -780,14 +868,14 @@ export function HomeThreebotDock(props: {
             ) : isConnected ? (
               <TamaBotOrb
                 appearance={appearance}
-                expressionOverride="happy"
+                expressionOverride={activeReaction?.expression ?? "happy"}
                 gazeOffset={pullGaze}
                 size={orbSize}
               />
             ) : null}
-          </Animated.View>
+          </View>
         </GestureDetector>
-      </View>
+      </Animated.View>
 
       <ThreebotGatewayConnectSheet
         visible={gatewaySheetOpen}

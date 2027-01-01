@@ -4723,6 +4723,7 @@ function ThreadDetailBody(
       {showContent && !props.draftMode && threebotCompanion.matchedBot !== null ? (
         <ThreebotThreadCompanionOverlay
           topOffset={navigationHeaderHeight + 4}
+          bottomClearance={estimatedOverlayHeight + 28}
           activeThreadBusy={props.activeThreadBusy}
           gateway={threebotCompanion.gateway}
           companion={threebotCompanion.matchedBot}
