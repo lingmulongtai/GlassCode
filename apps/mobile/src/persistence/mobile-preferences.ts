@@ -93,6 +93,10 @@ import {
   type DeviceHardwareIconId,
   type EnvironmentsViewMode,
 } from "../features/connection/machineFleetModel";
+import {
+  sanitizeThreebotAppearance,
+  type ThreebotAppearanceSpec,
+} from "../features/threebot/threebotAppearance";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import {
   isMobilePromptSuggestionLanguage,
@@ -248,6 +252,7 @@ export interface StoredThreebotGateway {
   readonly defaultSection?: "bots" | "needsYou" | "routines";
   readonly primaryBotSlug?: string;
   readonly companionSize?: number;
+  readonly companionAppearance?: ThreebotAppearanceSpec;
 }
 export type TailscalePromptMode = "prompt" | "auto" | "off";
 
@@ -1192,6 +1197,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       typeof rawGateway.companionSize === "number" && Number.isFinite(rawGateway.companionSize)
         ? Math.min(96, Math.max(44, Math.round(rawGateway.companionSize)))
         : undefined;
+    const companionAppearance = sanitizeThreebotAppearance(rawGateway.companionAppearance);
     preferences.threebotGateway = {
       baseUrl,
       ...(label !== undefined ? { label } : {}),
@@ -1201,6 +1207,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ...(defaultSection !== undefined ? { defaultSection } : {}),
       ...(primaryBotSlug !== undefined ? { primaryBotSlug } : {}),
       ...(companionSize !== undefined ? { companionSize } : {}),
+      ...(companionAppearance !== undefined ? { companionAppearance } : {}),
     };
   }
   return preferences;

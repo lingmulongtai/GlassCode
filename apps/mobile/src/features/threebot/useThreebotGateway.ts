@@ -26,6 +26,7 @@ import {
   suggestThreebotGatewayUrls,
   type GatewayUrlSuggestion,
 } from "./threebotModel";
+import { sanitizeThreebotAppearance, type ThreebotAppearanceSpec } from "./threebotAppearance";
 import type {
   ThreebotAccessState,
   ThreebotAutoRefreshSeconds,
@@ -147,6 +148,7 @@ export function useThreebotGateway(
       defaultSection: raw.defaultSection ?? "bots",
       primaryBotSlug: raw.primaryBotSlug ?? null,
       companionSize: raw.companionSize ?? null,
+      companionAppearance: sanitizeThreebotAppearance(raw.companionAppearance) ?? null,
     };
   }, [preferencesResult]);
 
@@ -320,6 +322,7 @@ export function useThreebotGateway(
           ...(typeof next.companionSize === "number" && Number.isFinite(next.companionSize)
             ? { companionSize: Math.min(96, Math.max(44, Math.round(next.companionSize))) }
             : {}),
+          ...(next.companionAppearance ? { companionAppearance: next.companionAppearance } : {}),
         },
       });
     },
@@ -365,6 +368,7 @@ export function useThreebotGateway(
         defaultSection: savedConfig?.defaultSection ?? "bots",
         primaryBotSlug: savedConfig?.primaryBotSlug ?? null,
         companionSize: savedConfig?.companionSize ?? null,
+        companionAppearance: savedConfig?.companionAppearance ?? null,
       };
       await persistConfig(nextConfig);
       await refresh({ config: nextConfig, cookie: nextCookie });
@@ -382,6 +386,7 @@ export function useThreebotGateway(
       readonly label?: string | null;
       readonly primaryBotSlug?: string | null;
       readonly companionSize?: number | null;
+      readonly companionAppearance?: ThreebotAppearanceSpec | null;
     }) => {
       if (!savedConfig) return;
       await persistConfig({

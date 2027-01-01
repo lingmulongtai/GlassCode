@@ -1,6 +1,8 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
+import type { ThreebotAppearanceSpec } from "./threebotAppearance";
+
 export type ThreebotAutoRefreshSeconds = 0 | 30 | 60 | 300;
 export type ThreebotDefaultSection = "bots" | "needsYou" | "routines";
 
@@ -14,6 +16,7 @@ export interface ThreebotGatewayConfig {
   readonly defaultSection?: ThreebotDefaultSection;
   readonly primaryBotSlug?: string | null;
   readonly companionSize?: number | null;
+  readonly companionAppearance?: ThreebotAppearanceSpec | null;
 }
 
 export interface ThreebotSessionStatus {
@@ -90,6 +93,7 @@ export interface ThreebotBot {
   readonly environmentId?: string;
   readonly activeEnvironmentId?: string;
   readonly memoryTidyRoutineId?: string;
+  readonly appearance?: ThreebotAppearanceSpec | null;
 }
 
 export interface ThreebotBotPatch {
@@ -101,6 +105,7 @@ export interface ThreebotBotPatch {
   readonly pinned?: boolean;
   readonly hidden?: boolean;
   readonly notifications?: boolean;
+  readonly appearance?: ThreebotAppearanceSpec | null;
 }
 
 export interface ThreebotConversationRef {

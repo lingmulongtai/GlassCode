@@ -7,7 +7,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -18,7 +17,9 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -32,7 +33,9 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
+import { ThreebotCompanionStudioSheet } from "./ThreebotCompanionStudioSheet";
 import { ThreebotCreateBotSheet, ThreebotGatewayConnectSheet } from "./ThreebotGatewaySheet";
+import { DEFAULT_THREEBOT_APPEARANCE, type ThreebotAppearanceSpec } from "./threebotAppearance";
 import {
   clampThreebotCompanionSize,
   selectPrimaryThreebotCompanion,
@@ -52,6 +55,7 @@ function DraftReviewModal(props: {
   readonly item: ThreebotNeedsYouItem | null;
   readonly baseUrl: string;
   readonly cookieHeader: string | null;
+  readonly appearance: ThreebotAppearanceSpec;
   readonly onClose: () => void;
   readonly onDecide: (
     draft: ThreebotReviewedAction,
@@ -68,6 +72,7 @@ function DraftReviewModalInner(props: {
   readonly item: ThreebotNeedsYouItem;
   readonly baseUrl: string;
   readonly cookieHeader: string | null;
+  readonly appearance: ThreebotAppearanceSpec;
   readonly onClose: () => void;
   readonly onDecide: (
     draft: ThreebotReviewedAction,
@@ -144,8 +149,9 @@ function DraftReviewModalInner(props: {
               baseUrl={props.baseUrl}
               cookieHeader={props.cookieHeader}
               bot={props.item.bot?.bot}
+              appearance={props.appearance}
               activity="needs_you"
-              size={42}
+              size={44}
             />
             <View className="min-w-0 flex-1">
               <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
@@ -275,305 +281,52 @@ function DraftReviewModalInner(props: {
   );
 }
 
-function CompanionQuickSheet(props: {
-  readonly visible: boolean;
-  readonly baseUrl: string;
-  readonly cookieHeader: string | null;
-  readonly gatewayLabel: string | null;
-  readonly companion: EnrichedThreebotBot | null;
-  readonly bots: ReadonlyArray<EnrichedThreebotBot>;
-  readonly orbSize: number;
-  readonly defaultOrbSize: number;
-  readonly onChangeSize: (nextSize: number | null) => void;
-  readonly onClose: () => void;
-  readonly onOpenChat: (item: EnrichedThreebotBot) => void;
-  readonly onSelectPrimary: (slug: string) => void;
-  readonly onInspectBot: (item: EnrichedThreebotBot) => void;
-  readonly onCreateBot: () => void;
-  readonly onOpenGateway: () => void;
-}) {
-  const gt = useGT();
-  const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
-
-  if (!props.visible || !props.companion) return null;
-
-  const active = props.companion;
-  const activeName = active.bot.name || active.bot.slug || "Bot";
-
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={props.onClose}
-    >
-      <View
-        className="flex-1 justify-end"
-        style={{ backgroundColor: isDark ? "rgba(2, 6, 16, 0.68)" : "rgba(15, 23, 42, 0.42)" }}
-      >
-        <Pressable
-          className="flex-1"
-          onPress={props.onClose}
-          accessibilityLabel={gt`Close sheet`}
-        />
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={28}
-          blurRadius={20}
-          refraction={0.14}
-          shadeColor={isDark ? "rgba(12, 16, 28, 0.94)" : "rgba(248, 250, 252, 0.96)"}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)"}
-          className="mx-3 mb-3 p-5"
-          style={{ paddingBottom: Math.max(insets.bottom, 18), gap: 14 }}
-        >
-          <View className="flex-row items-center gap-3">
-            <TamaBotOrb
-              baseUrl={props.baseUrl}
-              cookieHeader={props.cookieHeader}
-              bot={active.bot}
-              activity={active.activity}
-              size={44}
-            />
-            <View className="min-w-0 flex-1">
-              <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-                {activeName}
-              </Text>
-              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                {active.bot.label || props.gatewayLabel || gt`Threebot companion`}
-              </Text>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Close`}
-              onPress={props.onClose}
-              hitSlop={10}
-              className="h-9 w-9 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
-              }}
-            >
-              <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground" />
-            </Pressable>
-          </View>
-
-          <View className="flex-row flex-wrap items-center gap-2">
-            {active.canOpenChat ? (
-              <Button
-                tone="primary"
-                size="compact"
-                icon="text.bubble"
-                label={gt`Open chat`}
-                onPress={() => {
-                  props.onClose();
-                  props.onOpenChat(active);
-                }}
-              />
-            ) : null}
-            <Button
-              tone="secondary"
-              size="compact"
-              icon="slider.horizontal.3"
-              label={gt`Edit bot`}
-              onPress={() => {
-                props.onClose();
-                props.onInspectBot(active);
-              }}
-            />
-          </View>
-
-          {props.bots.length > 1 ? (
-            <View style={{ gap: 8 }}>
-              <Text className="text-xs font-t3-medium text-foreground-muted">
-                {gt`Switch companion`}
-              </Text>
-              <ScrollView
-                style={{ maxHeight: 220 }}
-                contentContainerStyle={{ gap: 6 }}
-                showsVerticalScrollIndicator={false}
-              >
-                {props.bots.map((item, index) => {
-                  const isSelected = item.bot.slug === active.bot.slug;
-                  const itemKey = item.bot.slug || item.bot.name || `bot-${index}`;
-                  const itemName = item.bot.name || item.bot.slug || "Bot";
-                  return (
-                    <Pressable
-                      key={itemKey}
-                      accessibilityRole="button"
-                      accessibilityLabel={itemName}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        props.onSelectPrimary(item.bot.slug);
-                        props.onClose();
-                      }}
-                      className="flex-row items-center gap-3 rounded-2xl px-3 py-2.5 active:opacity-80"
-                      style={{
-                        backgroundColor: isSelected
-                          ? isDark
-                            ? "rgba(255, 255, 255, 0.11)"
-                            : "rgba(15, 23, 42, 0.08)"
-                          : isDark
-                            ? "rgba(255, 255, 255, 0.04)"
-                            : "rgba(15, 23, 42, 0.03)",
-                      }}
-                    >
-                      <TamaBotOrb
-                        baseUrl={props.baseUrl}
-                        cookieHeader={props.cookieHeader}
-                        bot={item.bot}
-                        activity={item.activity}
-                        size={32}
-                      />
-                      <View className="min-w-0 flex-1">
-                        <Text className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
-                          {itemName}
-                        </Text>
-                        {item.bot.label ? (
-                          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                            {item.bot.label}
-                          </Text>
-                        ) : null}
-                      </View>
-                      {isSelected ? (
-                        <SymbolView
-                          name="checkmark"
-                          size={15}
-                          tintColorClassName="accent-foreground"
-                        />
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
-
-          <View
-            className="flex-row items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
-            style={{
-              backgroundColor: isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)",
-            }}
-          >
-            <View className="min-w-0 flex-1">
-              <Text className="text-xs font-t3-medium text-foreground">
-                {gt`Icon size · ${{ size: `${props.orbSize}pt` }}`}
-              </Text>
-              <Text className="text-[11px] text-foreground-muted">
-                {gt`Pinch the floating icon to resize`}
-              </Text>
-            </View>
-            <View className="flex-row items-center gap-1.5">
-              {props.orbSize !== props.defaultOrbSize ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Reset icon size`}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onChangeSize(null);
-                  }}
-                  className="rounded-full px-2.5 py-1 active:opacity-75"
-                  style={{
-                    backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.09)"
-                      : "rgba(15, 23, 42, 0.07)",
-                  }}
-                >
-                  <Text className="text-[11px] font-t3-medium text-foreground">{gt`Reset`}</Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Smaller icon`}
-                disabled={props.orbSize <= THREEBOT_COMPANION_MIN_SIZE}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onChangeSize(clampThreebotCompanionSize(props.orbSize - 6));
-                }}
-                className="h-8 w-8 items-center justify-center rounded-full active:opacity-75"
-                style={{
-                  opacity: props.orbSize <= THREEBOT_COMPANION_MIN_SIZE ? 0.35 : 1,
-                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.07)",
-                }}
-              >
-                <SymbolView name="minus" size={14} tintColorClassName="accent-foreground" />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Larger icon`}
-                disabled={props.orbSize >= THREEBOT_COMPANION_MAX_SIZE}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onChangeSize(clampThreebotCompanionSize(props.orbSize + 6));
-                }}
-                className="h-8 w-8 items-center justify-center rounded-full active:opacity-75"
-                style={{
-                  opacity: props.orbSize >= THREEBOT_COMPANION_MAX_SIZE ? 0.35 : 1,
-                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.07)",
-                }}
-              >
-                <SymbolView name="plus" size={14} tintColorClassName="accent-foreground" />
-              </Pressable>
-            </View>
-          </View>
-
-          <View
-            className="flex-row items-center justify-between pt-1"
-            style={{
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
-            }}
-          >
-            <Button
-              tone="text"
-              size="compact"
-              icon="plus"
-              label={gt`New Bot`}
-              onPress={() => {
-                props.onClose();
-                props.onCreateBot();
-              }}
-            />
-            <Button
-              tone="text"
-              size="compact"
-              icon="bolt.circle"
-              label={gt`Gateway`}
-              onPress={() => {
-                props.onClose();
-                props.onOpenGateway();
-              }}
-            />
-          </View>
-        </GlassSurface>
-      </View>
-    </Modal>
-  );
-}
-
 const FLOATING_ORB_SHADOW = StyleSheet.create({
-  shell: {
-    borderRadius: 999,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.42,
-    shadowRadius: 12,
-    elevation: 8,
-  },
+  shell:
+    Platform.OS === "ios"
+      ? {
+          borderRadius: 999,
+          shadowColor: "#4C2EFF",
+          shadowOffset: { width: 0, height: 6 },
+          shadowOpacity: 0.36,
+          shadowRadius: 12,
+        }
+      : {
+          borderRadius: 999,
+        },
 });
 
-const PINCH_TAP_GUARD_MS = 260;
+const GESTURE_TAP_GUARD_MS = 260;
 
 function createPinchGesture() {
   return Gesture.Pinch();
 }
 
+function createPanGesture() {
+  return Gesture.Pan();
+}
+
+function createLongPressGesture() {
+  return Gesture.LongPress();
+}
+
+function createTapGesture() {
+  return Gesture.Tap();
+}
+
+function createCompanionGesture(
+  pinch: ReturnType<typeof Gesture.Pinch>,
+  pan: ReturnType<typeof Gesture.Pan>,
+  longPress: ReturnType<typeof Gesture.LongPress>,
+  tap: ReturnType<typeof Gesture.Tap>,
+) {
+  return Gesture.Race(pinch, pan, longPress, tap);
+}
+
 /**
  * Floating personal Threebot companion orb pinned below the Chats header's Search & Filter
- * buttons. Stays exclusive to the Chats list, follows scroll, supports pinch-to-resize, and
- * stays invisible when no Threebot gateway is configured or detected.
+ * buttons. Tapping opens the bot's Thread directly; long-pressing opens the Look Studio and
+ * companion switcher. Supports magnetic droplet drag pull and pinch-to-resize.
  */
 export function HomeThreebotDock(props: {
   readonly visible: boolean;
@@ -589,14 +342,27 @@ export function HomeThreebotDock(props: {
 
   const defaultOrbSize = props.defaultSize ?? THREEBOT_COMPANION_DEFAULT_SIZE;
   const [localOrbSize, setLocalOrbSize] = useState<number | null>(null);
+  const [localAppearance, setLocalAppearance] = useState<ThreebotAppearanceSpec | null>(null);
   const orbSize = clampThreebotCompanionSize(
     localOrbSize ?? gateway.config?.companionSize,
     defaultOrbSize,
   );
 
+  const detectedHost = gateway.probedSuggestions.find((item) => item.probe?.reachable) ?? null;
+  const primaryCompanion = selectPrimaryThreebotCompanion(
+    gateway.bots,
+    gateway.config?.primaryBotSlug,
+  );
+  const appearance =
+    localAppearance ??
+    primaryCompanion?.bot.appearance ??
+    gateway.config?.companionAppearance ??
+    DEFAULT_THREEBOT_APPEARANCE;
+
   const [winkingSlug, setWinkingSlug] = useState<string | null>(null);
+  const [pullGaze, setPullGaze] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPinchEndMsRef = useRef(0);
+  const lastGestureEndMsRef = useRef(0);
   const [gatewaySheetOpen, setGatewaySheetOpen] = useState(false);
   const [createBotOpen, setCreateBotOpen] = useState(false);
   const [companionSheetOpen, setCompanionSheetOpen] = useState(false);
@@ -609,6 +375,11 @@ export function HomeThreebotDock(props: {
   const liveScaleSv = useSharedValue(1);
   const anchorOffsetXSv = useSharedValue(0);
   const anchorOffsetYSv = useSharedValue(0);
+  const pullXSv = useSharedValue(0);
+  const pullYSv = useSharedValue(0);
+  const squishXSv = useSharedValue(1);
+  const squishYSv = useSharedValue(1);
+  const morphFlashSv = useSharedValue(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors committed orb diameter into Reanimated shared values for pinch gestures
   useLayoutEffect(() => {
@@ -623,8 +394,35 @@ export function HomeThreebotDock(props: {
     [],
   );
 
-  const markPinchEnded = useEffectEvent(() => {
-    lastPinchEndMsRef.current = Date.now();
+  const triggerSquish = () => {
+    squishXSv.set(
+      withSequence(
+        withTiming(1.14, { duration: 90 }),
+        withSpring(1, { damping: 11, stiffness: 260 }),
+      ),
+    );
+    squishYSv.set(
+      withSequence(
+        withTiming(0.86, { duration: 90 }),
+        withSpring(1, { damping: 11, stiffness: 260 }),
+      ),
+    );
+  };
+
+  const triggerSkinMorphPulse = () => {
+    triggerSquish();
+    morphFlashSv.set(
+      withSequence(withTiming(1, { duration: 130 }), withTiming(0, { duration: 300 })),
+    );
+  };
+
+  const markGestureEnded = useEffectEvent(() => {
+    lastGestureEndMsRef.current = Date.now();
+    setPullGaze(null);
+  });
+
+  const updatePullGaze = useEffectEvent((gx: number, gy: number) => {
+    setPullGaze({ x: gx, y: gy });
   });
 
   const applyOrbSize = useEffectEvent((nextSize: number | null) => {
@@ -636,13 +434,122 @@ export function HomeThreebotDock(props: {
     }
   });
 
+  const applyAppearance = useEffectEvent((next: ThreebotAppearanceSpec) => {
+    setLocalAppearance(next);
+    triggerSkinMorphPulse();
+    if (gateway.config) {
+      void gateway.updateLocalOptions({ companionAppearance: next });
+    }
+  });
+
   const commitPinchSize = useEffectEvent((nextSize: number) => {
-    lastPinchEndMsRef.current = Date.now();
+    lastGestureEndMsRef.current = Date.now();
     void Haptics.selectionAsync();
     applyOrbSize(nextSize);
   });
 
-  const isPinchTapGuarded = () => Date.now() - lastPinchEndMsRef.current < PINCH_TAP_GUARD_MS;
+  const handlePullRelease = useEffectEvent(() => {
+    lastGestureEndMsRef.current = Date.now();
+    setPullGaze(null);
+    void Haptics.selectionAsync();
+  });
+
+  const isGestureTapGuarded = () => Date.now() - lastGestureEndMsRef.current < GESTURE_TAP_GUARD_MS;
+
+  const openBotChat = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    selectDetail({
+      name: "Thread",
+      params: { environmentId, threadId },
+    });
+  };
+
+  const triggerWink = (slug: string) => {
+    setWinkingSlug(slug);
+    if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
+    winkTimerRef.current = setTimeout(() => {
+      setWinkingSlug((current) => (current === slug ? null : current));
+    }, 320);
+  };
+
+  const handleBotPress = (item: EnrichedThreebotBot) => {
+    void Haptics.selectionAsync();
+    triggerSquish();
+    triggerWink(item.bot.slug);
+
+    if (item.canOpenChat && item.resolvedEnvironmentId && item.resolvedThreadId) {
+      openBotChat(item.resolvedEnvironmentId, item.resolvedThreadId);
+      return;
+    }
+
+    const pendingDraftItem = gateway.needsYouItems.find(
+      (entry) => entry.kind === "reviewed_draft" && entry.bot?.bot.slug === item.bot.slug,
+    );
+    if (pendingDraftItem) {
+      setReviewItem(pendingDraftItem);
+      return;
+    }
+
+    setCompanionSheetOpen(true);
+  };
+
+  const handleOneTapPair = () => {
+    if (!detectedHost || quickConnecting) return;
+    void Haptics.selectionAsync();
+    triggerSquish();
+    setQuickConnecting(true);
+    void gateway
+      .configureGateway({
+        url: detectedHost.url,
+        label: detectedHost.label,
+        environmentId: detectedHost.environmentId,
+      })
+      .then(
+        () => {
+          setQuickConnecting(false);
+        },
+        () => {
+          setQuickConnecting(false);
+          setGatewaySheetOpen(true);
+        },
+      );
+  };
+
+  const handleOrbTap = useEffectEvent(() => {
+    if (isGestureTapGuarded()) return;
+    if (gateway.phase === "unconfigured" && detectedHost) {
+      handleOneTapPair();
+      return;
+    }
+    if (
+      gateway.config !== null &&
+      (gateway.phase === "auth_required" || gateway.phase === "error")
+    ) {
+      void Haptics.selectionAsync();
+      triggerSquish();
+      setGatewaySheetOpen(true);
+      return;
+    }
+    if (gateway.phase === "connected" && primaryCompanion) {
+      handleBotPress(primaryCompanion);
+      return;
+    }
+    if (gateway.phase === "connected") {
+      void Haptics.selectionAsync();
+      triggerSquish();
+      setCreateBotOpen(true);
+    }
+  });
+
+  const handleOrbLongPress = useEffectEvent(() => {
+    if (isGestureTapGuarded()) return;
+    void Haptics.selectionAsync();
+    triggerSquish();
+    if (gateway.phase === "connected" && primaryCompanion) {
+      setCompanionSheetOpen(true);
+      return;
+    }
+    setGatewaySheetOpen(true);
+  });
 
   const pinchGesture = createPinchGesture()
     .hitSlop(24)
@@ -688,82 +595,81 @@ export function HomeThreebotDock(props: {
       liveScaleSv.set(withSpring(1, spring));
       anchorOffsetXSv.set(withSpring(0, spring));
       anchorOffsetYSv.set(withSpring(0, spring));
-      runOnJS(markPinchEnded)();
+      runOnJS(markGestureEnded)();
     });
+
+  // Magnetic liquid-droplet pull: activates only after 8dp drag so taps and long-press stay crisp.
+  const pullGesture = createPanGesture()
+    .minPointers(1)
+    .maxPointers(1)
+    .minDistance(8)
+    .onStart(() => {
+      cancelAnimation(pullXSv);
+      cancelAnimation(pullYSv);
+      cancelAnimation(squishXSv);
+      cancelAnimation(squishYSv);
+    })
+    .onUpdate((event) => {
+      const maxPull = 18;
+      const tx = Math.max(-maxPull, Math.min(maxPull, event.translationX * 0.34));
+      const ty = Math.max(-maxPull, Math.min(maxPull, event.translationY * 0.34));
+      pullXSv.set(tx);
+      pullYSv.set(ty);
+      squishXSv.set(1 + Math.abs(tx) * 0.008 - Math.abs(ty) * 0.004);
+      squishYSv.set(1 + Math.abs(ty) * 0.008 - Math.abs(tx) * 0.004);
+      runOnJS(updatePullGaze)(
+        Math.max(-0.55, Math.min(0.55, tx / maxPull)),
+        Math.max(-0.48, Math.min(0.48, ty / maxPull)),
+      );
+    })
+    .onEnd(() => {
+      const jellySpring = { damping: 11, stiffness: 220 };
+      pullXSv.set(withSpring(0, jellySpring));
+      pullYSv.set(withSpring(0, jellySpring));
+      squishXSv.set(withSpring(1, jellySpring));
+      squishYSv.set(withSpring(1, jellySpring));
+      runOnJS(handlePullRelease)();
+    });
+
+  const longPressGesture = createLongPressGesture()
+    .minDuration(420)
+    .maxDistance(10)
+    .onStart(() => {
+      runOnJS(handleOrbLongPress)();
+    });
+
+  const tapGesture = createTapGesture()
+    .maxDistance(10)
+    .onEnd((_event, success) => {
+      if (success) {
+        runOnJS(handleOrbTap)();
+      }
+    });
+
+  const companionGesture = createCompanionGesture(
+    pinchGesture,
+    pullGesture,
+    longPressGesture,
+    tapGesture,
+  );
 
   const orbAnimatedStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: anchorOffsetXSv.value },
-      { translateY: anchorOffsetYSv.value },
-      { scale: liveScaleSv.value },
+      { translateX: anchorOffsetXSv.value + pullXSv.value },
+      { translateY: anchorOffsetYSv.value + pullYSv.value },
+      { scaleX: liveScaleSv.value * squishXSv.value },
+      { scaleY: liveScaleSv.value * squishYSv.value },
     ],
   }));
 
-  const detectedHost = gateway.probedSuggestions.find((item) => item.probe?.reachable) ?? null;
-  const primaryCompanion = selectPrimaryThreebotCompanion(
-    gateway.bots,
-    gateway.config?.primaryBotSlug,
-  );
+  const morphSheenStyle = useAnimatedStyle(() => ({
+    opacity: morphFlashSv.value * 0.65,
+  }));
+
   const otherBotNeedsAttention =
     primaryCompanion !== null &&
     primaryCompanion.activity !== "needs_you" &&
     gateway.needsYouItems.length > 0;
-
-  const openBotChat = (environmentId: EnvironmentId, threadId: ThreadId) => {
-    selectDetail({
-      name: "Thread",
-      params: { environmentId, threadId },
-    });
-  };
-
-  const triggerWink = (slug: string) => {
-    setWinkingSlug(slug);
-    if (winkTimerRef.current) clearTimeout(winkTimerRef.current);
-    winkTimerRef.current = setTimeout(() => {
-      setWinkingSlug((current) => (current === slug ? null : current));
-    }, 320);
-  };
-
-  const handleBotPress = (item: EnrichedThreebotBot) => {
-    void Haptics.selectionAsync();
-    triggerWink(item.bot.slug);
-
-    const pendingDraftItem = gateway.needsYouItems.find(
-      (entry) => entry.kind === "reviewed_draft" && entry.bot?.bot.slug === item.bot.slug,
-    );
-    if (pendingDraftItem) {
-      setReviewItem(pendingDraftItem);
-      return;
-    }
-
-    if (item.canOpenChat && item.resolvedEnvironmentId && item.resolvedThreadId) {
-      openBotChat(item.resolvedEnvironmentId, item.resolvedThreadId);
-      return;
-    }
-
-    setManagedBot(item);
-  };
-
-  const handleOneTapPair = () => {
-    if (!detectedHost || quickConnecting) return;
-    void Haptics.selectionAsync();
-    setQuickConnecting(true);
-    void gateway
-      .configureGateway({
-        url: detectedHost.url,
-        label: detectedHost.label,
-        environmentId: detectedHost.environmentId,
-      })
-      .then(
-        () => {
-          setQuickConnecting(false);
-        },
-        () => {
-          setQuickConnecting(false);
-          setGatewaySheetOpen(true);
-        },
-      );
-  };
 
   if (!props.visible) return null;
 
@@ -777,6 +683,14 @@ export function HomeThreebotDock(props: {
   }
 
   const rightOffset = props.rightOffset ?? 16;
+  const orbAccessibilityLabel =
+    showAutoConnectOrb && detectedHost
+      ? gt`Connect Threebot on ${{ host: detectedHost.label }}`
+      : showReconnectOrb
+        ? gt`Reconnect Threebot gateway`
+        : isConnected && primaryCompanion
+          ? primaryCompanion.bot.name || primaryCompanion.bot.slug || gt`Bot`
+          : gt`New Bot`;
 
   return (
     <>
@@ -789,121 +703,87 @@ export function HomeThreebotDock(props: {
           zIndex: 8,
         }}
       >
-        <GestureDetector gesture={pinchGesture}>
-          <Animated.View style={orbAnimatedStyle}>
+        <GestureDetector gesture={companionGesture}>
+          <Animated.View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={orbAccessibilityLabel}
+            accessibilityHint={
+              isConnected && primaryCompanion
+                ? gt`Tap to open chat, long press to switch or manage companion`
+                : undefined
+            }
+            style={[FLOATING_ORB_SHADOW.shell, orbAnimatedStyle]}
+          >
             {showAutoConnectOrb && detectedHost ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Connect Threebot on ${{ host: detectedHost.label }}`}
-                onPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  handleOneTapPair();
-                }}
-                onLongPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setGatewaySheetOpen(true);
-                }}
-                hitSlop={6}
-                style={FLOATING_ORB_SHADOW.shell}
-                className="active:opacity-80"
-              >
-                <View className="relative">
-                  <TamaBotOrb expressionOverride="happy" size={orbSize} />
-                  {quickConnecting ? (
-                    <View className="absolute inset-0 items-center justify-center rounded-full bg-black/50">
-                      <AppActivityIndicator size="small" color="#FFFFFF" />
-                    </View>
-                  ) : null}
-                </View>
-              </Pressable>
+              <View className="relative">
+                <TamaBotOrb
+                  appearance={appearance}
+                  expressionOverride="happy"
+                  gazeOffset={pullGaze}
+                  size={orbSize}
+                />
+                {quickConnecting ? (
+                  <View className="absolute inset-0 items-center justify-center rounded-full bg-black/45">
+                    <AppActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </View>
             ) : showReconnectOrb ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Reconnect Threebot gateway`}
-                onPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setGatewaySheetOpen(true);
-                }}
-                onLongPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setGatewaySheetOpen(true);
-                }}
-                hitSlop={6}
-                style={FLOATING_ORB_SHADOW.shell}
-                className="active:opacity-80"
-              >
-                <TamaBotOrb activity="needs_you" size={orbSize} />
-              </Pressable>
+              <TamaBotOrb
+                appearance={appearance}
+                activity="needs_you"
+                gazeOffset={pullGaze}
+                size={orbSize}
+              />
             ) : isConnected && primaryCompanion ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  primaryCompanion.bot.name || primaryCompanion.bot.slug || gt`Bot`
-                }
-                accessibilityHint={gt`Tap to open chat, long press to switch or manage companion`}
-                onPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  handleBotPress(primaryCompanion);
-                }}
-                onLongPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setCompanionSheetOpen(true);
-                }}
-                hitSlop={6}
-                style={FLOATING_ORB_SHADOW.shell}
-                className="active:opacity-80"
-              >
-                <View className="relative">
-                  <TamaBotOrb
-                    baseUrl={gateway.config?.baseUrl}
-                    cookieHeader={gateway.cookieHeader}
-                    bot={primaryCompanion.bot}
-                    activity={primaryCompanion.activity}
-                    winking={winkingSlug === primaryCompanion.bot.slug}
-                    size={orbSize}
+              <View className="relative">
+                <TamaBotOrb
+                  baseUrl={gateway.config?.baseUrl}
+                  cookieHeader={gateway.cookieHeader}
+                  bot={primaryCompanion.bot}
+                  appearance={appearance}
+                  activity={primaryCompanion.activity}
+                  winking={winkingSlug === primaryCompanion.bot.slug}
+                  gazeOffset={pullGaze}
+                  size={orbSize}
+                />
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    {
+                      position: "absolute",
+                      inset: 4,
+                      borderRadius: 999,
+                      backgroundColor: "#FFFFFF",
+                    },
+                    morphSheenStyle,
+                  ]}
+                />
+                {otherBotNeedsAttention ? (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: "absolute",
+                      top: 4,
+                      right: 4,
+                      width: 11,
+                      height: 11,
+                      borderRadius: 999,
+                      backgroundColor: "#F59E0B",
+                      borderWidth: 2,
+                      borderColor: "#1B124A",
+                    }}
                   />
-                  {otherBotNeedsAttention ? (
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: "absolute",
-                        top: 2,
-                        right: 2,
-                        width: 11,
-                        height: 11,
-                        borderRadius: 999,
-                        backgroundColor: "#F59E0B",
-                        borderWidth: 2,
-                        borderColor: "#05070D",
-                      }}
-                    />
-                  ) : null}
-                </View>
-              </Pressable>
+                ) : null}
+              </View>
             ) : isConnected ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`New Bot`}
-                onPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setCreateBotOpen(true);
-                }}
-                onLongPress={() => {
-                  if (isPinchTapGuarded()) return;
-                  void Haptics.selectionAsync();
-                  setGatewaySheetOpen(true);
-                }}
-                hitSlop={6}
-                style={FLOATING_ORB_SHADOW.shell}
-                className="active:opacity-80"
-              >
-                <TamaBotOrb expressionOverride="happy" size={orbSize} />
-              </Pressable>
+              <TamaBotOrb
+                appearance={appearance}
+                expressionOverride="happy"
+                gazeOffset={pullGaze}
+                size={orbSize}
+              />
             ) : null}
           </Animated.View>
         </GestureDetector>
@@ -927,15 +807,17 @@ export function HomeThreebotDock(props: {
 
       {gateway.config ? (
         <>
-          <CompanionQuickSheet
+          <ThreebotCompanionStudioSheet
             visible={companionSheetOpen}
             baseUrl={gateway.config.baseUrl}
             cookieHeader={gateway.cookieHeader}
             gatewayLabel={gateway.config.label ?? null}
             companion={primaryCompanion}
             bots={gateway.bots}
+            appearance={appearance}
             orbSize={orbSize}
             defaultOrbSize={defaultOrbSize}
+            onChangeAppearance={applyAppearance}
             onChangeSize={applyOrbSize}
             onClose={() => setCompanionSheetOpen(false)}
             onOpenChat={handleBotPress}
@@ -969,6 +851,7 @@ export function HomeThreebotDock(props: {
             item={reviewItem}
             baseUrl={gateway.config.baseUrl}
             cookieHeader={gateway.cookieHeader}
+            appearance={appearance}
             onClose={() => setReviewItem(null)}
             onDecide={gateway.decideDraft}
             onOpenChat={openBotChat}

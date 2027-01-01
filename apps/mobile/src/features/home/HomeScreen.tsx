@@ -1211,9 +1211,11 @@ export function HomeScreen(props: HomeScreenProps) {
   );
 
   const companionHeaderOffset = Platform.OS === "android" ? glassHeaderTopInset : barOverlap;
-  const companionTopOffset = companionHeaderOffset + 20;
+  // TamaBotOrb's 100x100 viewBox includes ~10% ambient aura padding around the sphere,
+  // so +5dp yields a clean ~11-12dp visual gap below the header's bottom rim.
+  const companionTopOffset = companionHeaderOffset + 5;
   const companionRightOffset =
-    (contentSideInsets?.right ?? 0) + androidListGutter + (sidebarSurface ? 12 : 16);
+    (contentSideInsets?.right ?? 0) + androidListGutter + (sidebarSurface ? 10 : 12);
   const floatingCompanionOverlay = (
     <HomeThreebotDock
       visible={props.visible && !hasSearchQuery && !props.searchActive && !selectionMode}
