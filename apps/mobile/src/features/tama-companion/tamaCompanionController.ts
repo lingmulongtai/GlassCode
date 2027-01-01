@@ -41,6 +41,15 @@ import {
   saveTamaCompanionConfig,
   type TamaCompanionConfig,
 } from "./tamaCompanionStore";
+import {
+  handleTamaAudioChunk,
+  handleTamaVoiceAbort,
+  handleTamaVoiceCancel,
+  handleTamaVoiceEnd,
+  handleTamaVoiceSend,
+  handleTamaVoiceStart,
+  resetTamaVoiceSessions,
+} from "./tamaVoiceSession";
 
 export interface TamaCompanionStats {
   readonly lastSyncedAt: number | null;
@@ -343,6 +352,33 @@ async function handleDeviceLine(line: string): Promise<void> {
       await syncTamaNow();
       break;
     }
+    case "vstart":
+      await handleTamaVoiceStart({
+        sessionId: cmd.sessionId,
+        targetThreadHint: cmd.targetThreadId ?? snapshot.config.targetThreadId,
+        scopedEnvironmentId: snapshot.config.environmentId,
+      });
+      break;
+    case "vend":
+      await handleTamaVoiceEnd({
+        sessionId: cmd.sessionId,
+        scopedEnvironmentId: snapshot.config.environmentId,
+      });
+      break;
+    case "vabort":
+      await handleTamaVoiceAbort(cmd.sessionId);
+      break;
+    case "send":
+      await handleTamaVoiceSend({
+        voiceId: cmd.voiceId,
+        mode: cmd.mode,
+        targetThreadHint: snapshot.config.targetThreadId,
+        scopedEnvironmentId: snapshot.config.environmentId,
+      });
+      break;
+    case "cancel":
+      await handleTamaVoiceCancel(cmd.voiceId);
+      break;
     case "pong":
     case "unknown":
       break;
@@ -355,6 +391,8 @@ function handleBleStateChange(ble: TamaBleNativeStatus): void {
   if (ble.state === "connected" && !wasConnected) {
     void refreshPullRequests(true);
     scheduleStateSync(true);
+  } else if (ble.state !== "connected" && wasConnected) {
+    resetTamaVoiceSessions();
   }
 }
 
@@ -490,6 +528,9 @@ export function installTamaCompanionRuntime(): () => void {
     onMessage: ({ line }) => {
       void handleDeviceLine(line);
     },
+    onAudioChunk: ({ dataBase64 }) => {
+      handleTamaAudioChunk(dataBase64);
+    },
   });
 
   const unsubscribePresentations = appAtomRegistry.subscribe(
@@ -542,6 +583,7 @@ export function installTamaCompanionRuntime(): () => void {
 
   runtimeCleanup = () => {
     installed = false;
+    resetTamaVoiceSessions();
     unsubscribeBle();
     unsubscribePresentations();
     for (const unsub of shellUnsubscribers.values()) unsub();

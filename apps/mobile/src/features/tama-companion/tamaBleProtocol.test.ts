@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildTamaDetailPayload,
   buildTamaStatePayload,
+  buildTamaVoicePayload,
   computeTamaPetMood,
   parseTamaDeviceCommand,
 } from "./tamaBleProtocol";
@@ -142,7 +143,7 @@ describe("tamaBleProtocol", () => {
     ]);
   });
 
-  it("parses device control commands", () => {
+  it("parses device control and voice streaming commands", () => {
     expect(parseTamaDeviceCommand("@@SYNC")).toEqual({ kind: "sync" });
     expect(parseTamaDeviceCommand("@@DETAIL thr-99")).toEqual({
       kind: "detail",
@@ -151,6 +152,46 @@ describe("tamaBleProtocol", () => {
     expect(parseTamaDeviceCommand("@@TARGET latest")).toEqual({
       kind: "target",
       targetId: "latest",
+    });
+    expect(parseTamaDeviceCommand("@@VSTART 12 thr-7")).toEqual({
+      kind: "vstart",
+      sessionId: 12,
+      targetThreadId: "thr-7",
+    });
+    expect(parseTamaDeviceCommand("@@VSTART 13")).toEqual({
+      kind: "vstart",
+      sessionId: 13,
+      targetThreadId: null,
+    });
+    expect(parseTamaDeviceCommand("@@VEND 12")).toEqual({ kind: "vend", sessionId: 12 });
+    expect(parseTamaDeviceCommand("@@VABORT 12")).toEqual({ kind: "vabort", sessionId: 12 });
+    expect(parseTamaDeviceCommand("@@SEND 42 steer")).toEqual({
+      kind: "send",
+      voiceId: 42,
+      mode: "steer",
+    });
+    expect(parseTamaDeviceCommand("@@CANCEL 42")).toEqual({ kind: "cancel", voiceId: 42 });
+  });
+
+  it("builds live and final voice caption payloads", () => {
+    expect(
+      buildTamaVoicePayload({
+        id: 7,
+        st: "live",
+        committed: "Let's move the review",
+        partial: "to Thursday",
+        to: "Tama3code",
+        run: true,
+      }),
+    ).toEqual({
+      voice: {
+        id: 7,
+        st: "live",
+        c: "Let's move the review",
+        p: "to Thursday",
+        to: "Tama3code",
+        run: 1,
+      },
     });
   });
 });

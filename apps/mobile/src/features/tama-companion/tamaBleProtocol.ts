@@ -59,11 +59,29 @@ export interface TamaDetailPayload {
   };
 }
 
+export interface TamaVoicePayload {
+  readonly voice: {
+    readonly id: number;
+    readonly st: "live" | "text" | "sending" | "sent" | "cancelled" | "error";
+    readonly c?: string;
+    readonly p?: string;
+    readonly text?: string;
+    readonly to?: string;
+    readonly run?: 0 | 1;
+    readonly err?: string;
+  };
+}
+
 export type TamaDeviceCommand =
   | { readonly kind: "sync" }
   | { readonly kind: "pong" }
   | { readonly kind: "detail"; readonly threadId: string }
   | { readonly kind: "target"; readonly targetId: string }
+  | { readonly kind: "vstart"; readonly sessionId: number; readonly targetThreadId: string | null }
+  | { readonly kind: "vend"; readonly sessionId: number }
+  | { readonly kind: "vabort"; readonly sessionId: number }
+  | { readonly kind: "send"; readonly voiceId: number; readonly mode: "steer" | "queue" | "" }
+  | { readonly kind: "cancel"; readonly voiceId: number }
   | { readonly kind: "unknown"; readonly raw: string };
 
 const RUNNING_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
@@ -345,6 +363,30 @@ export function buildTamaDetailPayload(params: {
   };
 }
 
+export function buildTamaVoicePayload(params: {
+  readonly id: number;
+  readonly st: "live" | "text" | "sending" | "sent" | "cancelled" | "error";
+  readonly committed?: string;
+  readonly partial?: string;
+  readonly text?: string;
+  readonly to?: string;
+  readonly run?: boolean;
+  readonly err?: string;
+}): TamaVoicePayload {
+  return {
+    voice: {
+      id: params.id,
+      st: params.st,
+      ...(params.committed !== undefined ? { c: params.committed.slice(0, 900) } : {}),
+      ...(params.partial !== undefined ? { p: params.partial.slice(0, 420) } : {}),
+      ...(params.text !== undefined ? { text: params.text.slice(0, 1400) } : {}),
+      ...(params.to !== undefined ? { to: [...params.to].slice(0, 48).join("") } : {}),
+      ...(params.run !== undefined ? { run: params.run ? 1 : 0 } : {}),
+      ...(params.err !== undefined ? { err: params.err.slice(0, 60) } : {}),
+    },
+  };
+}
+
 export function parseTamaDeviceCommand(line: string): TamaDeviceCommand {
   const trimmed = line.trim();
   if (trimmed === "@@SYNC") return { kind: "sync" };
@@ -356,6 +398,41 @@ export function parseTamaDeviceCommand(line: string): TamaDeviceCommand {
   if (trimmed.startsWith("@@TARGET ")) {
     const targetId = trimmed.slice(9).trim();
     if (targetId) return { kind: "target", targetId };
+  }
+  if (trimmed.startsWith("@@VSTART ")) {
+    const parts = trimmed.slice(9).trim().split(/\s+/);
+    const sessionId = Number.parseInt(parts[0] ?? "", 10);
+    if (Number.isFinite(sessionId) && sessionId > 0) {
+      const targetThreadId = parts.slice(1).join(" ").trim() || null;
+      return { kind: "vstart", sessionId, targetThreadId };
+    }
+  }
+  if (trimmed.startsWith("@@VEND ")) {
+    const sessionId = Number.parseInt(trimmed.slice(7).trim(), 10);
+    if (Number.isFinite(sessionId) && sessionId > 0) {
+      return { kind: "vend", sessionId };
+    }
+  }
+  if (trimmed.startsWith("@@VABORT ")) {
+    const sessionId = Number.parseInt(trimmed.slice(9).trim(), 10);
+    if (Number.isFinite(sessionId) && sessionId > 0) {
+      return { kind: "vabort", sessionId };
+    }
+  }
+  if (trimmed.startsWith("@@SEND ")) {
+    const parts = trimmed.slice(7).trim().split(/\s+/);
+    const voiceId = Number.parseInt(parts[0] ?? "", 10);
+    const rawMode = parts[1] ?? "";
+    const mode = rawMode === "steer" || rawMode === "queue" ? rawMode : "";
+    if (Number.isFinite(voiceId) && voiceId > 0) {
+      return { kind: "send", voiceId, mode };
+    }
+  }
+  if (trimmed.startsWith("@@CANCEL ")) {
+    const voiceId = Number.parseInt(trimmed.slice(9).trim(), 10);
+    if (Number.isFinite(voiceId) && voiceId > 0) {
+      return { kind: "cancel", voiceId };
+    }
   }
   return { kind: "unknown", raw: trimmed };
 }
