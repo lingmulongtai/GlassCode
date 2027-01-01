@@ -1100,7 +1100,7 @@ async function streamOpenAiCompatibleCompletion(
   }
   if (input.provider === "openrouter") {
     headers["HTTP-Referer"] = "https://t3.codes";
-    headers["X-Title"] = "GlassCode Mobile Host";
+    headers["X-Title"] = "trine Mobile Host";
   }
   if (input.provider === "copilot") {
     Object.assign(headers, buildCopilotRequestHeaders(input.messages));

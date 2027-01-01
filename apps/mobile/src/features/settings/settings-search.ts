@@ -407,6 +407,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`clear cache`,
   ],
   SettingsAbout: [
+    "trine",
     "glasscode",
     "github",
     "testflight",

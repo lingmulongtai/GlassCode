@@ -166,7 +166,7 @@ class T3MobileHostForegroundService : Service() {
         CHANNEL_NAME,
         NotificationManager.IMPORTANCE_MIN,
       ).apply {
-        description = "Keeps the GlassCode mobile environment server reachable on your network."
+        description = "Keeps the trine mobile environment server reachable on your network."
         setShowBadge(false)
         enableLights(false)
         enableVibration(false)
@@ -209,7 +209,7 @@ class T3MobileHostForegroundService : Service() {
 
       val builder = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(smallIcon)
-        .setContentTitle("GlassCode Host running")
+        .setContentTitle("trine Host running")
         .setContentText("Port $port · $clientLabel")
         .setOngoing(true)
         .setOnlyAlertOnce(true)

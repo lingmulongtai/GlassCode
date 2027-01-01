@@ -213,7 +213,7 @@ describe("llmStreamClient", () => {
     expect(capturedUrl).toBe("https://openrouter.ai/api/v1/chat/completions");
     expect(capturedHeaders.authorization).toBe("Bearer or-key");
     expect(capturedHeaders["HTTP-Referer"]).toBe("https://t3.codes");
-    expect(capturedHeaders["X-Title"]).toBe("GlassCode Mobile Host");
+    expect(capturedHeaders["X-Title"]).toBe("trine Mobile Host");
     expect(deltas).toEqual(["Let me ", "click that."]);
     expect(result.text).toBe("Let me click that.");
     expect(result.toolCalls).toEqual([

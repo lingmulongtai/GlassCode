@@ -133,7 +133,7 @@ private fun AgentsWidgetBody(
   if (snapshot == null) {
     AgentsEmptyState(
       title = title,
-      subtitle = "Tap to open GlassCode",
+      subtitle = "Tap to open trine",
       theme = theme,
       metrics = metrics,
       fontScale = fontScale,

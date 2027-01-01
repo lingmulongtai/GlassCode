@@ -228,7 +228,7 @@ describe("buildPcCleanupPrompt", () => {
     expect(prompt).toContain("Code (2.1 GB, ×9)");
     expect(prompt).not.toContain("small-helper");
     expect(prompt).toContain("PowerShell");
-    expect(prompt).toContain("T3 Code / GlassCode サーバー");
+    expect(prompt).toContain("T3 Code / trine サーバー");
     expect(prompt).not.toContain("—");
   });
 
@@ -246,7 +246,7 @@ describe("buildPcCleanupPrompt", () => {
     expect(prompt).toContain("llama-server (12.2 GB), Safari (3.4 GB), WindowServer (1.8 GB)");
     expect(prompt).not.toContain("Spotlight");
     expect(prompt).toContain("vm_stat");
-    expect(prompt).toContain("NEVER force-kill the T3 Code / GlassCode server");
+    expect(prompt).toContain("NEVER force-kill the T3 Code / trine server");
     expect(prompt).not.toContain("—");
   });
 

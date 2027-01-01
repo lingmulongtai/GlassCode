@@ -840,7 +840,7 @@ export function buildMobileHostSystemPrompt(input: {
 }): string {
   const platformLabel = input.platform === "ios" ? "iOS" : "Android";
   const lines: Array<string> = [
-    `You are an AI assistant running directly inside GlassCode on "${input.deviceName}" (${platformLabel}).`,
+    `You are an AI assistant running directly inside trine on "${input.deviceName}" (${platformLabel}).`,
     "Give concise, accurate, and directly useful responses in the user's language.",
   ];
 
@@ -882,7 +882,7 @@ export function buildMobileHostSystemPrompt(input: {
       "- After performing UI actions, verify the result on screen before claiming the task is complete.",
       input.accessibilityEnabled
         ? "- Android Accessibility control is currently enabled and ready."
-        : "- Android Accessibility control is currently disabled. If the user asks to operate apps on screen, explain that they need to enable GlassCode Accessibility in Android Settings first.",
+        : "- Android Accessibility control is currently disabled. If the user asks to operate apps on screen, explain that they need to enable trine Phone Control in Android Settings first.",
     );
   } else {
     lines.push(

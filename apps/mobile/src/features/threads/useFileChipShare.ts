@@ -76,7 +76,7 @@ export function useFileChipShare(
         },
         onSaved: () => {
           if (Platform.OS === "android") {
-            const folder = libraryKind === "video" ? "Movies/GlassCode" : "Pictures/GlassCode";
+            const folder = libraryKind === "video" ? "Movies/trine" : "Pictures/trine";
             ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
           } else if (Platform.OS === "ios") {
             if (onSavedToPhotos) onSavedToPhotos();

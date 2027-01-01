@@ -22,7 +22,7 @@ import {
 } from "./mobileGitHubGraphql";
 
 export const GITHUB_NEW_TOKEN_URL =
-  "https://github.com/settings/tokens/new?description=GlassCode%20Mobile&scopes=repo,read:user";
+  "https://github.com/settings/tokens/new?description=trine%20Mobile&scopes=repo,read:user";
 
 const MOBILE_GITHUB_TOKEN_KEY = "t3.github.mobileToken.v1";
 const MOBILE_AUTH_CACHE_TTL_MS = 2 * 60 * 1000;

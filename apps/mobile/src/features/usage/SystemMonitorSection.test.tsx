@@ -1737,7 +1737,7 @@ describe("SystemMonitorSection component rendering", () => {
       (memoryTile as HTMLButtonElement).click();
     });
 
-    expect(container.textContent).toContain("GlassCode app");
+    expect(container.textContent).toContain("trine app");
     expect(container.textContent).toContain("App cache");
     expect(container.textContent).toContain("Low-memory threshold");
     expect(container.textContent).toContain("Memory cleanup");

@@ -153,7 +153,7 @@ function WrappedWebViewStage({
     };
   }, [report, topInset, bottomInset, appearance, locale, bundleVersion]);
 
-  const filename = `glasscode-wrapped-${report.year}.png`;
+  const filename = `trine-wrapped-${report.year}.png`;
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
     if (!payload) return;

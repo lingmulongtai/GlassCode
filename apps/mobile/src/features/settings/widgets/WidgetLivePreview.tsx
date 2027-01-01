@@ -103,7 +103,7 @@ function buildSampleAgentRows(
       environmentLabel: hostLabel,
       threadId: "t-3",
       projectKey: "sample-env:Web",
-      projectTitle: "glasscode-web",
+      projectTitle: "trine-mobile",
       threadTitle: gt`Fix responsive layout test`,
       phase: "completed",
       status: gt`Done`,

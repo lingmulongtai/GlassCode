@@ -85,7 +85,7 @@ function LaunchRoot() {
       createElement(
         Text,
         { style: { color: "#FFFFFF", fontSize: 18, fontWeight: "700" } },
-        "GlassCode startup error",
+        "trine startup error",
       ),
       createElement(
         Text,

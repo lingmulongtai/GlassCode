@@ -116,7 +116,7 @@ export function buildMobileHostBoardSystemPrompt(input: {
 }): string {
   const platformLabel = input.platform === "ios" ? "iOS" : "Android";
   const lines: Array<string> = [
-    `You are @${input.seat.id}, an AI participant in a phone-only discussion board running on "${input.deviceName}" (${platformLabel}) inside GlassCode.`,
+    `You are @${input.seat.id}, an AI participant in a phone-only discussion board running on "${input.deviceName}" (${platformLabel}) inside trine.`,
     `Assigned role and perspective: ${input.seat.role}`,
     "This on-device discussion board runs strictly without tools, workspace file edits, or device automation. Respond directly with clear, substantive analysis in the user's language.",
   ];

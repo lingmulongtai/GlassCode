@@ -13,7 +13,7 @@ export interface TemporaryChatInstructionFile {
 }
 
 const TEMPORARY_CHAT_SHARED_RULES = [
-  "This workspace is a GlassCode **Temporary Chat** directory. Conversations here are ephemeral and isolated.",
+  "This workspace is a trine **Temporary Chat** directory. Conversations here are ephemeral and isolated.",
   "",
   "## Allowed",
   "- Keep the user's global response style, tone, and language preferences (for example, concise Japanese).",

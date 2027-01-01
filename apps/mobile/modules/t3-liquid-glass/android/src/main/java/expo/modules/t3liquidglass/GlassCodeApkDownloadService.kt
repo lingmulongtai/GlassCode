@@ -55,9 +55,9 @@ internal fun formatDownloadProgressTitle(
   }
   val versionLabel = version?.trim()?.takeIf { it.isNotEmpty() }?.let { "v${it.removePrefix("v")}" }
   return if (versionLabel != null) {
-    "Downloading GlassCode $versionLabel\u2026 $clamped%"
+    "Downloading trine $versionLabel\u2026 $clamped%"
   } else {
-    "Downloading GlassCode update\u2026 $clamped%"
+    "Downloading trine update\u2026 $clamped%"
   }
 }
 

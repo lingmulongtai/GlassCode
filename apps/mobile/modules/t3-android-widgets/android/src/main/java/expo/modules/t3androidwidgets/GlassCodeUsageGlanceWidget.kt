@@ -131,7 +131,7 @@ private fun UsageWidgetBody(
   if (snapshot == null) {
     UsageEmptyState(
       title = titleText,
-      subtitle = "Tap to open GlassCode",
+      subtitle = "Tap to open trine",
       theme = theme,
       metrics = metrics,
       fontScale = fontScale,
@@ -253,7 +253,7 @@ private fun UsageEmptyState(
         )
         Spacer(modifier = GlanceModifier.height(3.dp))
         Text(
-          text = "Open GlassCode to sync limits",
+          text = "Open trine to sync limits",
           style = TextStyle(
             color = ColorProvider(theme.secondaryColor),
             fontSize = (10.5f * fontScale).sp,

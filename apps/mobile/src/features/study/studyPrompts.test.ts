@@ -15,7 +15,7 @@ describe("studyPrompts", () => {
     });
 
     expect(wrapped).toContain(original);
-    expect(wrapped).toContain("GlassCode Study Mode");
+    expect(wrapped).toContain("trine Study Mode");
     expect(wrapped).toContain("study-quiz");
 
     // Idempotent wrapping

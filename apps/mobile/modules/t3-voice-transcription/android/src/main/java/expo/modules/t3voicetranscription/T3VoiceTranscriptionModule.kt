@@ -565,7 +565,7 @@ class T3VoiceTranscriptionModule : Module() {
           modelId = spec.id,
           postCompletionWhenBackgrounded = !cancelled,
           completionTitle = "Speech model download failed",
-          completionBody = "Open GlassCode to retry downloading $modelName.",
+          completionBody = "Open trine to retry downloading $modelName.",
         )
         promise.reject(code, error.message, error)
       }

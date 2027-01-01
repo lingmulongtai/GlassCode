@@ -339,12 +339,12 @@ class GlassLogicTest {
     assertTrue(throttle.shouldPost(0))
 
     assertEquals(
-      "Downloading GlassCode v2.5.0\u2026 42%",
+      "Downloading trine v2.5.0\u2026 42%",
       formatDownloadProgressTitle(null, "2.5.0", 42),
     )
     assertEquals(
-      "Downloading GlassCode v2.5.0\u2026 100%",
-      formatDownloadProgressTitle("Downloading GlassCode v2.5.0\u2026 {percent}%", "2.5.0", 130),
+      "Downloading trine v2.5.0\u2026 100%",
+      formatDownloadProgressTitle("Downloading trine v2.5.0\u2026 {percent}%", "2.5.0", 130),
     )
     assertEquals(
       "Update v2.5.0 ready",

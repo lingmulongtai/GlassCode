@@ -292,7 +292,7 @@ function buildMemoryPromptJa(
 
   return [
     `${computerName} のメモリ (RAM / VRAM) を安全に診断・解放してください。`,
-    "※このタスクはユーザーが GlassCode のシステムモニターから直接実行しています。一時チャットの原則 (永続メモリ/スキル編集禁止・Git操作禁止・ユーザープロジェクトや個人ファイルの変更禁止) を守りつつ、システム状態の診断と安全なキャッシュ・アイドルプロセスの解放を行ってください。",
+    "※このタスクはユーザーが trine のシステムモニターから直接実行しています。一時チャットの原則 (永続メモリ/スキル編集禁止・Git操作禁止・ユーザープロジェクトや個人ファイルの変更禁止) を守りつつ、システム状態の診断と安全なキャッシュ・アイドルプロセスの解放を行ってください。",
     ...(snapshotLines.length > 0 ? ["", "## 現在のライブ計測値", ...snapshotLines] : []),
     "",
     "## 手順",
@@ -302,7 +302,7 @@ function buildMemoryPromptJa(
     "4. 解放前後の空きRAM (および該当する場合はVRAM) を GB 単位で比較報告し、他にメモリを大きく消費しているアプリがあればユーザー判断用に一覧で提示してください。",
     "",
     "## 安全ルール (厳守)",
-    "- T3 Code / GlassCode サーバー、SSH/リモート接続・トンネル、作業中のドキュメントや未保存データがある可能性のあるアプリ・ブラウザは絶対に強制終了しないでください。",
+    "- T3 Code / trine サーバー、SSH/リモート接続・トンネル、作業中のドキュメントや未保存データがある可能性のあるアプリ・ブラウザは絶対に強制終了しないでください。",
     "- ユーザーが操作中のアプリや判断に迷うプロセスを終了する前には、必ずユーザーに確認してください。",
   ].join("\n");
 }
@@ -330,7 +330,7 @@ function buildMemoryPromptEn(
 
   return [
     `Safely diagnose and free memory (RAM / VRAM) on ${computerName}.`,
-    "Note: This task was explicitly launched by the user from GlassCode System Monitor. Keep temporary-chat hygiene (no persistent memory/skill edits, no git operations, no changes to user projects or documents) while performing read-only diagnostics and safe cache / idle runtime cleanup.",
+    "Note: This task was explicitly launched by the user from trine System Monitor. Keep temporary-chat hygiene (no persistent memory/skill edits, no git operations, no changes to user projects or documents) while performing read-only diagnostics and safe cache / idle runtime cleanup.",
     ...(snapshotLines.length > 0 ? ["", "## Live telemetry snapshot", ...snapshotLines] : []),
     "",
     "## Steps",
@@ -340,7 +340,7 @@ function buildMemoryPromptEn(
     "4. Report before and after free RAM (and VRAM if applicable) in GB, what was cleaned, and list any remaining high-memory apps for the user to close manually.",
     "",
     "## Safety rules (strict)",
-    "- NEVER force-kill the T3 Code / GlassCode server, active remote/SSH/tunnel processes, active user documents, or apps/browsers that may have unsaved work.",
+    "- NEVER force-kill the T3 Code / trine server, active remote/SSH/tunnel processes, active user documents, or apps/browsers that may have unsaved work.",
     "- Always ask the user before closing any interactive application or ambiguous process.",
   ].join("\n");
 }
@@ -373,7 +373,7 @@ function buildStoragePromptJa(
 
   return [
     `${computerName} のストレージ空き容量を安全に診断・解放してください。`,
-    "※このタスクはユーザーが GlassCode のシステムモニターから直接実行しています。一時チャットの原則 (永続メモリ/スキル編集禁止・Git操作禁止・ユーザープロジェクトや個人ファイルの変更禁止) を守りつつ、容量消費の調査と明らかに安全な再生成可能キャッシュの削除を行ってください。",
+    "※このタスクはユーザーが trine のシステムモニターから直接実行しています。一時チャットの原則 (永続メモリ/スキル編集禁止・Git操作禁止・ユーザープロジェクトや個人ファイルの変更禁止) を守りつつ、容量消費の調査と明らかに安全な再生成可能キャッシュの削除を行ってください。",
     ...(snapshotLines.length > 0 ? ["", "## 現在のライブ計測値", ...snapshotLines] : []),
     "",
     "## 優先確認対象",
@@ -414,7 +414,7 @@ function buildStoragePromptEn(
 
   return [
     `Safely diagnose and free disk storage on ${computerName}.`,
-    "Note: This task was explicitly launched by the user from GlassCode System Monitor. Keep temporary-chat hygiene (no persistent memory/skill edits, no git operations, no changes to user projects or personal files) while inspecting disk usage and cleaning only clearly safe regenerable caches.",
+    "Note: This task was explicitly launched by the user from trine System Monitor. Keep temporary-chat hygiene (no persistent memory/skill edits, no git operations, no changes to user projects or personal files) while inspecting disk usage and cleaning only clearly safe regenerable caches.",
     ...(snapshotLines.length > 0 ? ["", "## Live telemetry snapshot", ...snapshotLines] : []),
     "",
     "## Priority inspection targets",
