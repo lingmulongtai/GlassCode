@@ -158,6 +158,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
+import { HomeThreebotDock } from "../threebot/HomeThreebotDock";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
@@ -1322,6 +1323,9 @@ export function HomeScreen(props: HomeScreenProps) {
               : undefined
           }
         />
+      ) : null}
+      {!hasSearchQuery && !selectionMode ? (
+        <HomeThreebotDock visible={props.visible !== false} gutter={sidebarSurface ? 12 : 16} />
       ) : null}
     </>
   );
