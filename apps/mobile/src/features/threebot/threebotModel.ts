@@ -222,6 +222,22 @@ export function selectPrimaryThreebotCompanion(
   );
 }
 
+export function matchThreebotCompanionForThread(
+  bots: ReadonlyArray<EnrichedThreebotBot>,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): EnrichedThreebotBot | null {
+  return (
+    bots.find(
+      (entry) =>
+        entry.resolvedThreadId === threadId &&
+        (!entry.resolvedEnvironmentId || entry.resolvedEnvironmentId === environmentId),
+    ) ??
+    bots.find((entry) => entry.bot.mainThreadId === String(threadId)) ??
+    null
+  );
+}
+
 export function groupThreebotBots(
   bots: ReadonlyArray<EnrichedThreebotBot>,
 ): readonly ThreebotSectionGroup[] {

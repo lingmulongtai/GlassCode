@@ -24,6 +24,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { extractNoteDraftFromMarkdown, splitStudyBlocks } from "../study/studyBlocks";
 import { StudyModeFeedContext } from "../study/studyFeedContext";
+import { ThreebotCompanionFeedContext } from "../threebot/ThreebotThreadCompanion";
 import { StudyBlockPendingCard } from "../study/StudyInteractiveCards";
 import { StudyInteractiveBlockView } from "../study/StudyInteractiveCardsExtra";
 import { stripStudyModeDirective } from "../study/studyPrompts";
@@ -2956,6 +2957,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const m = useMessages();
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const studyFeed = use(StudyModeFeedContext);
+  const companionFeed = use(ThreebotCompanionFeedContext);
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2973,25 +2977,27 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const enterAnimated = isFreshTimestamp(message.createdAt);
-  const content = (
-    <Animated.View
-      className={cn(
-        showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
-        hasWideBlock && "w-full",
-      )}
-      {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
-    >
+  const companionBubbleMode = companionFeed?.enabled === true;
+  const companionBubbleMaxWidth = companionBubbleMode
+    ? Math.max(180, Math.round(props.markdownContentWidth * 0.92))
+    : props.markdownContentWidth;
+  const effectiveMarkdownWidth = companionBubbleMode
+    ? Math.max(120, companionBubbleMaxWidth - 30)
+    : props.markdownContentWidth;
+
+  const messageBody = (
+    <>
       <MessageLinkPreviews
         text={shownMarkdown}
         streaming={message.streaming}
         variant="assistant"
         align="start"
-        maxWidth={props.markdownContentWidth}
+        maxWidth={effectiveMarkdownWidth}
         onPressPreview={props.onPressPreview}
         onPressVideo={props.onPressVideo}
       />
       {renderedText.trim().length > 0 ? (
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        <MarkdownImageAvailableWidthContext value={effectiveMarkdownWidth}>
           <AssistantMarkdownContent
             markdown={shownMarkdown}
             streaming={message.streaming}
@@ -3015,8 +3021,43 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
+    </>
+  );
+
+  const content = (
+    <Animated.View
+      className={cn(
+        showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
+        !companionBubbleMode && hasWideBlock && "w-full",
+      )}
+      {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
+    >
+      {companionBubbleMode ? (
+        <View
+          style={{
+            alignSelf: "flex-start",
+            maxWidth: companionBubbleMaxWidth,
+            ...(hasWideBlock ? { width: companionBubbleMaxWidth } : {}),
+            borderRadius: 22,
+            paddingHorizontal: 15,
+            paddingVertical: 12,
+            backgroundColor: isDark ? "rgba(26, 28, 36, 0.88)" : "rgba(255, 255, 255, 0.92)",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(15, 23, 42, 0.08)",
+          }}
+        >
+          {messageBody}
+        </View>
+      ) : (
+        messageBody
+      )}
       {showAssistantMeta ? (
-        <View className="-ml-2 mt-2 flex-row items-center gap-1">
+        <View
+          className={cn(
+            companionBubbleMode ? "ml-1 mt-1.5" : "-ml-2 mt-2",
+            "flex-row items-center gap-1",
+          )}
+        >
           <CopyTextButton
             accessibilityLabel={m(msg`Copy message`)}
             text={renderedText}
@@ -7524,6 +7565,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleTurnFold,
   });
 
+  const companionFeed = use(ThreebotCompanionFeedContext);
+  const companionTopClearance = companionFeed?.enabled ? companionFeed.topClearance : 0;
+
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
       <View style={{ flex: 1, marginLeft: contentLeftInset, marginRight: contentRightInset }}>
@@ -7725,7 +7769,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }
               contentContainerStyle={{
                 ...(props.fitShortFeedToViewport ? { minHeight: "100%" } : {}),
-                paddingTop: FEED_PADDING_TOP,
+                paddingTop: FEED_PADDING_TOP + companionTopClearance,
                 ...(groupedFeed.length === 0 && props.footer
                   ? { paddingBottom: bottomContentInset + 16 }
                   : {}),

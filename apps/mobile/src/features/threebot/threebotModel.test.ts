@@ -9,6 +9,7 @@ import {
   enrichThreebotBots,
   groupThreebotBots,
   matchBotRoutines,
+  matchThreebotCompanionForThread,
   selectPrimaryThreebotCompanion,
   suggestThreebotGatewayUrls,
   THREEBOT_COMPANION_DEFAULT_SIZE,
@@ -249,5 +250,28 @@ describe("enrichThreebotBots & grouping", () => {
     expect(clampThreebotCompanionSize(20)).toBe(THREEBOT_COMPANION_MIN_SIZE);
     expect(clampThreebotCompanionSize(150)).toBe(THREEBOT_COMPANION_MAX_SIZE);
     expect(clampThreebotCompanionSize(71.6)).toBe(72);
+  });
+
+  it("matches a Threebot companion to its active thread across environments", () => {
+    const bots = enrichThreebotBots({
+      bots: [
+        makeBot({ slug: "scout", name: "Scout", mainThreadId: "thread-scout" }),
+        makeBot({ slug: "ship", name: "Ship", mainThreadId: "thread-ship" }),
+      ],
+      pendingDrafts: [],
+      threadShells: [],
+      gatewayEnvironmentId: ENV_OAP16,
+      environments: [{ environmentId: ENV_OAP16 }],
+    });
+
+    expect(
+      matchThreebotCompanionForThread(bots, ENV_OAP16, ThreadId.make("thread-scout"))?.bot.slug,
+    ).toBe("scout");
+    expect(
+      matchThreebotCompanionForThread(bots, ENV_OMBP, ThreadId.make("thread-ship"))?.bot.slug,
+    ).toBe("ship");
+    expect(matchThreebotCompanionForThread(bots, ENV_OAP16, ThreadId.make("thread-other"))).toBe(
+      null,
+    );
   });
 });

@@ -269,6 +269,11 @@ import type { ThreadFeedInlineSection } from "./threadFeedInlineSections";
 import { useAgentBoardEnvironmentData } from "../agent-board/useAgentBoardEnvironmentData";
 import { dispatchThreadDraftToOutbox } from "../../state/thread-draft-dispatch";
 import { StudyModeFeedContext, type StudyModeFeedContextValue } from "../study/studyFeedContext";
+import {
+  ThreebotCompanionFeedContext,
+  ThreebotThreadCompanionOverlay,
+  useThreebotThreadCompanion,
+} from "../threebot/ThreebotThreadCompanion";
 import type { StudyStudioAction, ThreadChatMode } from "../study/studyMode.types";
 import { buildStudyStudioActionPrompt, wrapStudyModePrompt } from "../study/studyPrompts";
 import { computeThreadStudyStats, studyStore, useThreadStudyState } from "../study/studyStore";
@@ -1176,6 +1181,11 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const threebotCompanion = useThreebotThreadCompanion({
+    enabled: !props.draftMode,
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+  });
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -4538,7 +4548,9 @@ function ThreadDetailBody(
                             : gt`Message the team to start group chat…`
                           : studyModeActive
                             ? gt`Ask a question, upload notes, or explore a concept…`
-                            : gt`Ask anything`
+                            : threebotCompanion.matchedBot !== null
+                              ? gt`Message ${{ name: threebotCompanion.botName }}`
+                              : gt`Ask anything`
                   }
                   contentMaxWidth={contentMaxWidth}
                   draftControls={props.draftMode?.controls(draftViewportHeight)}
@@ -4686,16 +4698,18 @@ function ThreadDetailBody(
               <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
                 <ColumnWidth width={columnWidth}>
                   <McpServerIconsProvider environmentId={props.environmentId}>
-                    <StudyModeFeedContext value={studyFeedContextValue}>
-                      {props.selectedThreadFeed !== undefined ? (
-                        <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                      ) : (
-                        <ThreadTimelineFeed
-                          {...feedProps}
-                          pendingCreationMessage={props.pendingCreationMessage ?? null}
-                        />
-                      )}
-                    </StudyModeFeedContext>
+                    <ThreebotCompanionFeedContext value={threebotCompanion.feedContextValue}>
+                      <StudyModeFeedContext value={studyFeedContextValue}>
+                        {props.selectedThreadFeed !== undefined ? (
+                          <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                        ) : (
+                          <ThreadTimelineFeed
+                            {...feedProps}
+                            pendingCreationMessage={props.pendingCreationMessage ?? null}
+                          />
+                        )}
+                      </StudyModeFeedContext>
+                    </ThreebotCompanionFeedContext>
                   </McpServerIconsProvider>
                 </ColumnWidth>
               </WorkspaceMutationIdProvider>
@@ -4705,6 +4719,15 @@ function ThreadDetailBody(
           <View className="flex-1" />
         )}
       </GlassBackdropScope>
+
+      {showContent && !props.draftMode && threebotCompanion.matchedBot !== null ? (
+        <ThreebotThreadCompanionOverlay
+          topOffset={navigationHeaderHeight + 4}
+          activeThreadBusy={props.activeThreadBusy}
+          gateway={threebotCompanion.gateway}
+          companion={threebotCompanion.matchedBot}
+        />
+      ) : null}
 
       {showContent && hasActiveGoal && goalPresentation !== null ? (
         <View
