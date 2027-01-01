@@ -413,7 +413,7 @@ const config: ExpoConfig = {
   slug: "glasscode",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.GLASSCODE_MOBILE_VERSION ?? repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.96",
+  version: repoEnv.GLASSCODE_MOBILE_VERSION ?? repoEnv.T3CODE_MOBILE_VERSION ?? "3.0.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -422,7 +422,7 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   backgroundColor: "#060a14",
   userInterfaceStyle: "dark",
-  // Disable upstream Expo OTA updates by default; GlassCode updates via GitHub Releases.
+  // Disable upstream Expo OTA updates by default; trine updates via GitHub Releases.
   updates: {
     enabled: otaUpdatesEnabled,
     ...(otaUpdatesEnabled && repoEnv.GLASSCODE_UPDATES_URL?.trim()
@@ -629,7 +629,7 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        // LaunchRevealOverlay owns the animated GlassCode emblem; keep native splash solid #060a14
+        // LaunchRevealOverlay owns the animated trine emblem; keep native splash solid #060a14
         // with a transparent icon so the static app icon never flashes before or instead of reveal.
         image: variant.assets.splashIcon,
         resizeMode: "contain",

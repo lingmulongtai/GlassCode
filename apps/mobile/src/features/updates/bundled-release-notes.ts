@@ -2,6 +2,12 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "3.0.0": [
+    "- **Rebranded to trine (`01` Minimal Identity + Light & Dark App Icons)**: Introduces the **trine** name, C1-tangent `01` icon mark, font-locked `Inter-Bold` brand header, and in-app Light / Dark app icon switching across Android (`activity-alias`) and iOS (`AppIconDark`), while preserving seamless in-place upgrades from `v2.4.x`.",
+    "- **Floating Threebot Companion & Customizable Look Studio**: Pins a personal luminous **Violet Glow** Threebot companion orb below the Chats header with zero idle GPU animation overhead, tap squish + wink, 1-finger magnetic droplet drag with 3D gaze tracking, 2-finger pinch-to-resize (`44`-`96dp`), and a long-press **Look Studio** supporting 8 skins (`Violet Glow`, `Pearl Aurora`, `Misty Cat`, `Emerald Jelly`, `Mirror Disco`, `Cozy Plush`, `Liquid Glass`, `Candy Swirl`), seamless 96-segment organic cat ears (`Round` / `Cat ears` / `Droopy`), 24 expressions, and Japanese/English natural-language look prompts.",
+    "- **Direct 1-Tap Bot Thread & Muse/Dot-Style Dual Chat Bubbles**: Tapping the floating companion jumps straight into its Thread, floating the companion orb and name pill dead-center beneath the Thread header while framing both user and bot replies in opposing chat bubbles with a `Message <BotName>` composer (leaving regular coding threads unchanged).",
+    "- **Gemini Helium Usage & Cost Pricing Fix**: Adds full scanning, pricing (`$1.50/$7.50/$0.075`), 1-tap override suggestions, and clean display formatting for Gemini Helium (`1556`/`1559`/`1562`, `gemini-helium`, `gemini-4-helium`, `-tiered-*`) across server, mobile, and shared utilities.",
+  ].join("\n"),
   "2.4.96": [
     "- **Apple-Grade Tilt-Reactive Liquid Glass Specular Rim Light**: Upgrades Android 13+ QuartzCore AGSL Liquid Glass with native gravity/tilt tracking (`T3GlassTiltLight`), replacing strong static top/bottom edge bars with a crisp diagonal squircle catchlight and subtle opposing reflection that glide smoothly around corners and edges as you tilt your device, sleeping at 0 Hz when stationary, respecting Reduced Motion, and updating only the shader uniform without re-recording backdrops.",
     "- **Zero-Lag Live ASCII Animals Refraction Behind Liquid Glass**: Eliminates visible lag between the animated ASCII Animals backdrop and refracting Android glass cards without sacrificing resolution or optical fidelity via 1:1 30 fps frame-locked capture, direct native `WebMessagePort` streaming that bypasses the React Native JS thread, triple-buffered `inBitmap` reuse, immediate UI-thread `RenderNode` updates, and live-animated bypass of full-screen blur-cache thrashing.",
@@ -173,6 +179,12 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "3.0.0": [
+    "- **新ブランド「trine」へ全面刷新（ライト／ダークアプリアイコン切替対応）**: アプリ名・ロゴマーク（C1 連続曲線の `01` シンボル）・Inter-Bold 固定ヘッダー・全 11 言語 UI・ウィジェット・通知・ドキュメントを **trine** へ統一し、設定からライト／ダークのアプリアイコンを切り替えられるようにしました（既存 `v2.4.x` からの上書きアップデート互換を維持）。",
+    "- **フローティング Threebot コンパニオン & Look Studio**: チャット一覧ヘッダー下に発光オーブ型の Threebot コンパニオンを常駐表示（常時ループなしの省電力設計）。タップでのぷにっと反応＆ウィンク、1 本指マグネットドラッグと視線追従、2 本指ピンチでのサイズ調整（44〜96dp 永続化）に加え、長押しで開く **Look Studio** から 8 種のスキン・滑らかな 96 分割シームレス猫耳／たれ耳・24 表情・日英自然文カスタムを即座に切り替えられます。",
+    "- **1 タップ直接遷移 & スレッド内 Muse / Dot 風チャットバブル UI**: ホームのコンパニオンを 1 タップするとポップアップを挟まず Bot のスレッドへ直接移動。Bot スレッドではヘッダー下中央にオーブ＋名前ピルを浮かべ、ユーザー・Bot 双方のメッセージを左右チャットバブル形式と `<Bot名> にメッセージ` 入力欄で表示します（通常のコーディングスレッドは従来どおり）。",
+    "- **Gemini Helium の使用量スキャン・料金計算・表示名を修正**: サーバー側の Antigravity 使用量集計とモバイル側の単価補完・スレッド別コスト計算・モデル名整形で Gemini Helium 系（`1556`/`1559`/`1562`・`gemini-helium`・`gemini-4-helium`・`-tiered-*`）を正しく認識・算出するよう修正しました。",
+  ].join("\n"),
   "2.4.96": [
     "- **端末の傾きに連動する Apple iOS レベルの Liquid Glass 縁光（Android）**: 上下一律に強く出ていた静的な縁光を廃止し、ネイティブの重力・加速度センサー連動（`T3GlassTiltLight`）へ刷新しました。静止時は左上スクワークル角の繊細なキャッチライトと右下対向角の反射に収まり、端末を傾けると光沢が角と縁を滑らかに移動します（画面回転・視差効果を減らす設定に対応、静止時 0Hz スリープ、背景再録画なしでユニフォームのみ更新）。",
     "- **Liquid Glass 背面の ASCII Animals 表示遅延を画質劣化なしで解消（Android）**: キャプチャ間隔の 30fps 1:1 同期化、React Native の JS スレッドを経由しない Android `WebMessagePort` 直接転送、3 面 `inBitmap` 再利用・UI スレッド即時 `RenderNode` 録画、およびライブ背景時の全画面事前ブラーキャッシュ・合成レイヤー再生成の回避により、高精細な屈折品質を保ったままカード境界のズレと遅延を解消しました。",

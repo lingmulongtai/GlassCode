@@ -62,6 +62,41 @@ describe("github-apk-updates", () => {
     ).toBe(false);
   });
 
+  it("prefers trine-v<version>.apk over legacy GlassCode and app-release asset names", () => {
+    const result = parseGitHubReleaseUpdate(
+      {
+        tag_name: "v3.0.0",
+        html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v3.0.0",
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: "app-release.apk",
+            browser_download_url:
+              "https://github.com/lingmulongtai/GlassCode/releases/download/v3.0.0/app-release.apk",
+            size: 48_123_456,
+            digest: `sha256:${"b".repeat(64)}`,
+          },
+          {
+            name: "trine-v3.0.0.apk",
+            browser_download_url:
+              "https://github.com/lingmulongtai/GlassCode/releases/download/v3.0.0/trine-v3.0.0.apk",
+            size: 48_123_456,
+            digest: `sha256:${"a".repeat(64)}`,
+          },
+        ],
+      },
+      "2.4.96",
+    );
+
+    expect(result.kind).toBe("available");
+    if (result.kind === "available") {
+      expect(result.update.version).toBe("3.0.0");
+      expect(result.update.artifact?.assetName).toBe("trine-v3.0.0.apk");
+      expect(result.update.artifact?.sha256).toBe("a".repeat(64));
+    }
+  });
+
   it("selects GlassCode-v<version>.apk when newer release exists", () => {
     const result = parseGitHubReleaseUpdate(
       {

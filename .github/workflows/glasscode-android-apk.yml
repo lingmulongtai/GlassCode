@@ -1,4 +1,4 @@
-name: GlassCode Android APK
+name: trine Android APK
 
 on:
   workflow_dispatch:
@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   build-android-apk:
-    name: Build GlassCode Android APK
+    name: Build trine Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.96"
+            VERSION="3.0.0"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -254,6 +254,10 @@ jobs:
             src/components/ui/SearchField.test.tsx \
             src/components/liquidGlassVideoControlsMath.test.ts \
             src/features/threads/linkPreviewModel.test.ts \
+            src/features/threebot/threebotAppearance.test.ts \
+            src/features/threebot/threebotModel.test.ts \
+            src/features/threebot/threebotClient.test.ts \
+            src/features/usage/usagePriceOverrides.test.ts \
             src/features/layout/workspace/WorkspaceTabPanes.android.test.tsx
 
       - name: Configure Android background push
@@ -418,8 +422,14 @@ jobs:
           if [[ "${APP_VARIANT}" != "production" ]]; then
             VARIANT_SUFFIX="-${APP_VARIANT}"
           fi
-          APK_NAME="GlassCode-v${{ steps.meta.outputs.version }}${VARIANT_SUFFIX}.apk"
+          APK_NAME="trine-v${{ steps.meta.outputs.version }}${VARIANT_SUFFIX}.apk"
           cp "${APK_SRC}" "dist/${APK_NAME}"
+          COMPAT_APK_NAME=""
+          if [[ "${APP_VARIANT}" == "production" ]]; then
+            # Keep app-release.apk alongside trine-v*.apk so v2.4.x installs auto-update seamlessly.
+            COMPAT_APK_NAME="app-release.apk"
+            cp "${APK_SRC}" "dist/${COMPAT_APK_NAME}"
+          fi
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           if [[ -n "${APKSIGNER}" ]]; then
             CERT_INFO="$("${APKSIGNER}" verify --print-certs "dist/${APK_NAME}")"
@@ -429,12 +439,17 @@ jobs:
               exit 1
             fi
           fi
-          (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          if [[ -n "${COMPAT_APK_NAME}" ]]; then
+            (cd dist && sha256sum "${APK_NAME}" "${COMPAT_APK_NAME}" > SHA256SUMS.txt)
+          else
+            (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          fi
           ls -lh dist/
           cat dist/SHA256SUMS.txt
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "compat_apk_name=${COMPAT_APK_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload GlassCode APK artifact
+      - name: Upload trine APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.apk_name }}
@@ -453,8 +468,9 @@ jobs:
           VERSION="${TAG#v}"
           APK_NAME="${{ steps.package.outputs.apk_name }}"
           APK_PATH="apps/mobile/android/dist/${APK_NAME}"
+          COMPAT_APK_NAME="${{ steps.package.outputs.compat_apk_name }}"
           SUM_PATH="apps/mobile/android/dist/SHA256SUMS.txt"
-          SHA256="$(awk '{print $1}' "${SUM_PATH}")"
+          SHA256="$(awk 'NR == 1 {print $1}' "${SUM_PATH}")"
           WHATS_NEW_FILE="$(mktemp)"
           WHATS_NEW_JA_FILE="$(mktemp)"
           VERSION="${VERSION}" WHATS_NEW_JA_FILE="${WHATS_NEW_JA_FILE}" node -e '
@@ -508,7 +524,7 @@ jobs:
           NOTES_FILE="$(mktemp)"
           {
             sed 's/^          //' <<EOF
-          ## GlassCode ${TAG} (Android Liquid Glass Edition)
+          ## trine ${TAG} (Android Liquid Glass Edition)
 
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
@@ -570,16 +586,20 @@ jobs:
           - Architecture: \`${REACT_NATIVE_ARCHITECTURES}\`
           - SHA-256 (\`${APK_NAME}\`): \`${SHA256}\`
 
-          > **Unofficial Fork Notice**: GlassCode is an independent personal fork derived from the MIT-licensed \`pingdotgg/t3code\` source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+          > **Unofficial Fork Notice**: trine (formerly GlassCode) is an independent personal fork derived from the MIT-licensed \`pingdotgg/t3code\` source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
           EOF
           } > "${NOTES_FILE}"
           rm -f "${WHATS_NEW_FILE}" "${WHATS_NEW_JA_FILE}"
+          RELEASE_ASSETS=("${APK_PATH}" "${SUM_PATH}")
+          if [[ -n "${COMPAT_APK_NAME}" && -f "apps/mobile/android/dist/${COMPAT_APK_NAME}" ]]; then
+            RELEASE_ASSETS+=("apps/mobile/android/dist/${COMPAT_APK_NAME}")
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${APK_PATH}" "${SUM_PATH}" --clobber
-            gh release edit "${TAG}" --title "GlassCode ${TAG}" --notes-file "${NOTES_FILE}" --latest
+            gh release upload "${TAG}" "${RELEASE_ASSETS[@]}" --clobber
+            gh release edit "${TAG}" --title "trine ${TAG}" --notes-file "${NOTES_FILE}" --latest
           else
-            gh release create "${TAG}" "${APK_PATH}" "${SUM_PATH}" \
-              --title "GlassCode ${TAG}" \
+            gh release create "${TAG}" "${RELEASE_ASSETS[@]}" \
+              --title "trine ${TAG}" \
               --notes-file "${NOTES_FILE}" \
               --latest \
               --verify-tag

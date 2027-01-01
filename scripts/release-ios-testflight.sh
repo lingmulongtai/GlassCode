@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command local macOS script to build and upload GlassCode iOS to TestFlight.
+# One-command local macOS script to build and upload trine iOS to TestFlight.
 # Reads APPLE_TEAM_ID / ASC_APP_ID / ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_PATH
 # from environment variables or ~/.appstoreconnect/glasscode.env.
 
@@ -95,7 +95,7 @@ else
   BUILD_NUMBER="$(node scripts/lib/asc-ios-release.mjs next-build-number --app-id "$ASC_APP_ID")"
 fi
 
-echo "==> Building GlassCode iOS v${VERSION} (${BUILD_NUMBER}) for TestFlight (Team ${APPLE_TEAM_ID})"
+echo "==> Building trine iOS v${VERSION} (${BUILD_NUMBER}) for TestFlight (Team ${APPLE_TEAM_ID})"
 
 # Load public T3 Connect settings from .env.example if not already provided
 if [[ -f "$REPO_ROOT/.env.example" ]]; then
@@ -130,9 +130,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+IOS_PROJECT_DIR="$(ls -d apps/mobile/ios/*.xcodeproj | head -n 1)"
+IOS_SCHEME="$(basename "$IOS_PROJECT_DIR" .xcodeproj)"
+
 node scripts/lib/asc-ios-release.mjs patch-pbxproj \
-  --pbxproj apps/mobile/ios/GlassCode.xcodeproj/project.pbxproj \
-  --entitlements apps/mobile/ios/GlassCode/GlassCode.entitlements \
+  --pbxproj "${IOS_PROJECT_DIR}/project.pbxproj" \
+  --entitlements "apps/mobile/ios/${IOS_SCHEME}/${IOS_SCHEME}.entitlements" \
   --team-id "$APPLE_TEAM_ID" \
   --version "$VERSION" \
   --build-number "$BUILD_NUMBER" \
@@ -149,20 +152,20 @@ node scripts/lib/asc-ios-release.mjs write-export-options \
   --signing-style automatic \
   --destination "$DESTINATION"
 
-echo "==> Archiving GlassCode..."
+echo "==> Archiving trine (${IOS_SCHEME})..."
 xcodebuild archive \
-  -workspace apps/mobile/ios/GlassCode.xcworkspace \
-  -scheme GlassCode \
+  -workspace "apps/mobile/ios/${IOS_SCHEME}.xcworkspace" \
+  -scheme "${IOS_SCHEME}" \
   -configuration Release \
   -destination 'generic/platform=iOS' \
-  -archivePath "$WORK_DIR/GlassCode.xcarchive" \
+  -archivePath "$WORK_DIR/${IOS_SCHEME}.xcarchive" \
   -allowProvisioningUpdates
 
 echo "==> Exporting (${DESTINATION})..."
 xcodebuild -exportArchive \
-  -archivePath "$WORK_DIR/GlassCode.xcarchive" \
+  -archivePath "$WORK_DIR/${IOS_SCHEME}.xcarchive" \
   -exportOptionsPlist "$WORK_DIR/ExportOptions.plist" \
   -exportPath "$WORK_DIR/export" \
   -allowProvisioningUpdates
 
-echo "==> Done! GlassCode v${VERSION} (${BUILD_NUMBER}) finished (${DESTINATION})."
+echo "==> Done! trine v${VERSION} (${BUILD_NUMBER}) finished (${DESTINATION})."

@@ -205,6 +205,8 @@ export function parseGitHubReleaseUpdate(
     GLASSCODE_RELEASES_PAGE_URL;
 
   const preferredNames = [
+    `trine-v${version}.apk`,
+    `trine-Android-v${version}.apk`,
     `GlassCode-v${version}.apk`,
     `GlassCode-Android-v${version}.apk`,
     "app-release.apk",
@@ -330,7 +332,7 @@ export async function fetchGitHubReleaseNotesForVersion(
       headers: {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2026-03-10",
-        "User-Agent": `GlassCode-Android/${normalized}`,
+        "User-Agent": `trine-Android/${normalized}`,
       },
     });
     if (!response.ok) return { kind: "unavailable" };
@@ -350,7 +352,7 @@ export async function checkForGitHubApkUpdate(
       headers: {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2026-03-10",
-        "User-Agent": `GlassCode-Android/${currentVersion}`,
+        "User-Agent": `trine-Android/${currentVersion}`,
       },
     });
     if (!response.ok) return { kind: "unavailable" };

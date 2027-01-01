@@ -1,4 +1,4 @@
-name: GlassCode iOS TestFlight
+name: trine iOS TestFlight
 
 on:
   workflow_dispatch:
@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   build-ios-testflight:
-    name: Build & Upload GlassCode iOS to TestFlight
+    name: Build & Upload trine iOS to TestFlight
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     env:
@@ -130,6 +130,10 @@ jobs:
             src/features/devices/deviceFrameGeometry.test.ts \
             src/components/liquidGlassVideoControlsMath.test.ts \
             src/features/threads/linkPreviewModel.test.ts \
+            src/features/threebot/threebotAppearance.test.ts \
+            src/features/threebot/threebotModel.test.ts \
+            src/features/threebot/threebotClient.test.ts \
+            src/features/usage/usagePriceOverrides.test.ts \
             src/features/devices/ThreadDeviceFloat.test.tsx
 
       - name: Install App Store Connect API key and signing certificate
@@ -223,7 +227,7 @@ jobs:
             cp .env.example .env
             echo "Enabled public T3 Connect client configuration from .env.example"
           fi
-          echo "Resolved GlassCode iOS v${VERSION} (${BUILD_NUMBER})"
+          echo "Resolved trine iOS v${VERSION} (${BUILD_NUMBER})"
 
       - name: Run Expo iOS prebuild and CocoaPods install
         working-directory: apps/mobile
@@ -234,13 +238,22 @@ jobs:
           pod install
 
       - name: Patch Xcode signing settings and export options
+        id: ios_project
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          IOS_PROJECT_DIR="$(ls -d apps/mobile/ios/*.xcodeproj | head -n 1)"
+          if [[ -z "${IOS_PROJECT_DIR}" ]]; then
+            echo "::error::Could not find generated .xcodeproj under apps/mobile/ios"
+            exit 1
+          fi
+          IOS_SCHEME="$(basename "${IOS_PROJECT_DIR}" .xcodeproj)"
+          echo "scheme=${IOS_SCHEME}" >> "$GITHUB_OUTPUT"
+
           node scripts/lib/asc-ios-release.mjs patch-pbxproj \
-            --pbxproj apps/mobile/ios/GlassCode.xcodeproj/project.pbxproj \
-            --entitlements apps/mobile/ios/GlassCode/GlassCode.entitlements \
+            --pbxproj "${IOS_PROJECT_DIR}/project.pbxproj" \
+            --entitlements "apps/mobile/ios/${IOS_SCHEME}/${IOS_SCHEME}.entitlements" \
             --team-id "$APPLE_TEAM_ID" \
             --version "${{ steps.meta.outputs.version }}" \
             --build-number "${{ steps.meta.outputs.build_number }}" \
@@ -257,6 +270,7 @@ jobs:
       - name: Archive and export signed iOS IPA
         run: |
           set -euo pipefail
+          IOS_SCHEME="${{ steps.ios_project.outputs.scheme }}"
           # Busy macOS CI runners (especially Intel) can starve ExpoModulesMacros scan-modules past its hardcoded 5s timeout.
           node -e '
             const fs = require("node:fs");
@@ -277,15 +291,15 @@ jobs:
             }
           '
           xcodebuild archive \
-            -workspace apps/mobile/ios/GlassCode.xcworkspace \
-            -scheme GlassCode \
+            -workspace "apps/mobile/ios/${IOS_SCHEME}.xcworkspace" \
+            -scheme "${IOS_SCHEME}" \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/GlassCode.xcarchive" \
+            -archivePath "$RUNNER_TEMP/${IOS_SCHEME}.xcarchive" \
             OTHER_CODE_SIGN_FLAGS="--keychain ${{ steps.signing.outputs.keychain_path }}"
 
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/GlassCode.xcarchive" \
+            -archivePath "$RUNNER_TEMP/${IOS_SCHEME}.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export"
 
@@ -309,7 +323,7 @@ jobs:
             --apiKey "$ASC_KEY_ID" \
             --apiIssuer "$ASC_ISSUER_ID" \
             --verbose
-          echo "Uploaded GlassCode v${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build_number }}) to TestFlight."
+          echo "Uploaded trine v${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build_number }}) to TestFlight."
 
       - name: Clean up temporary signing credentials
         if: always()

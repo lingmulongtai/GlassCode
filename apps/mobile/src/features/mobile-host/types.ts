@@ -5,7 +5,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 export const MOBILE_HOST_LOOPBACK_ORIGIN = "http://127.0.0.1:37799";
 export const MOBILE_HOST_LOOPBACK_WS_ORIGIN = "ws://127.0.0.1:37799";
 export const MOBILE_HOST_DEFAULT_PORT = 3774;
-export const MOBILE_HOST_SERVER_VERSION = "2.4.96-mobile-host";
+export const MOBILE_HOST_SERVER_VERSION = "3.0.0-mobile-host";
 
 export const MOBILE_HOST_PROVIDER_IDS = [
   "openai",
