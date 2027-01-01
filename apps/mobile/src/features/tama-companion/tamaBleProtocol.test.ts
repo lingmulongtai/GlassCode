@@ -128,7 +128,9 @@ describe("tamaBleProtocol", () => {
     expect(payload.providers).toEqual([
       { name: "Codex", windows: [{ label: "5h", used: 32, resetIn: 3600 }] },
     ]);
-    expect(payload.threads).toEqual([{ id: "thr-1", t: "BLE companion design", r: 1, st: "run" }]);
+    expect(payload.threads).toEqual([
+      { id: "thr-1", t: "BLE companion design", r: 1, st: "run", ag: "now" },
+    ]);
     expect(payload.prs).toEqual([
       { r: "GlassCode", n: 42, t: "Add Tama3code BLE companion", c: "passing", m: 0, rv: 1 },
     ]);
@@ -243,10 +245,11 @@ describe("tamaBleProtocol", () => {
       r: 0,
       e: "OMBP",
       p: "Tama3code",
+      ag: "20m",
     });
   });
 
-  it("includes environment, project, branch, and model metadata in detail payload", () => {
+  it("includes environment, project, branch, model, and pagination metadata in detail payload", () => {
     const out = buildTamaDetailPayload({
       threadId: "thr-1",
       title: "Test thread",
@@ -255,17 +258,35 @@ describe("tamaBleProtocol", () => {
       projectName: "Tama3code",
       branch: "main",
       model: "gemini-4-neon",
-      messages: [{ role: "assistant", text: "Ready" }],
+      limit: 6,
+      messages: [
+        { role: "user", text: "m1" },
+        { role: "assistant", text: "m2" },
+        { role: "user", text: "m3" },
+        { role: "assistant", text: "m4" },
+        { role: "user", text: "m5" },
+        { role: "assistant", text: "m6" },
+        { role: "user", text: "m7" },
+      ],
     });
-    expect(out.detail).toEqual({
-      id: "thr-1",
-      t: "Test thread",
-      st: "running",
-      e: "OMBP",
-      p: "Tama3code",
-      b: "main",
-      md: "gemini-4-neon",
-      m: [["a", "Ready"]],
+    expect(out.detail.e).toBe("OMBP");
+    expect(out.detail.p).toBe("Tama3code");
+    expect(out.detail.b).toBe("main");
+    expect(out.detail.md).toBe("gemini-4-neon");
+    expect(out.detail.more).toBe(1);
+    expect(out.detail.tot).toBe(7);
+    expect(out.detail.m?.length).toBe(6);
+  });
+
+  it("parses @@DETAIL limit and @@MODEL commands", () => {
+    expect(parseTamaDeviceCommand("@@DETAIL thr-99 24")).toEqual({
+      kind: "detail",
+      threadId: "thr-99",
+      limit: 24,
+    });
+    expect(parseTamaDeviceCommand("@@MODEL ag::gemini-4-neon")).toEqual({
+      kind: "model",
+      modelId: "ag::gemini-4-neon",
     });
   });
 

@@ -33,6 +33,13 @@ export interface TamaThreadPayload {
   readonly e?: string;
   readonly p?: string;
   readonly st?: string;
+  readonly ag?: string;
+}
+
+export interface TamaModelOptionPayload {
+  readonly id: string;
+  readonly l: string;
+  readonly r?: number;
 }
 
 export interface TamaPrPayload {
@@ -50,6 +57,9 @@ export interface TamaStatePayload {
   readonly threads: ReadonlyArray<TamaThreadPayload>;
   readonly target: string;
   readonly tname?: string;
+  readonly model?: string;
+  readonly mname?: string;
+  readonly models?: ReadonlyArray<TamaModelOptionPayload>;
   readonly prs: ReadonlyArray<TamaPrPayload>;
   readonly providers: ReadonlyArray<TamaProviderPayload>;
 }
@@ -63,6 +73,8 @@ export interface TamaDetailPayload {
     readonly p?: string;
     readonly b?: string;
     readonly md?: string;
+    readonly more?: 0 | 1;
+    readonly tot?: number;
     readonly m?: ReadonlyArray<readonly ["u" | "a", string]>;
     readonly err?: string;
   };
@@ -104,8 +116,9 @@ export type TamaDeviceCommand =
   | { readonly kind: "pong" }
   | { readonly kind: "info"; readonly info: TamaDeviceInfo }
   | { readonly kind: "ota"; readonly event: TamaOtaEvent }
-  | { readonly kind: "detail"; readonly threadId: string }
+  | { readonly kind: "detail"; readonly threadId: string; readonly limit?: number }
   | { readonly kind: "target"; readonly targetId: string }
+  | { readonly kind: "model"; readonly modelId: string }
   | { readonly kind: "vstart"; readonly sessionId: number; readonly targetThreadId: string | null }
   | { readonly kind: "vend"; readonly sessionId: number }
   | { readonly kind: "vabort"; readonly sessionId: number }
@@ -303,14 +316,29 @@ function threadActivityStamp(thread: ScopedThreadForTama["thread"]): number {
   );
 }
 
+export function formatTamaRelativeAge(timestampMs: number, nowMs: number): string {
+  if (!timestampMs || !Number.isFinite(timestampMs)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSec < 60) return "now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 14) return `${diffDay}d`;
+  const d = new Date(timestampMs);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 export function buildTamaThreadsPayload(
   scopedThreads: ReadonlyArray<ScopedThreadForTama>,
-  options?: { readonly hiddenThreadIds?: ReadonlySet<string> },
+  options?: { readonly hiddenThreadIds?: ReadonlySet<string>; readonly nowMs?: number },
 ): {
   readonly threads: TamaThreadPayload[];
   readonly threadEnvironmentMap: Map<string, EnvironmentId>;
 } {
   const hiddenThreadIds = options?.hiddenThreadIds;
+  const nowMs = options?.nowMs ?? Date.now();
   const live = scopedThreads
     .filter(({ thread }) => isTamaVisibleMainThread(thread, hiddenThreadIds))
     .sort((a, b) => {
@@ -337,6 +365,7 @@ export function buildTamaThreadsPayload(
       const st = shortThreadStatus(thread);
       const env = environmentLabel ? [...environmentLabel.trim()].slice(0, 12).join("") : "";
       const proj = projectName ? [...projectName.trim()].slice(0, 18).join("") : "";
+      const ag = formatTamaRelativeAge(threadActivityStamp(thread), nowMs);
       return {
         id: thread.id,
         t: [...(thread.title || "")].slice(0, 36).join(""),
@@ -344,6 +373,7 @@ export function buildTamaThreadsPayload(
         ...(env ? { e: env } : {}),
         ...(proj ? { p: proj } : {}),
         ...(st ? { st } : {}),
+        ...(ag ? { ag } : {}),
       };
     });
 
@@ -397,6 +427,9 @@ export function buildTamaStatePayload(params: {
   >;
   readonly targetThreadId: string;
   readonly targetDisplayName?: string;
+  readonly voiceModelSelection?: string;
+  readonly voiceModelDisplayName?: string;
+  readonly modelOptions?: ReadonlyArray<TamaModelOptionPayload>;
   readonly hiddenThreadIds?: ReadonlySet<string>;
   readonly nowMs?: number;
 }): {
@@ -406,6 +439,7 @@ export function buildTamaStatePayload(params: {
   const nowMs = params.nowMs ?? Date.now();
   const { threads, threadEnvironmentMap } = buildTamaThreadsPayload(params.scopedThreads, {
     hiddenThreadIds: params.hiddenThreadIds,
+    nowMs,
   });
   const activity = computeTamaPetMood(
     params.scopedThreads.map((entry) => entry.thread),
@@ -416,6 +450,9 @@ export function buildTamaStatePayload(params: {
   const tname = params.targetDisplayName
     ? [...params.targetDisplayName.trim()].slice(0, 32).join("")
     : "";
+  const mname = params.voiceModelDisplayName
+    ? [...params.voiceModelDisplayName.trim()].slice(0, 24).join("")
+    : "";
 
   return {
     payload: {
@@ -424,6 +461,11 @@ export function buildTamaStatePayload(params: {
       threads,
       target: params.targetThreadId || "bot",
       ...(tname ? { tname } : {}),
+      ...(params.voiceModelSelection ? { model: params.voiceModelSelection } : {}),
+      ...(mname ? { mname } : {}),
+      ...(params.modelOptions && params.modelOptions.length > 0
+        ? { models: params.modelOptions.slice(0, 12) }
+        : {}),
       prs,
       providers,
     },
@@ -449,25 +491,34 @@ export function buildTamaDetailPayload(params: {
   readonly projectName?: string;
   readonly branch?: string | null;
   readonly model?: string | null;
+  readonly limit?: number;
   readonly messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "role" | "text">>;
 }): TamaDetailPayload {
+  const maxMsgs = Math.max(6, Math.min(36, Math.floor(params.limit ?? 12)));
   const messagesOut: Array<readonly ["u" | "a", string]> = [];
-  let budget = 1400;
+  let budget = maxMsgs > 12 ? 3800 : 1800;
 
-  for (const msg of [...params.messages].reverse()) {
-    if (msg.role !== "user" && msg.role !== "assistant") continue;
-    let text = stripMarkdownForTama(msg.text || "");
-    if (!text) continue;
+  const usable = params.messages
+    .filter((msg) => msg.role === "user" || msg.role === "assistant")
+    .map((msg) => ({
+      role: msg.role as "user" | "assistant",
+      text: stripMarkdownForTama(msg.text || ""),
+    }))
+    .filter((msg) => msg.text.length > 0);
+
+  for (const msg of [...usable].reverse()) {
+    let text = msg.text;
     const chars = [...text];
-    const cap = Math.min(500, budget);
+    const cap = Math.min(maxMsgs > 12 ? 420 : 500, budget);
     if (chars.length > cap) {
       text = `${chars.slice(0, Math.max(0, cap - 1)).join("")}…`;
     }
     messagesOut.unshift([msg.role === "user" ? "u" : "a", text]);
     budget -= Math.min(chars.length, cap);
-    if (budget < 40 || messagesOut.length >= 12) break;
+    if (budget < 40 || messagesOut.length >= maxMsgs) break;
   }
 
+  const hasMore = messagesOut.length < usable.length;
   const env = params.environmentLabel
     ? [...params.environmentLabel.trim()].slice(0, 16).join("")
     : "";
@@ -484,6 +535,8 @@ export function buildTamaDetailPayload(params: {
       ...(proj ? { p: proj } : {}),
       ...(branch ? { b: branch } : {}),
       ...(model ? { md: model } : {}),
+      ...(hasMore ? { more: 1 as const } : { more: 0 as const }),
+      tot: usable.length,
       m: messagesOut,
     },
   };
@@ -526,12 +579,24 @@ export function parseTamaDeviceCommand(line: string): TamaDeviceCommand {
     if (event) return { kind: "ota", event };
   }
   if (trimmed.startsWith("@@DETAIL ")) {
-    const threadId = trimmed.slice(9).trim();
-    if (threadId) return { kind: "detail", threadId };
+    const parts = trimmed.slice(9).trim().split(/\s+/);
+    const threadId = parts[0] ?? "";
+    const parsedLimit = parts[1] ? Number.parseInt(parts[1], 10) : NaN;
+    if (threadId) {
+      return {
+        kind: "detail",
+        threadId,
+        ...(Number.isFinite(parsedLimit) && parsedLimit > 0 ? { limit: parsedLimit } : {}),
+      };
+    }
   }
   if (trimmed.startsWith("@@TARGET ")) {
     const targetId = trimmed.slice(9).trim();
     if (targetId) return { kind: "target", targetId };
+  }
+  if (trimmed.startsWith("@@MODEL ")) {
+    const modelId = trimmed.slice(8).trim();
+    if (modelId) return { kind: "model", modelId };
   }
   if (trimmed.startsWith("@@VSTART ")) {
     const parts = trimmed.slice(9).trim().split(/\s+/);
