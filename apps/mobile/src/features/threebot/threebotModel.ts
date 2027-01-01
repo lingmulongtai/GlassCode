@@ -188,6 +188,23 @@ export interface ThreebotSectionGroup {
   readonly bots: readonly EnrichedThreebotBot[];
 }
 
+export function selectPrimaryThreebotCompanion(
+  bots: ReadonlyArray<EnrichedThreebotBot>,
+  preferredSlug?: string | null,
+): EnrichedThreebotBot | null {
+  if (bots.length === 0) return null;
+  if (preferredSlug) {
+    const preferred = bots.find((entry) => entry.bot.slug === preferredSlug);
+    if (preferred) return preferred;
+  }
+  return (
+    bots.find((entry) => entry.bot.primary) ??
+    bots.find((entry) => entry.bot.pinned) ??
+    bots[0] ??
+    null
+  );
+}
+
 export function groupThreebotBots(
   bots: ReadonlyArray<EnrichedThreebotBot>,
 ): readonly ThreebotSectionGroup[] {

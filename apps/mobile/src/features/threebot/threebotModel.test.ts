@@ -8,6 +8,7 @@ import {
   enrichThreebotBots,
   groupThreebotBots,
   matchBotRoutines,
+  selectPrimaryThreebotCompanion,
   suggestThreebotGatewayUrls,
   type ThreadShellLike,
 } from "./threebotModel";
@@ -211,5 +212,30 @@ describe("enrichThreebotBots & grouping", () => {
     expect(matched).toHaveLength(1);
     expect(matched[0]?.task.title).toBe("Morning triage");
     expect(matched[0]?.bot?.bot.slug).toBe("ship");
+  });
+
+  it("picks the primary Home companion by saved preference, primary flag, pinned flag, then first bot", () => {
+    const bots = enrichThreebotBots({
+      bots: [
+        makeBot({ slug: "scout", name: "Scout" }),
+        makeBot({ slug: "reviewer", name: "Reviewer", pinned: true }),
+        makeBot({ slug: "ship", name: "Ship", primary: true }),
+      ],
+      pendingDrafts: [],
+      threadShells: [],
+      gatewayEnvironmentId: ENV_OAP16,
+      environments: [{ environmentId: ENV_OAP16 }],
+    });
+
+    expect(selectPrimaryThreebotCompanion(bots, "scout")?.bot.slug).toBe("scout");
+    expect(selectPrimaryThreebotCompanion(bots, "missing")?.bot.slug).toBe("ship");
+    expect(selectPrimaryThreebotCompanion(bots, null)?.bot.slug).toBe("ship");
+
+    const withoutPrimary = bots.filter((item) => !item.bot.primary);
+    expect(selectPrimaryThreebotCompanion(withoutPrimary, null)?.bot.slug).toBe("reviewer");
+
+    const unpinnedOnly = withoutPrimary.filter((item) => !item.bot.pinned);
+    expect(selectPrimaryThreebotCompanion(unpinnedOnly, null)?.bot.slug).toBe("scout");
+    expect(selectPrimaryThreebotCompanion([], null)).toBeNull();
   });
 });

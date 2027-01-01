@@ -10,7 +10,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 
-import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -360,6 +360,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const homeScrollGesture = useNativeGesture();
   const insets = useSafeAreaInsets();
+  const barOverlap = useBarOverlap();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
   const fabTop = use(FabTopContext);
@@ -1209,6 +1210,19 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
+  const companionHeaderOffset = Platform.OS === "android" ? glassHeaderTopInset : barOverlap;
+  const companionTopOffset = companionHeaderOffset + 20;
+  const companionRightOffset =
+    (contentSideInsets?.right ?? 0) + androidListGutter + (sidebarSurface ? 12 : 16);
+  const floatingCompanionOverlay = (
+    <HomeThreebotDock
+      visible={props.visible && !hasSearchQuery && !props.searchActive && !selectionMode}
+      topOffset={companionTopOffset}
+      rightOffset={companionRightOffset}
+      size={sidebarSurface ? 48 : 56}
+    />
+  );
+
   const recentSearchesOverlay = (
     <RecentSearchList
       active={Boolean(props.searchActive) && !hasSearchQuery}
@@ -1274,6 +1288,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 </View>
               </View>
             </ScrollView>
+            {floatingCompanionOverlay}
             {recentSearchesOverlay}
           </View>
         </ScreenContent>
@@ -1323,9 +1338,6 @@ export function HomeScreen(props: HomeScreenProps) {
               : undefined
           }
         />
-      ) : null}
-      {!hasSearchQuery && !selectionMode ? (
-        <HomeThreebotDock visible={props.visible !== false} gutter={sidebarSurface ? 12 : 16} />
       ) : null}
     </>
   );
@@ -1397,6 +1409,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 {listEmpty}
               </View>
             </ScrollView>
+            {floatingCompanionOverlay}
             {recentSearchesOverlay}
           </View>
         </ScreenContent>
@@ -1495,6 +1508,7 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {floatingCompanionOverlay}
           {recentSearchesOverlay}
         </View>
       </ScreenContent>

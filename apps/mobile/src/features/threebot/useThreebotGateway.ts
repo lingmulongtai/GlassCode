@@ -145,6 +145,7 @@ export function useThreebotGateway(
       autoRefreshSeconds: raw.autoRefreshSeconds ?? 60,
       showHiddenBots: raw.showHiddenBots ?? false,
       defaultSection: raw.defaultSection ?? "bots",
+      primaryBotSlug: raw.primaryBotSlug ?? null,
     };
   }, [preferencesResult]);
 
@@ -314,6 +315,7 @@ export function useThreebotGateway(
             : {}),
           ...(next.showHiddenBots !== undefined ? { showHiddenBots: next.showHiddenBots } : {}),
           ...(next.defaultSection !== undefined ? { defaultSection: next.defaultSection } : {}),
+          ...(next.primaryBotSlug ? { primaryBotSlug: next.primaryBotSlug } : {}),
         },
       });
     },
@@ -357,6 +359,7 @@ export function useThreebotGateway(
         autoRefreshSeconds: savedConfig?.autoRefreshSeconds ?? 60,
         showHiddenBots: savedConfig?.showHiddenBots ?? false,
         defaultSection: savedConfig?.defaultSection ?? "bots",
+        primaryBotSlug: savedConfig?.primaryBotSlug ?? null,
       };
       await persistConfig(nextConfig);
       await refresh({ config: nextConfig, cookie: nextCookie });
@@ -372,6 +375,7 @@ export function useThreebotGateway(
       readonly defaultSection?: ThreebotDefaultSection;
       readonly environmentId?: EnvironmentId | null;
       readonly label?: string | null;
+      readonly primaryBotSlug?: string | null;
     }) => {
       if (!savedConfig) return;
       await persistConfig({

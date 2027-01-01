@@ -12,6 +12,7 @@ export interface ThreebotGatewayConfig {
   readonly autoRefreshSeconds?: ThreebotAutoRefreshSeconds;
   readonly showHiddenBots?: boolean;
   readonly defaultSection?: ThreebotDefaultSection;
+  readonly primaryBotSlug?: string | null;
 }
 
 export interface ThreebotSessionStatus {

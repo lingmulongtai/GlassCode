@@ -19,13 +19,13 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { androidWallpaperTextShadow } from "../../components/ui/PickerGlassCard";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
 import { ThreebotCreateBotSheet, ThreebotGatewayConnectSheet } from "./ThreebotGatewaySheet";
+import { selectPrimaryThreebotCompanion } from "./threebotModel";
 import type {
   EnrichedThreebotBot,
   ThreebotDraftContent,
@@ -261,17 +261,238 @@ function DraftReviewModalInner(props: {
   );
 }
 
+function CompanionQuickSheet(props: {
+  readonly visible: boolean;
+  readonly baseUrl: string;
+  readonly cookieHeader: string | null;
+  readonly gatewayLabel: string | null;
+  readonly companion: EnrichedThreebotBot | null;
+  readonly bots: ReadonlyArray<EnrichedThreebotBot>;
+  readonly onClose: () => void;
+  readonly onOpenChat: (item: EnrichedThreebotBot) => void;
+  readonly onSelectPrimary: (slug: string) => void;
+  readonly onInspectBot: (item: EnrichedThreebotBot) => void;
+  readonly onCreateBot: () => void;
+  readonly onOpenGateway: () => void;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+
+  if (!props.visible || !props.companion) return null;
+
+  const active = props.companion;
+  const activeName = active.bot.name || active.bot.slug || "Bot";
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={props.onClose}
+    >
+      <View
+        className="flex-1 justify-end"
+        style={{ backgroundColor: isDark ? "rgba(2, 6, 16, 0.68)" : "rgba(15, 23, 42, 0.42)" }}
+      >
+        <Pressable
+          className="flex-1"
+          onPress={props.onClose}
+          accessibilityLabel={gt`Close sheet`}
+        />
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={28}
+          blurRadius={20}
+          refraction={0.14}
+          shadeColor={isDark ? "rgba(12, 16, 28, 0.94)" : "rgba(248, 250, 252, 0.96)"}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)"}
+          className="mx-3 mb-3 p-5"
+          style={{ paddingBottom: Math.max(insets.bottom, 18), gap: 14 }}
+        >
+          <View className="flex-row items-center gap-3">
+            <TamaBotOrb
+              baseUrl={props.baseUrl}
+              cookieHeader={props.cookieHeader}
+              bot={active.bot}
+              activity={active.activity}
+              size={44}
+            />
+            <View className="min-w-0 flex-1">
+              <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
+                {activeName}
+              </Text>
+              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                {active.bot.label || props.gatewayLabel || gt`Threebot companion`}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Close`}
+              onPress={props.onClose}
+              hitSlop={10}
+              className="h-9 w-9 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
+              }}
+            >
+              <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground" />
+            </Pressable>
+          </View>
+
+          <View className="flex-row flex-wrap items-center gap-2">
+            {active.canOpenChat ? (
+              <Button
+                tone="primary"
+                size="compact"
+                icon="text.bubble"
+                label={gt`Open chat`}
+                onPress={() => {
+                  props.onClose();
+                  props.onOpenChat(active);
+                }}
+              />
+            ) : null}
+            <Button
+              tone="secondary"
+              size="compact"
+              icon="slider.horizontal.3"
+              label={gt`Edit bot`}
+              onPress={() => {
+                props.onClose();
+                props.onInspectBot(active);
+              }}
+            />
+          </View>
+
+          {props.bots.length > 1 ? (
+            <View style={{ gap: 8 }}>
+              <Text className="text-xs font-t3-medium text-foreground-muted">
+                {gt`Switch companion`}
+              </Text>
+              <ScrollView
+                style={{ maxHeight: 220 }}
+                contentContainerStyle={{ gap: 6 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {props.bots.map((item, index) => {
+                  const isSelected = item.bot.slug === active.bot.slug;
+                  const itemKey = item.bot.slug || item.bot.name || `bot-${index}`;
+                  const itemName = item.bot.name || item.bot.slug || "Bot";
+                  return (
+                    <Pressable
+                      key={itemKey}
+                      accessibilityRole="button"
+                      accessibilityLabel={itemName}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onSelectPrimary(item.bot.slug);
+                        props.onClose();
+                      }}
+                      className="flex-row items-center gap-3 rounded-2xl px-3 py-2.5 active:opacity-80"
+                      style={{
+                        backgroundColor: isSelected
+                          ? isDark
+                            ? "rgba(255, 255, 255, 0.11)"
+                            : "rgba(15, 23, 42, 0.08)"
+                          : isDark
+                            ? "rgba(255, 255, 255, 0.04)"
+                            : "rgba(15, 23, 42, 0.03)",
+                      }}
+                    >
+                      <TamaBotOrb
+                        baseUrl={props.baseUrl}
+                        cookieHeader={props.cookieHeader}
+                        bot={item.bot}
+                        activity={item.activity}
+                        size={32}
+                      />
+                      <View className="min-w-0 flex-1">
+                        <Text className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
+                          {itemName}
+                        </Text>
+                        {item.bot.label ? (
+                          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                            {item.bot.label}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {isSelected ? (
+                        <SymbolView
+                          name="checkmark"
+                          size={15}
+                          tintColorClassName="accent-foreground"
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          <View
+            className="flex-row items-center justify-between pt-1"
+            style={{
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
+            }}
+          >
+            <Button
+              tone="text"
+              size="compact"
+              icon="plus"
+              label={gt`New Bot`}
+              onPress={() => {
+                props.onClose();
+                props.onCreateBot();
+              }}
+            />
+            <Button
+              tone="text"
+              size="compact"
+              icon="bolt.circle"
+              label={gt`Gateway`}
+              onPress={() => {
+                props.onClose();
+                props.onOpenGateway();
+              }}
+            />
+          </View>
+        </GlassSurface>
+      </View>
+    </Modal>
+  );
+}
+
+const FLOATING_ORB_SHADOW = StyleSheet.create({
+  shell: {
+    borderRadius: 999,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.42,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+});
+
 /**
- * Quiet, Tama3code-linked Bot portal dock directly below the Threads header (search & filter).
- * Stays completely invisible when no Threebot gateway is configured or detected so the thread list
- * preserves its clean breathing room.
+ * Floating personal Threebot companion orb pinned below the Chats header's Search & Filter
+ * buttons. Stays exclusive to the Chats list, follows scroll, and stays invisible when no
+ * Threebot gateway is configured or detected.
  */
-export function HomeThreebotDock(props: { readonly visible: boolean; readonly gutter?: number }) {
+export function HomeThreebotDock(props: {
+  readonly visible: boolean;
+  readonly topOffset: number;
+  readonly rightOffset?: number;
+  readonly size?: number;
+}) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
   const { connectedEnvironments } = useRemoteConnections();
-  const { themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
 
   const gateway = useThreebotGateway({ enabled: props.visible, autoProbe: true });
 
@@ -279,6 +500,7 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
   const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [gatewaySheetOpen, setGatewaySheetOpen] = useState(false);
   const [createBotOpen, setCreateBotOpen] = useState(false);
+  const [companionSheetOpen, setCompanionSheetOpen] = useState(false);
   const [managedBot, setManagedBot] = useState<EnrichedThreebotBot | null>(null);
   const [reviewItem, setReviewItem] = useState<ThreebotNeedsYouItem | null>(null);
   const [quickConnecting, setQuickConnecting] = useState(false);
@@ -292,6 +514,14 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
   );
 
   const detectedHost = gateway.probedSuggestions.find((item) => item.probe?.reachable) ?? null;
+  const primaryCompanion = selectPrimaryThreebotCompanion(
+    gateway.bots,
+    gateway.config?.primaryBotSlug,
+  );
+  const otherBotNeedsAttention =
+    primaryCompanion !== null &&
+    primaryCompanion.activity !== "needs_you" &&
+    gateway.needsYouItems.length > 0;
 
   const openBotChat = (environmentId: EnvironmentId, threadId: ThreadId) => {
     selectDetail({
@@ -360,17 +590,18 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
     return null;
   }
 
-  const gutter = props.gutter ?? 16;
+  const orbSize = props.size ?? 56;
+  const rightOffset = props.rightOffset ?? 16;
 
   return (
-    <View style={{ paddingTop: 6, paddingBottom: 10 }}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: gutter,
-          gap: 14,
-          alignItems: "flex-start",
+    <>
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: "absolute",
+          top: props.topOffset,
+          right: rightOffset,
+          zIndex: 8,
         }}
       >
         {showAutoConnectOrb && detectedHost ? (
@@ -378,91 +609,83 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
             accessibilityRole="button"
             accessibilityLabel={gt`Connect Threebot on ${{ host: detectedHost.label }}`}
             onPress={handleOneTapPair}
-            onLongPress={() => setGatewaySheetOpen(true)}
-            className="items-center gap-1.5 active:opacity-80"
-            style={{ width: 64 }}
+            onLongPress={() => {
+              void Haptics.selectionAsync();
+              setGatewaySheetOpen(true);
+            }}
+            hitSlop={6}
+            style={FLOATING_ORB_SHADOW.shell}
+            className="active:opacity-80"
           >
             <View className="relative">
-              <TamaBotOrb expressionOverride="happy" size={52} />
+              <TamaBotOrb expressionOverride="happy" size={orbSize} />
               {quickConnecting ? (
                 <View className="absolute inset-0 items-center justify-center rounded-full bg-black/50">
                   <AppActivityIndicator size="small" color="#FFFFFF" />
                 </View>
               ) : null}
             </View>
-            <Text
-              numberOfLines={1}
-              className="text-[11px] font-t3-medium text-foreground"
-              style={androidWallpaperTextShadow(isDark)}
-            >
-              {gt`Connect`}
-            </Text>
           </Pressable>
-        ) : null}
-
-        {showReconnectOrb ? (
+        ) : showReconnectOrb ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Reconnect Threebot gateway`}
-            onPress={() => setGatewaySheetOpen(true)}
-            className="items-center gap-1.5 active:opacity-80"
-            style={{ width: 64 }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setGatewaySheetOpen(true);
+            }}
+            onLongPress={() => {
+              void Haptics.selectionAsync();
+              setGatewaySheetOpen(true);
+            }}
+            hitSlop={6}
+            style={FLOATING_ORB_SHADOW.shell}
+            className="active:opacity-80"
           >
-            <TamaBotOrb activity="needs_you" size={52} />
-            <Text
-              numberOfLines={1}
-              className="text-[11px] font-t3-medium"
-              style={{
-                color: isDark ? "#FCD34D" : "#B45309",
-                ...androidWallpaperTextShadow(isDark),
-              }}
-            >
-              {gateway.phase === "auth_required" ? gt`Sign in` : gt`Retry`}
-            </Text>
+            <TamaBotOrb activity="needs_you" size={orbSize} />
           </Pressable>
-        ) : null}
-
-        {isConnected
-          ? gateway.bots.map((item, index) => {
-              const needsYou = item.activity === "needs_you";
-              const botKey = item.bot.slug || item.bot.name || `bot-${index}`;
-              return (
-                <Pressable
-                  key={botKey}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.bot.name}
-                  onPress={() => handleBotPress(item)}
-                  onLongPress={() => {
-                    void Haptics.selectionAsync();
-                    setManagedBot(item);
+        ) : isConnected && primaryCompanion ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={primaryCompanion.bot.name || primaryCompanion.bot.slug || gt`Bot`}
+            accessibilityHint={gt`Tap to open chat, long press to switch or manage companion`}
+            onPress={() => handleBotPress(primaryCompanion)}
+            onLongPress={() => {
+              void Haptics.selectionAsync();
+              setCompanionSheetOpen(true);
+            }}
+            hitSlop={6}
+            style={FLOATING_ORB_SHADOW.shell}
+            className="active:opacity-80"
+          >
+            <View className="relative">
+              <TamaBotOrb
+                baseUrl={gateway.config?.baseUrl}
+                cookieHeader={gateway.cookieHeader}
+                bot={primaryCompanion.bot}
+                activity={primaryCompanion.activity}
+                winking={winkingSlug === primaryCompanion.bot.slug}
+                size={orbSize}
+              />
+              {otherBotNeedsAttention ? (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    top: 2,
+                    right: 2,
+                    width: 11,
+                    height: 11,
+                    borderRadius: 999,
+                    backgroundColor: "#F59E0B",
+                    borderWidth: 2,
+                    borderColor: "#05070D",
                   }}
-                  className="items-center gap-1.5 active:opacity-80"
-                  style={{ width: 60 }}
-                >
-                  <TamaBotOrb
-                    baseUrl={gateway.config?.baseUrl}
-                    cookieHeader={gateway.cookieHeader}
-                    bot={item.bot}
-                    activity={item.activity}
-                    winking={winkingSlug === item.bot.slug}
-                    size={52}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    className="text-[11px] font-t3-medium text-foreground"
-                    style={{
-                      ...(needsYou ? { color: isDark ? "#FCD34D" : "#B45309" } : {}),
-                      ...androidWallpaperTextShadow(isDark),
-                    }}
-                  >
-                    {item.bot.name}
-                  </Text>
-                </Pressable>
-              );
-            })
-          : null}
-
-        {isConnected ? (
+                />
+              ) : null}
+            </View>
+          </Pressable>
+        ) : isConnected ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`New Bot`}
@@ -474,30 +697,14 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
               void Haptics.selectionAsync();
               setGatewaySheetOpen(true);
             }}
-            className="items-center gap-1.5 active:opacity-75"
-            style={{ width: 56 }}
+            hitSlop={6}
+            style={FLOATING_ORB_SHADOW.shell}
+            className="active:opacity-80"
           >
-            <View
-              className="h-[52px] w-[52px] items-center justify-center rounded-full"
-              style={{
-                borderWidth: 1,
-                borderStyle: "dashed",
-                borderColor: isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(15, 23, 42, 0.2)",
-                backgroundColor: isDark ? "rgba(5, 7, 13, 0.32)" : "rgba(255, 255, 255, 0.35)",
-              }}
-            >
-              <SymbolView name="plus" size={18} tintColorClassName="accent-foreground-muted" />
-            </View>
-            <Text
-              numberOfLines={1}
-              className="text-[11px] font-t3-medium text-foreground-muted"
-              style={androidWallpaperTextShadow(isDark)}
-            >
-              {gateway.bots.length === 0 ? gt`New Bot` : gt`Add`}
-            </Text>
+            <TamaBotOrb expressionOverride="happy" size={orbSize} />
           </Pressable>
         ) : null}
-      </ScrollView>
+      </View>
 
       <ThreebotGatewayConnectSheet
         visible={gatewaySheetOpen}
@@ -517,6 +724,22 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
 
       {gateway.config ? (
         <>
+          <CompanionQuickSheet
+            visible={companionSheetOpen}
+            baseUrl={gateway.config.baseUrl}
+            cookieHeader={gateway.cookieHeader}
+            gatewayLabel={gateway.config.label ?? null}
+            companion={primaryCompanion}
+            bots={gateway.bots}
+            onClose={() => setCompanionSheetOpen(false)}
+            onOpenChat={handleBotPress}
+            onSelectPrimary={(slug) => {
+              void gateway.updateLocalOptions({ primaryBotSlug: slug });
+            }}
+            onInspectBot={(item) => setManagedBot(item)}
+            onCreateBot={() => setCreateBotOpen(true)}
+            onOpenGateway={() => setGatewaySheetOpen(true)}
+          />
           <ThreebotBotDetailSheet
             bot={managedBot}
             baseUrl={gateway.config.baseUrl}
@@ -546,6 +769,6 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
           />
         </>
       ) : null}
-    </View>
+    </>
   );
 }
