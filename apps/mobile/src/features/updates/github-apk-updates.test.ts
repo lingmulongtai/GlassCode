@@ -80,11 +80,11 @@ describe("github-apk-updates", () => {
     ).toBe(false);
   });
 
-  it("falls back to lingmulongtai/trine releases API when the legacy repo URL fails", async () => {
+  it("queries lingmulongtai/trine first and falls back to the legacy repo URL if needed", async () => {
     const requestedUrls: string[] = [];
     const result = await checkForGitHubApkUpdate("3.0.1", (async (url: string) => {
       requestedUrls.push(url);
-      if (url.includes("/GlassCode/")) {
+      if (url.includes("/trine/")) {
         return { ok: false, status: 404 };
       }
       return {
@@ -108,8 +108,8 @@ describe("github-apk-updates", () => {
     }) as unknown as typeof fetch);
 
     expect(requestedUrls).toEqual([
-      "https://api.github.com/repos/lingmulongtai/GlassCode/releases/latest",
       "https://api.github.com/repos/lingmulongtai/trine/releases/latest",
+      "https://api.github.com/repos/lingmulongtai/GlassCode/releases/latest",
     ]);
     expect(result.kind).toBe("available");
     if (result.kind === "available") {
@@ -263,19 +263,17 @@ describe("github-apk-updates", () => {
 
   it("fetches release notes for a specific version tag and handles offline failures", async () => {
     expect(glassCodeReleaseByTagApiUrl("2.4.41")).toBe(
-      "https://api.github.com/repos/lingmulongtai/GlassCode/releases/tags/v2.4.41",
+      "https://api.github.com/repos/lingmulongtai/trine/releases/tags/v2.4.41",
     );
     expect(glassCodeReleaseByTagApiUrl("2.4.0-dev")).toBeNull();
 
     const loaded = await fetchGitHubReleaseNotesForVersion("2.4.41", (async (url: string) => {
-      expect(url).toBe(
-        "https://api.github.com/repos/lingmulongtai/GlassCode/releases/tags/v2.4.41",
-      );
+      expect(url).toBe("https://api.github.com/repos/lingmulongtai/trine/releases/tags/v2.4.41");
       return {
         ok: true,
         json: async () => ({
           tag_name: "v2.4.41",
-          html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.41",
+          html_url: "https://github.com/lingmulongtai/trine/releases/tag/v2.4.41",
           draft: false,
           body: "### What's New in v2.4.41\n- **Dark mode**: Forced everywhere.",
         }),
@@ -287,7 +285,7 @@ describe("github-apk-updates", () => {
       notes: {
         version: "2.4.41",
         tagName: "v2.4.41",
-        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.41",
+        releasePageUrl: "https://github.com/lingmulongtai/trine/releases/tag/v2.4.41",
         changelog: "- **Dark mode**: Forced everywhere.",
       },
     });

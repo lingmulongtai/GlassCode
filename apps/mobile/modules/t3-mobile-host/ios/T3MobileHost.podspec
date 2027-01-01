@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary = 'Mobile environment host and device automation bridge for trine.'
   s.description = 'Provides LAN/Tailscale IP discovery, device state, and URL launching on iOS, pairing with the Android AccessibilityService and embedded HTTP/WebSocket host.'
   s.author = 'trine'
-  s.homepage = 'https://github.com/lingmulongtai/GlassCode'
+  s.homepage = 'https://github.com/lingmulongtai/trine'
   s.platform = :ios, '18.0'
   s.source = { :path => '.' }
   s.static_framework = true

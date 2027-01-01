@@ -6,13 +6,13 @@
     An unofficial mobile fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> (formerly GlassCode) with a native AGSL Liquid Glass UI, a floating Threebot companion, a built-in GitHub dashboard, a live PC system monitor, tablet split view, and signed Android &amp; iOS builds.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases/latest"><img src="https://img.shields.io/github/v/release/lingmulongtai/GlassCode?style=for-the-badge&amp;label=APK&amp;color=6E9BFF" alt="Latest APK release" /></a>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases"><img src="https://img.shields.io/github/downloads/lingmulongtai/GlassCode/total?style=for-the-badge&amp;color=2F6BFF" alt="Total downloads" /></a>
+    <a href="https://github.com/lingmulongtai/trine/releases/latest"><img src="https://img.shields.io/github/v/release/lingmulongtai/trine?style=for-the-badge&amp;label=APK&amp;color=6E9BFF" alt="Latest APK release" /></a>
+    <a href="https://github.com/lingmulongtai/trine/releases"><img src="https://img.shields.io/github/downloads/lingmulongtai/trine/total?style=for-the-badge&amp;color=2F6BFF" alt="Total downloads" /></a>
     <img src="https://img.shields.io/badge/Android-8.0%2B%20%C2%B7%20AGSL%2013%2B-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 8.0+, AGSL refraction on Android 13+" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v3.1.0)</a>
+    <a href="https://github.com/lingmulongtai/trine/releases">Download Latest APK (v3.1.0)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -313,7 +313,7 @@ trine refines landscape tablet layouts so the fullscreen wallpaper flows seamles
 
 Signed release APKs (`trine-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`trine-v3.0.0.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`trine-v3.1.0.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/trine/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

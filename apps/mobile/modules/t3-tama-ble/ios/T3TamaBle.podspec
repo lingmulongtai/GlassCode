@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary = 'BLE GATT companion bridge for Tama3code ESP32-S3 devices.'
   s.description = 'Provides BLE GATT discovery and messaging for Tama3code companion devices.'
   s.author = 'trine'
-  s.homepage = 'https://github.com/lingmulongtai/GlassCode'
+  s.homepage = 'https://github.com/lingmulongtai/trine'
   s.platform = :ios, '18.0'
   s.source = { :path => '.' }
   s.static_framework = true

@@ -1175,7 +1175,7 @@ async function resolveLinkPreviewUncached(
       classified.canonicalUrl,
       {
         "User-Agent":
-          "Mozilla/5.0 (compatible; trineLinkPreview/3.0; +https://github.com/lingmulongtai/GlassCode)",
+          "Mozilla/5.0 (compatible; trineLinkPreview/3.1; +https://github.com/lingmulongtai/trine)",
         Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
       },
       controller.signal,
