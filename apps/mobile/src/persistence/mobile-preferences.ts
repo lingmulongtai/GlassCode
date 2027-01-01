@@ -1224,15 +1224,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         : undefined;
     const rawDock =
       typeof rawGateway.companionDock === "object" && rawGateway.companionDock !== null
-        ? (rawGateway.companionDock as Record<string, unknown>)
+        ? (rawGateway.companionDock as unknown as Record<string, unknown>)
         : null;
-    const companionDock =
-      rawDock &&
-      (rawDock.side === "left" || rawDock.side === "right") &&
-      typeof rawDock.yRatio === "number" &&
-      Number.isFinite(rawDock.yRatio)
+    const dockSide: "left" | "right" | null =
+      rawDock?.side === "left" ? "left" : rawDock?.side === "right" ? "right" : null;
+    const companionDock: StoredThreebotCompanionDock | undefined =
+      dockSide !== null && typeof rawDock?.yRatio === "number" && Number.isFinite(rawDock.yRatio)
         ? {
-            side: rawDock.side,
+            side: dockSide,
             yRatio: Math.round(Math.max(0, Math.min(1, rawDock.yRatio)) * 10_000) / 10_000,
           }
         : undefined;

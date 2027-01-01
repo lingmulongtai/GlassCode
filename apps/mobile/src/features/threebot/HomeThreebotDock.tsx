@@ -2,13 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import {
-  Platform,
-  StyleSheet,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Platform, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -227,7 +221,7 @@ function DraftReviewModalInner(props: {
         />
         <View className="min-w-0 flex-1">
           <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={1}>
-            {props.item.bot?.bot.name ?? "Bot"}
+            {props.item.bot?.bot.name ?? gt`Bot`}
           </Text>
           {props.item.recipient ? (
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
