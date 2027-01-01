@@ -500,9 +500,9 @@ class T3TamaBleModule : Module() {
       }
     }
 
-    val filters = listOf(
-      ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build(),
-    )
+    // Match in onScanResult by service UUID OR advertised name prefix so devices advertising
+    // their 128-bit service UUID in Scan Response are always discovered across Android chipsets.
+    val filters = emptyList<ScanFilter>()
     val settings = ScanSettings.Builder()
       .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
       .build()
