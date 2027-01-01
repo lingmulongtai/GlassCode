@@ -5,11 +5,15 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import {
   buildNeedsYouItems,
+  clampThreebotCompanionSize,
   enrichThreebotBots,
   groupThreebotBots,
   matchBotRoutines,
   selectPrimaryThreebotCompanion,
   suggestThreebotGatewayUrls,
+  THREEBOT_COMPANION_DEFAULT_SIZE,
+  THREEBOT_COMPANION_MAX_SIZE,
+  THREEBOT_COMPANION_MIN_SIZE,
   type ThreadShellLike,
 } from "./threebotModel";
 import type { ThreebotBot, ThreebotPendingDraft, ThreebotReviewedAction } from "./threebotTypes";
@@ -237,5 +241,13 @@ describe("enrichThreebotBots & grouping", () => {
     const unpinnedOnly = withoutPrimary.filter((item) => !item.bot.pinned);
     expect(selectPrimaryThreebotCompanion(unpinnedOnly, null)?.bot.slug).toBe("scout");
     expect(selectPrimaryThreebotCompanion([], null)).toBeNull();
+  });
+
+  it("clamps floating companion sizes cleanly within pinch bounds", () => {
+    expect(clampThreebotCompanionSize(null)).toBe(THREEBOT_COMPANION_DEFAULT_SIZE);
+    expect(clampThreebotCompanionSize(undefined, 54)).toBe(54);
+    expect(clampThreebotCompanionSize(20)).toBe(THREEBOT_COMPANION_MIN_SIZE);
+    expect(clampThreebotCompanionSize(150)).toBe(THREEBOT_COMPANION_MAX_SIZE);
+    expect(clampThreebotCompanionSize(71.6)).toBe(72);
   });
 });

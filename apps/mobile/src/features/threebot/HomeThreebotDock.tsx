@@ -1,7 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -12,6 +12,14 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -25,7 +33,13 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
 import { ThreebotCreateBotSheet, ThreebotGatewayConnectSheet } from "./ThreebotGatewaySheet";
-import { selectPrimaryThreebotCompanion } from "./threebotModel";
+import {
+  clampThreebotCompanionSize,
+  selectPrimaryThreebotCompanion,
+  THREEBOT_COMPANION_DEFAULT_SIZE,
+  THREEBOT_COMPANION_MAX_SIZE,
+  THREEBOT_COMPANION_MIN_SIZE,
+} from "./threebotModel";
 import type {
   EnrichedThreebotBot,
   ThreebotDraftContent,
@@ -268,6 +282,9 @@ function CompanionQuickSheet(props: {
   readonly gatewayLabel: string | null;
   readonly companion: EnrichedThreebotBot | null;
   readonly bots: ReadonlyArray<EnrichedThreebotBot>;
+  readonly orbSize: number;
+  readonly defaultOrbSize: number;
+  readonly onChangeSize: (nextSize: number | null) => void;
   readonly onClose: () => void;
   readonly onOpenChat: (item: EnrichedThreebotBot) => void;
   readonly onSelectPrimary: (slug: string) => void;
@@ -435,6 +452,74 @@ function CompanionQuickSheet(props: {
           ) : null}
 
           <View
+            className="flex-row items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
+            style={{
+              backgroundColor: isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)",
+            }}
+          >
+            <View className="min-w-0 flex-1">
+              <Text className="text-xs font-t3-medium text-foreground">
+                {gt`Icon size · ${{ size: `${props.orbSize}pt` }}`}
+              </Text>
+              <Text className="text-[11px] text-foreground-muted">
+                {gt`Pinch the floating icon to resize`}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              {props.orbSize !== props.defaultOrbSize ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Reset icon size`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    props.onChangeSize(null);
+                  }}
+                  className="rounded-full px-2.5 py-1 active:opacity-75"
+                  style={{
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.09)"
+                      : "rgba(15, 23, 42, 0.07)",
+                  }}
+                >
+                  <Text className="text-[11px] font-t3-medium text-foreground">{gt`Reset`}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Smaller icon`}
+                disabled={props.orbSize <= THREEBOT_COMPANION_MIN_SIZE}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onChangeSize(clampThreebotCompanionSize(props.orbSize - 6));
+                }}
+                className="h-8 w-8 items-center justify-center rounded-full active:opacity-75"
+                style={{
+                  opacity: props.orbSize <= THREEBOT_COMPANION_MIN_SIZE ? 0.35 : 1,
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.07)",
+                }}
+              >
+                <SymbolView name="minus" size={14} tintColorClassName="accent-foreground" />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Larger icon`}
+                disabled={props.orbSize >= THREEBOT_COMPANION_MAX_SIZE}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onChangeSize(clampThreebotCompanionSize(props.orbSize + 6));
+                }}
+                className="h-8 w-8 items-center justify-center rounded-full active:opacity-75"
+                style={{
+                  opacity: props.orbSize >= THREEBOT_COMPANION_MAX_SIZE ? 0.35 : 1,
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.07)",
+                }}
+              >
+                <SymbolView name="plus" size={14} tintColorClassName="accent-foreground" />
+              </Pressable>
+            </View>
+          </View>
+
+          <View
             className="flex-row items-center justify-between pt-1"
             style={{
               borderTopWidth: StyleSheet.hairlineWidth,
@@ -479,16 +564,22 @@ const FLOATING_ORB_SHADOW = StyleSheet.create({
   },
 });
 
+const PINCH_TAP_GUARD_MS = 260;
+
+function createPinchGesture() {
+  return Gesture.Pinch();
+}
+
 /**
  * Floating personal Threebot companion orb pinned below the Chats header's Search & Filter
- * buttons. Stays exclusive to the Chats list, follows scroll, and stays invisible when no
- * Threebot gateway is configured or detected.
+ * buttons. Stays exclusive to the Chats list, follows scroll, supports pinch-to-resize, and
+ * stays invisible when no Threebot gateway is configured or detected.
  */
 export function HomeThreebotDock(props: {
   readonly visible: boolean;
   readonly topOffset: number;
   readonly rightOffset?: number;
-  readonly size?: number;
+  readonly defaultSize?: number;
 }) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
@@ -496,14 +587,33 @@ export function HomeThreebotDock(props: {
 
   const gateway = useThreebotGateway({ enabled: props.visible, autoProbe: true });
 
+  const defaultOrbSize = props.defaultSize ?? THREEBOT_COMPANION_DEFAULT_SIZE;
+  const [localOrbSize, setLocalOrbSize] = useState<number | null>(null);
+  const orbSize = clampThreebotCompanionSize(
+    localOrbSize ?? gateway.config?.companionSize,
+    defaultOrbSize,
+  );
+
   const [winkingSlug, setWinkingSlug] = useState<string | null>(null);
   const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPinchEndMsRef = useRef(0);
   const [gatewaySheetOpen, setGatewaySheetOpen] = useState(false);
   const [createBotOpen, setCreateBotOpen] = useState(false);
   const [companionSheetOpen, setCompanionSheetOpen] = useState(false);
   const [managedBot, setManagedBot] = useState<EnrichedThreebotBot | null>(null);
   const [reviewItem, setReviewItem] = useState<ThreebotNeedsYouItem | null>(null);
   const [quickConnecting, setQuickConnecting] = useState(false);
+
+  const committedSizeSv = useSharedValue(orbSize);
+  const pinchStartSizeSv = useSharedValue(orbSize);
+  const liveScaleSv = useSharedValue(1);
+  const anchorOffsetXSv = useSharedValue(0);
+  const anchorOffsetYSv = useSharedValue(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors committed orb diameter into Reanimated shared values for pinch gestures
+  useLayoutEffect(() => {
+    committedSizeSv.set(orbSize);
+  }, [committedSizeSv, orbSize]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief tap wink timeout on unmount
   useEffect(
@@ -512,6 +622,82 @@ export function HomeThreebotDock(props: {
     },
     [],
   );
+
+  const markPinchEnded = useEffectEvent(() => {
+    lastPinchEndMsRef.current = Date.now();
+  });
+
+  const applyOrbSize = useEffectEvent((nextSize: number | null) => {
+    const resolved =
+      nextSize === null ? null : clampThreebotCompanionSize(nextSize, defaultOrbSize);
+    setLocalOrbSize(resolved);
+    if (gateway.config) {
+      void gateway.updateLocalOptions({ companionSize: resolved });
+    }
+  });
+
+  const commitPinchSize = useEffectEvent((nextSize: number) => {
+    lastPinchEndMsRef.current = Date.now();
+    void Haptics.selectionAsync();
+    applyOrbSize(nextSize);
+  });
+
+  const isPinchTapGuarded = () => Date.now() - lastPinchEndMsRef.current < PINCH_TAP_GUARD_MS;
+
+  const pinchGesture = createPinchGesture()
+    .hitSlop(24)
+    .onStart(() => {
+      cancelAnimation(liveScaleSv);
+      cancelAnimation(anchorOffsetXSv);
+      cancelAnimation(anchorOffsetYSv);
+      pinchStartSizeSv.set(committedSizeSv.value);
+    })
+    .onUpdate((event) => {
+      const raw = pinchStartSizeSv.value * event.scale;
+      const visualSize =
+        raw < THREEBOT_COMPANION_MIN_SIZE
+          ? Math.max(36, THREEBOT_COMPANION_MIN_SIZE - (THREEBOT_COMPANION_MIN_SIZE - raw) * 0.22)
+          : raw > THREEBOT_COMPANION_MAX_SIZE
+            ? Math.min(
+                108,
+                THREEBOT_COMPANION_MAX_SIZE + (raw - THREEBOT_COMPANION_MAX_SIZE) * 0.22,
+              )
+            : raw;
+      const base = Math.max(1, committedSizeSv.value);
+      liveScaleSv.set(visualSize / base);
+      const delta = (visualSize - base) / 2;
+      anchorOffsetXSv.set(-delta);
+      anchorOffsetYSv.set(delta);
+    })
+    .onEnd((event, success) => {
+      const nextSize = Math.round(
+        Math.min(
+          THREEBOT_COMPANION_MAX_SIZE,
+          Math.max(THREEBOT_COMPANION_MIN_SIZE, pinchStartSizeSv.value * event.scale),
+        ),
+      );
+      if (success && nextSize !== Math.round(committedSizeSv.value)) {
+        committedSizeSv.set(nextSize);
+        liveScaleSv.set(1);
+        anchorOffsetXSv.set(0);
+        anchorOffsetYSv.set(0);
+        runOnJS(commitPinchSize)(nextSize);
+        return;
+      }
+      const spring = { damping: 18, stiffness: 260 };
+      liveScaleSv.set(withSpring(1, spring));
+      anchorOffsetXSv.set(withSpring(0, spring));
+      anchorOffsetYSv.set(withSpring(0, spring));
+      runOnJS(markPinchEnded)();
+    });
+
+  const orbAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: anchorOffsetXSv.value },
+      { translateY: anchorOffsetYSv.value },
+      { scale: liveScaleSv.value },
+    ],
+  }));
 
   const detectedHost = gateway.probedSuggestions.find((item) => item.probe?.reachable) ?? null;
   const primaryCompanion = selectPrimaryThreebotCompanion(
@@ -590,7 +776,6 @@ export function HomeThreebotDock(props: {
     return null;
   }
 
-  const orbSize = props.size ?? 56;
   const rightOffset = props.rightOffset ?? 16;
 
   return (
@@ -604,106 +789,124 @@ export function HomeThreebotDock(props: {
           zIndex: 8,
         }}
       >
-        {showAutoConnectOrb && detectedHost ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Connect Threebot on ${{ host: detectedHost.label }}`}
-            onPress={handleOneTapPair}
-            onLongPress={() => {
-              void Haptics.selectionAsync();
-              setGatewaySheetOpen(true);
-            }}
-            hitSlop={6}
-            style={FLOATING_ORB_SHADOW.shell}
-            className="active:opacity-80"
-          >
-            <View className="relative">
-              <TamaBotOrb expressionOverride="happy" size={orbSize} />
-              {quickConnecting ? (
-                <View className="absolute inset-0 items-center justify-center rounded-full bg-black/50">
-                  <AppActivityIndicator size="small" color="#FFFFFF" />
+        <GestureDetector gesture={pinchGesture}>
+          <Animated.View style={orbAnimatedStyle}>
+            {showAutoConnectOrb && detectedHost ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Connect Threebot on ${{ host: detectedHost.label }}`}
+                onPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  handleOneTapPair();
+                }}
+                onLongPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setGatewaySheetOpen(true);
+                }}
+                hitSlop={6}
+                style={FLOATING_ORB_SHADOW.shell}
+                className="active:opacity-80"
+              >
+                <View className="relative">
+                  <TamaBotOrb expressionOverride="happy" size={orbSize} />
+                  {quickConnecting ? (
+                    <View className="absolute inset-0 items-center justify-center rounded-full bg-black/50">
+                      <AppActivityIndicator size="small" color="#FFFFFF" />
+                    </View>
+                  ) : null}
                 </View>
-              ) : null}
-            </View>
-          </Pressable>
-        ) : showReconnectOrb ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Reconnect Threebot gateway`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setGatewaySheetOpen(true);
-            }}
-            onLongPress={() => {
-              void Haptics.selectionAsync();
-              setGatewaySheetOpen(true);
-            }}
-            hitSlop={6}
-            style={FLOATING_ORB_SHADOW.shell}
-            className="active:opacity-80"
-          >
-            <TamaBotOrb activity="needs_you" size={orbSize} />
-          </Pressable>
-        ) : isConnected && primaryCompanion ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={primaryCompanion.bot.name || primaryCompanion.bot.slug || gt`Bot`}
-            accessibilityHint={gt`Tap to open chat, long press to switch or manage companion`}
-            onPress={() => handleBotPress(primaryCompanion)}
-            onLongPress={() => {
-              void Haptics.selectionAsync();
-              setCompanionSheetOpen(true);
-            }}
-            hitSlop={6}
-            style={FLOATING_ORB_SHADOW.shell}
-            className="active:opacity-80"
-          >
-            <View className="relative">
-              <TamaBotOrb
-                baseUrl={gateway.config?.baseUrl}
-                cookieHeader={gateway.cookieHeader}
-                bot={primaryCompanion.bot}
-                activity={primaryCompanion.activity}
-                winking={winkingSlug === primaryCompanion.bot.slug}
-                size={orbSize}
-              />
-              {otherBotNeedsAttention ? (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    top: 2,
-                    right: 2,
-                    width: 11,
-                    height: 11,
-                    borderRadius: 999,
-                    backgroundColor: "#F59E0B",
-                    borderWidth: 2,
-                    borderColor: "#05070D",
-                  }}
-                />
-              ) : null}
-            </View>
-          </Pressable>
-        ) : isConnected ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`New Bot`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setCreateBotOpen(true);
-            }}
-            onLongPress={() => {
-              void Haptics.selectionAsync();
-              setGatewaySheetOpen(true);
-            }}
-            hitSlop={6}
-            style={FLOATING_ORB_SHADOW.shell}
-            className="active:opacity-80"
-          >
-            <TamaBotOrb expressionOverride="happy" size={orbSize} />
-          </Pressable>
-        ) : null}
+              </Pressable>
+            ) : showReconnectOrb ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Reconnect Threebot gateway`}
+                onPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setGatewaySheetOpen(true);
+                }}
+                onLongPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setGatewaySheetOpen(true);
+                }}
+                hitSlop={6}
+                style={FLOATING_ORB_SHADOW.shell}
+                className="active:opacity-80"
+              >
+                <TamaBotOrb activity="needs_you" size={orbSize} />
+              </Pressable>
+            ) : isConnected && primaryCompanion ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  primaryCompanion.bot.name || primaryCompanion.bot.slug || gt`Bot`
+                }
+                accessibilityHint={gt`Tap to open chat, long press to switch or manage companion`}
+                onPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  handleBotPress(primaryCompanion);
+                }}
+                onLongPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setCompanionSheetOpen(true);
+                }}
+                hitSlop={6}
+                style={FLOATING_ORB_SHADOW.shell}
+                className="active:opacity-80"
+              >
+                <View className="relative">
+                  <TamaBotOrb
+                    baseUrl={gateway.config?.baseUrl}
+                    cookieHeader={gateway.cookieHeader}
+                    bot={primaryCompanion.bot}
+                    activity={primaryCompanion.activity}
+                    winking={winkingSlug === primaryCompanion.bot.slug}
+                    size={orbSize}
+                  />
+                  {otherBotNeedsAttention ? (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        top: 2,
+                        right: 2,
+                        width: 11,
+                        height: 11,
+                        borderRadius: 999,
+                        backgroundColor: "#F59E0B",
+                        borderWidth: 2,
+                        borderColor: "#05070D",
+                      }}
+                    />
+                  ) : null}
+                </View>
+              </Pressable>
+            ) : isConnected ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`New Bot`}
+                onPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setCreateBotOpen(true);
+                }}
+                onLongPress={() => {
+                  if (isPinchTapGuarded()) return;
+                  void Haptics.selectionAsync();
+                  setGatewaySheetOpen(true);
+                }}
+                hitSlop={6}
+                style={FLOATING_ORB_SHADOW.shell}
+                className="active:opacity-80"
+              >
+                <TamaBotOrb expressionOverride="happy" size={orbSize} />
+              </Pressable>
+            ) : null}
+          </Animated.View>
+        </GestureDetector>
       </View>
 
       <ThreebotGatewayConnectSheet
@@ -731,6 +934,9 @@ export function HomeThreebotDock(props: {
             gatewayLabel={gateway.config.label ?? null}
             companion={primaryCompanion}
             bots={gateway.bots}
+            orbSize={orbSize}
+            defaultOrbSize={defaultOrbSize}
+            onChangeSize={applyOrbSize}
             onClose={() => setCompanionSheetOpen(false)}
             onOpenChat={handleBotPress}
             onSelectPrimary={(slug) => {

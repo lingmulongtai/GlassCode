@@ -188,6 +188,23 @@ export interface ThreebotSectionGroup {
   readonly bots: readonly EnrichedThreebotBot[];
 }
 
+export const THREEBOT_COMPANION_MIN_SIZE = 44;
+export const THREEBOT_COMPANION_MAX_SIZE = 96;
+export const THREEBOT_COMPANION_DEFAULT_SIZE = 64;
+
+export function clampThreebotCompanionSize(
+  size: number | null | undefined,
+  fallback = THREEBOT_COMPANION_DEFAULT_SIZE,
+): number {
+  if (typeof size !== "number" || !Number.isFinite(size)) {
+    return fallback;
+  }
+  return Math.min(
+    THREEBOT_COMPANION_MAX_SIZE,
+    Math.max(THREEBOT_COMPANION_MIN_SIZE, Math.round(size)),
+  );
+}
+
 export function selectPrimaryThreebotCompanion(
   bots: ReadonlyArray<EnrichedThreebotBot>,
   preferredSlug?: string | null,

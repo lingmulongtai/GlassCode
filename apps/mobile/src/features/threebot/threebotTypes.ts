@@ -13,6 +13,7 @@ export interface ThreebotGatewayConfig {
   readonly showHiddenBots?: boolean;
   readonly defaultSection?: ThreebotDefaultSection;
   readonly primaryBotSlug?: string | null;
+  readonly companionSize?: number | null;
 }
 
 export interface ThreebotSessionStatus {

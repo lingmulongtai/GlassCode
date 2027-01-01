@@ -247,6 +247,7 @@ export interface StoredThreebotGateway {
   readonly showHiddenBots?: boolean;
   readonly defaultSection?: "bots" | "needsYou" | "routines";
   readonly primaryBotSlug?: string;
+  readonly companionSize?: number;
 }
 export type TailscalePromptMode = "prompt" | "auto" | "off";
 
@@ -1187,6 +1188,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       typeof rawGateway.primaryBotSlug === "string" && rawGateway.primaryBotSlug.trim().length > 0
         ? rawGateway.primaryBotSlug.trim()
         : undefined;
+    const companionSize =
+      typeof rawGateway.companionSize === "number" && Number.isFinite(rawGateway.companionSize)
+        ? Math.min(96, Math.max(44, Math.round(rawGateway.companionSize)))
+        : undefined;
     preferences.threebotGateway = {
       baseUrl,
       ...(label !== undefined ? { label } : {}),
@@ -1195,6 +1200,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ...(showHiddenBots !== undefined ? { showHiddenBots } : {}),
       ...(defaultSection !== undefined ? { defaultSection } : {}),
       ...(primaryBotSlug !== undefined ? { primaryBotSlug } : {}),
+      ...(companionSize !== undefined ? { companionSize } : {}),
     };
   }
   return preferences;
