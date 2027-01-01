@@ -96,7 +96,7 @@ private fun rimParams(density: Float): Triple<Float, Float, Float> {
 }
 
 private fun highlightSpreadRad(sideDp: Float): Float =
-  lerpF(80f * PI_F / 180f, PI_F / 2f, clamp01((sideDp - 96f) / 96f))
+  lerpF(58f * PI_F / 180f, 64f * PI_F / 180f, clamp01((sideDp - 96f) / 96f))
 
 fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreRecipe {
   val side = sideDp.coerceAtLeast(1f)
@@ -137,11 +137,11 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
     rimSpread = if (dark) (5f * PI_F / 12f) else (106f * PI_F / 180f),
     rimOffset = rimOff,
     rimBias = rimBias,
-    highlight = 1f,
+    highlight = if (dark) 0.92f else 0.96f,
     highlightSpread = highlightSpreadRad(side),
-    highlightSaturation = 1.1765f,
-    highlightGain = 0.9118f,
-    highlightLift = 0.1471f,
+    highlightSaturation = if (dark) 1.22f else 1.1765f,
+    highlightGain = if (dark) 0.88f else 0.9118f,
+    highlightLift = if (dark) 0.105f else 0.1471f,
     fringe = 0f,
     fringeBand = 1f,
   )
@@ -186,11 +186,11 @@ fun quartzCoreClear(sideDp: Float, density: Float, dark: Boolean = false): Quart
     rimSpread = 5f * PI_F / 12f,
     rimOffset = rimOff,
     rimBias = rimBias,
-    highlight = 1f,
+    highlight = if (dark) 0.96f else 0.98f,
     highlightSpread = highlightSpreadRad(side),
-    highlightSaturation = 1.3333f,
-    highlightGain = 1.2667f,
-    highlightLift = 0.20f,
+    highlightSaturation = if (dark) 1.28f else 1.3333f,
+    highlightGain = if (dark) 1.12f else 1.2667f,
+    highlightLift = if (dark) 0.135f else 0.20f,
     fringe = 0f,
     fringeBand = 1f,
   )
@@ -242,9 +242,9 @@ fun quartzCoreLifted(
     rimBias = rimBias,
     highlight = 1f,
     highlightSpread = highlightSpreadRad(side),
-    highlightSaturation = 1.1765f,
-    highlightGain = 0.9118f,
-    highlightLift = 0.1471f,
+    highlightSaturation = if (dark) 1.22f else 1.1765f,
+    highlightGain = if (dark) 0.92f else 0.95f,
+    highlightLift = if (dark) 0.125f else 0.1471f,
     fringe = if (knob) 0f else side / 19f,
     fringeBand = 14f,
   )

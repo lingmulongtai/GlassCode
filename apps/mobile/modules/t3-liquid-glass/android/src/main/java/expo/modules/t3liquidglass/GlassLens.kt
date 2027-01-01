@@ -91,6 +91,10 @@ class GlassLens {
     val openRight: Boolean,
     val headerScrim: Boolean,
     val alphaScale: Float,
+    val tiltLightX: Float,
+    val tiltLightY: Float,
+    val tiltPrimaryGain: Float,
+    val tiltCounterGain: Float,
   )
 
   fun androidEffect(
@@ -116,6 +120,7 @@ class GlassLens {
     alphaScale: Float = 1f,
     nodeHeight: Float = height,
     coordOffsetY: Float = 0f,
+    tiltLight: GlassTiltLightState = GlassTiltLightState.DEFAULT,
   ): RenderEffect? {
     if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
     val safeDensity = if (density.isFinite()) density.coerceAtLeast(0.5f) else 1f
@@ -175,6 +180,10 @@ class GlassLens {
       openRight = openRight,
       headerScrim = headerScrim,
       alphaScale = clampedAlpha,
+      tiltLightX = tiltLight.lightX,
+      tiltLightY = tiltLight.lightY,
+      tiltPrimaryGain = tiltLight.primaryGain,
+      tiltCounterGain = tiltLight.counterGain,
     )
     if (previous == parameters) cachedAndroidEffect?.let { return it }
 
@@ -289,6 +298,13 @@ class GlassLens {
         clampedAlpha,
         0f,
       )
+      activeShader.setFloatUniform(
+        "tiltLight",
+        tiltLight.lightX,
+        tiltLight.lightY,
+        tiltLight.primaryGain,
+        tiltLight.counterGain,
+      )
 
       val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
       if (effectivePreBlurPx > 0.25f) {
@@ -331,6 +347,7 @@ class GlassLens {
     bendScale: Float = 1f,
     reachScale: Float = 1f,
     alphaScale: Float = 1f,
+    tiltLight: GlassTiltLightState = GlassTiltLightState.DEFAULT,
   ): androidx.compose.ui.graphics.RenderEffect? {
     val effect = androidEffect(
       width = width,
@@ -350,6 +367,7 @@ class GlassLens {
       bendScale = bendScale,
       reachScale = reachScale,
       alphaScale = alphaScale,
+      tiltLight = tiltLight,
     ) ?: return null
     return cachedComposeEffect ?: effect.asComposeRenderEffect().also { cachedComposeEffect = it }
   }
@@ -407,6 +425,7 @@ class GlassLens {
       uniform float4 tint1;
       uniform float4 tint2;
       uniform float4 extraFlags;      // tintOut, isHeaderScrim, alphaScale, unused
+      uniform float4 tiltLight;       // lightX, lightY, primaryGain, counterGain
 
       const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
       const float EXPANSION = 1.516390;
@@ -624,38 +643,65 @@ class GlassLens {
               c = c * (1.0 - ring);
           }
 
-          // QuartzCore left/right edge-deepening dark hairline (`rimBias = -0.3`), kept inside clipped bounds.
+          // Tilt-reactive specular lighting frame (`tiltLight.xy` in AGSL screen coords, +X right / +Y down).
+          float2 rawLight = tiltLight.xy;
+          float lightLen = length(rawLight);
+          float2 lightDir = lightLen > 0.001 ? (rawLight / lightLen) : float2(-0.669, -0.743);
+          float2 orthoDir = float2(-lightDir.y, lightDir.x);
+
+          float openMask = 1.0;
+          if (openEdges.x > 0.5 && local.x < 0.0 && normal.x < -0.5) openMask = 0.0;
+          if (openEdges.y > 0.5 && local.x > 0.0 && normal.x > 0.5) openMask = 0.0;
+
+          // Gentle surface curvature across wide panels makes specular catchlights sweep organically
+          // along straight edges and around squircle corners as the phone tilts (avoiding flat static bars).
+          float2 posNorm = local / max(halfSize, float2(1.0));
+          float2 litNormal = normalize(normal + posNorm * 0.48);
+
+          // Edge-deepening dark absorption hairline along the unlit orthogonal bevels (`rimBias = -0.3`).
           float rimH = rimParams.y;
           if (rimH > 0.001 && depth <= rimH + pixel) {
-              float openMask = 1.0;
-              if (openEdges.x > 0.5 && local.x < 0.0 && normal.x < -0.5) openMask = 0.0;
-              if (openEdges.y > 0.5 && local.x > 0.0 && normal.x > 0.5) openMask = 0.0;
               float envelope = unit((rimH - depth) / pixel + 0.5) * openMask;
               float cosine = cos(rimParams.z);
-              float2 lobes = unit2((float2(normal.x, -normal.x) - cosine) / max(1.0 - cosine, 0.0001)) * envelope;
+              float orthoDot = dot(litNormal, orthoDir);
+              float2 lobes = unit2((float2(orthoDot, -orthoDot) - cosine) / max(1.0 - cosine, 0.0001)) * envelope;
               float hairline = shine(lobes.x, rimParams.x) + shine(lobes.y, rimParams.x);
               if (hairline > 0.0001) {
                   c = c * (1.0 + lightParams.x * hairline * (3.0 - 2.0 * c));
               }
           }
 
-          // QuartzCore top/bottom color-boosting highlight (never flat opaque white chalk).
+          // Apple iOS 26 tilt-reactive specular rim catchlight + restrained inner bevel sheen.
           float hl = lightParams.y;
-          if (hl > 0.001 && depth <= 8.5) {
-              float cosine = cos(lightParams.z);
-              float soft = cos(lightParams.z * 0.65);
-              float light = 0.0;
-              // Skip top highlight on punch-hole-hiding top-flush headers (`extraFlags.y > 0.5`).
-              if (extraFlags.y < 0.5) {
-                  light += shine(lobe(depth, 1.0, cosine, -normal.y, 1.0, pixel), 0.5);
-                  light += shine(lobe(depth, 8.0, soft, -normal.y, 0.0, pixel), 0.5 * 0.15);
+          if (hl > 0.001 && depth <= 5.0) {
+              // Suppress top-edge rim on punch-hole-hiding top-flush headers (`extraFlags.y > 0.5`).
+              float topHeaderMask = extraFlags.y > 0.5 ? (1.0 - smoothstep(0.30, 0.78, -normal.y)) : 1.0;
+              float mask = openMask * topHeaderMask;
+              if (mask > 0.001) {
+                  float cosine = cos(lightParams.z);
+                  float softCos = cos(lightParams.z * 0.72);
+                  float primaryFacing = dot(litNormal, lightDir);
+                  float counterFacing = -primaryFacing;
+                  float primaryGain = max(tiltLight.z, 0.0);
+                  float counterGain = max(tiltLight.w, 0.0);
+
+                  float primaryRim = shine(lobe(depth, 1.15, cosine, primaryFacing, 1.0, pixel), 0.54);
+                  float primarySheen = shine(lobe(depth, 4.2, softCos, primaryFacing, 0.0, pixel), 0.09);
+                  float counterRim = shine(lobe(depth, 1.10, cosine, counterFacing, 1.0, pixel), 0.44);
+                  float counterSheen = shine(lobe(depth, 3.6, softCos, counterFacing, 0.0, pixel), 0.065);
+
+                  float light = (primaryRim + primarySheen) * primaryGain + (counterRim + counterSheen) * counterGain;
+                  light = unit(light * hl * mask);
+                  if (light > 0.0001) {
+                      float luma = dot(c, LUMA);
+                      float3 vivid = lightParams.w * (c - luma) + lightGainParams.x * luma + lightGainParams.y;
+                      float peakAlign = max(primaryFacing * primaryGain, counterFacing * counterGain * 0.85);
+                      float peakSpec = smoothstep(0.74, 0.99, peakAlign);
+                      float rimCrisp = unit((1.15 - depth) / max(pixel, 0.25) + 0.5) * unit(depth / max(pixel, 0.25) + 0.5);
+                      float3 crystalTarget = clamp(vivid + float3(0.085 * peakSpec * rimCrisp), float3(0.0), float3(1.0));
+                      c = mix(c, crystalTarget, light);
+                  }
               }
-              light += shine(lobe(depth, 1.0, cosine, normal.y, 1.0, pixel), 0.5);
-              light += shine(lobe(depth, 8.0, soft, normal.y, 0.0, pixel), 0.5 * 0.15);
-              light = unit(light * hl);
-              float luma = dot(c, LUMA);
-              float3 vivid = lightParams.w * (c - luma) + lightGainParams.x * luma + lightGainParams.y;
-              c = mix(c, clamp(vivid, float3(0.0), float3(1.0)), light);
           }
 
           float alphaScale = extraFlags.z;

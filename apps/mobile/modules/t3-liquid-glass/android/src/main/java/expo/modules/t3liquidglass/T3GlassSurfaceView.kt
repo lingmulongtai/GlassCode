@@ -853,6 +853,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedEffectPropRevision: Long = -1L
   private var cachedEffectSliceH: Int = -1
   private var cachedEffectSliceTop: Int = -1
+  private var cachedEffectTiltX: Float = Float.NaN
+  private var cachedEffectTiltY: Float = Float.NaN
+  private var cachedEffectTiltPrimary: Float = Float.NaN
+  private var cachedEffectTiltCounter: Float = Float.NaN
 
   private var cachedClipW: Float = -1f
   private var cachedClipH: Float = -1f
@@ -901,6 +905,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
   private var removeStyleListener: (() -> Unit)? = null
+  private var removeTiltListener: (() -> Unit)? = null
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var lastSyncedConsumerVisible: Boolean = false
@@ -975,8 +980,31 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
     wallpaperConsumer?.setVisible(effectiveVisible)
     contentConsumer?.setVisible(effectiveVisible)
+    syncTiltLightRegistration(effectiveVisible)
     if (visible && !preDrawRegistered) {
       updatePreDrawTracking()
+    }
+  }
+
+  private fun syncTiltLightRegistration(visible: Boolean) {
+    val shouldListen =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        isAttachedToWindow &&
+        visible &&
+        !nested &&
+        backdropChannel != GlassBackdropChannel.NONE
+    if (shouldListen && removeTiltListener == null) {
+      removeTiltListener = T3GlassTiltLight.addListener(context) {
+        if (isConsumerVisible() && (!backdropChannel.samplesContent || lastInViewport)) {
+          // Only invalidate the AGSL RenderEffect uniform; keep backdrop lensNode cached.
+          cachedEffectValid = false
+          cachedOutputValid = false
+          invalidate()
+        }
+      }
+    } else if (!shouldListen && removeTiltListener != null) {
+      removeTiltListener?.invoke()
+      removeTiltListener = null
     }
   }
 
@@ -1175,6 +1203,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       if (lastSyncedConsumerVisible) {
         lastSyncedConsumerVisible = false
         wallpaperConsumer?.setVisible(false)
+        syncTiltLightRegistration(false)
         contentConsumer?.updateBounds(
           windowX = lastDrawnWindowBounds.left,
           windowY = lastDrawnWindowBounds.top,
@@ -1192,6 +1221,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       lastSyncedConsumerVisible = true
       if (!backdropChannel.samplesContent) {
         wallpaperConsumer?.setVisible(true)
+        syncTiltLightRegistration(true)
       } else {
         cachedLensValid = false
         cachedOutputValid = false
@@ -1231,6 +1261,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         lastInViewport = false
         if (oldInViewport || becameVisible) {
           wallpaperConsumer?.setVisible(false)
+          syncTiltLightRegistration(false)
           contentConsumer?.updateBounds(
             windowX = nextBounds.left,
             windowY = nextBounds.top,
@@ -1250,6 +1281,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       lastInViewport = true
       if (becameVisible || viewportChanged) {
         wallpaperConsumer?.setVisible(true)
+        syncTiltLightRegistration(true)
         if (viewportChanged) {
           cachedLensValid = false
           cachedOutputValid = false
@@ -1467,6 +1499,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
     removeStyleListener = null
+    removeTiltListener?.invoke()
+    removeTiltListener = null
     wallpaperConsumer?.dispose()
     wallpaperConsumer = null
     contentConsumer?.dispose()
@@ -1512,14 +1546,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     updatePreDrawTracking()
     if (!isAttachedToWindow) {
       lastSyncedConsumerVisible = false
+      syncTiltLightRegistration(false)
       return
     }
     if (backdropChannel == GlassBackdropChannel.NONE) {
       lastSyncedConsumerVisible = false
+      syncTiltLightRegistration(false)
       return
     }
     val visible = isConsumerVisible()
     lastSyncedConsumerVisible = visible
+    syncTiltLightRegistration(visible && (!backdropChannel.samplesContent || lastInViewport))
     wallpaperConsumer = T3GlassBackdropRegistry.wallpaper.registerConsumer(
       visible = visible,
       consumerView = this,
@@ -2091,6 +2128,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val chromaticTintArgb = if (chromaticTintAmount > 0.001f) tintColor else 0
       val bendScale = tuning.bend ?: 1f
       val reachScale = tuning.reach ?: 1f
+      val tiltLight = if (useQuartzCoreAgsl) T3GlassTiltLight.current else GlassTiltLightState.DEFAULT
       val effectMatches =
         cachedEffectValid &&
           cachedEffectUsedQuartzCore == useQuartzCoreAgsl &&
@@ -2115,7 +2153,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectStyleRevision == styleRevision &&
           cachedEffectPropRevision == localPropRevision &&
           cachedEffectSliceH == sliceH &&
-          cachedEffectSliceTop == sliceTop
+          cachedEffectSliceTop == sliceTop &&
+          cachedEffectTiltX == tiltLight.lightX &&
+          cachedEffectTiltY == tiltLight.lightY &&
+          cachedEffectTiltPrimary == tiltLight.primaryGain &&
+          cachedEffectTiltCounter == tiltLight.counterGain
 
       if (!effectMatches) {
         cachedOutputValid = false
@@ -2148,6 +2190,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             alphaScale = alphaScale,
             nodeHeight = sliceH.toFloat(),
             coordOffsetY = sliceTop.toFloat(),
+            tiltLight = tiltLight,
           )
         } else if (lensBlurPx > 0.25f) {
           RenderEffect.createBlurEffect(lensBlurPx, lensBlurPx, Shader.TileMode.CLAMP)
@@ -2178,6 +2221,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedEffectPropRevision = localPropRevision
         cachedEffectSliceH = sliceH
         cachedEffectSliceTop = sliceTop
+        cachedEffectTiltX = tiltLight.lightX
+        cachedEffectTiltY = tiltLight.lightY
+        cachedEffectTiltPrimary = tiltLight.primaryGain
+        cachedEffectTiltCounter = tiltLight.counterGain
         cachedEffectValid = true
         node.setRenderEffect(renderEffect)
       }

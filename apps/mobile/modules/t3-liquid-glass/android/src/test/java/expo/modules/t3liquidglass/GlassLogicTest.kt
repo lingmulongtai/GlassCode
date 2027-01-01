@@ -2701,6 +2701,7 @@ class GlassLogicTest {
       "uniform float4 bleed0;",
       "uniform float4 tint0;",
       "uniform float4 extraFlags;",
+      "uniform float4 tiltLight;",
     )) {
       assertTrue("Missing uniform: $uniform", src.contains(uniform))
     }
@@ -2743,14 +2744,16 @@ class GlassLogicTest {
     assertEquals(0f, clearDark.fillNormal, 0.0001f)
     assertEquals(0.54f, clearDark.maxLuma, 0.0001f)
     assertEquals(0.02f, clearDark.faceBlack, 0.0001f)
-    assertEquals(1.2667f, clearDark.highlightGain, 0.0001f)
-    assertEquals(0.20f, clearDark.highlightLift, 0.0001f)
+    assertEquals(1.12f, clearDark.highlightGain, 0.0001f)
+    assertEquals(0.135f, clearDark.highlightLift, 0.0001f)
 
     val clearLargeDark = quartzCoreClear(sideDp = 240f, density = 3f, dark = true)
     assertEquals(0.42f, clearLargeDark.maxLuma, 0.0001f)
 
     val clearLight = quartzCoreClear(sideDp = 56f, density = 3f, dark = false)
     assertEquals(0.95f, clearLight.maxLuma, 0.0001f)
+    assertEquals(1.2667f, clearLight.highlightGain, 0.0001f)
+    assertEquals(0.20f, clearLight.highlightLift, 0.0001f)
 
     val mid = resolveQuartzCoreRecipe(sideDp = 56f, dark = true, density = 3f, clarity = 0.5f)
     assertEquals(1.275f, mid.preBlurDp, 0.0001f)
@@ -2850,5 +2853,50 @@ class GlassLogicTest {
         isLiveAnimated = true,
       ),
     )
+  }
+
+  @Test
+  fun tiltLightTracksRollPitchDisplayRotationAndDeadbandCleanly() {
+    // Neutral upright handheld (~48 deg): Apple upper-left diagonal key light with quieter counter glint.
+    val neutral = computeTiltLightState(gx = 0f, gy = 7.3f, gz = 6.5f, displayRotation = 0)
+    assertTrue(neutral.lightX < -0.55f)
+    assertTrue(neutral.lightY < -0.65f)
+    assertEquals(1f, kotlin.math.hypot(neutral.lightX.toDouble(), neutral.lightY.toDouble()).toFloat(), 0.001f)
+    assertTrue(neutral.primaryGain > neutral.counterGain)
+
+    // Tilting left (+gx upward gravity): specular key light sweeps clockwise toward top-right (+X, -Y).
+    val tiltedLeft = computeTiltLightState(gx = 6.8f, gy = 5.0f, gz = 5.0f, displayRotation = 0)
+    assertTrue(tiltedLeft.lightX > 0.35f)
+    assertTrue(tiltedLeft.lightY < -0.55f)
+
+    // Tilting right (-gx upward gravity): specular key light wraps counterclockwise toward left bevel (-X).
+    val tiltedRight = computeTiltLightState(gx = -4.5f, gy = 6.2f, gz = 6.0f, displayRotation = 0)
+    assertTrue(tiltedRight.lightX < -0.80f)
+    assertTrue(tiltedRight.lightY > neutral.lightY)
+
+    // Flat on desk shifts luminous balance gently toward counter bevel while staying calm.
+    val flat = computeTiltLightState(gx = 0f, gy = 0f, gz = 9.81f, displayRotation = 0)
+    assertTrue(flat.counterGain > neutral.counterGain)
+    assertTrue(flat.primaryGain < neutral.primaryGain)
+
+    // Landscape 90 deg rotation remaps physical -gy -> screen +sx cleanly.
+    val landscapeLeftTilt = computeTiltLightState(gx = 5.0f, gy = -6.8f, gz = 5.0f, displayRotation = 1)
+    assertEquals(tiltedLeft.lightX, landscapeLeftTilt.lightX, 0.001f)
+    assertEquals(tiltedLeft.lightY, landscapeLeftTilt.lightY, 0.001f)
+
+    // Degenerate / NaN sensor inputs fall back to studio default.
+    assertEquals(GlassTiltLightState.DEFAULT, computeTiltLightState(0f, 0f, 0f))
+    assertEquals(GlassTiltLightState.DEFAULT, computeTiltLightState(Float.NaN, 7f, 6f))
+
+    // Quantization deadband coalesces micro-jitter into identical states so idle phones sleep at 0 Hz.
+    val a = quantizeTiltLightState(computeTiltLightState(gx = 0.01f, gy = 7.30f, gz = 6.50f))
+    val b = quantizeTiltLightState(computeTiltLightState(gx = 0.012f, gy = 7.305f, gz = 6.498f))
+    assertEquals(a, b)
+
+    // dt-normalized gravity smoother converges monotonically without overshoot.
+    val (sx, sy, sz) = smoothGravityVector(0f, 7f, 7f, 5f, 5f, 6f, 0.016f)
+    assertTrue(sx > 0f && sx < 5f)
+    assertTrue(sy < 7f && sy > 5f)
+    assertTrue(sz < 7f && sz > 6f)
   }
 }

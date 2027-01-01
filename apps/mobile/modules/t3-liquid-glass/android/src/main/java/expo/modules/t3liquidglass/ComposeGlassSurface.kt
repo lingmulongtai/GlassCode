@@ -453,6 +453,14 @@ fun ComposeGlassSurface(
   val contentConsumerHolder = remember { ComposeContentConsumerHolder() }
   val wantsNativeBackdrop = nativeChannel != GlassBackdropChannel.NONE
   val wantsContentBackdrop = nativeChannel.samplesContent
+  DisposableEffect(hostView, hostVisible) {
+    if (!hostVisible || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      onDispose {}
+    } else {
+      val releaseTilt = T3GlassTiltLight.acquireComposeConsumer(hostView.context)
+      onDispose { releaseTilt() }
+    }
+  }
   var backdropTick by remember { mutableIntStateOf(0) }
   val transitionSettleCallback = remember(hostView, enclosingLocalBackdrop) {
     {
@@ -1369,6 +1377,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       useQuartzCoreAgsl
     ) {
+      // Read inside drawBehind so tilting updates only the RenderEffect uniform without recomposing.
+      val tiltLight = T3GlassTiltLight.composeState
       lens.composeEffect(
         width = size.width,
         height = size.height,
@@ -1387,6 +1397,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         bendScale = bendScale,
         reachScale = reachScale,
         alphaScale = clampedStrength,
+        tiltLight = tiltLight,
       )
     } else if (lensBlur > 0.25f) {
       drawCache.fallbackBlur(lensBlur)
