@@ -34,7 +34,6 @@ import Animated, {
 import { withUniwind } from "uniwind";
 
 import {
-  GLASS_BUBBLE_SPRING_CONFIG,
   REDUCED_MOTION_FADE_MS,
   computeGlassBubbleFrame,
 } from "../../components/composerMotion";
@@ -54,6 +53,7 @@ import { ActivityPillCat } from "./ActivityPillCat";
 import {
   ACTIVITY_PILL_CAT_WIDTH,
   computeActivityPillCatLayout,
+  computeFloatingWorkingLabelBudget,
   estimateWorkingLabelWidth,
   type FloatingStatusAction,
   type FloatingWorkingStatus,
@@ -76,8 +76,13 @@ const SCROLL_BUTTON_WIDTH = 44;
 const CONTROL_ROW_GAP = 16;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + SCROLL_BUTTON_WIDTH) / 2;
 
+// Critically damped (overshootClamping) springs prevent horizontal/width wobble when waiting
+// labels, Stop, Subagents, and scroll-to-end appear together while opening a thread.
 const PILL_OPEN_SPRING = {
-  ...GLASS_MORPH_CONSTANTS.openSpring,
+  mass: 1,
+  stiffness: 380,
+  damping: 39,
+  overshootClamping: true,
   reduceMotion: ReduceMotion.System,
 } as const;
 const PILL_CLOSE_SPRING = {
@@ -85,9 +90,20 @@ const PILL_CLOSE_SPRING = {
   reduceMotion: ReduceMotion.System,
 } as const;
 const PILL_RESIZE_SPRING = {
-  ...GLASS_MORPH_CONSTANTS.resizeSpring,
+  mass: 1,
+  stiffness: 420,
+  damping: 42,
+  overshootClamping: true,
   reduceMotion: ReduceMotion.System,
 } as const;
+const SCROLL_BUBBLE_SPRING = {
+  mass: 1,
+  stiffness: 400,
+  damping: 40,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+} as const;
+const INITIAL_SETTLE_SNAP_MS = 320;
 const SLIDE_LABEL_SPRING = {
   mass: 0.85,
   stiffness: 340,
@@ -210,21 +226,24 @@ export function FloatingWorkingControl(props: {
     : isAndroid
       ? 16
       : 24;
-  const maxPreviewWidth = Math.max(44, Math.min(overlayWidth, windowWidth) - reservedWidth);
-  const availableLabelWidth = Math.max(
-    0,
-    Math.min(overlayWidth, windowWidth) -
-      reservedWidth -
-      (waitingStop !== null ? waitingStopWidth : 0) -
-      (actions.length > 0 ? actionWidth : 0) -
-      (hasQueue ? queueWidth : 0) -
-      (hasAgents ? agentsWidth : 0) -
-      (hasPreview ? previewWidth : 0),
-  );
-  const labelWidth = Math.max(
-    0,
-    availableLabelWidth - (extensionStatus === null ? 0 : extensionWidth),
-  );
+  const containerWidth = Math.min(overlayWidth, windowWidth);
+  const maxPreviewWidth = Math.max(44, containerWidth - reservedWidth);
+  const { availableLabelWidth, labelWidth } = computeFloatingWorkingLabelBudget({
+    containerWidth,
+    reservedWidth,
+    hasWaitingStop: waitingStop !== null,
+    waitingStopWidth,
+    hasActions: actions.length > 0,
+    actionWidth,
+    hasQueue,
+    queueWidth,
+    hasAgents,
+    agentsWidth,
+    hasPreview,
+    previewWidth,
+    hasExtension: extensionStatus !== null,
+    extensionWidth,
+  });
   const separationProgress = useSharedValue(props.showScrollToEnd ? 1 : 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
@@ -236,7 +255,7 @@ export function FloatingWorkingControl(props: {
           ? withTiming(target, {
               duration: scaleAnimationDuration(REDUCED_MOTION_FADE_MS, animationSpeed),
             })
-          : withSpring(target, scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed))
+          : withSpring(target, scaleSpringConfig(SCROLL_BUBBLE_SPRING, animationSpeed))
         : withTiming(target, {
             ...CONTROL_TIMING,
             duration: scaleAnimationDuration(CONTROL_TIMING.duration, animationSpeed),
@@ -258,33 +277,49 @@ export function FloatingWorkingControl(props: {
   // Animate status pill width smoothly with the shared Liquid Glass resize spring.
   const capsuleWidth = useSharedValue<number | null>(null);
   const measuredWidthRef = useRef<number | null>(null);
+  const settleSnapUntilRef = useRef<number>(0);
   const androidCapsuleMeasuredWidth = useSharedValue(0);
   const androidStatusMeasuredWidth = useSharedValue(0);
   const workingLabelForSizing = props.status?.kind === "working" ? props.status.label : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms an initial snap window on mount so first layout passes settle silently
+  useEffect(() => {
+    settleSnapUntilRef.current = Date.now() + INITIAL_SETTLE_SNAP_MS;
+  }, []);
   const syncAnimatedStatusWidth = useCallback(
     (width: number, minDelta: number) => {
       if (!Number.isFinite(width) || width <= 0) {
         return;
       }
-      const rounded = Math.ceil(width);
+      const clamped = labelWidth > 0 ? Math.min(Math.ceil(width), Math.floor(labelWidth)) : Math.ceil(width);
+      if (clamped <= 0) return;
       if (!hasTrailingSegments) {
-        androidCapsuleMeasuredWidth.set(rounded);
+        androidCapsuleMeasuredWidth.set(clamped);
       }
       if (
         measuredWidthRef.current !== null &&
-        Math.abs(rounded - measuredWidthRef.current) < minDelta
+        Math.abs(clamped - measuredWidthRef.current) < minDelta
       ) {
         return;
       }
-      const first = measuredWidthRef.current === null;
-      measuredWidthRef.current = rounded;
+      const snapImmediately =
+        measuredWidthRef.current === null ||
+        Boolean(reducedMotion) ||
+        Date.now() < settleSnapUntilRef.current;
+      measuredWidthRef.current = clamped;
       capsuleWidth.set(
-        first || reducedMotion
-          ? rounded
-          : withSpring(rounded, scaleSpringConfig(PILL_RESIZE_SPRING, animationSpeed)),
+        snapImmediately
+          ? clamped
+          : withSpring(clamped, scaleSpringConfig(PILL_RESIZE_SPRING, animationSpeed)),
       );
     },
-    [androidCapsuleMeasuredWidth, animationSpeed, capsuleWidth, hasTrailingSegments, reducedMotion],
+    [
+      androidCapsuleMeasuredWidth,
+      animationSpeed,
+      capsuleWidth,
+      hasTrailingSegments,
+      labelWidth,
+      reducedMotion,
+    ],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Liquid Glass width spring synchronously on frame 0 from cached or estimated label width before native onLayout returns
   useLayoutEffect(() => {
@@ -310,17 +345,22 @@ export function FloatingWorkingControl(props: {
     if (workingLabelForSizing !== null) {
       WORKING_LABEL_WIDTH_CACHE.set(workingLabelForSizing, width);
     }
-    syncAnimatedStatusWidth(width, 2);
+    syncAnimatedStatusWidth(width, workingLabelForSizing !== null ? 2 : 4);
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
+  const wasCapsuleVisibleRef = useRef(hasCapsule);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- snaps initial width changes while the capsule emerges and clears measured width when dismissed
   useEffect(() => {
+    if (hasCapsule && !wasCapsuleVisibleRef.current) {
+      settleSnapUntilRef.current = Date.now() + INITIAL_SETTLE_SNAP_MS;
+    }
+    wasCapsuleVisibleRef.current = hasCapsule;
     if (!hasStatus) {
       measuredWidthRef.current = null;
       capsuleWidth.set(null);
     }
-  }, [capsuleWidth, hasStatus]);
+  }, [capsuleWidth, hasCapsule, hasStatus]);
   const capsuleStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: CONTROL_SEPARATION * (1 - separationProgress.value) }],
   }));
@@ -392,7 +432,7 @@ export function FloatingWorkingControl(props: {
           )
         : withSpring(
             target,
-            scaleSpringConfig(GLASS_BUBBLE_SPRING_CONFIG, animationSpeed),
+            scaleSpringConfig(SCROLL_BUBBLE_SPRING, animationSpeed),
             (finished) => {
               runOnJS(onDone)(finished);
             },
@@ -1024,6 +1064,12 @@ function SlidingStatusLabel(props: {
 }) {
   const reducedMotion = Boolean(useReducedMotion());
   const nextKey = statusTransitionKey(props.status);
+  const [initialSettled, setInitialSettled] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- suppresses vertical label slides during the initial thread-open settle window
+  useEffect(() => {
+    const timer = setTimeout(() => setInitialSettled(true), INITIAL_SETTLE_SNAP_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const [slide, setSlide] = useState<LabelSlideState>(() => ({
     current: props.status,
     currentKey: nextKey,
@@ -1032,7 +1078,11 @@ function SlidingStatusLabel(props: {
   }));
 
   if (nextKey !== slide.currentKey) {
-    const skipSlide = props.status.kind === "extension" && slide.current.kind === "extension";
+    const sameWaitingKind = props.status.kind === "waiting" && slide.current.kind === "waiting";
+    const skipSlide =
+      !initialSettled ||
+      sameWaitingKind ||
+      (props.status.kind === "extension" && slide.current.kind === "extension");
     setSlide({
       current: props.status,
       currentKey: nextKey,

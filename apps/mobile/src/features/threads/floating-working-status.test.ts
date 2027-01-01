@@ -25,6 +25,7 @@ import {
   ACTIVITY_PILL_CAT_WIDTH,
   classifyCommandWorkingPhase,
   computeActivityPillCatLayout,
+  computeFloatingWorkingLabelBudget,
   deriveBackgroundWorkStartedAt,
   deriveFloatingWorkingPhase,
   estimateWorkingLabelWidth,
@@ -824,5 +825,42 @@ describe("waiting status helpers and priority", () => {
         urgentWaiting: urgent,
       }),
     ).toBeNull();
+  });
+
+  it("reserves fallback widths for active trailing chips before native onLayout settles", () => {
+    const unmeasured = computeFloatingWorkingLabelBudget({
+      containerWidth: 390,
+      reservedWidth: 80,
+      hasWaitingStop: true,
+      waitingStopWidth: 0,
+      hasActions: false,
+      actionWidth: 0,
+      hasQueue: false,
+      queueWidth: 0,
+      hasAgents: true,
+      agentsWidth: 0,
+      hasPreview: false,
+      previewWidth: 0,
+      hasExtension: false,
+      extensionWidth: 0,
+    });
+    const measured = computeFloatingWorkingLabelBudget({
+      containerWidth: 390,
+      reservedWidth: 80,
+      hasWaitingStop: true,
+      waitingStopWidth: 76,
+      hasActions: false,
+      actionWidth: 0,
+      hasQueue: false,
+      queueWidth: 0,
+      hasAgents: true,
+      agentsWidth: 66,
+      hasPreview: false,
+      previewWidth: 0,
+      hasExtension: false,
+      extensionWidth: 0,
+    });
+    expect(unmeasured.labelWidth).toBe(164);
+    expect(Math.abs(unmeasured.labelWidth - measured.labelWidth)).toBeLessThanOrEqual(6);
   });
 });

@@ -912,6 +912,50 @@ export function connectionRetryLabel(
     : resolve(msg`Retrying connection…`);
 }
 
+/**
+ * Computes the available dp width for the status text slot inside `FloatingWorkingControl`,
+ * using sensible fallback widths for active trailing chips before their native `onLayout` fires
+ * so long waiting labels never overshoot and recoil on thread open.
+ */
+export function computeFloatingWorkingLabelBudget(input: {
+  readonly containerWidth: number;
+  readonly reservedWidth: number;
+  readonly hasWaitingStop: boolean;
+  readonly waitingStopWidth: number;
+  readonly hasActions: boolean;
+  readonly actionWidth: number;
+  readonly hasQueue: boolean;
+  readonly queueWidth: number;
+  readonly hasAgents: boolean;
+  readonly agentsWidth: number;
+  readonly hasPreview: boolean;
+  readonly previewWidth: number;
+  readonly hasExtension: boolean;
+  readonly extensionWidth: number;
+}): { readonly availableLabelWidth: number; readonly labelWidth: number } {
+  const stopW = input.hasWaitingStop
+    ? input.waitingStopWidth > 0
+      ? input.waitingStopWidth
+      : 78
+    : 0;
+  const actionsW = input.hasActions ? (input.actionWidth > 0 ? input.actionWidth : 74) : 0;
+  const queueW = input.hasQueue ? (input.queueWidth > 0 ? input.queueWidth : 94) : 0;
+  const agentsW = input.hasAgents ? (input.agentsWidth > 0 ? input.agentsWidth : 68) : 0;
+  const previewW = input.hasPreview ? (input.previewWidth > 0 ? input.previewWidth : 44) : 0;
+  const extensionW = input.hasExtension
+    ? input.extensionWidth > 0
+      ? input.extensionWidth
+      : 92
+    : 0;
+
+  const availableLabelWidth = Math.max(
+    0,
+    input.containerWidth - input.reservedWidth - stopW - actionsW - queueW - agentsW - previewW,
+  );
+  const labelWidth = Math.max(0, availableLabelWidth - extensionW);
+  return { availableLabelWidth, labelWidth };
+}
+
 export function connectionFloatingStatus(
   input: {
     readonly connectionError: string | null;

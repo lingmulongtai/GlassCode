@@ -3441,7 +3441,25 @@ function ThreadDetailBody(
         ? [props.promptSuggestion]
         : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const rawShowScrollToEnd = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const [landingSettledKey, setLandingSettledKey] = useState<string | null>(null);
+  const [stableScrollToEnd, setStableScrollToEnd] = useState(false);
+  if ((!rawShowScrollToEnd || landingSettledKey !== selectedThreadKey) && stableScrollToEnd) {
+    setStableScrollToEnd(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits briefly after opening a thread so LegendList initial scroll-to-end landing never flickers the scroll button or waiting capsule
+  useEffect(() => {
+    const timer = setTimeout(() => setLandingSettledKey(selectedThreadKey), 320);
+    return () => clearTimeout(timer);
+  }, [selectedThreadKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces scroll-to-end emergence so transient layout jitter never bounces the floating waiting/subagent bar
+  useEffect(() => {
+    if (!rawShowScrollToEnd || landingSettledKey !== selectedThreadKey || stableScrollToEnd) return;
+    const timer = setTimeout(() => setStableScrollToEnd(true), 160);
+    return () => clearTimeout(timer);
+  }, [landingSettledKey, rawShowScrollToEnd, selectedThreadKey, stableScrollToEnd]);
+  const showScrollToEndButton =
+    rawShowScrollToEnd && landingSettledKey === selectedThreadKey && stableScrollToEnd;
   const hasFloatingControlAboveComposer = showFloatingStatus || showScrollToEndButton;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
