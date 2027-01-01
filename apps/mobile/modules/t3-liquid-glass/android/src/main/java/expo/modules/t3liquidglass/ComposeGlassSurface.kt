@@ -207,8 +207,9 @@ internal fun shouldUsePreBlurredWallpaper(
   hasVeil: Boolean,
   isMoving: Boolean,
   blurRadiusPx: Float,
+  isLiveAnimated: Boolean = false,
 ): Boolean =
-  hasWallpaper && !hasContent && !hasLocalBackdrop && !hasVeil && !isMoving && blurRadiusPx > 0f
+  hasWallpaper && !isLiveAnimated && !hasContent && !hasLocalBackdrop && !hasVeil && !isMoving && blurRadiusPx > 0f
 
 internal fun shouldApplyAsyncComposeBackdropInvalidation(
   hasEverDrawn: Boolean,
@@ -1191,6 +1192,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
           hasVeil = AndroidColor.alpha(effectiveVeilColor) > 0,
           isMoving = isMoving,
           blurRadiusPx = if (radius > 0.25f) radius else 0f,
+          isLiveAnimated = wallpaperSlot.isLiveAnimated,
         )
     var usedPreBlurredWallpaper = false
 

@@ -2789,4 +2789,66 @@ class GlassLogicTest {
     val softBlue = resolveChromaticGlassTintAmount(argb(76, 10, 132, 255))
     assertTrue(softBlue in 0.25f..0.45f)
   }
+
+  @Test
+  fun liveAnimatedBackdropBypassesPreBlurCacheAndOutputLayerThrashing() {
+    assertTrue(
+      shouldUsePreBlurredWallpaper(
+        hasWallpaper = true,
+        hasContent = false,
+        hasLocalBackdrop = false,
+        hasVeil = false,
+        isMoving = false,
+        blurRadiusPx = 6f,
+        isLiveAnimated = false,
+      ),
+    )
+    assertFalse(
+      shouldUsePreBlurredWallpaper(
+        hasWallpaper = true,
+        hasContent = false,
+        hasLocalBackdrop = false,
+        hasVeil = false,
+        isMoving = false,
+        blurRadiusPx = 6f,
+        isLiveAnimated = true,
+      ),
+    )
+    assertTrue(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 360,
+        sliceHeight = 120,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 500L,
+        outputLayerActive = true,
+        isLiveAnimated = false,
+      ),
+    )
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 360,
+        sliceHeight = 120,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 500L,
+        outputLayerActive = true,
+        isLiveAnimated = true,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 360,
+        sliceHeight = 120,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        outputLayerActive = false,
+        isLiveAnimated = true,
+      ),
+    )
+  }
 }

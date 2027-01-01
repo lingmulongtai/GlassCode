@@ -1329,6 +1329,9 @@ object T3GlassBackdropRegistry {
     var isRecording: Boolean = false
 
     @Volatile
+    var isLiveAnimated: Boolean = false
+
+    @Volatile
     var version: Long = 0L
       private set
 

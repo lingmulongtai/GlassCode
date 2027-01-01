@@ -687,4 +687,113 @@ describe("AsciiAnimalsBackdrop", () => {
       "window.__asciiAnimalsTap?.(200,260);true;",
     );
   });
+
+  it("captures backdrop frames 1:1 at 30fps and switches to direct MessagePort once initialized", () => {
+    const mobileRelative = NodePath.resolve(
+      process.cwd(),
+      "src/features/liquid-glass/asciiAnimalsHost.browser.js",
+    );
+    const hostPath = NodeFS.existsSync(mobileRelative)
+      ? mobileRelative
+      : NodePath.resolve(
+          process.cwd(),
+          "apps/mobile/src/features/liquid-glass/asciiAnimalsHost.browser.js",
+        );
+    const hostSource = NodeFS.readFileSync(hostPath, "utf8");
+    const origRaf = window.requestAnimationFrame;
+    const origDprDesc = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    const origAddEventListener = window.addEventListener;
+    const origReactNativeWebView = (
+      window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+    ).ReactNativeWebView;
+
+    const rafQueue: Array<FrameRequestCallback> = [];
+    const messageListeners: Array<(event: { data: unknown; ports?: unknown[] }) => void> = [];
+    const rnMessages: string[] = [];
+    const directMessages: string[] = [];
+
+    const world = document.createElement("canvas");
+    world.id = "world";
+    world.width = 400;
+    world.height = 800;
+    document.body.append(world);
+
+    HTMLCanvasElement.prototype.getContext = function mockGetContext(this: HTMLCanvasElement) {
+      return {
+        canvas: this,
+        fillStyle: "",
+        fillRect: () => undefined,
+        drawImage: () => undefined,
+      } as unknown as RenderingContext;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toDataURL = () => "data:image/jpeg;base64,QUFBQQ==";
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    window.addEventListener = ((type: string, cb: unknown) => {
+      if (type === "message" && typeof cb === "function") {
+        messageListeners.push(cb as (event: { data: unknown; ports?: unknown[] }) => void);
+      }
+    }) as typeof window.addEventListener;
+    (
+      window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+    ).ReactNativeWebView = {
+      postMessage: (msg: string) => rnMessages.push(msg),
+    };
+    (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__ = {
+      settings: { bokeh: false },
+      host: { maxFps: 30, renderScale: 0.75, paused: false, captureBackdrop: true },
+    };
+
+    try {
+      NodeVM.runInNewContext(hostSource, {
+        window,
+        document,
+        HTMLCanvasElement,
+        Event,
+        Object,
+        Math,
+      });
+
+      const draw = vi.fn();
+      // Frame 1 at t=100ms uses ReactNativeWebView fallback before direct MessagePort attaches.
+      window.requestAnimationFrame(draw);
+      rafQueue.shift()!(100);
+      expect(rnMessages).toEqual(["t3AsciiFrame:QUFBQQ=="]);
+
+      // Frame 2 at t=133.4ms (33.4ms later, 30fps) MUST NOT be throttled by the old 100ms gate.
+      window.requestAnimationFrame(draw);
+      rafQueue.shift()!(133.4);
+      expect(rnMessages).toHaveLength(2);
+
+      // Native T3GlassWallpaperView transfers a direct WebMessagePort.
+      expect(messageListeners).toHaveLength(1);
+      messageListeners[0]!({
+        data: "t3AsciiPortInit",
+        ports: [{ postMessage: (payload: string) => directMessages.push(payload) }],
+      });
+
+      // Frame 3 at t=166.8ms bypasses ReactNativeWebView completely via directPort.
+      window.requestAnimationFrame(draw);
+      rafQueue.shift()!(166.8);
+      expect(rnMessages).toHaveLength(2);
+      expect(directMessages).toEqual(["QUFBQQ=="]);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toDataURL = origToDataURL;
+      window.requestAnimationFrame = origRaf;
+      window.addEventListener = origAddEventListener;
+      if (origDprDesc) Object.defineProperty(window, "devicePixelRatio", origDprDesc);
+      (
+        window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+      ).ReactNativeWebView = origReactNativeWebView;
+      delete (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__;
+      delete (window as unknown as { __asciiAnimalsApply?: unknown }).__asciiAnimalsApply;
+      delete (window as unknown as { __asciiAnimalsTap?: unknown }).__asciiAnimalsTap;
+      delete (window as unknown as { chrome?: unknown }).chrome;
+    }
+  });
 });

@@ -37,14 +37,25 @@
   });
 
   var BOKEH_SCALE = 0.35;
-  var BACKDROP_CAPTURE_INTERVAL_MS = 100;
+  var BACKDROP_MIN_CAPTURE_INTERVAL_MS = 24;
+  var BACKDROP_DEFAULT_CAPTURE_INTERVAL_MS = 30;
   var BACKDROP_MAX_EDGE = 540;
+  var BACKDROP_JPEG_QUALITY = 0.78;
   var worldCanvas = null;
   var bokehCanvas = null;
   var captureCanvas = null;
   var captureCtx = null;
+  var directPort = null;
   var captureBackdrop = Boolean(init.host && init.host.captureBackdrop);
   var lastBackdropCapture = 0;
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("message", function (event) {
+      if (event && event.data === "t3AsciiPortInit" && event.ports && event.ports[0]) {
+        directPort = event.ports[0];
+      }
+    });
+  }
   var bokehEnabled = !settings || settings.bokeh !== false;
   var bokehHasPixels = false;
   var bokehLogicalW = 0;
@@ -185,9 +196,14 @@
   var pendingSleeps = [];
   function maybePublishBackdropFrame(now) {
     if (!captureBackdrop || paused) return;
-    if (lastBackdropCapture && now - lastBackdropCapture < BACKDROP_CAPTURE_INTERVAL_MS) return;
+    var captureInterval =
+      minFrameMs > 0
+        ? Math.max(BACKDROP_MIN_CAPTURE_INTERVAL_MS, minFrameMs * 0.85)
+        : BACKDROP_DEFAULT_CAPTURE_INTERVAL_MS;
+    if (lastBackdropCapture && now - lastBackdropCapture < captureInterval) return;
+    var hasDirectPort = Boolean(directPort && typeof directPort.postMessage === "function");
     var bridge = window.ReactNativeWebView;
-    if (!bridge || typeof bridge.postMessage !== "function") return;
+    if (!hasDirectPort && (!bridge || typeof bridge.postMessage !== "function")) return;
     if (!worldCanvas && typeof document !== "undefined") {
       worldCanvas = document.getElementById("world");
     }
@@ -219,13 +235,20 @@
       ) {
         captureCtx.drawImage(bokehCanvas, 0, 0, cw, ch);
       }
-      var dataUrl = captureCanvas.toDataURL("image/jpeg", 0.78);
+      var dataUrl = captureCanvas.toDataURL("image/jpeg", BACKDROP_JPEG_QUALITY);
       if (dataUrl && dataUrl.indexOf("data:image/jpeg;base64,") === 0) {
         lastBackdropCapture = now;
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ReactNativeWebView.postMessage accepts a single string payload
-        bridge.postMessage("t3AsciiFrame:" + dataUrl.slice(23));
+        var base64 = dataUrl.slice(23);
+        if (hasDirectPort) {
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort.postMessage does not take a targetOrigin
+          directPort.postMessage(base64);
+        } else {
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ReactNativeWebView.postMessage accepts a single string payload
+          bridge.postMessage("t3AsciiFrame:" + base64);
+        }
       }
     } catch (_err) {
+      directPort = null;
       // Best-effort snapshot for Android native Liquid Glass backdrop refraction.
     }
   }

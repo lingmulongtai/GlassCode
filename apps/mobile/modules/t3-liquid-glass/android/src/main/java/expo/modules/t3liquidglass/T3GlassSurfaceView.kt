@@ -65,7 +65,9 @@ internal fun shouldUpdateGlassOutputLayerInPlace(
   sameGeometryAsCachedLens: Boolean,
   elapsedSinceLastLensRecordMs: Long,
   outputLayerActive: Boolean = true,
+  isLiveAnimated: Boolean = false,
 ): Boolean {
+  if (isLiveAnimated) return false
   if (!canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)) return false
   if (isStationaryDraw) return true
   return outputLayerActive &&
@@ -95,8 +97,10 @@ internal fun shouldScheduleGlassOutputLayerPromotion(
   hasRenderEffect: Boolean,
   isStationaryDraw: Boolean,
   outputLayerActive: Boolean,
+  isLiveAnimated: Boolean = false,
 ): Boolean =
-  !isStationaryDraw &&
+  !isLiveAnimated &&
+    !isStationaryDraw &&
     !outputLayerActive &&
     canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
 
@@ -1890,9 +1894,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val sliceTop = slice.sliceTop
       val sliceH = slice.sliceHeight.coerceAtLeast(1)
       // Shared blurred wallpaper cache avoids per-card Gaussian blur on resting cards; bypass while
-      // alpha-fading or when QuartzCore recipe requires zero pre-blur (small Regular glass).
+      // alpha-fading, when QuartzCore recipe requires zero pre-blur, or while an animated live
+      // wallpaper (ASCII Animals) is streaming frames so we never rebuild a full-screen blur FBO 30x/sec.
+      val wallpaperLiveAnimated = hasWallpaper && wallpaperSlot.isLiveAnimated
       val canPreBlurWallpaper =
         hasWallpaper &&
+          !wallpaperLiveAnimated &&
           !hasContent &&
           quantizedAlpha == GLASS_ALPHA_QUANTUM_STEPS &&
           frostPx > 0.25f &&
@@ -2193,6 +2200,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             sameGeometryAsCachedLens = sameGeometryAsCachedLens,
             elapsedSinceLastLensRecordMs = elapsedSinceLastLensRecordMs,
             outputLayerActive = cachedOutputLayerActive,
+            isLiveAnimated = wallpaperLiveAnimated,
           )
       val bakeComposite = useCachedOutput && sliceTop == 0
       if (bakeComposite) {
@@ -2272,6 +2280,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             hasRenderEffect = cachedRenderEffect != null,
             isStationaryDraw = isStationaryDraw,
             outputLayerActive = cachedOutputLayerActive,
+            isLiveAnimated = wallpaperLiveAnimated,
           )
         ) {
           scheduleOutputLayerPromotion()

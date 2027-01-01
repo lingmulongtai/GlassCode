@@ -13,14 +13,21 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,7 +70,9 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
           liveFrameViews.add(this)
         } else {
           liveFrameViews.remove(this)
+          closeDirectBridge()
         }
+        syncLiveAnimatedState()
       }
       markBackdropDirty()
     }
@@ -95,6 +104,9 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private var notifyPosted: Boolean = false
   private var preDrawRegistered: Boolean = false
   private val backdropInvalidator: () -> Unit = { post { markBackdropDirty() } }
+  private var directBridgeWebViewRef: WeakReference<WebView>? = null
+  private var directBridgePort: WebMessagePort? = null
+  private var lastDirectBridgeAttemptMs: Long = 0L
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
     if (
@@ -162,6 +174,144 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     invalidate()
   }
 
+  private fun findSiblingWebView(): WebView? {
+    val container = parent as? ViewGroup ?: return null
+    fun search(group: ViewGroup): WebView? {
+      for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i) ?: continue
+        if (child === this) continue
+        if (child is WebView) return child
+        if (child is ViewGroup) {
+          search(child)?.let { return it }
+        }
+      }
+      return null
+    }
+    return search(container)
+  }
+
+  private fun closeDirectBridge() {
+    val port = directBridgePort
+    directBridgePort = null
+    directBridgeWebViewRef = null
+    if (port != null) {
+      runCatching { port.close() }
+    }
+  }
+
+  /**
+   * Establishes a direct native WebMessagePort to the sibling ASCII Animals WebView so 30fps
+   * backdrop snapshots bypass the React Native JS thread completely once the page is ready.
+   */
+  private fun ensureDirectWebMessageBridge() {
+    if (!liveFrameMode || !isAttachedToWindow) return
+    val webView = findSiblingWebView() ?: return
+    val now = SystemClock.uptimeMillis()
+    val boundWebView = directBridgeWebViewRef?.get()
+    if (boundWebView === webView && directBridgePort != null && now - lastDirectBridgeAttemptMs < DIRECT_BRIDGE_RETRY_MS) {
+      return
+    }
+    lastDirectBridgeAttemptMs = now
+    closeDirectBridge()
+    runCatching {
+      val ports = webView.createWebMessageChannel()
+      if (ports.size < 2) return
+      val nativePort = ports[0]
+      val pagePort = ports[1]
+      nativePort.setWebMessageCallback(
+        object : WebMessagePort.WebMessageCallback() {
+          override fun onMessage(port: WebMessagePort, message: WebMessage?) {
+            val payload = message?.data ?: return
+            if (payload.isNotEmpty()) {
+              pushLiveFrameBase64(payload, fromDirectPort = true)
+            }
+          }
+        },
+        directBridgeHandler,
+      )
+      webView.postWebMessage(WebMessage(DIRECT_PORT_INIT_MESSAGE, arrayOf(pagePort)), Uri.EMPTY)
+      directBridgePort = nativePort
+      directBridgeWebViewRef = WeakReference(webView)
+    }.onFailure {
+      closeDirectBridge()
+    }
+  }
+
+  /**
+   * Records a decoded ASCII frame directly into backdropNode on the UI thread and notifies glass
+   * consumers before the upcoming draw pass, avoiding an extra onPreDraw + post() frame delay
+   * and skipping full-screen overdraw of this view behind the opaque WebView.
+   */
+  private fun applyLiveFrameOnUiThread() {
+    if (!liveFrameMode || !isAttachedToWindow) {
+      markBackdropDirty()
+      return
+    }
+    val node = backdropNode
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      node != null &&
+      width > 0 &&
+      height > 0 &&
+      isViewEffectivelyVisible(this)
+    ) {
+      val recordedOk = recordBackdropNode(node, updateLocation = true)
+      if (recordedOk) {
+        dirty = false
+        notifiedDirtyBeforeDraw = true
+        T3GlassBackdropRegistry.notifyWallpaperChangingBeforeDraw()
+        if (T3GlassBackdropRegistry.wallpaper.hasVisibleAsyncOnlyListeners()) {
+          T3GlassBackdropRegistry.wallpaper.notifyPublished()
+        }
+        return
+      }
+    }
+    markBackdropDirty()
+  }
+
+  private fun recordBackdropNode(node: RenderNode, updateLocation: Boolean): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    if (updateLocation || lastWindowX == Int.MIN_VALUE || lastW != width || lastH != height) {
+      getLocationInWindow(windowLocation)
+      computeWindowScreenOrigin(this, rootWindowLocation, rootScreenLocation, windowScreenOrigin)
+    }
+    val targetW = width
+    val targetH = height
+    lastW = targetW
+    lastH = targetH
+    val recordedOk = runCatching {
+      T3GlassBackdropRegistry.wallpaper.isRecording = true
+      try {
+        node.setPosition(0, 0, targetW, targetH)
+        val recording = node.beginRecording(targetW, targetH)
+        drawWallpaperLayers(recording, targetW.toFloat(), targetH.toFloat())
+        node.endRecording()
+      } finally {
+        T3GlassBackdropRegistry.wallpaper.isRecording = false
+      }
+      T3GlassBackdropRegistry.wallpaper.updateSnapshot(
+        node = node,
+        x = windowLocation[0],
+        y = windowLocation[1],
+        w = targetW,
+        h = targetH,
+        windowToken = windowToken,
+        windowScreenOriginX = windowScreenOrigin[0],
+        windowScreenOriginY = windowScreenOrigin[1],
+      )
+      true
+    }.onFailure {
+      Log.e("T3GlassWallpaper", "Failed to record wallpaper RenderNode", it)
+    }.getOrDefault(false)
+    if (recordedOk) {
+      lastWindowX = windowLocation[0]
+      lastWindowY = windowLocation[1]
+      lastWindowScreenOriginX = windowScreenOrigin[0]
+      lastWindowScreenOriginY = windowScreenOrigin[1]
+    }
+    return recordedOk
+  }
+
   private fun releaseDecodedBitmap(discardDisplayList: Boolean) {
     decodedBitmap = null
     if (
@@ -225,6 +375,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     T3GlassBackdropRegistry.wallpaper.activeInvalidator = backdropInvalidator
     if (liveFrameMode) {
       liveFrameViews.add(this)
+      syncLiveAnimatedState()
     }
     val uri = imageUri
     if (!liveFrameMode && decodedBitmap == null && !uri.isNullOrBlank() && loadingUri != uri) {
@@ -257,6 +408,8 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     lastWindowScreenOriginY = Int.MIN_VALUE
     notifiedDirtyBeforeDraw = false
     liveFrameViews.remove(this)
+    closeDirectBridge()
+    syncLiveAnimatedState()
     if (T3GlassBackdropRegistry.wallpaper.activeInvalidator === backdropInvalidator) {
       T3GlassBackdropRegistry.wallpaper.activeInvalidator = null
     }
@@ -272,42 +425,14 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && canvas.isHardwareAccelerated) {
       val needsRecord = dirty || lastW != width || lastH != height || !node.hasDisplayList()
       if (needsRecord) {
-        getLocationInWindow(windowLocation)
-        computeWindowScreenOrigin(this, rootWindowLocation, rootScreenLocation, windowScreenOrigin)
-        lastW = width
-        lastH = height
+        val alreadyNotified = notifiedDirtyBeforeDraw
         dirty = false
         notifiedDirtyBeforeDraw = false
-        val recordedOk = runCatching {
-          T3GlassBackdropRegistry.wallpaper.isRecording = true
-          try {
-            node.setPosition(0, 0, width, height)
-            val recording = node.beginRecording(width, height)
-            drawWallpaperLayers(recording, width.toFloat(), height.toFloat())
-            node.endRecording()
-          } finally {
-            T3GlassBackdropRegistry.wallpaper.isRecording = false
-          }
-          T3GlassBackdropRegistry.wallpaper.updateSnapshot(
-            node = node,
-            x = windowLocation[0],
-            y = windowLocation[1],
-            w = width,
-            h = height,
-            windowToken = windowToken,
-            windowScreenOriginX = windowScreenOrigin[0],
-            windowScreenOriginY = windowScreenOrigin[1],
-          )
-          true
-        }.onFailure {
-          Log.e("T3GlassWallpaper", "Failed to record wallpaper RenderNode", it)
-        }.getOrDefault(false)
+        val recordedOk = recordBackdropNode(node, updateLocation = true)
         if (recordedOk) {
-          lastWindowX = windowLocation[0]
-          lastWindowY = windowLocation[1]
-          lastWindowScreenOriginX = windowScreenOrigin[0]
-          lastWindowScreenOriginY = windowScreenOrigin[1]
-          scheduleNotifyPublished()
+          if (!liveFrameMode || !alreadyNotified || T3GlassBackdropRegistry.wallpaper.hasVisibleAsyncOnlyListeners()) {
+            scheduleNotifyPublished()
+          }
         } else {
           drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
           return
@@ -392,6 +517,9 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     const val MAX_IMAGE_EDGE = 8192
     const val TARGET_MAX_EDGE = 1440
     const val ASCII_BASE_COLOR = 0xFF0A0C11.toInt()
+    private const val DIRECT_PORT_INIT_MESSAGE = "t3AsciiPortInit"
+    private const val DIRECT_BRIDGE_RETRY_MS = 1_500L
+    private const val LIVE_FRAME_BUFFER_COUNT = 3
     val DARK_BG_COLORS = intArrayOf(0xFF111B36.toInt(), 0xFF29234A.toInt(), 0xFF162C47.toInt())
     val LIGHT_BG_COLORS = intArrayOf(
       0xFFDCEBFF.toInt(),
@@ -401,29 +529,90 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     )
     val decodeExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val directBridgeHandler: Handler by lazy {
+      val thread = HandlerThread("T3AsciiFrameBridge").apply { start() }
+      Handler(thread.looper)
+    }
     private val liveFrameViews = CopyOnWriteArraySet<T3GlassWallpaperView>()
     private val pendingLiveFrameBase64 = AtomicReference<String?>(null)
     private val liveFrameDecodeInFlight = AtomicBoolean(false)
     private val liveFrameGeneration = AtomicInteger(0)
+    // Triple-buffered mutable bitmaps prevent overwriting a slot still being sampled by RenderThread.
+    private val liveFrameRing = arrayOfNulls<Bitmap>(LIVE_FRAME_BUFFER_COUNT)
+    private var liveFrameRingIndex: Int = 0
 
     @Volatile
     private var liveFrameBitmap: Bitmap? = null
 
-    fun pushLiveFrameBase64(base64Jpeg: String) {
+    private fun syncLiveAnimatedState() {
+      T3GlassBackdropRegistry.wallpaper.isLiveAnimated = liveFrameViews.isNotEmpty()
+    }
+
+    fun pushLiveFrameBase64(base64Jpeg: String, fromDirectPort: Boolean = false) {
       if (base64Jpeg.isEmpty() || liveFrameViews.isEmpty()) return
       pendingLiveFrameBase64.set(base64Jpeg)
       scheduleLiveFrameDecode()
+      if (!fromDirectPort) {
+        mainHandler.post {
+          for (view in liveFrameViews) {
+            view.ensureDirectWebMessageBridge()
+          }
+        }
+      }
     }
 
     fun clearLiveFrame() {
       liveFrameGeneration.incrementAndGet()
       pendingLiveFrameBase64.set(null)
       liveFrameBitmap = null
+      decodeExecutor.execute {
+        for (i in liveFrameRing.indices) {
+          liveFrameRing[i] = null
+        }
+        liveFrameRingIndex = 0
+      }
       mainHandler.post {
         for (view in liveFrameViews) {
+          view.closeDirectBridge()
           view.markBackdropDirty()
         }
       }
+    }
+
+    private fun decodeLiveFrameBitmap(bytes: ByteArray): Bitmap? {
+      val slotIndex = liveFrameRingIndex % LIVE_FRAME_BUFFER_COUNT
+      val reusable = liveFrameRing[slotIndex]?.takeIf { !it.isRecycled && it.isMutable }
+      val decoded = if (reusable != null) {
+        runCatching {
+          BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply {
+              inPreferredConfig = Bitmap.Config.ARGB_8888
+              inMutable = true
+              inBitmap = reusable
+            },
+          )
+        }.getOrNull()
+      } else {
+        null
+      } ?: runCatching {
+        BitmapFactory.decodeByteArray(
+          bytes,
+          0,
+          bytes.size,
+          BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
+          },
+        )
+      }.getOrNull()
+      if (decoded != null) {
+        liveFrameRing[slotIndex] = decoded
+        liveFrameRingIndex = (slotIndex + 1) % LIVE_FRAME_BUFFER_COUNT
+      }
+      return decoded
     }
 
     private fun scheduleLiveFrameDecode() {
@@ -436,22 +625,14 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
             if (generation != liveFrameGeneration.get() || liveFrameViews.isEmpty()) break
             val decoded = runCatching {
               val bytes = Base64.decode(payload, Base64.DEFAULT)
-              BitmapFactory.decodeByteArray(
-                bytes,
-                0,
-                bytes.size,
-                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
-              )
+              decodeLiveFrameBitmap(bytes)
             }.getOrNull() ?: continue
-            if (generation != liveFrameGeneration.get()) {
-              if (!decoded.isRecycled) decoded.recycle()
-              break
-            }
+            if (generation != liveFrameGeneration.get()) break
             liveFrameBitmap = decoded
             mainHandler.post {
               if (generation != liveFrameGeneration.get()) return@post
               for (view in liveFrameViews) {
-                view.markBackdropDirty()
+                view.applyLiveFrameOnUiThread()
               }
             }
           }
