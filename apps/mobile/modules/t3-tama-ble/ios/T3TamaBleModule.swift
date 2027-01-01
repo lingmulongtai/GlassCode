@@ -12,6 +12,7 @@ public final class T3TamaBleModule: Module {
       "deviceId": NSNull(),
       "deviceName": NSNull(),
       "mtu": 23,
+      "otaSupported": false,
       "foregroundServiceActive": false,
       "error": "Tama3code BLE support on iOS is planned for a follow-up release.",
     ]
@@ -23,7 +24,8 @@ public final class T3TamaBleModule: Module {
     Events(
       "onStateChange",
       "onDeviceFound",
-      "onMessage"
+      "onMessage",
+      "onAudioChunk"
     )
 
     AsyncFunction("getStatus") { () -> [String: Any] in
@@ -52,6 +54,10 @@ public final class T3TamaBleModule: Module {
     }
 
     AsyncFunction("sendLine") { (_: String) -> Bool in
+      false
+    }
+
+    AsyncFunction("writeOtaChunk") { (_: String) -> Bool in
       false
     }
   }

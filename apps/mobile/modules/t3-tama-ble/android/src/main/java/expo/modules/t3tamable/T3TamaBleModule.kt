@@ -23,6 +23,7 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Base64
 import androidx.core.content.ContextCompat
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.ArrayDeque
@@ -30,11 +31,18 @@ import java.util.UUID
 
 class T3TamaBleModule : Module() {
 
+  private data class PendingBleWrite(
+    val isOta: Boolean,
+    val payload: ByteArray,
+    val promise: Promise?,
+  )
+
   companion object {
     val SERVICE_UUID: UUID = UUID.fromString("7a6d0001-3c0d-4e5a-9b1f-54616d613301")
     val RX_CHAR_UUID: UUID = UUID.fromString("7a6d0002-3c0d-4e5a-9b1f-54616d613301")
     val TX_CHAR_UUID: UUID = UUID.fromString("7a6d0003-3c0d-4e5a-9b1f-54616d613301")
     val AUDIO_CHAR_UUID: UUID = UUID.fromString("7a6d0004-3c0d-4e5a-9b1f-54616d613301")
+    val OTA_CHAR_UUID: UUID = UUID.fromString("7a6d0005-3c0d-4e5a-9b1f-54616d613301")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     private const val MAX_RX_LINE_BYTES = 12288
@@ -43,6 +51,7 @@ class T3TamaBleModule : Module() {
     private const val DEFAULT_MTU = 23
     private const val TARGET_MTU = 517
     private const val MAX_CHUNK_BYTES = 244
+    private const val MAX_OTA_CHUNK_BYTES = 512
   }
 
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,6 +65,7 @@ class T3TamaBleModule : Module() {
   private var rxChar: BluetoothGattCharacteristic? = null
   private var txChar: BluetoothGattCharacteristic? = null
   private var audioChar: BluetoothGattCharacteristic? = null
+  private var otaChar: BluetoothGattCharacteristic? = null
   private val pendingNotifyChars: ArrayDeque<BluetoothGattCharacteristic> = ArrayDeque()
 
   private var connectionState: String = "disconnected" // disconnected | connecting | connected | reconnecting
@@ -68,14 +78,25 @@ class T3TamaBleModule : Module() {
   private var lastError: String? = null
   private var reconnectAttempt: Int = 0
 
-  private val writeQueue: ArrayDeque<ByteArray> = ArrayDeque()
-  private var writeInFlight: Boolean = false
+  private val writeQueue: ArrayDeque<PendingBleWrite> = ArrayDeque()
+  private var inFlightWrite: PendingBleWrite? = null
   private val txAccum = StringBuilder()
+
+  private fun failAllPendingWritesLocked() {
+    val active = inFlightWrite
+    inFlightWrite = null
+    active?.promise?.let { runCatching { it.resolve(false) } }
+    while (writeQueue.isNotEmpty()) {
+      writeQueue.pollFirst()?.promise?.let { runCatching { it.resolve(false) } }
+    }
+  }
 
   private val writeWatchdog = Runnable {
     synchronized(lock) {
-      if (writeInFlight) {
-        writeInFlight = false
+      val stalled = inFlightWrite
+      if (stalled != null) {
+        inFlightWrite = null
+        stalled.promise?.let { runCatching { it.resolve(false) } }
         drainWriteQueueLocked()
       }
     }
@@ -121,6 +142,7 @@ class T3TamaBleModule : Module() {
         "deviceId" to targetAddress,
         "deviceName" to targetName,
         "mtu" to negotiatedMtu,
+        "otaSupported" to (otaChar != null),
         "foregroundServiceActive" to T3TamaBleForegroundService.isActiveOrPending,
         "error" to lastError,
       )
@@ -136,7 +158,7 @@ class T3TamaBleModule : Module() {
       }
       if (keepAlive && (state == "connected" || state == "connecting" || state == "reconnecting")) {
         val label = when (state) {
-          "connected" -> "Connected · Syncing with GlassCode"
+          "connected" -> "Connected · Syncing with trine"
           "reconnecting" -> "Reconnecting…"
           else -> "Connecting…"
         }
@@ -194,45 +216,49 @@ class T3TamaBleModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun drainWriteQueueLocked() {
-    if (writeInFlight) return
+    if (inFlightWrite != null) return
     val activeGatt = gatt ?: run {
-      writeQueue.clear()
+      failAllPendingWritesLocked()
       return
     }
-    val characteristic = rxChar ?: run {
-      writeQueue.clear()
-      return
-    }
-    val next = writeQueue.pollFirst() ?: return
-    writeInFlight = true
-    mainHandler.removeCallbacks(writeWatchdog)
-    mainHandler.postDelayed(writeWatchdog, WRITE_WATCHDOG_MS)
-
-    val ok = runCatching {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val code = activeGatt.writeCharacteristic(
-          characteristic,
-          next,
-          BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
-        )
-        code == android.bluetooth.BluetoothStatusCodes.SUCCESS
-      } else {
-        @Suppress("DEPRECATION")
-        characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        @Suppress("DEPRECATION")
-        characteristic.value = next
-        @Suppress("DEPRECATION")
-        activeGatt.writeCharacteristic(characteristic)
+    while (writeQueue.isNotEmpty()) {
+      val next = writeQueue.pollFirst() ?: return
+      val characteristic = if (next.isOta) otaChar else rxChar
+      if (characteristic == null) {
+        next.promise?.let { runCatching { it.resolve(false) } }
+        continue
       }
-    }.getOrDefault(false)
-
-    if (!ok) {
-      writeInFlight = false
+      inFlightWrite = next
       mainHandler.removeCallbacks(writeWatchdog)
-      // Retry draining next chunk on main loop to avoid deep recursion.
-      mainHandler.postDelayed({
-        synchronized(lock) { drainWriteQueueLocked() }
-      }, 20L)
+      mainHandler.postDelayed(writeWatchdog, WRITE_WATCHDOG_MS)
+
+      val ok = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          val code = activeGatt.writeCharacteristic(
+            characteristic,
+            next.payload,
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+          )
+          code == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+          @Suppress("DEPRECATION")
+          characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+          @Suppress("DEPRECATION")
+          characteristic.value = next.payload
+          @Suppress("DEPRECATION")
+          activeGatt.writeCharacteristic(characteristic)
+        }
+      }.getOrDefault(false)
+
+      if (!ok) {
+        inFlightWrite = null
+        mainHandler.removeCallbacks(writeWatchdog)
+        next.promise?.let { runCatching { it.resolve(false) } }
+        mainHandler.postDelayed({
+          synchronized(lock) { drainWriteQueueLocked() }
+        }, 20L)
+      }
+      return
     }
   }
 
@@ -274,8 +300,7 @@ class T3TamaBleModule : Module() {
           lastError = null
           reconnectAttempt = 0
           negotiatedMtu = DEFAULT_MTU
-          writeQueue.clear()
-          writeInFlight = false
+          failAllPendingWritesLocked()
           txAccum.setLength(0)
           connectionState = "connecting"
           val requested = runCatching { activeGatt.requestMtu(TARGET_MTU) }.getOrDefault(false)
@@ -284,12 +309,12 @@ class T3TamaBleModule : Module() {
           }
         } else {
           mainHandler.removeCallbacks(writeWatchdog)
-          writeQueue.clear()
-          writeInFlight = false
+          failAllPendingWritesLocked()
           txAccum.setLength(0)
           rxChar = null
           txChar = null
           audioChar = null
+          otaChar = null
           pendingNotifyChars.clear()
           negotiatedMtu = DEFAULT_MTU
           runCatching { activeGatt.close() }
@@ -331,6 +356,7 @@ class T3TamaBleModule : Module() {
           val rx = service?.getCharacteristic(RX_CHAR_UUID)
           val tx = service?.getCharacteristic(TX_CHAR_UUID)
           val audio = service?.getCharacteristic(AUDIO_CHAR_UUID)
+          val ota = service?.getCharacteristic(OTA_CHAR_UUID)
           if (service == null || rx == null || tx == null) {
             lastError = "Tama3code BLE service not found on device"
             failed = true
@@ -338,6 +364,7 @@ class T3TamaBleModule : Module() {
             rxChar = rx
             txChar = tx
             audioChar = audio
+            otaChar = ota
             pendingNotifyChars.clear()
             pendingNotifyChars.addLast(tx)
             if (audio != null) {
@@ -391,7 +418,11 @@ class T3TamaBleModule : Module() {
       synchronized(lock) {
         if (gatt != activeGatt) return
         mainHandler.removeCallbacks(writeWatchdog)
-        writeInFlight = false
+        val completed = inFlightWrite
+        inFlightWrite = null
+        completed?.promise?.let {
+          runCatching { it.resolve(status == BluetoothGatt.GATT_SUCCESS) }
+        }
         drainWriteQueueLocked()
       }
     }
@@ -556,9 +587,9 @@ class T3TamaBleModule : Module() {
       rxChar = null
       txChar = null
       audioChar = null
+      otaChar = null
       pendingNotifyChars.clear()
-      writeQueue.clear()
-      writeInFlight = false
+      failAllPendingWritesLocked()
       txAccum.setLength(0)
       targetAddress = address
       if (!deviceName.isNullOrBlank()) targetName = deviceName
@@ -616,9 +647,9 @@ class T3TamaBleModule : Module() {
       rxChar = null
       txChar = null
       audioChar = null
+      otaChar = null
       pendingNotifyChars.clear()
-      writeQueue.clear()
-      writeInFlight = false
+      failAllPendingWritesLocked()
       txAccum.setLength(0)
       negotiatedMtu = DEFAULT_MTU
       connectionState = "disconnected"
@@ -646,14 +677,44 @@ class T3TamaBleModule : Module() {
       while (offset < payload.size) {
         val end = (offset + chunkSize).coerceAtMost(payload.size)
         if (writeQueue.size >= MAX_WRITE_QUEUE) {
-          // Drop oldest stale packets if queue backs up so latest state always wins.
-          writeQueue.clear()
+          // Drop oldest non-OTA writes if queue backs up so latest state wins without aborting OTA.
+          val iterator = writeQueue.iterator()
+          while (iterator.hasNext()) {
+            if (!iterator.next().isOta) iterator.remove()
+          }
         }
-        writeQueue.addLast(payload.copyOfRange(offset, end))
+        writeQueue.addLast(
+          PendingBleWrite(
+            isOta = false,
+            payload = payload.copyOfRange(offset, end),
+            promise = null,
+          ),
+        )
         offset = end
       }
       drainWriteQueueLocked()
       return true
+    }
+  }
+
+  private fun writeOtaChunkInternal(dataBase64: String, promise: Promise) {
+    val bytes = runCatching { Base64.decode(dataBase64, Base64.DEFAULT) }.getOrNull()
+    if (bytes == null || bytes.size <= 4 || bytes.size > MAX_OTA_CHUNK_BYTES) {
+      promise.resolve(false)
+      return
+    }
+    synchronized(lock) {
+      if (connectionState != "connected" || gatt == null || otaChar == null) {
+        promise.resolve(false)
+        return
+      }
+      val maxAtt = (negotiatedMtu - 3).coerceAtLeast(20)
+      if (bytes.size > maxAtt) {
+        promise.resolve(false)
+        return
+      }
+      writeQueue.addLast(PendingBleWrite(isOta = true, payload = bytes, promise = promise))
+      drainWriteQueueLocked()
     }
   }
 
@@ -718,6 +779,10 @@ class T3TamaBleModule : Module() {
 
     AsyncFunction("sendLine") { line: String ->
       sendLineInternal(line)
+    }
+
+    AsyncFunction("writeOtaChunk") { dataBase64: String, promise: Promise ->
+      writeOtaChunkInternal(dataBase64, promise)
     }
   }
 }

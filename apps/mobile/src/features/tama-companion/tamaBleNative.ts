@@ -1,11 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 import { PermissionsAndroid, Platform, type Permission } from "react-native";
 
-export type TamaBleConnectionState =
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "reconnecting";
+export type TamaBleConnectionState = "disconnected" | "connecting" | "connected" | "reconnecting";
 
 export interface TamaBleNativeStatus {
   readonly supported: boolean;
@@ -16,6 +12,7 @@ export interface TamaBleNativeStatus {
   readonly deviceId: string | null;
   readonly deviceName: string | null;
   readonly mtu: number;
+  readonly otaSupported: boolean;
   readonly foregroundServiceActive: boolean;
   readonly error: string | null;
 }
@@ -47,10 +44,8 @@ interface NativeT3TamaBleModule {
   disconnect(clearTarget: boolean): Promise<TamaBleNativeStatus>;
   setBackgroundServiceEnabled(enabled: boolean): Promise<TamaBleNativeStatus>;
   sendLine(line: string): Promise<boolean>;
-  addListener?: (
-    eventName: string,
-    listener: (event: unknown) => void,
-  ) => { remove(): void };
+  writeOtaChunk(dataBase64: string): Promise<boolean>;
+  addListener?: (eventName: string, listener: (event: unknown) => void) => { remove(): void };
 }
 
 export const INITIAL_TAMA_BLE_STATUS: TamaBleNativeStatus = {
@@ -62,6 +57,7 @@ export const INITIAL_TAMA_BLE_STATUS: TamaBleNativeStatus = {
   deviceId: null,
   deviceName: null,
   mtu: 23,
+  otaSupported: false,
   foregroundServiceActive: false,
   error: null,
 };
@@ -95,6 +91,7 @@ function normalizeStatus(raw: unknown): TamaBleNativeStatus {
     deviceId: typeof r.deviceId === "string" && r.deviceId.length > 0 ? r.deviceId : null,
     deviceName: typeof r.deviceName === "string" && r.deviceName.length > 0 ? r.deviceName : null,
     mtu: typeof r.mtu === "number" && Number.isFinite(r.mtu) ? r.mtu : 23,
+    otaSupported: r.otaSupported === true,
     foregroundServiceActive: r.foregroundServiceActive === true,
     error: typeof r.error === "string" && r.error.length > 0 ? r.error : null,
   };
@@ -102,7 +99,8 @@ function normalizeStatus(raw: unknown): TamaBleNativeStatus {
 
 export async function requestAndroidTamaBlePermissions(): Promise<boolean> {
   if (Platform.OS !== "android") return false;
-  const apiLevel = typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
+  const apiLevel =
+    typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
   const perms: Permission[] = [];
   if (apiLevel >= 31) {
     perms.push(
@@ -186,6 +184,16 @@ export async function sendTamaBleLine(line: string): Promise<boolean> {
   if (!mod) return false;
   try {
     return await mod.sendLine(line);
+  } catch {
+    return false;
+  }
+}
+
+export async function writeTamaBleOtaChunk(dataBase64: string): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.writeOtaChunk !== "function") return false;
+  try {
+    return await mod.writeOtaChunk(dataBase64);
   } catch {
     return false;
   }
