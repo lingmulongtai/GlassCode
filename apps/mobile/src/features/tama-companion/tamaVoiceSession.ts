@@ -25,6 +25,8 @@ import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { environmentShell } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
+import { resolveBotEnvironmentId } from "../threebot/threebotModel";
+import { getThreebotStoreState } from "../threebot/threebotStore";
 import {
   cloudVoiceConnectionAtom,
   runSpeech,
@@ -39,7 +41,11 @@ import {
   splitLiveCaptionPrefix,
 } from "./imaAdpcm";
 import { sendTamaBleLine } from "./tamaBleNative";
-import { buildTamaVoicePayload, isThreadRunningForTama } from "./tamaBleProtocol";
+import {
+  buildTamaVoicePayload,
+  isTamaVisibleMainThread,
+  isThreadRunningForTama,
+} from "./tamaBleProtocol";
 
 interface ResolvedSpeechRoute {
   readonly environmentId: EnvironmentId;
@@ -173,11 +179,157 @@ function resolveSpeechRoute(preferredEnvId: EnvironmentId | null): ResolvedSpeec
   return null;
 }
 
+export interface TamaVoiceBotOption {
+  readonly slug: string;
+  readonly name: string;
+  readonly mainThreadId: string | null;
+  readonly primary: boolean;
+  readonly environmentId?: string;
+  readonly activeEnvironmentId?: string;
+}
+
+function readThreebotContext(): {
+  readonly bots: ReadonlyArray<TamaVoiceBotOption>;
+  readonly primaryBotSlug: string | null;
+  readonly gatewayEnvironmentId: EnvironmentId | null;
+  readonly hiddenThreadIds: Set<string>;
+} {
+  const prefResult = appAtomRegistry.get(mobilePreferencesAtom);
+  const prefs = AsyncResult.getOrElse(prefResult, (): Preferences => ({}));
+  const gw = prefs.threebotGateway ?? null;
+  const liveBots = getThreebotStoreState().bots;
+  const sourceBots: ReadonlyArray<{
+    readonly slug: string;
+    readonly name: string;
+    readonly label?: string;
+    readonly mainThreadId?: string | null;
+    readonly primary?: boolean;
+    readonly hidden?: boolean;
+    readonly environmentId?: string;
+    readonly activeEnvironmentId?: string;
+  }> = liveBots.length > 0 ? liveBots : (gw?.cachedBots ?? []);
+
+  const hiddenThreadIds = new Set<string>();
+  const bots: TamaVoiceBotOption[] = [];
+  for (const bot of sourceBots) {
+    if (bot.mainThreadId) hiddenThreadIds.add(bot.mainThreadId);
+    if (bot.hidden) continue;
+    bots.push({
+      slug: bot.slug,
+      name: bot.name || bot.label || bot.slug,
+      mainThreadId: bot.mainThreadId ?? null,
+      primary: bot.primary === true,
+      environmentId: bot.environmentId,
+      activeEnvironmentId: bot.activeEnvironmentId,
+    });
+  }
+
+  const primaryBotSlug = gw?.primaryBotSlug ?? null;
+  const gatewayEnvironmentId =
+    gw?.environmentId && gw.environmentId.trim().length > 0
+      ? (gw.environmentId as EnvironmentId)
+      : null;
+
+  return { bots, primaryBotSlug, gatewayEnvironmentId, hiddenThreadIds };
+}
+
+export function getTamaThreebotVoiceInfo(): {
+  readonly bots: ReadonlyArray<TamaVoiceBotOption>;
+  readonly primaryBot: TamaVoiceBotOption | null;
+  readonly hiddenThreadIds: ReadonlySet<string>;
+} {
+  const ctx = readThreebotContext();
+  const primaryBot =
+    (ctx.primaryBotSlug ? ctx.bots.find((b) => b.slug === ctx.primaryBotSlug) : undefined) ??
+    ctx.bots.find((b) => b.primary) ??
+    ctx.bots[0] ??
+    null;
+  return {
+    bots: ctx.bots,
+    primaryBot,
+    hiddenThreadIds: ctx.hiddenThreadIds,
+  };
+}
+
+function resolveThreebotTarget(
+  targetHint: string,
+  allEnvIds: ReadonlyArray<EnvironmentId>,
+  allThreads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly thread: OrchestrationV2ThreadShell;
+  }>,
+): ResolvedTargetThread | null {
+  const ctx = readThreebotContext();
+  if (ctx.bots.length === 0) return null;
+
+  let chosen: TamaVoiceBotOption | null = null;
+  if (targetHint.startsWith("bot:")) {
+    const slug = targetHint.slice(4).trim();
+    chosen = ctx.bots.find((b) => b.slug === slug) ?? null;
+  }
+  if (!chosen) {
+    chosen =
+      (ctx.primaryBotSlug ? ctx.bots.find((b) => b.slug === ctx.primaryBotSlug) : undefined) ??
+      ctx.bots.find((b) => b.primary) ??
+      ctx.bots[0] ??
+      null;
+  }
+  if (!chosen?.mainThreadId) return null;
+
+  const matched = allThreads.find((entry) => entry.thread.id === chosen!.mainThreadId);
+  if (matched) {
+    return {
+      environmentId: matched.environmentId,
+      threadId: matched.thread.id,
+      wireTarget: `Bot: ${chosen.name}`,
+      running: isThreadRunningForTama(matched.thread),
+      runtimeMode: matched.thread.runtimeMode ?? "full-access",
+    };
+  }
+
+  const resolvedEnvId = resolveBotEnvironmentId(
+    chosen,
+    ctx.gatewayEnvironmentId,
+    allEnvIds.map((environmentId) => ({ environmentId })),
+  );
+  if (!resolvedEnvId) return null;
+  return {
+    environmentId: resolvedEnvId,
+    threadId: ThreadId.make(chosen.mainThreadId),
+    wireTarget: `Bot: ${chosen.name}`,
+    running: false,
+    runtimeMode: "full-access",
+  };
+}
+
+export function resolveTamaTargetDisplayName(
+  targetHint: string,
+  recentThreads?: ReadonlyArray<{ readonly id: string; readonly t: string }>,
+): string {
+  const hint = (targetHint || "bot").trim();
+  const { bots, primaryBot } = getTamaThreebotVoiceInfo();
+  const botWire = (name: string) => `${["Bot", name].join(": ")}`;
+  const fallbackLatest = "latest";
+  if (hint === "bot") {
+    return primaryBot ? botWire(primaryBot.name) : fallbackLatest;
+  }
+  if (hint.startsWith("bot:")) {
+    const slug = hint.slice(4).trim();
+    const match = bots.find((b) => b.slug === slug);
+    return match ? botWire(match.name) : primaryBot ? botWire(primaryBot.name) : fallbackLatest;
+  }
+  if (hint === "latest") return fallbackLatest;
+  if (hint === "new") return "new";
+  const matchThread = recentThreads?.find((t) => t.id === hint);
+  if (matchThread?.t) return matchThread.t;
+  return "chat";
+}
+
 function resolveTargetThread(
   targetHint: string,
   scopedEnvId: EnvironmentId | null,
 ): ResolvedTargetThread | null {
-  const all = appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom);
+  const all = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const envIds: EnvironmentId[] = [];
   if (scopedEnvId && all.has(scopedEnvId)) {
     envIds.push(scopedEnvId);
@@ -202,7 +354,19 @@ function resolveTargetThread(
     }
   }
 
-  if (targetHint === "new") {
+  const effectiveHint = (targetHint || "bot").trim();
+
+  if (effectiveHint === "bot" || effectiveHint.startsWith("bot:")) {
+    const allConnectedEnvIds: EnvironmentId[] = [];
+    for (const [envId, pres] of all) {
+      if (pres.connection.phase === "connected") allConnectedEnvIds.push(envId);
+    }
+    const botTarget = resolveThreebotTarget(effectiveHint, allConnectedEnvIds, allThreads);
+    if (botTarget) return botTarget;
+    // Fallback to latest visible main thread when no Threebot bot is configured.
+  }
+
+  if (effectiveHint === "new") {
     const envId = envIds[0];
     if (!envId) return null;
     return {
@@ -214,8 +378,13 @@ function resolveTargetThread(
     };
   }
 
-  if (targetHint && targetHint !== "latest") {
-    const exact = allThreads.find((entry) => entry.thread.id === targetHint);
+  if (
+    effectiveHint &&
+    effectiveHint !== "latest" &&
+    effectiveHint !== "bot" &&
+    !effectiveHint.startsWith("bot:")
+  ) {
+    const exact = allThreads.find((entry) => entry.thread.id === effectiveHint);
     if (exact) {
       return {
         environmentId: exact.environmentId,
@@ -227,8 +396,13 @@ function resolveTargetThread(
     }
   }
 
-  // Default "latest": pick most recently active thread.
-  const sorted = [...allThreads].sort((a, b) => {
+  // Default / fallback "latest": pick most recently active primary (non-subagent) thread.
+  const { hiddenThreadIds } = getTamaThreebotVoiceInfo();
+  const mainThreads = allThreads.filter(({ thread }) =>
+    isTamaVisibleMainThread(thread, hiddenThreadIds),
+  );
+  const candidates = mainThreads.length > 0 ? mainThreads : allThreads;
+  const sorted = [...candidates].sort((a, b) => {
     const aMs = Date.parse(String(a.thread.latestUserMessageAt ?? a.thread.updatedAt ?? "")) || 0;
     const bMs = Date.parse(String(b.thread.latestUserMessageAt ?? b.thread.updatedAt ?? "")) || 0;
     return bMs - aMs;

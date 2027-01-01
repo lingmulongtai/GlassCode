@@ -11,8 +11,9 @@ import { Platform } from "react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentIdentitiesAtom, environmentPresentations } from "../../state/presentation";
 import { environmentShell } from "../../state/shell";
+import { subscribeThreebotStore } from "../threebot/threebotStore";
 import {
   INITIAL_TAMA_BLE_STATUS,
   connectTamaBle,
@@ -35,6 +36,7 @@ import {
   parseTamaDeviceCommand,
   type ScopedThreadForTama,
   type TamaPetMood,
+  type TamaThreadPayload,
 } from "./tamaBleProtocol";
 import {
   DEFAULT_TAMA_COMPANION_CONFIG,
@@ -51,6 +53,7 @@ import {
   resetTamaFirmwareUpdaterState,
 } from "./tamaFirmwareUpdater";
 import {
+  getTamaThreebotVoiceInfo,
   handleTamaAudioChunk,
   handleTamaVoiceAbort,
   handleTamaVoiceCancel,
@@ -58,6 +61,7 @@ import {
   handleTamaVoiceSend,
   handleTamaVoiceStart,
   resetTamaVoiceSessions,
+  resolveTamaTargetDisplayName,
 } from "./tamaVoiceSession";
 
 export interface TamaCompanionStats {
@@ -74,6 +78,7 @@ export interface TamaCompanionSnapshot {
   readonly config: TamaCompanionConfig;
   readonly ble: TamaBleNativeStatus;
   readonly discoveredDevices: ReadonlyArray<TamaBleDiscoveredDevice>;
+  readonly recentThreads: ReadonlyArray<TamaThreadPayload>;
   readonly stats: TamaCompanionStats;
 }
 
@@ -97,6 +102,7 @@ let snapshot: TamaCompanionSnapshot = {
   config: DEFAULT_TAMA_COMPANION_CONFIG,
   ble: INITIAL_TAMA_BLE_STATUS,
   discoveredDevices: [],
+  recentThreads: [],
   stats: {
     lastSyncedAt: null,
     providerCount: 0,
@@ -140,6 +146,17 @@ function updateDiscoveredList(): void {
 }
 
 function resolveScopedPresentations() {
+  const all = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const selectedId = snapshot.config.environmentId;
+  if (!selectedId) return all;
+  const scoped = new Map(all);
+  for (const envId of scoped.keys()) {
+    if (envId !== selectedId) scoped.delete(envId);
+  }
+  return scoped;
+}
+
+function resolveScopedLimitPresentations() {
   const all = appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom);
   const selectedId = snapshot.config.environmentId;
   if (!selectedId) return all;
@@ -148,6 +165,14 @@ function resolveScopedPresentations() {
     if (envId !== selectedId) scoped.delete(envId);
   }
   return scoped;
+}
+
+function resolveEnvironmentLabel(envId: EnvironmentId): string {
+  const identities = appAtomRegistry.get(environmentIdentitiesAtom);
+  const match = identities.find((id) => id.environmentId === envId);
+  if (match?.label) return match.label;
+  const pres = appAtomRegistry.get(environmentPresentations.presentationsAtom).get(envId);
+  return pres?.serverConfig?.environment.label ?? "";
 }
 
 function resolveScopedEnvironmentIds(): EnvironmentId[] {
@@ -162,7 +187,7 @@ function resolveScopedEnvironmentIds(): EnvironmentId[] {
 }
 
 function syncShellSubscriptions(): void {
-  const all = appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom);
+  const all = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const activeIds = new Set(all.keys());
 
   for (const [envId, unsub] of shellUnsubscribers) {
@@ -184,7 +209,7 @@ function syncShellSubscriptions(): void {
 
 function buildCurrentStatePayload() {
   const scopedPresentations = resolveScopedPresentations();
-  const accounts = collectLimitAccounts(scopedPresentations);
+  const accounts = collectLimitAccounts(resolveScopedLimitPresentations());
   const scopedThreads: ScopedThreadForTama[] = [];
   let hasConnectedEnv = false;
 
@@ -192,24 +217,44 @@ function buildCurrentStatePayload() {
     if (presentation.connection.phase === "connected") {
       hasConnectedEnv = true;
     }
+    const envLabel = resolveEnvironmentLabel(envId);
     const shell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
     const snap = Option.getOrNull(shell.snapshot);
     if (!snap) continue;
+    const projectNameById = new Map<string, string>();
+    for (const proj of snap.projects) {
+      projectNameById.set(proj.id, proj.title);
+    }
     for (const thread of snap.threads) {
-      scopedThreads.push({ environmentId: envId, thread });
+      scopedThreads.push({
+        environmentId: envId,
+        environmentLabel: envLabel,
+        projectName: projectNameById.get(thread.projectId) ?? "",
+        thread,
+      });
     }
   }
 
-  const built = buildTamaStatePayload({
+  const { hiddenThreadIds } = getTamaThreebotVoiceInfo();
+  const previewBuilt = buildTamaStatePayload({
     ok: hasConnectedEnv || accounts.length > 0 || scopedThreads.length > 0,
     accounts,
     scopedThreads,
     pullRequests: cachedPrs,
     targetThreadId: snapshot.config.targetThreadId,
+    hiddenThreadIds,
     nowMs: Date.now(),
   });
-  threadEnvironmentMap = built.threadEnvironmentMap;
-  return built.payload;
+  const targetDisplayName = resolveTamaTargetDisplayName(
+    snapshot.config.targetThreadId,
+    previewBuilt.payload.threads,
+  );
+  const payload = {
+    ...previewBuilt.payload,
+    ...(targetDisplayName ? { tname: targetDisplayName } : {}),
+  };
+  threadEnvironmentMap = previewBuilt.threadEnvironmentMap;
+  return payload;
 }
 
 async function refreshPullRequests(force = false): Promise<void> {
@@ -255,11 +300,15 @@ async function refreshPullRequests(force = false): Promise<void> {
 }
 
 export async function syncTamaNow(): Promise<boolean> {
-  if (snapshot.ble.state !== "connected" || isTamaOtaInProgress()) return false;
   const payload = buildCurrentStatePayload();
+  if (snapshot.ble.state !== "connected" || isTamaOtaInProgress()) {
+    updateSnapshot({ recentThreads: payload.threads });
+    return false;
+  }
   const ok = await sendTamaBleLine(JSON.stringify(payload));
   if (ok) {
     updateSnapshot({
+      recentThreads: payload.threads,
       stats: {
         lastSyncedAt: Date.now(),
         providerCount: payload.providers.length,
@@ -320,13 +369,21 @@ async function handleDetailRequest(threadId: string): Promise<void> {
     }
     const projection = projectionResult.value;
     const shell = appAtomRegistry.get(environmentShell.stateValueAtom(environmentId));
-    const liveShellThread = Option.getOrNull(shell.snapshot)?.threads.find(
-      (t) => t.id === threadId,
-    );
+    const snap = Option.getOrNull(shell.snapshot);
+    const liveShellThread = snap?.threads.find((t) => t.id === threadId);
+    const projectId = projection.thread?.projectId ?? liveShellThread?.projectId ?? null;
+    const projectName = projectId
+      ? (snap?.projects.find((p) => p.id === projectId)?.title ?? "")
+      : "";
     const detail = buildTamaDetailPayload({
       threadId,
       title: projection.thread?.title ?? liveShellThread?.title ?? "",
       status: liveShellThread?.status ?? "",
+      environmentLabel: resolveEnvironmentLabel(environmentId),
+      projectName,
+      branch: projection.thread?.branch ?? liveShellThread?.branch ?? null,
+      model:
+        projection.thread?.modelSelection?.model ?? liveShellThread?.modelSelection?.model ?? null,
       messages: projection.messages ?? [],
     });
     await sendTamaBleLine(JSON.stringify(detail));
@@ -512,6 +569,19 @@ export async function setTamaEnvironmentScope(environmentId: EnvironmentId | nul
   }
 }
 
+export async function setTamaVoiceTarget(targetThreadId: string): Promise<void> {
+  const normalized = targetThreadId.trim() || "bot";
+  const nextConfig: TamaCompanionConfig = {
+    ...snapshot.config,
+    targetThreadId: normalized,
+  };
+  updateSnapshot({ config: nextConfig });
+  await saveTamaCompanionConfig(nextConfig);
+  if (snapshot.ble.state === "connected") {
+    scheduleStateSync(true);
+  }
+}
+
 export async function setTamaAutoReconnect(autoReconnect: boolean): Promise<void> {
   const nextConfig: TamaCompanionConfig = { ...snapshot.config, autoReconnect };
   updateSnapshot({ config: nextConfig });
@@ -577,13 +647,24 @@ export function installTamaCompanionRuntime(): () => void {
   });
 
   const unsubscribePresentations = appAtomRegistry.subscribe(
-    environmentPresentations.presentationsWithProvidersAtom,
+    environmentPresentations.presentationsAtom,
     () => {
       syncShellSubscriptions();
       scheduleStateSync();
     },
     { immediate: true },
   );
+
+  const unsubscribeProviderPresentations = appAtomRegistry.subscribe(
+    environmentPresentations.presentationsWithProvidersAtom,
+    () => {
+      scheduleStateSync();
+    },
+  );
+
+  const unsubscribeThreebot = subscribeThreebotStore(() => {
+    scheduleStateSync();
+  });
 
   heartbeatTimer = setInterval(() => {
     if (snapshot.ble.state === "connected") {
@@ -633,6 +714,8 @@ export function installTamaCompanionRuntime(): () => void {
     resetTamaFirmwareUpdaterState();
     unsubscribeBle();
     unsubscribePresentations();
+    unsubscribeProviderPresentations();
+    unsubscribeThreebot();
     for (const unsub of shellUnsubscribers.values()) unsub();
     shellUnsubscribers.clear();
     if (syncTimer !== null) {

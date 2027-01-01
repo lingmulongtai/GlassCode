@@ -20,7 +20,7 @@ export const DEFAULT_TAMA_COMPANION_CONFIG: TamaCompanionConfig = {
   keepAliveInBackground: true,
   autoCheckFirmwareUpdates: true,
   skippedFirmwareVersion: null,
-  targetThreadId: "latest",
+  targetThreadId: "bot",
 };
 
 const CONFIG_FILENAME = "config.json";
@@ -65,7 +65,7 @@ export async function loadTamaCompanionConfig(): Promise<TamaCompanionConfig> {
       targetThreadId:
         typeof parsed.targetThreadId === "string" && parsed.targetThreadId
           ? parsed.targetThreadId
-          : "latest",
+          : "bot",
     };
   } catch {
     return DEFAULT_TAMA_COMPANION_CONFIG;

@@ -15,6 +15,7 @@ import { cn } from "../../lib/cn";
 import { formatBytes } from "../../lib/formatBytes";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentIdentitiesAtom, environmentPresentations } from "../../state/presentation";
+import { useThreebotStoreState } from "../threebot/threebotStore";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
@@ -29,11 +30,13 @@ import {
   setTamaAutoReconnect,
   setTamaEnvironmentScope,
   setTamaKeepAliveInBackground,
+  setTamaVoiceTarget,
   startTamaScan,
   stopTamaScan,
   syncTamaNow,
   useTamaCompanionState,
 } from "./tamaCompanionController";
+import { getTamaThreebotVoiceInfo } from "./tamaVoiceSession";
 import {
   abortTamaFirmwareUpdate,
   checkForTamaFirmwareUpdate,
@@ -64,10 +67,13 @@ export function SettingsTamaCompanionRouteScreen() {
   const firmware = useTamaFirmwareUpdateState();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const identities = useAtomValue(environmentIdentitiesAtom);
+  useThreebotStoreState();
+  const threebotVoice = getTamaThreebotVoiceInfo();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh native BLE adapter/permission status on screen mount and stop active scan on exit
   useEffect(() => {
     void refreshTamaBleStatus();
+    void syncTamaNow();
     return () => {
       void stopTamaScan();
     };
@@ -436,6 +442,68 @@ export function SettingsTamaCompanionRouteScreen() {
             </View>
           </SettingsSection>
         ) : null}
+
+        <SettingsSection
+          title={gt`Voice Destination`}
+          footer={gt`Choose where voice messages from Tama3code are sent when speaking outside a chat detail screen.`}
+        >
+          <View className="divide-y divide-border/40">
+            <EnvironmentChoiceRow
+              label={gt`Default Bot (trine)`}
+              subtitle={
+                threebotVoice.primaryBot
+                  ? gt`Sends to ${{ name: threebotVoice.primaryBot.name }}`
+                  : gt`No Bot configured yet. Falls back to latest chat.`
+              }
+              selected={state.config.targetThreadId === "bot"}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void setTamaVoiceTarget("bot");
+              }}
+            />
+            {threebotVoice.bots.length > 1
+              ? threebotVoice.bots.map((bot) => (
+                  <EnvironmentChoiceRow
+                    key={`bot:${bot.slug}`}
+                    label={gt`Bot: ${{ name: bot.name }}`}
+                    subtitle={bot.primary ? gt`Primary Bot` : gt`Threebot Bot`}
+                    selected={state.config.targetThreadId === `bot:${bot.slug}`}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      void setTamaVoiceTarget(`bot:${bot.slug}`);
+                    }}
+                  />
+                ))
+              : null}
+            <EnvironmentChoiceRow
+              label={gt`Latest active chat (Auto)`}
+              subtitle={gt`Most recently updated main thread across synced environments`}
+              selected={state.config.targetThreadId === "latest"}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void setTamaVoiceTarget("latest");
+              }}
+            />
+            {state.recentThreads.slice(0, 5).map((thread) => {
+              const subtitle =
+                thread.e && thread.p
+                  ? `${thread.e} · ${thread.p}`
+                  : thread.e || thread.p || gt`Chat`;
+              return (
+                <EnvironmentChoiceRow
+                  key={thread.id}
+                  label={thread.t || gt`(untitled)`}
+                  subtitle={subtitle}
+                  selected={state.config.targetThreadId === thread.id}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void setTamaVoiceTarget(thread.id);
+                  }}
+                />
+              );
+            })}
+          </View>
+        </SettingsSection>
 
         <SettingsSection
           title={gt`Synced Environment`}
