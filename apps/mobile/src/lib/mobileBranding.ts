@@ -1,5 +1,8 @@
 export type MobileStageLabel = "Dev" | "Nightly";
 
+/** Locked geometric sans-serif typeface for the trine brand wordmark, independent of user UI font preferences. */
+export const TRINE_BRAND_WORDMARK_FONT = "Inter-Bold";
+
 export function resolveMobileStageLabel(appVariant: unknown): MobileStageLabel | null {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
   if (appVariant === "development") return "Dev";

@@ -24,6 +24,7 @@ import Svg, {
 
 import { TRINE_MARK_PATH } from "../T3Wordmark";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
+import { TRINE_BRAND_WORDMARK_FONT } from "../../lib/mobileBranding";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import {
   launchSplashWelcomeHeld,
@@ -623,7 +624,7 @@ const styles = StyleSheet.create({
   },
   wordmark: {
     textAlign: "center",
-    fontFamily: "DMSans-Bold",
+    fontFamily: TRINE_BRAND_WORDMARK_FONT,
     fontSize: 19,
     lineHeight: 23,
     letterSpacing: -0.45,

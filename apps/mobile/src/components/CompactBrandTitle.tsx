@@ -2,12 +2,11 @@ import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceCol
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, Text as RNText, View } from "react-native";
 
-import { AppText as Text } from "./ui/AppText";
 import { TrineMark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
-import { resolveMobileStageLabel } from "../lib/mobileBranding";
+import { resolveMobileStageLabel, TRINE_BRAND_WORDMARK_FONT } from "../lib/mobileBranding";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
@@ -55,28 +54,29 @@ export function CompactBrandTitle(
       className="flex-row items-center gap-1.5"
       style={[
         { marginLeft: titleOffset },
-        useGlassBrandStyle && { gap: 6 * scale },
+        useGlassBrandStyle && { gap: 7 * scale },
         props.fit && { flexShrink: 0 },
       ]}
     >
       <TrineMark
         color={useGlassBrandStyle ? ink : undefined}
         colorClassName={useGlassBrandStyle ? undefined : "accent-icon"}
-        height={Math.round((useGlassBrandStyle ? 22 : 18) * scale)}
+        height={Math.round((useGlassBrandStyle ? 27 : 21) * scale)}
       />
-      <Text
+      <RNText
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground"}
+        className={useGlassBrandStyle ? undefined : "text-foreground"}
         style={{
-          fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
-          lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
-          letterSpacing: (useGlassBrandStyle ? -0.6 : -0.45) * scale,
+          fontFamily: TRINE_BRAND_WORDMARK_FONT,
+          fontSize: (useGlassBrandStyle ? 26 : 20) * scale,
+          lineHeight: useGlassBrandStyle ? Math.round(32 * scale) : undefined,
+          letterSpacing: (useGlassBrandStyle ? -0.65 : -0.45) * scale,
           ...(useGlassBrandStyle ? { color: ink } : null),
         }}
       >
         {BRAND_WORDMARK}
-      </Text>
+      </RNText>
       {showStage ? (
         <View
           className={
@@ -96,18 +96,19 @@ export function CompactBrandTitle(
               : undefined
           }
         >
-          <Text
+          <RNText
             allowFontScaling={props.allowFontScaling}
             maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-            className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground-muted"}
+            className={useGlassBrandStyle ? undefined : "text-foreground-muted"}
             style={{
+              fontFamily: TRINE_BRAND_WORDMARK_FONT,
               fontSize: 9 * scale,
               letterSpacing: 0.9 * scale,
               ...(useGlassBrandStyle ? { color: ink } : null),
             }}
           >
             {stageLabel.toUpperCase()}
-          </Text>
+          </RNText>
         </View>
       ) : null}
     </View>

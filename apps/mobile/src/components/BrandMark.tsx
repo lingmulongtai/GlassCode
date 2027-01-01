@@ -1,8 +1,9 @@
 import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { msg, T, useMessages } from "gt-react-native";
-import { View } from "react-native";
+import { Text as RNText, View } from "react-native";
 
+import { TRINE_BRAND_WORDMARK_FONT } from "../lib/mobileBranding";
 import { AppText as Text } from "./ui/AppText";
 import { GLASSCODE_BRAND_MARK_SOURCE } from "./brandAssets";
 
@@ -34,7 +35,12 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
       />
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t3-bold tracking-[-0.5px] text-foreground">trine</Text>
+          <RNText
+            className="text-lg tracking-[-0.5px] text-foreground"
+            style={{ fontFamily: TRINE_BRAND_WORDMARK_FONT }}
+          >
+            trine
+          </RNText>
           {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
               <Text className="text-3xs font-t3-bold tracking-[1.1px] text-foreground-muted">
