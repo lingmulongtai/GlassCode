@@ -124,9 +124,7 @@ describe("imaAdpcm", () => {
       partial: "to Thursday",
     });
 
-    expect(
-      splitLiveCaptionPrefix("レビューを木曜日に", "レビューを木曜日に変更して"),
-    ).toEqual({
+    expect(splitLiveCaptionPrefix("レビューを木曜日に", "レビューを木曜日に変更して")).toEqual({
       committed: "レビューを木曜日に",
       partial: "変更して",
     });

@@ -5,11 +5,7 @@ import {
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
 } from "@t3tools/client-runtime/voice-input";
-import {
-  MessageId,
-  ThreadId,
-  type EnvironmentId,
-} from "@t3tools/contracts/baseSchemas";
+import { MessageId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -117,13 +113,11 @@ function readSpeechOptions(): SpeechTranscriptionOptions {
   const prefResult = appAtomRegistry.get(mobilePreferencesAtom);
   const prefs = AsyncResult.getOrElse(prefResult, (): Preferences => ({}));
   return {
-    speechLanguage:
-      prefs.speechLanguage ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechLanguage,
+    speechLanguage: prefs.speechLanguage ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechLanguage,
     speechSilenceFiltering:
       prefs.speechSilenceFiltering ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechSilenceFiltering,
     speechRemoveFillerWords:
-      prefs.speechRemoveFillerWords ??
-      DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechRemoveFillerWords,
+      prefs.speechRemoveFillerWords ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechRemoveFillerWords,
     speechCustomWords:
       prefs.speechCustomWords ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechCustomWords,
     speechTranslateToEnglish: false,
@@ -264,9 +258,7 @@ function readShellSnapshot(envId: EnvironmentId) {
   return appAtomRegistry.get(environmentShell.stateValueAtom(envId)).snapshot;
 }
 
-async function pushVoiceState(
-  params: Parameters<typeof buildTamaVoicePayload>[0],
-): Promise<void> {
+async function pushVoiceState(params: Parameters<typeof buildTamaVoicePayload>[0]): Promise<void> {
   await sendTamaBleLine(JSON.stringify(buildTamaVoicePayload(params)));
 }
 
@@ -567,9 +559,15 @@ export async function handleTamaVoiceEnd(params: {
   let finalText = "";
 
   try {
-    if (session.ws && (session.ws.readyState === WebSocket.OPEN || session.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      session.ws &&
+      (session.ws.readyState === WebSocket.OPEN || session.ws.readyState === WebSocket.CONNECTING)
+    ) {
       finalText = await new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Voice stream finish timed out")), 12_000);
+        const timeout = setTimeout(
+          () => reject(new Error("Voice stream finish timed out")),
+          12_000,
+        );
         session.wsFinishedResolve = (txt) => {
           clearTimeout(timeout);
           resolve(txt);
@@ -589,7 +587,12 @@ export async function handleTamaVoiceEnd(params: {
       }).catch(async () => {
         // If WS fails on finish, gracefully fall back to full buffered PCM transcription.
         if (route && session.totalPcmBytes > 0) {
-          return transcribeBufferedPcm(route, concatBytes(session.pcmChunks), options, session.abort.signal);
+          return transcribeBufferedPcm(
+            route,
+            concatBytes(session.pcmChunks),
+            options,
+            session.abort.signal,
+          );
         }
         return `${session.committed} ${session.partial}`.trim();
       });

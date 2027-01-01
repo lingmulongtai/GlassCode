@@ -1,8 +1,6 @@
 // Self-synchronizing IMA/DVI 4-bit ADPCM packet decoder matching Tama3code firmware/src/adpcm.h.
 
-const IMA_INDEX_TABLE = new Int8Array([
-  -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8,
-]);
+const IMA_INDEX_TABLE = new Int8Array([-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8]);
 
 const IMA_STEP_TABLE = new Int16Array([
   7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
