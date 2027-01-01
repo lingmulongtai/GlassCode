@@ -2,6 +2,11 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "2.4.96": [
+    "- **Apple-Grade Tilt-Reactive Liquid Glass Specular Rim Light**: Upgrades Android 13+ QuartzCore AGSL Liquid Glass with native gravity/tilt tracking (`T3GlassTiltLight`), replacing strong static top/bottom edge bars with a crisp diagonal squircle catchlight and subtle opposing reflection that glide smoothly around corners and edges as you tilt your device, sleeping at 0 Hz when stationary, respecting Reduced Motion, and updating only the shader uniform without re-recording backdrops.",
+    "- **Zero-Lag Live ASCII Animals Refraction Behind Liquid Glass**: Eliminates visible lag between the animated ASCII Animals backdrop and refracting Android glass cards without sacrificing resolution or optical fidelity via 1:1 30 fps frame-locked capture, direct native `WebMessagePort` streaming that bypasses the React Native JS thread, triple-buffered `inBitmap` reuse, immediate UI-thread `RenderNode` updates, and live-animated bypass of full-screen blur-cache thrashing.",
+    "- **Much Faster System Monitor Performance Tab (iOS & Android)**: Eliminates lag when viewing high-core CPUs or many devices by consolidating phone tiles into a single Liquid Glass card, rendering the 16-32 logical processor grid with decimated linear SVG polylines instead of concurrent 30 fps animated charts, and limiting rolling-number animations to the active selection.",
+  ].join("\n"),
   "2.4.95": [
     "- **Apple QuartzCore-Grade Android Liquid Glass & Regular / Clear Tuning**: Ports Apple QuartzCore Liquid Glass optics to Android 13+ AGSL with a 24-tap Vogel disk fill blur (eliminating Regular-mode stippling), continuous **Regular / Clear** clarity tuning (`0%`-`100%`) in **Settings -> Appearance -> Liquid Glass**, dark-mode Clear whiteout compression, behind-icon resting tab pills with chromatic lifted drag lenses, darker header-button scrims, softer nested button rims, and a borderless Liquid Glass **Composer effect** control.",
     "- **Live ASCII Animals Liquid Glass Refraction**: Streams downscaled animated ASCII Animals canvas frames into Android's native `T3GlassWallpaper` `RenderNode` (without placing WebView inside `RenderNode`), restoring real-time optical refraction across thread cards, headers, composers, tab bars, and the circular Compose button in both Regular and Clear modes.",
@@ -168,6 +173,11 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "2.4.96": [
+    "- **端末の傾きに連動する Apple iOS レベルの Liquid Glass 縁光（Android）**: 上下一律に強く出ていた静的な縁光を廃止し、ネイティブの重力・加速度センサー連動（`T3GlassTiltLight`）へ刷新しました。静止時は左上スクワークル角の繊細なキャッチライトと右下対向角の反射に収まり、端末を傾けると光沢が角と縁を滑らかに移動します（画面回転・視差効果を減らす設定に対応、静止時 0Hz スリープ、背景再録画なしでユニフォームのみ更新）。",
+    "- **Liquid Glass 背面の ASCII Animals 表示遅延を画質劣化なしで解消（Android）**: キャプチャ間隔の 30fps 1:1 同期化、React Native の JS スレッドを経由しない Android `WebMessagePort` 直接転送、3 面 `inBitmap` 再利用・UI スレッド即時 `RenderNode` 録画、およびライブ背景時の全画面事前ブラーキャッシュ・合成レイヤー再生成の回避により、高精細な屈折品質を保ったままカード境界のズレと遅延を解消しました。",
+    "- **System Monitor パフォーマンスタブの大幅軽量化（iOS / Android）**: 表示要素や論理コア数が多い環境で重くなっていた原因を解消。スマホのデバイス一覧タイルを単一の Liquid Glass カードへ統合し、16〜32 論理コアグリッドを一括間引き＋軽量線形 SVG ポリライン描画へ刷新、サイドレールや非選択タイルの不要な 30fps アニメーションと数値ロール演出を削減しました。",
+  ].join("\n"),
   "2.4.95": [
     "- **Apple QuartzCore 準拠の Android Liquid Glass 刷新 & Regular / Clear 調整**: Android 13+ AGSL エンジンを Apple QuartzCore 光学モデルへ刷新し、24 タップ Vogel ディスク補間で Regular 時の粒状ゴーストを解消しました。**設定 → 外観 → Liquid Glass** に **Regular / Clear** 切替と連続透明度スライダー（`0%`〜`100%`）を追加し、暗所 Clear の白飛び圧縮、通常時タブピルの背面配置＋ドラッグ時リフトレンズ色収差、ヘッダー戻るボタンの暗所スクリム、枠線なしのコンポーザーエフェクト切替まで磨き上げています。",
     "- **ASCII Animals 背景のリアルタイム Liquid Glass 屈折に対応**: これまで ASCII Animals 背景を有効にすると無効化されていた Android の Liquid Glass 屈折を、縮小キャンバスフレームを安全にネイティブ `RenderNode` へ転送する方式で実現しました。Regular / Clear のどちらでも、動く ASCII 蝶や背景グリッドがカード・入力欄・下部タブバーの縁でリアルタイムに歪んで屈折します。",
