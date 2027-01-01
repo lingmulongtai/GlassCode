@@ -12,6 +12,8 @@ import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { formatBytes } from "../../lib/formatBytes";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentIdentitiesAtom, environmentPresentations } from "../../state/presentation";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -23,6 +25,7 @@ import {
   reconnectSavedTamaDevice,
   refreshTamaBleStatus,
   requestTamaBlePermissions,
+  setTamaAutoCheckFirmwareUpdates,
   setTamaAutoReconnect,
   setTamaEnvironmentScope,
   setTamaKeepAliveInBackground,
@@ -31,6 +34,13 @@ import {
   syncTamaNow,
   useTamaCompanionState,
 } from "./tamaCompanionController";
+import {
+  abortTamaFirmwareUpdate,
+  checkForTamaFirmwareUpdate,
+  showTamaFirmwareUpdateSheet,
+  startTamaFirmwareUpdate,
+  useTamaFirmwareUpdateState,
+} from "./tamaFirmwareUpdater";
 
 function formatRelativeSync(timestamp: number | null): string {
   if (!timestamp) return "-";
@@ -50,6 +60,7 @@ function rssiBars(rssi: number): string {
 export function SettingsTamaCompanionRouteScreen() {
   const gt = useGT();
   const state = useTamaCompanionState();
+  const firmware = useTamaFirmwareUpdateState();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const identities = useAtomValue(environmentIdentitiesAtom);
 
@@ -65,6 +76,16 @@ export function SettingsTamaCompanionRouteScreen() {
   const isConnected = state.ble.state === "connected";
   const isConnecting = state.ble.state === "connecting" || state.ble.state === "reconnecting";
   const hasSavedDevice = Boolean(state.config.deviceId);
+  const isOtaBusy =
+    firmware.phase === "downloading" ||
+    firmware.phase === "flashing" ||
+    firmware.phase === "verifying" ||
+    firmware.phase === "rebooting";
+  const otaPercent = Math.max(0, Math.min(100, Math.round(firmware.progress * 100)));
+  const otaSpeedLabel =
+    firmware.bytesPerSecond > 0
+      ? `${Math.max(1, Math.round(firmware.bytesPerSecond / 1024))} KB/s`
+      : "";
   const identityLabelById = new Map(
     identities.map((identity) => [identity.environmentId, identity.label]),
   );
@@ -107,9 +128,11 @@ export function SettingsTamaCompanionRouteScreen() {
                   {state.config.deviceName ?? gt`Tama3code`}
                 </Text>
                 <Text className={cn("text-xs font-medium", statusToneClass)}>
-                  {isConnected && state.ble.mtu > 23
-                    ? gt`${{ status: statusLabel }} (MTU ${{ mtu: state.ble.mtu }})`
-                    : statusLabel}
+                  {isConnected && firmware.deviceInfo
+                    ? gt`${{ status: statusLabel }} · v${{ version: firmware.deviceInfo.fw }}`
+                    : isConnected && state.ble.mtu > 23
+                      ? gt`${{ status: statusLabel }} (MTU ${{ mtu: state.ble.mtu }})`
+                      : statusLabel}
                 </Text>
               </View>
             </View>
@@ -250,6 +273,155 @@ export function SettingsTamaCompanionRouteScreen() {
                   })}
                 </View>
               ) : null}
+            </View>
+          </SettingsSection>
+        ) : null}
+
+        {isAndroid ? (
+          <SettingsSection
+            title={gt`Firmware Updates`}
+            footer={gt`Checks GitHub Releases automatically when Tama3code connects and flashes verified firmware wirelessly over Bluetooth.`}
+          >
+            <SettingsSwitchRow
+              label={gt`Auto-check on connect`}
+              subtitle={gt`Notify when new Tama3code firmware is released`}
+              value={state.config.autoCheckFirmwareUpdates}
+              onValueChange={(value) => {
+                void setTamaAutoCheckFirmwareUpdates(value);
+              }}
+            />
+
+            <View className="gap-3 border-t border-border/40 p-3.5">
+              <View className="flex-row items-center justify-between gap-2">
+                <View className="min-w-0 flex-1">
+                  <Text className="text-sm font-medium text-foreground">
+                    {firmware.deviceInfo
+                      ? gt`Installed: v${{ version: firmware.deviceInfo.fw }}`
+                      : isConnected
+                        ? gt`Reading device firmware…`
+                        : gt`Connect Tama3code to check firmware`}
+                  </Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {firmware.phase === "checking"
+                      ? gt`Checking for updates…`
+                      : firmware.phase === "up-to-date"
+                        ? gt`Up to date`
+                        : firmware.phase === "complete" && firmware.completedVersion
+                          ? gt`Updated to v${{ version: firmware.completedVersion }}`
+                          : firmware.availableUpdate
+                            ? gt`v${{ version: firmware.availableUpdate.version }} available`
+                            : firmware.deviceInfo
+                              ? firmware.deviceInfo.ota
+                                ? gt`Wireless BLE OTA ready (${{ slot: firmware.deviceInfo.slot }})`
+                                : gt`Legacy flash layout (one-time USB flash needed for OTA)`
+                              : gt`Wireless BLE OTA`}
+                  </Text>
+                </View>
+                {firmware.phase === "checking" || isOtaBusy ? (
+                  <AppActivityIndicator size="small" />
+                ) : null}
+              </View>
+
+              {firmware.phase === "flashing" ? (
+                <View className="gap-1.5">
+                  <View className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                    <View
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${otaPercent}%` }}
+                    />
+                  </View>
+                  <Text className="text-xs text-foreground-muted">
+                    {otaSpeedLabel
+                      ? gt`Flashing ${{ percent: otaPercent }}% · ${{ sent: formatBytes(firmware.bytesSent) }} / ${{ total: formatBytes(firmware.totalBytes) }} · ${{ speed: otaSpeedLabel }}`
+                      : gt`Flashing ${{ percent: otaPercent }}% · ${{ sent: formatBytes(firmware.bytesSent) }} / ${{ total: formatBytes(firmware.totalBytes) }}`}
+                  </Text>
+                </View>
+              ) : firmware.phase === "downloading" ? (
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Downloading and verifying SHA-256…`}
+                </Text>
+              ) : firmware.phase === "verifying" ? (
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Verifying firmware on Tama3code…`}
+                </Text>
+              ) : firmware.phase === "rebooting" ? (
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Rebooting Tama3code into new firmware…`}
+                </Text>
+              ) : firmware.phase === "usb-required" && firmware.availableUpdate ? (
+                <Text className="text-xs text-amber-400">
+                  {gt`Flash v${{ version: firmware.availableUpdate.version }} once over USB to enable dual-OTA partitions. Future updates will install wirelessly from trine.`}
+                </Text>
+              ) : firmware.phase === "error" && firmware.errorMessage ? (
+                <Text className="text-xs text-red-400">{firmware.errorMessage}</Text>
+              ) : null}
+
+              <View className="flex-row gap-2">
+                {firmware.phase === "downloading" || firmware.phase === "flashing" ? (
+                  <View className="flex-1">
+                    <Button
+                      fullWidth
+                      tone="secondary"
+                      label={gt`Cancel Update`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void abortTamaFirmwareUpdate();
+                      }}
+                    />
+                  </View>
+                ) : firmware.phase === "usb-required" && firmware.availableUpdate ? (
+                  <View className="flex-1">
+                    <Button
+                      fullWidth
+                      tone="primary"
+                      label={gt`View Release`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void tryOpenExternalUrl(firmware.availableUpdate!.releasePageUrl);
+                      }}
+                    />
+                  </View>
+                ) : firmware.availableUpdate ? (
+                  <>
+                    <View className="flex-1">
+                      <Button
+                        fullWidth
+                        tone="primary"
+                        label={gt`Update to v${{ version: firmware.availableUpdate.version }}`}
+                        disabled={!isConnected || isOtaBusy}
+                        onPress={() => {
+                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                          void startTamaFirmwareUpdate();
+                        }}
+                      />
+                    </View>
+                    <View className="flex-1">
+                      <Button
+                        fullWidth
+                        tone="secondary"
+                        label={gt`Details`}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          showTamaFirmwareUpdateSheet();
+                        }}
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <View className="flex-1">
+                    <Button
+                      fullWidth
+                      tone="secondary"
+                      label={gt`Check for Firmware Update`}
+                      disabled={!isConnected || firmware.phase === "checking" || isOtaBusy}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void checkForTamaFirmwareUpdate({ reason: "manual" });
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
             </View>
           </SettingsSection>
         ) : null}

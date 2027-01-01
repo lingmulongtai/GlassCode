@@ -163,6 +163,7 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installGlassCodeAutoUpdater } from "./features/updates/glasscode-auto-updater";
 import { GlassCodeUpdateSheetHost } from "./features/updates/GlassCodeUpdateSheetHost";
+import { TamaFirmwareUpdateSheetHost } from "./features/tama-companion/TamaFirmwareUpdateSheetHost";
 import { GlobalFileTransferBannerHost } from "./components/GlobalFileTransferBannerHost";
 import { TailscalePromptHost } from "./features/connection/TailscalePromptHost";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
@@ -660,6 +661,7 @@ function AppContent() {
             <GlobalFileTransferBannerHost />
             <TailscalePromptHost />
             <GlassCodeUpdateSheetHost />
+            <TamaFirmwareUpdateSheetHost />
             <Dialog.Host />
             {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
             <LaunchRevealOverlay />

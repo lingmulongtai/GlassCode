@@ -68,10 +68,13 @@ const SETTINGS_SEARCH_TERMS = {
     "esp32",
     "bluetooth",
     "ble",
+    "ota",
     msg({ context: "settings search keyword" })`companion`,
     msg({ context: "settings search keyword" })`pet`,
     msg({ context: "settings search keyword" })`display`,
     msg({ context: "settings search keyword" })`pairing`,
+    msg({ context: "settings search keyword" })`firmware`,
+    msg({ context: "settings search keyword" })`update`,
   ],
   SettingsAccess: [
     msg({ context: "settings search keyword" })`pair`,

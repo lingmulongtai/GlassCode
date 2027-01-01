@@ -44,6 +44,7 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { useGlassCodeAutoUpdate } from "../updates/glasscode-auto-updater";
 import { useMobileHostState } from "../mobile-host/mobileHostController";
 import { useTamaCompanionState } from "../tama-companion/tamaCompanionController";
+import { useTamaFirmwareUpdateState } from "../tama-companion/tamaFirmwareUpdater";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
@@ -151,6 +152,7 @@ function useSharedConnectionRows(): SettingsListRow[] {
   const { savedConnectionsById } = useSavedRemoteConnections();
   const mobileHost = useMobileHostState();
   const tama = useTamaCompanionState();
+  const tamaFirmware = useTamaFirmwareUpdateState();
   const environmentCount = Object.keys(savedConnectionsById).length;
   const mobileHostStatus = !mobileHost.config.enabled
     ? gt`Off`
@@ -160,11 +162,16 @@ function useSharedConnectionRows(): SettingsListRow[] {
         ? gt`Balanced`
         : gt`Foreground`;
   const tamaStatus =
-    tama.ble.state === "connected"
-      ? gt`Connected`
-      : tama.ble.state === "reconnecting" || tama.ble.state === "connecting"
-        ? gt`Connecting`
-        : tama.config.deviceName ?? gt`Off`;
+    tamaFirmware.phase === "flashing"
+      ? `${Math.round(tamaFirmware.progress * 100)}%`
+      : tamaFirmware.availableUpdate &&
+          (tamaFirmware.phase === "available" || tamaFirmware.phase === "usb-required")
+        ? `v${tamaFirmware.availableUpdate.version}`
+        : tama.ble.state === "connected"
+          ? gt`Connected`
+          : tama.ble.state === "reconnecting" || tama.ble.state === "connecting"
+            ? gt`Connecting`
+            : (tama.config.deviceName ?? gt`Off`);
   return [
     environmentsRow(gt`Environments`, gt`Connected computers and servers`, environmentCount),
     thisDeviceRow(

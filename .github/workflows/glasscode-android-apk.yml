@@ -198,6 +198,9 @@ jobs:
             src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
             src/features/updates/release-notes.test.ts \
+            src/features/tama-companion/imaAdpcm.test.ts \
+            src/features/tama-companion/tamaBleProtocol.test.ts \
+            src/features/tama-companion/tamaFirmwareUpdater.test.ts \
             src/dependency-graph.test.ts \
             src/features/voice-input/onDeviceSpeechModels.test.ts \
             src/features/voice-input/VoiceInputProvider.test.ts \

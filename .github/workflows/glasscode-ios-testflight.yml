@@ -127,6 +127,9 @@ jobs:
             src/features/updates/github-apk-updates.test.ts \
             src/features/updates/release-notes.test.ts \
             src/features/updates/glasscode-auto-updater.test.ts \
+            src/features/tama-companion/imaAdpcm.test.ts \
+            src/features/tama-companion/tamaBleProtocol.test.ts \
+            src/features/tama-companion/tamaFirmwareUpdater.test.ts \
             src/features/devices/deviceFrameGeometry.test.ts \
             src/components/liquidGlassVideoControlsMath.test.ts \
             src/features/threads/linkPreviewModel.test.ts \
