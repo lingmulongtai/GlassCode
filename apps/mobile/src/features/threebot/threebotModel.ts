@@ -12,6 +12,7 @@ import type {
   EnrichedThreebotBot,
   ThreebotBot,
   ThreebotDraftContent,
+  ThreebotMachineInfo,
   ThreebotNeedsYouItem,
   ThreebotPendingDraft,
   ThreebotReviewedAction,
@@ -434,12 +435,28 @@ export function hydrateCachedThreebotBots(
     createdAt: "",
     ...(entry.environmentId ? { environmentId: entry.environmentId } : {}),
     ...(entry.activeEnvironmentId ? { activeEnvironmentId: entry.activeEnvironmentId } : {}),
-    ...(entry.appearance ? { appearance: sanitizeThreebotAppearance(entry.appearance) ?? null } : {}),
+    ...(entry.appearance
+      ? { appearance: sanitizeThreebotAppearance(entry.appearance) ?? null }
+      : {}),
   }));
 }
 
 export function cachedThreebotBotsSignature(
-  bots: ReadonlyArray<Pick<ThreebotBot, "slug" | "name" | "label" | "mainThreadId" | "projectId" | "primary" | "pinned" | "hidden" | "environmentId" | "activeEnvironmentId">>,
+  bots: ReadonlyArray<
+    Pick<
+      ThreebotBot,
+      | "slug"
+      | "name"
+      | "label"
+      | "mainThreadId"
+      | "projectId"
+      | "primary"
+      | "pinned"
+      | "hidden"
+      | "environmentId"
+      | "activeEnvironmentId"
+    >
+  >,
 ): string {
   return bots
     .map(
@@ -490,4 +507,113 @@ export function filterHomeThreebotItems<
     (project) => !dedicatedBotProjectIds.has(String(project.id)),
   );
   return { threads, projects };
+}
+
+export interface ThreebotEnvironmentOption {
+  readonly id: string;
+  readonly label: string;
+  readonly isLocal: boolean;
+  readonly online: boolean;
+}
+
+/**
+ * Builds the environment choices for creating a new Threebot Bot.
+ * When `/api/machines` responds, that list is authoritative for the Threebot gateway;
+ * client-side connected environments are used only as a fallback when no machines were returned.
+ */
+export function buildBotEnvironmentOptions(input: {
+  readonly machines?: ReadonlyArray<ThreebotMachineInfo>;
+  readonly connectedEnvironments?: ReadonlyArray<ConnectedEnvironmentSummary>;
+  readonly gatewayEnvironmentId?: EnvironmentId | null;
+  readonly gatewayLabel?: string | null;
+}): readonly ThreebotEnvironmentOption[] {
+  const options: ThreebotEnvironmentOption[] = [];
+  const seenIds = new Set<string>();
+  const seenLabels = new Set<string>();
+
+  const gatewayMachines = (input.machines ?? []).filter(
+    (machine) => machine.local || machine.canHandoff !== false,
+  );
+  const sortedMachines = [...gatewayMachines].sort((a, b) => {
+    const localDiff = Number(b.local) - Number(a.local);
+    if (localDiff !== 0) return localDiff;
+    return Number(b.status === "online") - Number(a.status === "online");
+  });
+
+  for (const machine of sortedMachines) {
+    const id = machine.local ? "local" : machine.environmentId;
+    const normalizedLabel = machine.label.trim().toLowerCase();
+    if (!id || seenIds.has(id) || (normalizedLabel && seenLabels.has(normalizedLabel))) continue;
+    seenIds.add(id);
+    if (machine.environmentId) seenIds.add(machine.environmentId);
+    if (normalizedLabel) seenLabels.add(normalizedLabel);
+    options.push({
+      id,
+      label: machine.label,
+      isLocal: machine.local,
+      online: machine.status === "online" || machine.local,
+    });
+  }
+
+  if (options.length > 0) {
+    return options;
+  }
+
+  if (input.gatewayLabel?.trim()) {
+    const label = input.gatewayLabel.trim();
+    seenIds.add("local");
+    seenLabels.add(label.toLowerCase());
+    options.push({
+      id: "local",
+      label,
+      isLocal: true,
+      online: true,
+    });
+  }
+
+  const sortedEnvs = [...(input.connectedEnvironments ?? [])]
+    .filter(
+      (env) => env.isEnabled && env.displayUrl.trim().length > 0 && env.displayUrl !== "local",
+    )
+    .sort((a, b) => {
+      const aGateway = Number(
+        input.gatewayEnvironmentId !== null &&
+          input.gatewayEnvironmentId !== undefined &&
+          a.environmentId === input.gatewayEnvironmentId,
+      );
+      const bGateway = Number(
+        input.gatewayEnvironmentId !== null &&
+          input.gatewayEnvironmentId !== undefined &&
+          b.environmentId === input.gatewayEnvironmentId,
+      );
+      if (bGateway !== aGateway) return bGateway - aGateway;
+      return Number(b.connectionState === "connected") - Number(a.connectionState === "connected");
+    });
+
+  for (const env of sortedEnvs) {
+    const isGatewayHost =
+      input.gatewayEnvironmentId !== null &&
+      input.gatewayEnvironmentId !== undefined &&
+      env.environmentId === input.gatewayEnvironmentId;
+    const id = isGatewayHost ? "local" : String(env.environmentId);
+    const normalizedLabel = env.environmentLabel.trim().toLowerCase();
+    if (
+      seenIds.has(id) ||
+      seenIds.has(String(env.environmentId)) ||
+      (normalizedLabel && seenLabels.has(normalizedLabel))
+    ) {
+      continue;
+    }
+    seenIds.add(id);
+    seenIds.add(String(env.environmentId));
+    if (normalizedLabel) seenLabels.add(normalizedLabel);
+    options.push({
+      id,
+      label: env.environmentLabel,
+      isLocal: isGatewayHost,
+      online: env.connectionState === "connected" || isGatewayHost,
+    });
+  }
+
+  return options.sort((a, b) => Number(b.isLocal) - Number(a.isLocal));
 }

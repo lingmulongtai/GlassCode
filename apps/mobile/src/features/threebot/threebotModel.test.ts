@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import {
+  buildBotEnvironmentOptions,
   buildNeedsYouItems,
   clampThreebotCompanionSize,
   enrichThreebotBots,
@@ -325,5 +326,57 @@ describe("enrichThreebotBots & grouping", () => {
     expect(hydrated[0]?.mainThreadId).toBe("thread-1");
     expect(hydrated[0]?.projectId).toBe("proj-1");
     expect(hydrated[0]?.primary).toBe(true);
+  });
+
+  it("uses gateway /api/machines exclusively when available and avoids duplicate or phone-local environment pills", () => {
+    const options = buildBotEnvironmentOptions({
+      machines: [
+        {
+          environmentId: "env-ombp-remote",
+          label: "OMBP",
+          local: false,
+          status: "online",
+          canHandoff: true,
+        },
+        {
+          environmentId: "env-oap16-local",
+          label: "OAP16",
+          local: true,
+          status: "online",
+          canHandoff: true,
+        },
+      ],
+      connectedEnvironments: [
+        {
+          environmentId: EnvironmentId.make("env-stale-ombp"),
+          environmentLabel: "OMBP",
+          displayUrl: "https://ombp.ts.net",
+          isRelayManaged: false,
+          isEnabled: true,
+          isPinned: false,
+          connectionState: "reconnecting",
+          connectionError: null,
+          connectionErrorTraceId: null,
+        },
+        {
+          environmentId: EnvironmentId.make("env-phone"),
+          environmentLabel: "This Android Phone",
+          displayUrl: "local",
+          isRelayManaged: false,
+          isEnabled: true,
+          isPinned: false,
+          connectionState: "connected",
+          connectionError: null,
+          connectionErrorTraceId: null,
+        },
+      ],
+      gatewayEnvironmentId: ENV_OAP16,
+      gatewayLabel: "OAP16",
+    });
+
+    expect(options).toEqual([
+      { id: "local", label: "OAP16", isLocal: true, online: true },
+      { id: "env-ombp-remote", label: "OMBP", isLocal: false, online: true },
+    ]);
   });
 });

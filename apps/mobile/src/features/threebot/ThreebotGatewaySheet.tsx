@@ -9,7 +9,7 @@ import { Button } from "../../components/ui/Button";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
-import type { GatewayUrlSuggestion } from "./threebotModel";
+import { buildBotEnvironmentOptions, type GatewayUrlSuggestion } from "./threebotModel";
 import type {
   ThreebotCreateBotInput,
   ThreebotGatewayConfig,
@@ -273,64 +273,6 @@ function ThreebotGatewayConnectSheetInner(props: GatewayConnectSheetProps) {
   );
 }
 
-interface BotEnvironmentOption {
-  readonly id: string;
-  readonly label: string;
-  readonly isLocal: boolean;
-  readonly online: boolean;
-}
-
-function buildBotEnvironmentOptions(input: {
-  readonly machines?: ReadonlyArray<ThreebotMachineInfo>;
-  readonly connectedEnvironments?: ReadonlyArray<ConnectedEnvironmentSummary>;
-  readonly gatewayEnvironmentId?: EnvironmentId | null;
-  readonly gatewayLabel?: string | null;
-}): readonly BotEnvironmentOption[] {
-  const options: BotEnvironmentOption[] = [];
-  const seen = new Set<string>();
-
-  for (const machine of input.machines ?? []) {
-    const id = machine.local ? "local" : machine.environmentId;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (machine.environmentId) seen.add(machine.environmentId);
-    options.push({
-      id,
-      label: machine.label,
-      isLocal: machine.local,
-      online: machine.status === "online" || machine.local,
-    });
-  }
-
-  for (const env of input.connectedEnvironments ?? []) {
-    const isGatewayHost =
-      input.gatewayEnvironmentId !== null &&
-      input.gatewayEnvironmentId !== undefined &&
-      env.environmentId === input.gatewayEnvironmentId;
-    const id = isGatewayHost ? "local" : String(env.environmentId);
-    if (seen.has(id) || seen.has(String(env.environmentId))) continue;
-    seen.add(id);
-    seen.add(String(env.environmentId));
-    options.push({
-      id,
-      label: env.environmentLabel,
-      isLocal: isGatewayHost,
-      online: true,
-    });
-  }
-
-  if (options.length === 0 && input.gatewayLabel) {
-    options.push({
-      id: "local",
-      label: input.gatewayLabel,
-      isLocal: true,
-      online: true,
-    });
-  }
-
-  return options.sort((a, b) => Number(b.isLocal) - Number(a.isLocal));
-}
-
 interface CreateBotSheetProps {
   readonly visible: boolean;
   readonly onClose: () => void;
@@ -413,8 +355,8 @@ function ThreebotCreateBotSheetInner(props: CreateBotSheetProps) {
       visible={props.visible}
       onClose={props.onClose}
       title={gt`New Bot`}
-      subtitle={gt`Long-lived companion thread with Markdown memory`}
-      detents={[0.52, 0.8]}
+      subtitle={gt`Always-on companion with memory`}
+      detents={[0.56, 0.82]}
       footer={
         <Button
           tone="primary"
