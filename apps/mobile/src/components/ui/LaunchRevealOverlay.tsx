@@ -22,6 +22,7 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 
+import { TRINE_MARK_PATH } from "../T3Wordmark";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import {
@@ -374,9 +375,9 @@ function ChoreographedReveal({
           <Svg width={BLOOM_SIZE} height={BLOOM_SIZE} viewBox={`0 0 ${BLOOM_SIZE} ${BLOOM_SIZE}`}>
             <Defs>
               <RadialGradient id={bloomGradientId} cx="50%" cy="50%" r="50%">
-                <Stop offset="0%" stopColor="#67e8f9" stopOpacity={0.34} />
-                <Stop offset="42%" stopColor="#5ca4ff" stopOpacity={0.18} />
-                <Stop offset="76%" stopColor="#818cf8" stopOpacity={0.06} />
+                <Stop offset="0%" stopColor="#ffffff" stopOpacity={0.22} />
+                <Stop offset="44%" stopColor="#cbd5e1" stopOpacity={0.1} />
+                <Stop offset="76%" stopColor="#94a3b8" stopOpacity={0.03} />
                 <Stop offset="100%" stopColor="#060a14" stopOpacity={0} />
               </RadialGradient>
             </Defs>
@@ -398,9 +399,8 @@ function ChoreographedReveal({
           >
             <Defs>
               <LinearGradient id={sheenGradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <Stop offset="0%" stopColor="#93d5ff" stopOpacity={0.28} />
-                <Stop offset="44%" stopColor="#5ca4ff" stopOpacity={0.08} />
-                <Stop offset="100%" stopColor="#818cf8" stopOpacity={0.18} />
+                <Stop offset="0%" stopColor="#ffffff" stopOpacity={1} />
+                <Stop offset="100%" stopColor="#f1f3f1" stopOpacity={1} />
               </LinearGradient>
             </Defs>
             <Rect
@@ -413,23 +413,8 @@ function ChoreographedReveal({
             />
           </Svg>
           <Animated.View style={[StyleSheet.absoluteFill, styles.glyphCenter, glyphStyle]}>
-            <Svg width={44} height={44} viewBox="0 0 24 24">
-              <Path
-                d="M6.6 8.2L11.2 12L6.6 15.8M12.8 15.8H17.6"
-                fill="none"
-                stroke="rgba(103, 232, 249, 0.42)"
-                strokeWidth={3.8}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <Path
-                d="M6.6 8.2L11.2 12L6.6 15.8M12.8 15.8H17.6"
-                fill="none"
-                stroke="#f8fafc"
-                strokeWidth={2.2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+            <Svg width={48} height={48} viewBox="0 0 48 48">
+              <Path d={TRINE_MARK_PATH} fill="#141418" />
             </Svg>
           </Animated.View>
         </Animated.View>
@@ -446,7 +431,7 @@ function ChoreographedReveal({
         <View pointerEvents="none" style={styles.wordmarkAnchor}>
           <Animated.View style={wordmarkStyle}>
             <Text allowFontScaling={false} accessible={false} style={styles.wordmark}>
-              GlassCode
+              trine
             </Text>
           </Animated.View>
         </View>
@@ -555,13 +540,13 @@ const styles = StyleSheet.create({
   irisHaloRing: {
     position: "absolute",
     backgroundColor: "transparent",
-    borderColor: "rgba(92, 164, 255, 0.44)",
+    borderColor: "rgba(226, 232, 240, 0.28)",
     overflow: "hidden",
   },
   irisRing: {
     position: "absolute",
     backgroundColor: "transparent",
-    borderColor: "#67e8f9",
+    borderColor: "#f8fafc",
     overflow: "hidden",
   },
   centerStage: {
@@ -581,12 +566,12 @@ const styles = StyleSheet.create({
     height: LAUNCH_REVEAL_SQUIRCLE_SIZE,
     borderRadius: LAUNCH_REVEAL_SQUIRCLE_RADIUS,
     borderCurve: "continuous",
-    backgroundColor: "rgba(11, 19, 38, 0.9)",
+    backgroundColor: "#fafbfa",
     borderWidth: 1,
-    borderColor: "rgba(110, 165, 255, 0.44)",
+    borderColor: "rgba(255, 255, 255, 0.28)",
     overflow: "hidden",
-    shadowColor: "#5ca4ff",
-    shadowOpacity: 0.36,
+    shadowColor: "#ffffff",
+    shadowOpacity: 0.2,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
   },
@@ -597,8 +582,8 @@ const styles = StyleSheet.create({
   shardBase: {
     position: "absolute",
     borderWidth: 0.75,
-    borderColor: "rgba(255, 255, 255, 0.55)",
-    shadowOpacity: 0.55,
+    borderColor: "rgba(255, 255, 255, 0.45)",
+    shadowOpacity: 0.35,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
   },
@@ -607,18 +592,18 @@ const styles = StyleSheet.create({
     width: FOCAL_HALO_SIZE,
     height: FOCAL_HALO_SIZE,
     borderRadius: FOCAL_HALO_SIZE * 0.5,
-    backgroundColor: "rgba(103, 232, 249, 0.24)",
+    backgroundColor: "rgba(248, 250, 252, 0.18)",
   },
   focalDot: {
     position: "absolute",
     width: LAUNCH_REVEAL_FOCAL_DOT_SIZE,
     height: LAUNCH_REVEAL_FOCAL_DOT_SIZE,
     borderRadius: LAUNCH_REVEAL_FOCAL_DOT_SIZE * 0.5,
-    backgroundColor: "#93d5ff",
+    backgroundColor: "#f8fafc",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#67e8f9",
-    shadowOpacity: 0.9,
+    shadowColor: "#ffffff",
+    shadowOpacity: 0.75,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
   },
@@ -626,7 +611,7 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#f0f9ff",
+    backgroundColor: "#ffffff",
   },
   wordmarkAnchor: {
     position: "absolute",
@@ -639,9 +624,9 @@ const styles = StyleSheet.create({
   wordmark: {
     textAlign: "center",
     fontFamily: "DMSans-Bold",
-    fontSize: 18,
-    lineHeight: 22,
-    letterSpacing: -0.25,
-    color: "#e2ecff",
+    fontSize: 19,
+    lineHeight: 23,
+    letterSpacing: -0.45,
+    color: "#f8fafc",
   },
 });

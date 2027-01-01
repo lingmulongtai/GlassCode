@@ -12,13 +12,14 @@ const DEFAULT_STAGE_LABEL =
     ? msg({ context: "app release stage badge" })`Dev`
     : appVariant === "preview"
       ? msg({ context: "app release stage badge" })`Preview`
-      : msg({ context: "app release stage badge" })`Glass`;
+      : null;
 
 export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
   const m = useMessages();
   const compact = props.compact ?? false;
   const iconSize = compact ? 32 : 44;
-  const stageLabel = props.stageLabel ?? m(DEFAULT_STAGE_LABEL);
+  const stageLabel =
+    props.stageLabel ?? (DEFAULT_STAGE_LABEL !== null ? m(DEFAULT_STAGE_LABEL) : "");
 
   return (
     <View className="flex-row items-center gap-3">
@@ -33,7 +34,7 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
       />
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">GlassCode</Text>
+          <Text className="text-lg font-t3-bold tracking-[-0.5px] text-foreground">trine</Text>
           {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
               <Text className="text-3xs font-t3-bold tracking-[1.1px] text-foreground-muted">
@@ -44,7 +45,7 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
         </View>
         {!compact ? (
           <Text className="text-xs font-medium text-foreground-muted">
-            <T>Unofficial Liquid Glass edition for your live coding environments</T>
+            <T>Unofficial mobile client for your T3 Code environments</T>
           </Text>
         ) : null}
       </View>

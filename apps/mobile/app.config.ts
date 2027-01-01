@@ -44,41 +44,41 @@ const DEVELOPMENT_ASSETS = {
   appIcon: "./assets/glasscode-icon-dev.png",
   splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#143B8A",
+  androidAdaptiveBackgroundColor: "#EFECE6",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
   androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#2F6BFF",
+  androidNotificationColor: "#141418",
 } as const;
 
 const PREVIEW_ASSETS = {
   appIcon: "./assets/glasscode-icon-nightly.png",
   splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#111533",
+  androidAdaptiveBackgroundColor: "#E8ECF2",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
   androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#7565C7",
+  androidNotificationColor: "#141418",
 } as const;
 
 const RELEASE_ASSETS = {
   appIcon: "./assets/glasscode-icon-prod.png",
   splashIcon: "./assets/splash/splash-transparent.png",
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#080D18",
+  androidAdaptiveBackgroundColor: "#FAFBFA",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-prod.png",
   androidSplashDrawable: "./assets/splash/android-splash-transparent.xml",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#6E9BFF",
+  androidNotificationColor: "#141418",
 } as const;
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "GlassCode Dev",
+    appName: "trine Dev",
     scheme: "glasscode-dev",
     iosBundleIdentifier: "com.lingmulongtai.glasscode.dev",
     androidPackage: "com.lingmulongtai.glasscode.dev",
@@ -86,7 +86,7 @@ const VARIANT_CONFIG = {
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "GlassCode Preview",
+    appName: "trine Preview",
     scheme: "glasscode-preview",
     iosBundleIdentifier: "com.lingmulongtai.glasscode.preview",
     androidPackage: "com.lingmulongtai.glasscode.preview",
@@ -94,7 +94,7 @@ const VARIANT_CONFIG = {
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "GlassCode",
+    appName: "trine",
     scheme: "glasscode",
     iosBundleIdentifier: "com.lingmulongtai.glasscode",
     androidPackage: "com.lingmulongtai.glasscode",
@@ -304,7 +304,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected GlassCode environments.",
+        description: "Subscription quotas from your connected trine environments.",
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -356,7 +356,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agents",
-        description: "Shows active and waiting GlassCode agents.",
+        description: "Shows active and waiting trine agents.",
         android: {
           minWidth: 250,
           minHeight: 110,
@@ -406,7 +406,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const microphonePermission =
-  "Allow GlassCode to use your microphone for voice input and video recording.";
+  "Allow trine to use your microphone for voice input and video recording.";
 
 const config: ExpoConfig = {
   name: variant.appName,
@@ -449,10 +449,10 @@ const config: ExpoConfig = {
         NSAllowsArbitraryLoads: true,
       },
       NSLocalNetworkUsageDescription:
-        "Allow GlassCode to connect to coding agent servers on your local network or tailnet.",
+        "Allow trine to connect to coding agent servers on your local network or tailnet.",
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:
-        "Allow GlassCode to save images and videos to your photo library.",
+        "Allow trine to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       LSApplicationQueriesSchemes: ["tailscale", "parsec", "itms-beta"],
@@ -612,7 +612,7 @@ const config: ExpoConfig = {
       "expo-camera",
       {
         cameraPermission:
-          "Allow GlassCode to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+          "Allow trine to use your camera to scan pairing QR codes and capture photos and videos to attach.",
         microphonePermission,
         barcodeScannerEnabled: true,
         recordAudioAndroid: true,

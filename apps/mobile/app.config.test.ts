@@ -24,10 +24,10 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "GlassCode", "com.lingmulongtai.glasscode", "glasscode"],
-  ["development", "GlassCode Dev", "com.lingmulongtai.glasscode.dev", "glasscode-dev"],
-  ["preview", "GlassCode Preview", "com.lingmulongtai.glasscode.preview", "glasscode-preview"],
-  ["production", "GlassCode", "com.lingmulongtai.glasscode", "glasscode"],
+  [undefined, "trine", "com.lingmulongtai.glasscode", "glasscode"],
+  ["development", "trine Dev", "com.lingmulongtai.glasscode.dev", "glasscode-dev"],
+  ["preview", "trine Preview", "com.lingmulongtai.glasscode.preview", "glasscode-preview"],
+  ["production", "trine", "com.lingmulongtai.glasscode", "glasscode"],
 ])(
   "uses independent GlassCode identifiers for APP_VARIANT=%j so it coexists with official T3 Code",
   async (value, expectedName, identifier, scheme) => {

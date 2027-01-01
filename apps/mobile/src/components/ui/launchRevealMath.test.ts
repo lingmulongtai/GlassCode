@@ -92,12 +92,12 @@ describe("launchRevealMath phase progress clamping", () => {
 });
 
 describe("launchRevealMath shard convergence geometry", () => {
-  it("sweeps all three Liquid Glass shards from asymmetric offsets onto the >_ prism targets", () => {
+  it("sweeps all three monochrome dialogue shards from asymmetric offsets onto the trine mark targets", () => {
     expect(LAUNCH_REVEAL_SHARDS).toHaveLength(3);
     expect(LAUNCH_REVEAL_SHARDS.map((shard) => shard.color)).toEqual([
-      "#67e8f9",
-      "#5ca4ff",
-      "#818cf8",
+      "#f8fafc",
+      "#d4d8df",
+      "#94a3b8",
     ]);
 
     for (const shard of LAUNCH_REVEAL_SHARDS) {

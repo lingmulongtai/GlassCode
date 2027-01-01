@@ -62,7 +62,7 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="GlassCode"
+      title="trine"
       titleContent={
         <WorkspaceConnectionTitle
           grow

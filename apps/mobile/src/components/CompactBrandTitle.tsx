@@ -5,15 +5,14 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { GlassCodeMark } from "./T3Wordmark";
+import { TrineMark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-const WORDMARK_PREFIX = "Glass";
-const WORDMARK_SUFFIX = "Code";
+const BRAND_WORDMARK = "trine";
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -50,7 +49,7 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`GlassCode, Threads`}
+      accessibilityLabel={props.accessibilityLabel ?? gt`trine, Threads`}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -60,39 +59,24 @@ export function CompactBrandTitle(
         props.fit && { flexShrink: 0 },
       ]}
     >
-      <GlassCodeMark
+      <TrineMark
         color={useGlassBrandStyle ? ink : undefined}
         colorClassName={useGlassBrandStyle ? undefined : "accent-icon"}
-        height={Math.round((useGlassBrandStyle ? 23 : 18) * scale)}
+        height={Math.round((useGlassBrandStyle ? 22 : 18) * scale)}
       />
-      <View className="flex-row items-baseline">
-        <Text
-          allowFontScaling={props.allowFontScaling}
-          maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-          className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground"}
-          style={{
-            fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
-            lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
-            letterSpacing: (useGlassBrandStyle ? -0.55 : -0.45) * scale,
-            ...(useGlassBrandStyle ? { color: ink } : null),
-          }}
-        >
-          {WORDMARK_PREFIX}
-        </Text>
-        <Text
-          allowFontScaling={props.allowFontScaling}
-          maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-          className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-medium text-foreground-muted"}
-          style={{
-            fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
-            lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
-            letterSpacing: (useGlassBrandStyle ? -0.55 : -0.45) * scale,
-            ...(useGlassBrandStyle ? { color: ink } : null),
-          }}
-        >
-          {WORDMARK_SUFFIX}
-        </Text>
-      </View>
+      <Text
+        allowFontScaling={props.allowFontScaling}
+        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
+        className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground"}
+        style={{
+          fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
+          lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
+          letterSpacing: (useGlassBrandStyle ? -0.6 : -0.45) * scale,
+          ...(useGlassBrandStyle ? { color: ink } : null),
+        }}
+      >
+        {BRAND_WORDMARK}
+      </Text>
       {showStage ? (
         <View
           className={
