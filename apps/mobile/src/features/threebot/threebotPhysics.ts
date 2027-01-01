@@ -66,12 +66,7 @@ export function pickNextThreebotTapReaction(
  * Apple UIScrollView / iOS PiP progressive rubber-band damping: tracks finger 1:1 inside
  * `[min, max]` and applies smooth asymptotic resistance past the edges (no hard brick wall).
  */
-export function rubberBandClamp(
-  value: number,
-  min: number,
-  max: number,
-  dimension = 240,
-): number {
+export function rubberBandClamp(value: number, min: number, max: number, dimension = 240): number {
   "worklet";
   const span = dimension > 1 ? dimension : 240;
   const coefficient = 0.55;
@@ -98,7 +93,10 @@ export function computeHomePipBounds(input: {
   const minX = Math.max(8, input.edgeInset);
   const maxX = Math.max(minX, input.windowWidth - input.edgeInset - input.orbSize);
   const minY = Math.max(8, input.topOffset);
-  const maxY = Math.max(minY, input.windowHeight - Math.max(16, input.bottomClearance) - input.orbSize);
+  const maxY = Math.max(
+    minY,
+    input.windowHeight - Math.max(16, input.bottomClearance) - input.orbSize,
+  );
   return { minX, maxX, minY, maxY };
 }
 

@@ -95,7 +95,10 @@ export function triggerThreebotTapMotion(
       squishY.set(withSequence(withTiming(0.93, { duration: 80 }), withSpring(1, settleSpring)));
       hopY.set(withSequence(withTiming(-4, { duration: 90 }), withSpring(0, crispSpring)));
       rotateDeg.set(
-        withSequence(withTiming(-13, { duration: 110 }), withSpring(0, { damping: 10, stiffness: 220 })),
+        withSequence(
+          withTiming(-13, { duration: 110 }),
+          withSpring(0, { damping: 10, stiffness: 220 }),
+        ),
       );
       break;
     case "tilt_right":
@@ -103,7 +106,10 @@ export function triggerThreebotTapMotion(
       squishY.set(withSequence(withTiming(0.95, { duration: 80 }), withSpring(1, settleSpring)));
       hopY.set(withSequence(withTiming(-3, { duration: 90 }), withSpring(0, crispSpring)));
       rotateDeg.set(
-        withSequence(withTiming(13, { duration: 110 }), withSpring(0, { damping: 10, stiffness: 220 })),
+        withSequence(
+          withTiming(13, { duration: 110 }),
+          withSpring(0, { damping: 10, stiffness: 220 }),
+        ),
       );
       break;
     case "pop":

@@ -84,11 +84,7 @@ function WorkspaceRootTitle(props: {
           ) : (
             <CompactBrandTitle
               label={
-                settingsOpen
-                  ? gt`Settings`
-                  : state.selectedTab === "threads"
-                    ? undefined
-                    : tabTitle
+                settingsOpen ? gt`Settings` : state.selectedTab === "threads" ? undefined : tabTitle
               }
               accessibilityLabel={gt`${{ product: "trine" }}, ${{ title: tabTitle }}`}
               fit

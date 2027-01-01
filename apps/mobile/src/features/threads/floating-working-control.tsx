@@ -33,10 +33,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { withUniwind } from "uniwind";
 
-import {
-  REDUCED_MOTION_FADE_MS,
-  computeGlassBubbleFrame,
-} from "../../components/composerMotion";
+import { REDUCED_MOTION_FADE_MS, computeGlassBubbleFrame } from "../../components/composerMotion";
 import { ActivityPillFill } from "../../components/ui/ActivityPillFill";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -290,7 +287,8 @@ export function FloatingWorkingControl(props: {
       if (!Number.isFinite(width) || width <= 0) {
         return;
       }
-      const clamped = labelWidth > 0 ? Math.min(Math.ceil(width), Math.floor(labelWidth)) : Math.ceil(width);
+      const clamped =
+        labelWidth > 0 ? Math.min(Math.ceil(width), Math.floor(labelWidth)) : Math.ceil(width);
       if (clamped <= 0) return;
       if (!hasTrailingSegments) {
         androidCapsuleMeasuredWidth.set(clamped);

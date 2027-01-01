@@ -448,9 +448,7 @@ function ThreebotBotDetailSheetInner(
               setNotice(null);
               setError(null);
               if (memoryFiles) {
-                setMemoryText(
-                  nextScope === "bot" ? memoryFiles.bot.text : memoryFiles.shared.text,
-                );
+                setMemoryText(nextScope === "bot" ? memoryFiles.bot.text : memoryFiles.shared.text);
               }
             }}
           />

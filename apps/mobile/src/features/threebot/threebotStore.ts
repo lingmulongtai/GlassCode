@@ -72,12 +72,9 @@ export function getThreebotStoreState(): ThreebotStoreState {
 }
 
 export function setThreebotStoreState(
-  updater:
-    | Partial<ThreebotStoreState>
-    | ((current: ThreebotStoreState) => ThreebotStoreState),
+  updater: Partial<ThreebotStoreState> | ((current: ThreebotStoreState) => ThreebotStoreState),
 ): void {
-  const next =
-    typeof updater === "function" ? updater(state) : { ...state, ...updater };
+  const next = typeof updater === "function" ? updater(state) : { ...state, ...updater };
   if (next === state) return;
   state = next;
   emit();
@@ -100,9 +97,5 @@ export function subscribeThreebotStore(listener: () => void): () => void {
 }
 
 export function useThreebotStoreState(): ThreebotStoreState {
-  return useSyncExternalStore(
-    subscribeThreebotStore,
-    getThreebotStoreState,
-    getThreebotStoreState,
-  );
+  return useSyncExternalStore(subscribeThreebotStore, getThreebotStoreState, getThreebotStoreState);
 }

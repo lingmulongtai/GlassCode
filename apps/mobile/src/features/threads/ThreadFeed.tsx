@@ -3721,9 +3721,7 @@ function renderFeedEntry(
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
       const isDarkBubble = props.themeAppearance === "dark";
       const useGlassUserBubble =
-        !voiceOnly &&
-        !isDashedPendingUser &&
-        (Platform.OS === "android" || Platform.OS === "ios");
+        !voiceOnly && !isDashedPendingUser && (Platform.OS === "android" || Platform.OS === "ios");
       const userBubbleSizingStyle = {
         maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
         ...(!bubbleBodyVisible
