@@ -95,14 +95,14 @@ function ThreebotBotDetailSheetInner(
   const isDark = themeAppearance === "dark";
 
   const [tab, setTab] = useState<DetailTab>("settings");
-  const [name, setName] = useState(bot.bot.name);
-  const [label, setLabel] = useState(bot.bot.label);
+  const [name, setName] = useState(bot.bot.name ?? "");
+  const [label, setLabel] = useState(bot.bot.label ?? "");
   const [section, setSection] = useState(bot.bot.section ?? "");
   const [color, setColor] = useState(bot.bot.color || BOT_COLORS[0]);
   const [shape, setShape] = useState(bot.bot.shape || BOT_SHAPES[0]);
-  const [pinned, setPinned] = useState(bot.bot.pinned);
-  const [notifications, setNotifications] = useState(bot.bot.notifications);
-  const [hidden, setHidden] = useState(bot.bot.hidden);
+  const [pinned, setPinned] = useState(Boolean(bot.bot.pinned));
+  const [notifications, setNotifications] = useState(Boolean(bot.bot.notifications));
+  const [hidden, setHidden] = useState(Boolean(bot.bot.hidden));
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -127,7 +127,7 @@ function ThreebotBotDetailSheetInner(
       (loaded) => {
         if (cancelled) return;
         setMemoryFiles(loaded);
-        setMemoryText(loaded.bot.text);
+        setMemoryText(loaded.bot?.text ?? "");
       },
       (caught: unknown) => {
         if (cancelled) return;
@@ -147,7 +147,7 @@ function ThreebotBotDetailSheetInner(
       (loaded) => {
         if (cancelled) return;
         setInstructionsFile(loaded);
-        setInstructionsText(loaded.text);
+        setInstructionsText(loaded.text ?? "");
       },
       (caught: unknown) => {
         if (cancelled) return;
@@ -167,14 +167,14 @@ function ThreebotBotDetailSheetInner(
   } as const;
 
   const settingsDirty =
-    name.trim() !== bot.bot.name ||
-    label.trim() !== bot.bot.label ||
+    name.trim() !== (bot.bot.name ?? "") ||
+    label.trim() !== (bot.bot.label ?? "") ||
     (section.trim() || null) !== (bot.bot.section ?? null) ||
-    color !== bot.bot.color ||
-    shape !== bot.bot.shape ||
-    pinned !== bot.bot.pinned ||
-    notifications !== bot.bot.notifications ||
-    hidden !== bot.bot.hidden;
+    color !== (bot.bot.color || BOT_COLORS[0]) ||
+    shape !== (bot.bot.shape || BOT_SHAPES[0]) ||
+    pinned !== Boolean(bot.bot.pinned) ||
+    notifications !== Boolean(bot.bot.notifications) ||
+    hidden !== Boolean(bot.bot.hidden);
 
   const handleSaveSettings = () => {
     if (!name.trim()) return;

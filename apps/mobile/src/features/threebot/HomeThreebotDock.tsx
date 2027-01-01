@@ -423,11 +423,12 @@ export function HomeThreebotDock(props: { readonly visible: boolean; readonly gu
         ) : null}
 
         {isConnected
-          ? gateway.bots.map((item) => {
+          ? gateway.bots.map((item, index) => {
               const needsYou = item.activity === "needs_you";
+              const botKey = item.bot.slug || item.bot.name || `bot-${index}`;
               return (
                 <Pressable
-                  key={item.bot.slug}
+                  key={botKey}
                   accessibilityRole="button"
                   accessibilityLabel={item.bot.name}
                   onPress={() => handleBotPress(item)}
