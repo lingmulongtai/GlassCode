@@ -43,6 +43,7 @@ import { filterSettingsSections, type SettingsSearchRow } from "./settings-searc
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGlassCodeAutoUpdate } from "../updates/glasscode-auto-updater";
 import { useMobileHostState } from "../mobile-host/mobileHostController";
+import { useTamaCompanionState } from "../tama-companion/tamaCompanionController";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
@@ -149,6 +150,7 @@ function useSharedConnectionRows(): SettingsListRow[] {
   const gt = useGT();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const mobileHost = useMobileHostState();
+  const tama = useTamaCompanionState();
   const environmentCount = Object.keys(savedConnectionsById).length;
   const mobileHostStatus = !mobileHost.config.enabled
     ? gt`Off`
@@ -157,6 +159,12 @@ function useSharedConnectionRows(): SettingsListRow[] {
       : mobileHost.config.powerMode === "balanced"
         ? gt`Balanced`
         : gt`Foreground`;
+  const tamaStatus =
+    tama.ble.state === "connected"
+      ? gt`Connected`
+      : tama.ble.state === "reconnecting" || tama.ble.state === "connecting"
+        ? gt`Connecting`
+        : tama.config.deviceName ?? gt`Off`;
   return [
     environmentsRow(gt`Environments`, gt`Connected computers and servers`, environmentCount),
     thisDeviceRow(
@@ -165,6 +173,7 @@ function useSharedConnectionRows(): SettingsListRow[] {
       mobileHostStatus,
       mobileHost.config.deviceKind === "tablet",
     ),
+    tamaCompanionRow(gt`Tama3code`, gt`Bluetooth companion display`, tamaStatus),
     accessRow(gt`Sharing & access`, gt`Pairing links, QR codes, devices`, environmentCount),
     notificationsRow(gt`Notifications`, gt`Push alerts, sounds, live activity`),
   ];
@@ -239,6 +248,18 @@ function thisDeviceRow(
     value,
     valuePosition: "trailing",
     target: "SettingsMobileHost",
+  };
+}
+
+function tamaCompanionRow(label: string, description: string, value: string): SettingsListRow {
+  return {
+    id: "SettingsTamaCompanion",
+    icon: "robot",
+    label,
+    description,
+    value,
+    valuePosition: "trailing",
+    target: "SettingsTamaCompanion",
   };
 }
 

@@ -144,6 +144,7 @@ import {
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsMobileHostRouteScreen } from "./features/mobile-host/SettingsMobileHostRouteScreen";
+import { SettingsTamaCompanionRouteScreen } from "./features/tama-companion/SettingsTamaCompanionRouteScreen";
 import { SettingsChatDefaultComputerRouteScreen } from "./features/settings/SettingsChatDefaultComputerRouteScreen";
 import { SettingsChatDefaultModelRouteScreen } from "./features/settings/SettingsChatDefaultModelRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
@@ -223,6 +224,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
   SettingsMobileHost: msg("This device"),
+  SettingsTamaCompanion: msg("Tama3code"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
   SettingsAccessClient: msg("Client"),
@@ -334,6 +336,11 @@ const SETTINGS_SCREENS = {
   SettingsMobileHost: createNativeStackScreen({
     screen: SettingsMobileHostRouteScreen,
     linking: "settings/this-device",
+    options: settingsPage(),
+  }),
+  SettingsTamaCompanion: createNativeStackScreen({
+    screen: SettingsTamaCompanionRouteScreen,
+    linking: "settings/tama3code",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({

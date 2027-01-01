@@ -62,6 +62,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pairing`,
     msg({ context: "settings search keyword" })`local projects`,
   ],
+  SettingsTamaCompanion: [
+    "tama3code",
+    "tamacode",
+    "esp32",
+    "bluetooth",
+    "ble",
+    msg({ context: "settings search keyword" })`companion`,
+    msg({ context: "settings search keyword" })`pet`,
+    msg({ context: "settings search keyword" })`display`,
+    msg({ context: "settings search keyword" })`pairing`,
+  ],
   SettingsAccess: [
     msg({ context: "settings search keyword" })`pair`,
     msg({ context: "settings search keyword" })`pairing link`,

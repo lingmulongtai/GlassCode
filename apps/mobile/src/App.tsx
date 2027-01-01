@@ -1,5 +1,6 @@
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installMobileHostRuntime } from "./features/mobile-host/mobileHostController";
+import { installTamaCompanionRuntime } from "./features/tama-companion/tamaCompanionController";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import Constants from "expo-constants";
@@ -344,6 +345,14 @@ const appServiceDisposers = [
       return installMobileHostRuntime();
     } catch (error) {
       console.error("[MobileHost] Startup install failed:", error);
+      return () => {};
+    }
+  })(),
+  (() => {
+    try {
+      return installTamaCompanionRuntime();
+    } catch (error) {
+      console.error("[TamaCompanion] Startup install failed:", error);
       return () => {};
     }
   })(),

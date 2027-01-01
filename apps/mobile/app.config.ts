@@ -683,6 +683,7 @@ const config: ExpoConfig = {
     "./plugins/withAndroidGlassWidgets.cjs",
     "./plugins/withAndroidMobileHost.cjs",
     "./plugins/withTrineAppIcons.cjs",
+    "./plugins/withAndroidTamaBle.cjs",
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidOptionalHardwareFeatures.cjs",
     "./plugins/withAndroidGradleHeap.cjs",

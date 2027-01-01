@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["T3TamaBleModule"],
+    "podspecPath": "ios/T3TamaBle.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.t3tamable.T3TamaBleModule"]
+  }
+}
