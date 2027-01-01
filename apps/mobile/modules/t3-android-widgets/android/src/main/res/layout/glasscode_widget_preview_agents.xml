@@ -78,7 +78,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="GlassCode · Needs input · 1m ago"
+        android:text="trine · Needs input · 1m ago"
         android:textColor="#B8CBD5E1"
         android:textSize="10sp" />
     </LinearLayout>
@@ -119,7 +119,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="GlassCode · Working · 3m ago"
+        android:text="trine · Working · 3m ago"
         android:textColor="#B8CBD5E1"
         android:textSize="10sp" />
     </LinearLayout>

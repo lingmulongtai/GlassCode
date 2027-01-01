@@ -1,4 +1,4 @@
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { msg } from "gt-react-native";
@@ -52,7 +52,7 @@ export function sendTestNotification(soundId?: NotificationSoundId): Promise<boo
   return presentLocalNotification(
     {
       title: m(msg("Test notification")),
-      body: m(msg("This device can display GlassCode notifications.")),
+      body: m(msg("This device can display trine notifications.")),
     },
     soundId ? { soundId } : undefined,
   );

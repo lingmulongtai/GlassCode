@@ -66,17 +66,17 @@ export function SubscriptionUsage(
     updated: "Updated {time}",
     resetsIn: "resets in {duration}",
     resetsAt: "resets {time}",
-    refresh: "Open GlassCode to refresh",
+    refresh: "Open trine to refresh",
     left: "left",
     asOf: "As of {time}",
-    tapToConnect: "Tap to connect in GlassCode",
+    tapToConnect: "Tap to connect in trine",
     moreInApp: {} as Record<string, string>,
   };
   const providers = props.providers ?? [
     {
       name: "Codex",
       // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-      detail: "Open GlassCode to connect",
+      detail: "Open trine to connect",
       windows: [],
       expiresAt: 0,
       totalWindows: 0,
@@ -84,7 +84,7 @@ export function SubscriptionUsage(
     {
       name: "Claude",
       // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-      detail: "Open GlassCode to connect",
+      detail: "Open trine to connect",
       windows: [],
       expiresAt: 0,
       totalWindows: 0,
@@ -516,7 +516,7 @@ export function SubscriptionUsage(
                 modifiers={[padding(0, 2, 0, 0)]}
               >
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
-                {text.moreInApp[String(hiddenWindows)] ?? `${hiddenWindows} more in GlassCode`}
+                {text.moreInApp[String(hiddenWindows)] ?? `${hiddenWindows} more in trine`}
               </Text>
             ) : null}
           </Column>

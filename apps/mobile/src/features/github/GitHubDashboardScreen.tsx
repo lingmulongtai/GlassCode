@@ -699,7 +699,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <Text textRole="body" className="text-foreground">
               {dashboard.error ??
                 data?.detail ??
-                gt`Sign in to GitHub on your connected GlassCode server in Settings -> Connections, or authorize via the GitHub app below.`}
+                gt`Sign in to GitHub on your connected trine server in Settings -> Connections, or authorize via the GitHub app below.`}
             </Text>
           </View>
 

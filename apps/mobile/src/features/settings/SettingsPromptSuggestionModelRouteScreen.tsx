@@ -252,7 +252,7 @@ export function SettingsPromptSuggestionLanguageRouteScreen() {
           />
           <ListChoiceRow
             label={gt`App language`}
-            description={gt`Always match GlassCode's interface language.`}
+            description={gt`Always match trine's interface language.`}
             selected={preferencesReady && preference === "app"}
             separated
             disabled={!preferencesReady}

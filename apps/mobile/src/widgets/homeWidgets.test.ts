@@ -5,7 +5,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { HomeWidget, HomeWidgetElement } from "@t3tools/contracts/homeWidget";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -99,9 +100,9 @@ describe("homeWidgets", () => {
     ]);
   });
 
-  it("uses GlassCode branding in widget copy and summarizes all element types", () => {
+  it("uses trine branding in widget copy and summarizes all element types", () => {
     const text = homeWidgetText(mSource);
-    expect(text.empty).toContain("GlassCode");
+    expect(text.empty).toContain("trine");
     expect(text.empty).not.toContain("T3 Code");
     expect(text.updated).toBe("Updated {time}");
 

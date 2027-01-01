@@ -122,7 +122,7 @@ export function SettingsWidgetsRouteScreen() {
           <>
             <SettingsSection
               title={gt`Placed widgets`}
-              footer={gt`You can also long-press any GlassCode widget on your home screen and tap Settings to customize that widget directly.`}
+              footer={gt`You can also long-press any trine widget on your home screen and tap Settings to customize that widget directly.`}
             >
               {loading ? (
                 <View className="p-4">

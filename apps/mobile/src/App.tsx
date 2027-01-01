@@ -376,7 +376,7 @@ const SPLASH_FAILSAFE_MS = 3_500;
 // Bundled images decode in a few frames; Welcome must open before the splash hold ends.
 const WELCOME_PRELOAD_MS = 1_500;
 
-const LAUNCH_ERROR_TITLE = "GlassCode startup error";
+const LAUNCH_ERROR_TITLE = "trine startup error";
 const LAUNCH_ERROR_RETRY = "Try again";
 
 class LaunchErrorBoundary extends Component<

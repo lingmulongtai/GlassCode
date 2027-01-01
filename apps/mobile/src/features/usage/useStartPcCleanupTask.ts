@@ -340,8 +340,8 @@ export function useStartPcCleanupTask(
         : gt`Free storage on ${{ computer: label }}?`;
     const message =
       kind === "memory"
-        ? gt`GlassCode will start a temporary chat on ${{ computer: label }} and ask the agent to safely inspect and free memory.`
-        : gt`GlassCode will start a temporary chat on ${{ computer: label }} and ask the agent to safely inspect and free storage.`;
+        ? gt`trine will start a temporary chat on ${{ computer: label }} and ask the agent to safely inspect and free memory.`
+        : gt`trine will start a temporary chat on ${{ computer: label }} and ask the agent to safely inspect and free storage.`;
 
     Dialog.alert(title, message, [
       { text: gt`Cancel`, style: "cancel" },

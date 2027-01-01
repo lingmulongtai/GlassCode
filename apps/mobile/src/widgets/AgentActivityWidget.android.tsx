@@ -68,7 +68,7 @@ export function AgentActivityWidget(
     outOfDate: "Out of date",
     noActiveAgents: "No active agents",
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    emptyHint: "Tap to open GlassCode",
+    emptyHint: "Tap to open trine",
     moreCount: {} as Record<string, string>,
   };
 

@@ -1690,7 +1690,7 @@ export function SystemMonitorPerformance(props: {
           props.deviceExtra?.appMemoryBytes !== undefined
         ) {
           memSpecs.push({
-            label: gt`GlassCode app`,
+            label: gt`trine app`,
             value: formatSystemBytes(props.deviceExtra.appMemoryBytes),
           });
         }
@@ -1823,10 +1823,10 @@ export function SystemMonitorPerformance(props: {
                   </Text>
                   <Text className="text-xs text-foreground-muted">
                     {trimResult?.androidSystemKillRestricted
-                      ? gt`Cleared GlassCode caches, temp files, and runtime memory. Android 14+ restricts stopping other apps without ADB/Shizuku/root. Use System settings for OS-level cleanup.`
+                      ? gt`Cleared trine caches, temp files, and runtime memory. Android 14+ restricts stopping other apps without ADB/Shizuku/root. Use System settings for OS-level cleanup.`
                       : Platform.OS === "android"
-                        ? gt`Clears GlassCode image, glass, and temp caches, triggers GC, and trims eligible background apps. Android 14+ restricts stopping other apps without ADB/Shizuku/root.`
-                        : gt`Clears GlassCode image and runtime memory caches to reduce app footprint.`}
+                        ? gt`Clears trine image, glass, and temp caches, triggers GC, and trims eligible background apps. Android 14+ restricts stopping other apps without ADB/Shizuku/root.`
+                        : gt`Clears trine image and runtime memory caches to reduce app footprint.`}
                   </Text>
                 </View>
                 <View className="flex-row flex-wrap items-center gap-2">

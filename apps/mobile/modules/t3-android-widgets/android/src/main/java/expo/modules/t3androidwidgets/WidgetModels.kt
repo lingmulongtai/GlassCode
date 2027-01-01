@@ -324,7 +324,7 @@ data class UsageTextSnapshot(
   val refresh: String = "Tap to refresh",
   val left: String = "left",
   val used: String = "used",
-  val tapToConnect: String = "Tap to open GlassCode",
+  val tapToConnect: String = "Tap to open trine",
   val noLimits: String = "No subscription limits available.",
 )
 
@@ -349,7 +349,7 @@ data class UsageSnapshotData(
           refresh = textObj?.optString("refresh", "Tap to refresh")?.ifBlank { "Tap to refresh" } ?: "Tap to refresh",
           left = textObj?.optString("left", "left")?.ifBlank { "left" } ?: "left",
           used = textObj?.optString("used", "used")?.ifBlank { "used" } ?: "used",
-          tapToConnect = textObj?.optString("tapToConnect", "Tap to open GlassCode")?.ifBlank { "Tap to open GlassCode" } ?: "Tap to open GlassCode",
+          tapToConnect = textObj?.optString("tapToConnect", "Tap to open trine")?.ifBlank { "Tap to open trine" } ?: "Tap to open trine",
           noLimits = textObj?.optString("noLimits", "No subscription limits available.")?.ifBlank { "No subscription limits available." } ?: "No subscription limits available.",
         )
         val providersArr = obj.optJSONArray("providers") ?: JSONArray()
@@ -450,7 +450,7 @@ data class AgentTextSnapshot(
   val updated: String = "Updated {time}",
   val outOfDate: String = "Out of date",
   val noActiveAgents: String = "No active agents",
-  val emptyHint: String = "Tap to open GlassCode",
+  val emptyHint: String = "Tap to open trine",
 )
 
 data class AgentsSnapshotData(
@@ -482,7 +482,7 @@ data class AgentsSnapshotData(
           updated = textObj?.optString("updated", "Updated {time}")?.ifBlank { "Updated {time}" } ?: "Updated {time}",
           outOfDate = textObj?.optString("outOfDate", "Out of date")?.ifBlank { "Out of date" } ?: "Out of date",
           noActiveAgents = textObj?.optString("noActiveAgents", "No active agents")?.ifBlank { "No active agents" } ?: "No active agents",
-          emptyHint = textObj?.optString("emptyHint", "Tap to open GlassCode")?.ifBlank { "Tap to open GlassCode" } ?: "Tap to open GlassCode",
+          emptyHint = textObj?.optString("emptyHint", "Tap to open trine")?.ifBlank { "Tap to open trine" } ?: "Tap to open trine",
         )
         val rowsArr = obj.optJSONArray("rows") ?: JSONArray()
         val rows = buildList {

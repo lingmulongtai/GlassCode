@@ -378,7 +378,7 @@ describe("AgentActivityWidget.android", () => {
       }),
     );
     expect(emptyTree).toContain("No active agents");
-    expect(emptyTree).toContain("Tap to open GlassCode");
+    expect(emptyTree).toContain("Tap to open trine");
     expect(emptyTree).toContain("open-app");
 
     const activeSnapshot = makeFullSnapshot(2);

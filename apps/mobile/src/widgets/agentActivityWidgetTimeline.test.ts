@@ -60,9 +60,9 @@ describe("agentActivityWidgetTimeline", () => {
     ]);
   });
 
-  it("uses GlassCode as the fallback title when no snapshot is available", () => {
+  it("uses trine as the fallback title when no snapshot is available", () => {
     const timeline = agentActivityWidgetTimeline({ kind: "loading" }, now);
     expect(timeline).toHaveLength(1);
-    expect(timeline[0]?.props.title).toBe("GlassCode");
+    expect(timeline[0]?.props.title).toBe("trine");
   });
 });

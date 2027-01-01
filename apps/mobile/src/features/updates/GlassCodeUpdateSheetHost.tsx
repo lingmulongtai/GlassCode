@@ -255,7 +255,7 @@ function GlassCodeUpdateSheet(props: {
           >
             <View className="min-w-0 flex-1 gap-0.5">
               <Text textRole="body" className="font-t3-semibold text-foreground">
-                {gt`GlassCode v${{ from: currentVersion }} → v${{ to: update.version }}`}
+                {gt`trine v${{ from: currentVersion }} → v${{ to: update.version }}`}
               </Text>
               {isIos ? (
                 <Text textRole="caption" className="text-foreground-muted">
@@ -358,7 +358,7 @@ function GlassCodeUpdateSheet(props: {
                     type="monochrome"
                   />
                   <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-                    {gt`Enable "Install unknown apps" for GlassCode; installation will resume automatically.`}
+                    {gt`Enable "Install unknown apps" for trine; installation will resume automatically.`}
                   </Text>
                 </View>
               ) : (

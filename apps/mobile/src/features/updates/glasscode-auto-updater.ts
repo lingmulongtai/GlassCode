@@ -197,9 +197,7 @@ function buildDownloadNotificationOptions(
   return {
     version,
     channelName: m(msg("App updates")),
-    progressTitleTemplate: m(
-      msg`Downloading GlassCode v${{ version }}… ${{ percent: "{percent}" }}%`,
-    ),
+    progressTitleTemplate: m(msg`Downloading trine v${{ version }}… ${{ percent: "{percent}" }}%`),
     readyTitle: m(msg`Update v${{ version }} ready`),
     readyBody:
       mode === "install"

@@ -80,7 +80,7 @@ export function AccountView(props: { readonly onClose: () => void }) {
               style={{ paddingBottom: Math.max(insets.bottom, 12) + 6 }}
             >
               <AppText className="text-xs font-t3-semibold text-foreground">
-                {gt`Sign in with email on ${{ product: "GlassCode" }}`}
+                {gt`Sign in with email on ${{ product: "trine" }}`}
               </AppText>
               <AppText className="mt-1 text-xs leading-relaxed text-foreground-muted">
                 {gt`OAuth (Google, GitHub, Apple, Microsoft) and passkeys are restricted to the official ${{ official: "T3 Code" }} package on ${{ host: "clerk.t3.codes" }}. Enter your T3 account email above to sign in with an email verification code or password.`}

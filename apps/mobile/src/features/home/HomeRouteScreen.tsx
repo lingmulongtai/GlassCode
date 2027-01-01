@@ -368,7 +368,7 @@ function HomeListRouteScreen(props: { readonly hasNativePrimaryColumn: boolean }
   return (
     <>
       <WorkspaceListHeader
-        accessibilityLabel={gt`${{ product: "GlassCode" }}, ${{ title: gt`Threads` }}`}
+        accessibilityLabel={gt`${{ product: "trine" }}, ${{ title: gt`Threads` }}`}
         onOpenEnvironments={() => navigation.navigate("SettingsEnvironments")}
         search={{
           value: searchQuery,

@@ -96,7 +96,7 @@ export function GitHubRepositoryDetailView(props: {
       case "invalid_repo":
         return gt`Invalid repository name.`;
       case "auth_required":
-        return gt`Sign in to GitHub in GlassCode to inspect private repositories.`;
+        return gt`Sign in to GitHub in trine to inspect private repositories.`;
       case "rate_limited":
         return gt`GitHub API rate limit reached. Sign in with a token or try again shortly.`;
       case "overview_failed":

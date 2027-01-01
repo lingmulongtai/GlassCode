@@ -184,7 +184,7 @@ export function SettingsMobileHostRouteScreen() {
       ? gt`Keeps this device reachable as a background host like a PC, including remote chat, phone control, and remote System Monitor. Uses more battery.`
       : host.config.powerMode === "balanced"
         ? gt`Finishes active replies, then pauses background sharing and remote System Monitor while idle to save battery.`
-        : gt`Runs only while GlassCode is open on screen and pauses immediately in the background for maximum battery life.`;
+        : gt`Runs only while trine is open on screen and pauses immediately in the background for maximum battery life.`;
 
   const runningNotificationSubtitle =
     host.config.powerMode === "foreground_only"
@@ -993,7 +993,7 @@ export function SettingsMobileHostRouteScreen() {
                   </Pressable>
                 </View>
                 <Text textRole="footnote" className="leading-relaxed text-foreground-muted">
-                  {gt`Enable GlassCode Phone Control in Android Accessibility settings so the agent can read screens, capture screenshots, and tap controls.`}
+                  {gt`Enable trine Phone Control in Android Accessibility settings so the agent can read screens, capture screenshots, and tap controls.`}
                 </Text>
               </View>
               <SettingsSwitchRow

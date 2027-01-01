@@ -183,13 +183,11 @@ function subscriptionUsageText(
   maxHiddenWindows: number,
 ): SubscriptionUsageText {
   return {
-    usageTitle: resolve(
-      msg({ context: "home screen widget title for subscription usage" })`Usage`,
-    ),
+    usageTitle: resolve(msg({ context: "home screen widget title for subscription usage" })`Usage`),
     updated: resolve(msg`Updated ${{ time: "{time}" }}`),
     resetsIn: resolve(msg`resets in ${{ duration: "{duration}" }}`),
     resetsAt: resolve(msg`resets ${{ time: "{time}" }}`),
-    refresh: resolve(msg`Open ${{ app: "GlassCode" }} to refresh`),
+    refresh: resolve(msg`Open ${{ app: "trine" }} to refresh`),
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),
     subscriptionRemaining: resolve(msg("Subscription remaining")),
@@ -200,10 +198,10 @@ function subscriptionUsageText(
     left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
     used: resolve(msg({ context: "follows a bold percentage, as in 60% used" })`used`),
     notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
-    openApp: resolve(msg`Open ${{ app: "GlassCode" }}`),
+    openApp: resolve(msg`Open ${{ app: "trine" }}`),
     noLimits: resolve(msg("No subscription limits available.")),
     asOf: resolve(msg`As of ${{ time: "{time}" }}`),
-    tapToConnect: resolve(msg`Tap to connect in ${{ app: "GlassCode" }}`),
+    tapToConnect: resolve(msg`Tap to connect in ${{ app: "trine" }}`),
     providerAccessibility: resolve(
       // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
@@ -219,8 +217,8 @@ function subscriptionUsageText(
           msg`${plural(
             { count: index + 1 },
             {
-              one: part`${{ count: index + 1 }} more in ${{ app: "GlassCode" }}`,
-              other: part`${{ count: index + 1 }} more in ${{ app: "GlassCode" }}`,
+              one: part`${{ count: index + 1 }} more in ${{ app: "trine" }}`,
+              other: part`${{ count: index + 1 }} more in ${{ app: "trine" }}`,
             },
           )}`,
         ),
@@ -334,7 +332,7 @@ function subscriptionUsageProps(
         name,
         colors,
         detail: !fresh
-          ? resolve(msg`Open ${{ app: "GlassCode" }} to refresh`)
+          ? resolve(msg`Open ${{ app: "trine" }} to refresh`)
           : pool.accounts.length > 1
             ? resolve(
                 msg`${plural(
@@ -415,7 +413,7 @@ export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, n
         provider.windows.length > 0 && provider.expiresAt <= date
           ? {
               ...provider,
-              detail: snapshot.text?.refresh ?? m(msg`Open ${{ app: "GlassCode" }} to refresh`),
+              detail: snapshot.text?.refresh ?? m(msg`Open ${{ app: "trine" }} to refresh`),
               windows: [],
               totalWindows: 0,
             }

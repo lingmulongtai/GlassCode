@@ -26,10 +26,10 @@ export async function addHomeWidgetToHomeScreen(
     resolve(msg("Add to Home Screen")),
     Platform.OS === "android"
       ? resolve(
-          msg`Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from GlassCode. Then choose “${{ title }}”.`,
+          msg`Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from trine. Then choose “${{ title }}”.`,
         )
       : resolve(
-          msg`Agent-made Home Screen widgets are supported on Android. On iOS, you can still view and manage widgets created by agents in GlassCode here.`,
+          msg`Agent-made Home Screen widgets are supported on Android. On iOS, you can still view and manage widgets created by agents in trine here.`,
         ),
     [{ text: resolve(msg("OK")), style: "cancel" }],
   );

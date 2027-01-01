@@ -294,7 +294,7 @@ describe("glasscode-auto-updater", () => {
       expect(mocks.downloadVerifiedGitHubApk).toHaveBeenCalledWith(update, {
         notification: expect.objectContaining({
           version: "2.5.0",
-          progressTitleTemplate: "Downloading GlassCode v2.5.0… {percent}%",
+          progressTitleTemplate: "Downloading trine v2.5.0… {percent}%",
           readyTitle: "Update v2.5.0 ready",
         }),
       });

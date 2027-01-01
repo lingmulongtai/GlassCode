@@ -367,7 +367,7 @@ export function buildAndroidAgentActivitySnapshot(input: {
     updated: resolve(msg`Updated ${{ time: "{time}" }}`),
     outOfDate: resolve(msg("Out of date")),
     noActiveAgents: resolve(msg("No active agents")),
-    emptyHint: resolve(msg`Tap to open ${{ app: "GlassCode" }}`),
+    emptyHint: resolve(msg`Tap to open ${{ app: "trine" }}`),
     moreCount,
   };
 

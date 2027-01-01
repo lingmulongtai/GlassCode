@@ -130,9 +130,9 @@ function GlassCodeEditionSection() {
       : installing
         ? gt`Starting Android package installer…`
         : awaitingPermission
-          ? gt`Enable "Install unknown apps" for GlassCode; installation will resume automatically.`
+          ? gt`Enable "Install unknown apps" for trine; installation will resume automatically.`
           : autoUpdate.phase === "up-to-date"
-            ? gt`GlassCode is up to date.`
+            ? gt`trine is up to date.`
             : autoUpdate.phase === "error"
               ? autoUpdate.errorMessage
               : autoUpdate.availableUpdate
@@ -141,8 +141,8 @@ function GlassCodeEditionSection() {
 
   return (
     <SettingsSection
-      title={gt`GlassCode`}
-      footer={gt`GlassCode is an unofficial Liquid Glass mobile edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
+      title={gt`trine`}
+      footer={gt`trine is an unofficial mobile client derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
     >
       <View className="gap-4 p-4">
         <BrandMark />

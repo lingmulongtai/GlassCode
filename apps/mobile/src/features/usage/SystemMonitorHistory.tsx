@@ -387,7 +387,7 @@ export function SystemMonitorHistory(props: {
         <Text className="text-base font-t3-medium text-foreground">{gt`Recording history`}</Text>
         <Text className="text-sm text-foreground-muted">
           {props.isClientDevice
-            ? gt`History records automatically while GlassCode is open and periodically in the background.`
+            ? gt`History records automatically while trine is open and periodically in the background.`
             : gt`History recording starts now and fills in over time as the computer stays monitored.`}
         </Text>
         <Text className="text-xs tabular-nums text-foreground-muted">

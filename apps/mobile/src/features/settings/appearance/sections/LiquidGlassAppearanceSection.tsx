@@ -54,8 +54,8 @@ export function LiquidGlassAppearanceSection() {
       title={gt`Liquid Glass`}
       footer={
         isIos
-          ? gt`GlassCode uses Apple native Liquid Glass materials with concentric display-corner headers.`
-          : gt`GlassCode renders Apple QuartzCore Liquid Glass optics in real time with Regular and Clear clarity tuning.`
+          ? gt`trine uses Apple native Liquid Glass materials with concentric display-corner headers.`
+          : gt`trine renders Apple QuartzCore Liquid Glass optics in real time with Regular and Clear clarity tuning.`
       }
     >
       <View className={isReady ? "gap-2.5 p-4" : "gap-2.5 p-4 opacity-45"}>

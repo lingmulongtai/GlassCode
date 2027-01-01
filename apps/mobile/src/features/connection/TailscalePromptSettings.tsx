@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, Pressable, View } from "react-native";
@@ -36,7 +36,7 @@ const TAILSCALE_PROMPT_OPTIONS: ReadonlyArray<{
   {
     value: "auto",
     label: msg`Try connecting automatically`,
-    description: msg`Attempt to turn Tailscale on when opening ${{ product: "GlassCode" }}, and show a banner if manual approval is needed.`,
+    description: msg`Attempt to turn Tailscale on when opening ${{ product: "trine" }}, and show a banner if manual approval is needed.`,
   },
   {
     value: "off",

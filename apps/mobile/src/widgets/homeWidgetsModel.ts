@@ -6,7 +6,8 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { HomeWidgetElement, type HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Schema from "effect/Schema";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -151,7 +152,7 @@ export function mergeHomeWidgetCache(
 
 export function homeWidgetText(resolve: MessageResolver): HomeWidgetLocalizedText {
   return {
-    empty: resolve(msg("Ask an agent in GlassCode to make a widget")),
+    empty: resolve(msg("Ask an agent in trine to make a widget")),
     deleted: resolve(msg("This widget was deleted. Tap to choose another.")),
     updated: resolve(msg`Updated ${{ time: "{time}" }}`),
     chooseWidget: resolve(msg("Choose a widget")),

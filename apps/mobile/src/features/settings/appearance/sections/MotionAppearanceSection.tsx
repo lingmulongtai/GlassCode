@@ -70,8 +70,8 @@ export function MotionAppearanceSection() {
   const footer = systemDisabled
     ? gt`System animations are turned off in Android settings. Re-enable them in Android settings to play animations.`
     : systemCompensated
-      ? gt`Android developer animation scale (${{ scale: formatSpeedMultiplier(systemAnimationScale) }}) is automatically compensated so GlassCode animates at your chosen speed.`
-      : gt`Controls GlassCode’s animation speed independently of Android developer settings. Lower values are slower and calmer.`;
+      ? gt`Android developer animation scale (${{ scale: formatSpeedMultiplier(systemAnimationScale) }}) is automatically compensated so trine animates at your chosen speed.`
+      : gt`Controls trine’s animation speed independently of Android developer settings. Lower values are slower and calmer.`;
 
   return (
     <SettingsSection title={gt`Animation`} footer={footer}>

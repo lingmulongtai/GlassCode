@@ -38,7 +38,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="7dp"
             android:paddingBottom="2dp"
-            android:text="GlassCode"
+            android:text="trine"
             android:textColor="#FF93C5FD"
             android:textSize="10sp"
             android:textStyle="bold" />

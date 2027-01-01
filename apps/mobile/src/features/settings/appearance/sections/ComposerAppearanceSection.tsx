@@ -73,7 +73,7 @@ const SEASON_PREFERENCE_ICONS: Readonly<Record<ComposerSeasonPreference, AppSymb
   autumn: "leaf.fill",
 };
 
-const DEFAULT_PRESET_LABEL = "GlassCode";
+const DEFAULT_PRESET_LABEL = "trine";
 
 function SectionLabel({ children }: { readonly children: string }) {
   const { themeAppearance } = useAppearancePreferences();

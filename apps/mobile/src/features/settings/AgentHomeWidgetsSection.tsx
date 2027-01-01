@@ -10,7 +10,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -101,7 +101,7 @@ export function AgentHomeWidgetsSection() {
     return (
       <SettingsSection
         title={gt`Agent-made widgets`}
-        footer={gt`Ask an agent in GlassCode for a widget, such as “a widget with my open PRs”, then add it to your Home Screen.`}
+        footer={gt`Ask an agent in trine for a widget, such as “a widget with my open PRs”, then add it to your Home Screen.`}
       >
         <View className="p-4">
           <Text textRole="footnote" className="text-foreground-muted">
@@ -206,7 +206,7 @@ function EnvironmentAgentWidgetsSection(props: {
   return (
     <SettingsSection
       title={sectionTitle}
-      footer={gt`Ask an agent in GlassCode to create or update a custom widget with checklists, counters, gauges, or quick actions.`}
+      footer={gt`Ask an agent in trine to create or update a custom widget with checklists, counters, gauges, or quick actions.`}
     >
       {status !== null ? (
         <View className="p-4">

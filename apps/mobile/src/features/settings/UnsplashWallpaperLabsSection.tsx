@@ -346,7 +346,7 @@ export function UnsplashWallpaperLabsSection() {
 
       <SettingsSection
         title={gt`Wallpaper refresh interval`}
-        footer={gt`Controls how often GlassCode rotates to a new Unsplash photo.`}
+        footer={gt`Controls how often trine rotates to a new Unsplash photo.`}
       >
         {WALLPAPER_UPDATE_INTERVALS.map((interval, index) => (
           <SettingsChoiceRow
