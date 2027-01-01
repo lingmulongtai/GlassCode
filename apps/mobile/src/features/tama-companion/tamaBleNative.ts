@@ -30,6 +30,10 @@ export interface TamaBleMessageEvent {
   readonly line: string;
 }
 
+export interface TamaBleAudioChunkEvent {
+  readonly dataBase64: string;
+}
+
 interface NativeT3TamaBleModule {
   getStatus(): Promise<TamaBleNativeStatus>;
   startScan(): Promise<TamaBleNativeStatus>;
@@ -191,6 +195,7 @@ export function subscribeTamaBleEvents(handlers: {
   readonly onStateChange?: (status: TamaBleNativeStatus) => void;
   readonly onDeviceFound?: (device: TamaBleDiscoveredDevice) => void;
   readonly onMessage?: (event: TamaBleMessageEvent) => void;
+  readonly onAudioChunk?: (event: TamaBleAudioChunkEvent) => void;
 }): () => void {
   const mod = getNativeModule();
   if (!mod || typeof mod.addListener !== "function") {
@@ -224,6 +229,17 @@ export function subscribeTamaBleEvents(handlers: {
         const r = raw as Record<string, unknown>;
         if (typeof r.line !== "string") return;
         fn({ line: r.line });
+      }),
+    );
+  }
+  if (handlers.onAudioChunk) {
+    const fn = handlers.onAudioChunk;
+    subs.push(
+      mod.addListener("onAudioChunk", (raw) => {
+        if (!raw || typeof raw !== "object") return;
+        const r = raw as Record<string, unknown>;
+        if (typeof r.data !== "string" || !r.data) return;
+        fn({ dataBase64: r.data });
       }),
     );
   }

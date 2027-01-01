@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -33,6 +34,7 @@ class T3TamaBleModule : Module() {
     val SERVICE_UUID: UUID = UUID.fromString("7a6d0001-3c0d-4e5a-9b1f-54616d613301")
     val RX_CHAR_UUID: UUID = UUID.fromString("7a6d0002-3c0d-4e5a-9b1f-54616d613301")
     val TX_CHAR_UUID: UUID = UUID.fromString("7a6d0003-3c0d-4e5a-9b1f-54616d613301")
+    val AUDIO_CHAR_UUID: UUID = UUID.fromString("7a6d0004-3c0d-4e5a-9b1f-54616d613301")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     private const val MAX_RX_LINE_BYTES = 12288
@@ -53,6 +55,8 @@ class T3TamaBleModule : Module() {
   private var gatt: BluetoothGatt? = null
   private var rxChar: BluetoothGattCharacteristic? = null
   private var txChar: BluetoothGattCharacteristic? = null
+  private var audioChar: BluetoothGattCharacteristic? = null
+  private val pendingNotifyChars: ArrayDeque<BluetoothGattCharacteristic> = ArrayDeque()
 
   private var connectionState: String = "disconnected" // disconnected | connecting | connected | reconnecting
   private var targetAddress: String? = null
@@ -233,22 +237,27 @@ class T3TamaBleModule : Module() {
   }
 
   @SuppressLint("MissingPermission")
-  private fun enableTxNotifications(activeGatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
-    if (!activeGatt.setCharacteristicNotification(characteristic, true)) {
-      return false
-    }
-    val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: return true
-    return runCatching {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        activeGatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
-          android.bluetooth.BluetoothStatusCodes.SUCCESS
-      } else {
-        @Suppress("DEPRECATION")
-        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        @Suppress("DEPRECATION")
-        activeGatt.writeDescriptor(descriptor)
+  private fun enableNextNotificationLocked(activeGatt: BluetoothGatt): Boolean {
+    while (pendingNotifyChars.isNotEmpty()) {
+      val characteristic = pendingNotifyChars.pollFirst() ?: break
+      if (!activeGatt.setCharacteristicNotification(characteristic, true)) {
+        continue
       }
-    }.getOrDefault(false)
+      val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: continue
+      val started = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          activeGatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+            android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+          @Suppress("DEPRECATION")
+          descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+          @Suppress("DEPRECATION")
+          activeGatt.writeDescriptor(descriptor)
+        }
+      }.getOrDefault(false)
+      if (started) return true
+    }
+    return false
   }
 
   private val gattCallback = object : BluetoothGattCallback() {
@@ -280,6 +289,8 @@ class T3TamaBleModule : Module() {
           txAccum.setLength(0)
           rxChar = null
           txChar = null
+          audioChar = null
+          pendingNotifyChars.clear()
           negotiatedMtu = DEFAULT_MTU
           runCatching { activeGatt.close() }
           gatt = null
@@ -319,17 +330,24 @@ class T3TamaBleModule : Module() {
           val service = activeGatt.getService(SERVICE_UUID)
           val rx = service?.getCharacteristic(RX_CHAR_UUID)
           val tx = service?.getCharacteristic(TX_CHAR_UUID)
+          val audio = service?.getCharacteristic(AUDIO_CHAR_UUID)
           if (service == null || rx == null || tx == null) {
             lastError = "Tama3code BLE service not found on device"
             failed = true
           } else {
             rxChar = rx
             txChar = tx
+            audioChar = audio
+            pendingNotifyChars.clear()
+            pendingNotifyChars.addLast(tx)
+            if (audio != null) {
+              pendingNotifyChars.addLast(audio)
+            }
             runCatching {
               activeGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
             }
-            if (!enableTxNotifications(activeGatt, tx)) {
-              // Proceed anyway if CCCD descriptor is absent; otherwise mark connected on callback.
+            if (!enableNextNotificationLocked(activeGatt)) {
+              // Proceed anyway if CCCD descriptors are absent; otherwise mark connected when done.
               connectionState = "connected"
               lastError = null
             }
@@ -347,18 +365,22 @@ class T3TamaBleModule : Module() {
       descriptor: BluetoothGattDescriptor,
       status: Int,
     ) {
+      var shouldEmit = false
       synchronized(lock) {
         if (gatt != activeGatt) return
         if (descriptor.uuid == CCCD_UUID) {
-          if (status == BluetoothGatt.GATT_SUCCESS) {
+          if (status != BluetoothGatt.GATT_SUCCESS && descriptor.characteristic?.uuid == TX_CHAR_UUID) {
+            lastError = "Notification subscribe failed ($status)"
+            pendingNotifyChars.clear()
+            shouldEmit = true
+          } else if (!enableNextNotificationLocked(activeGatt)) {
             connectionState = "connected"
             lastError = null
-          } else {
-            lastError = "Notification subscribe failed ($status)"
+            shouldEmit = true
           }
         }
       }
-      emitStateChange()
+      if (shouldEmit) emitStateChange()
     }
 
     override fun onCharacteristicWrite(
@@ -379,8 +401,14 @@ class T3TamaBleModule : Module() {
       characteristic: BluetoothGattCharacteristic,
       value: ByteArray,
     ) {
-      if (characteristic.uuid == TX_CHAR_UUID) {
-        handleIncomingBytes(value)
+      when (characteristic.uuid) {
+        TX_CHAR_UUID -> handleIncomingBytes(value)
+        AUDIO_CHAR_UUID -> {
+          if (value.isNotEmpty()) {
+            val encoded = Base64.encodeToString(value, Base64.NO_WRAP)
+            runCatching { sendEvent("onAudioChunk", mapOf("data" to encoded)) }
+          }
+        }
       }
     }
 
@@ -390,9 +418,17 @@ class T3TamaBleModule : Module() {
       activeGatt: BluetoothGatt,
       characteristic: BluetoothGattCharacteristic,
     ) {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && characteristic.uuid == TX_CHAR_UUID) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         val bytes = characteristic.value ?: return
-        handleIncomingBytes(bytes)
+        when (characteristic.uuid) {
+          TX_CHAR_UUID -> handleIncomingBytes(bytes)
+          AUDIO_CHAR_UUID -> {
+            if (bytes.isNotEmpty()) {
+              val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+              runCatching { sendEvent("onAudioChunk", mapOf("data" to encoded)) }
+            }
+          }
+        }
       }
     }
   }
@@ -519,6 +555,8 @@ class T3TamaBleModule : Module() {
       gatt = null
       rxChar = null
       txChar = null
+      audioChar = null
+      pendingNotifyChars.clear()
       writeQueue.clear()
       writeInFlight = false
       txAccum.setLength(0)
@@ -577,6 +615,8 @@ class T3TamaBleModule : Module() {
       gatt = null
       rxChar = null
       txChar = null
+      audioChar = null
+      pendingNotifyChars.clear()
       writeQueue.clear()
       writeInFlight = false
       txAccum.setLength(0)
@@ -624,6 +664,7 @@ class T3TamaBleModule : Module() {
       "onStateChange",
       "onDeviceFound",
       "onMessage",
+      "onAudioChunk",
     )
 
     OnCreate {
