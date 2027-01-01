@@ -116,6 +116,12 @@ describe("threadTokenUsage", () => {
       expect(canonicalizeModelSlug("gpt-5.2(high)")).toBe("gpt-5.2");
       expect(canonicalizeModelSlug("openai.gpt-5.4-codex-medium")).toBe("gpt-5.4-codex");
       expect(canonicalizeModelSlug("antigravity-model-1532")).toBe("gemini-4-neon");
+      expect(canonicalizeModelSlug("antigravity-model-1556")).toBe("gemini-helium");
+      expect(canonicalizeModelSlug("antigravity-model-1559")).toBe("gemini-helium");
+      expect(canonicalizeModelSlug("antigravity-model-1562")).toBe("gemini-helium");
+      expect(canonicalizeModelSlug("gemini-helium-tiered-xhigh")).toBe("gemini-helium");
+      expect(canonicalizeModelSlug("gemini-helium-xhigh")).toBe("gemini-helium");
+      expect(canonicalizeModelSlug("gemini-4-helium")).toBe("gemini-helium");
       expect(canonicalizeModelSlug("claude-sonnet-4.6")).toBe("claude-sonnet-4-6");
       expect(canonicalizeModelSlug("claude-sonnet-4.6-high")).toBe("claude-sonnet-4-6");
       expect(canonicalizeModelSlug("github-copilot/claude-sonnet-4.6")).toBe(
@@ -123,6 +129,9 @@ describe("threadTokenUsage", () => {
       );
 
       expect(formatThreadModelName("gemini-4-neon-high")).toBe("Gemini 4 Neon");
+      expect(formatThreadModelName("gemini-helium-tiered-xhigh")).toBe("Gemini Helium");
+      expect(formatThreadModelName("gemini-4-helium")).toBe("Gemini Helium");
+      expect(formatThreadModelName("antigravity-model-1562")).toBe("Gemini Helium");
       expect(formatThreadModelName("anthropic/claude-opus-4-6-medium")).toBe("Claude Opus 4.6");
       expect(formatThreadModelName("github-copilot/claude-sonnet-4.6")).toBe("Claude Sonnet 4.6");
       expect(formatThreadModelName("gpt-5.4-codex-xhigh")).toBe("GPT-5.4-Codex");
@@ -314,6 +323,60 @@ describe("threadTokenUsage", () => {
       expect(summary.byModel[0]?.displayName).toBe("Claude Sonnet 4.6");
       // 2M input * $3/M + 0.2M output * $15/M = $6 + $3 = $9
       expect(summary.estimatedCostUsd).toBeCloseTo(9, 4);
+    });
+
+    it("collapses Gemini Helium variants and prices live turns against gemini-4-helium summary buckets and fallback rates", () => {
+      const fromSummary = buildModelRateMapFromUsageSummary({
+        buckets: [
+          makeBucket({
+            model: "gemini-4-helium",
+            totals: {
+              uncachedInputTokens: 1_000_000,
+              cachedInputTokens: 4_000_000,
+              cacheCreationTokens: 0,
+              outputTokens: 100_000,
+              reasoningTokens: 0,
+            },
+            costUsd: 2.55,
+            categoryCostUsd: {
+              input: 1.5,
+              cacheRead: 0.3,
+              cacheWrite: 0,
+              output: 0.75,
+            },
+          }),
+        ],
+      });
+
+      const summary = aggregateThreadTokenUsage({
+        rateMap: fromSummary,
+        providerTurns: [
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 2_000_000,
+            cachedInputTokens: 1_000_000,
+            outputTokens: 100_000,
+            hasSubagents: false,
+            models: ["gemini-helium-tiered-xhigh"],
+          }),
+          makeTurn({
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            inputTokens: 1_000_000,
+            cachedInputTokens: 0,
+            outputTokens: 100_000,
+            hasSubagents: false,
+            models: ["antigravity-model-1562"],
+          }),
+        ],
+      });
+
+      expect(summary.byModel).toHaveLength(1);
+      expect(summary.byModel[0]?.displayName).toBe("Gemini Helium");
+      // 2M uncached * $1.50/M + 1M cached * $0.075/M + 0.2M output * $7.50/M = $3.00 + $0.075 + $1.50 = $4.575
+      expect(summary.estimatedCostUsd).toBeCloseTo(4.575, 4);
+      expect(summary.hasUnpricedModels).toBe(false);
     });
   });
 

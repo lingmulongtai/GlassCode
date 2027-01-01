@@ -159,6 +159,9 @@ const MODEL_IDS: Record<number, string> = {
   1534: "gemini-4-neon",
   1535: "gemini-4-neon",
   1537: "gemini-pro-orchestrator-neon",
+  1556: "gemini-helium",
+  1559: "gemini-helium",
+  1562: "gemini-helium",
   1667: "gemini-pro-orchestrator",
   1669: "gemini-4-hydrogen-orchestrator",
   1681: "gemini-pro-orchestrator-argon",
@@ -191,7 +194,12 @@ export const antigravityRateModel = (model: string) => {
     if (next === base) break;
     base = next;
   }
-  return base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
+  if (base === "gemini-3-flash") return "gemini-3-flash-preview";
+  if (base === "gemini-4-helium") return "gemini-helium";
+  if (/^gemini-(?:neon|hydrogen|carbon|argon)$/.test(base)) {
+    return `gemini-4-${base.slice("gemini-".length)}`;
+  }
+  return base;
 };
 
 function withRateModel(record: UsageRecord): UsageRecord {
@@ -217,8 +225,9 @@ function modelName(name: string): string {
 
 function isConcreteModel(model: string): boolean {
   return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
+    /^(?:gemini-(?:\d|(?:helium|neon|hydrogen|carbon|argon)(?:-|$))|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(
+      model,
+    ) && !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }
 
@@ -583,7 +592,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 4 as const;
+const ANTIGRAVITY_CACHE_VERSION = 5 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,

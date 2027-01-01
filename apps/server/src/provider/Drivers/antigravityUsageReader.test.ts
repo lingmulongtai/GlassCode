@@ -299,6 +299,11 @@ describe("readAntigravityUsage", () => {
   it("normalizes stacked effort and routing suffixes without stripping non-Gemini -h or unrelated -max ids", () => {
     const cases: ReadonlyArray<readonly [string, string]> = [
       ["gemini-4-neon-xhigh", "gemini-4-neon"],
+      ["gemini-neon-xhigh", "gemini-4-neon"],
+      ["gemini-helium-tiered-xhigh", "gemini-helium"],
+      ["gemini-helium-xhigh", "gemini-helium"],
+      ["gemini-4-helium", "gemini-helium"],
+      ["gemini-4-helium-tiered-high", "gemini-helium"],
       ["gemini-4-neon-max", "gemini-4-neon"],
       ["gemini-4-neon-c", "gemini-4-neon"],
       ["gemini-4-neon-b", "gemini-4-neon"],
@@ -950,5 +955,98 @@ describe("readAntigravityUsage", () => {
         before,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "learns digitless gemini-helium variants without poisoning shared numeric IDs and maps unnamed 1556/1559/1562 steps",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const dbPath = path.join(dir, "helium-1562.db");
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-helium-tiered-xhigh", "gemini-4-helium"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1562),
+                    ...protoBytes(4, [
+                      ...protoNumber(2, 100),
+                      ...protoNumber(3, 25),
+                      ...protoText(11, `helium-${idx}`),
+                    ]),
+                  ]),
+                ),
+              ]);
+            }
+            for (const [idx, modelId] of [
+              [0, 1556],
+              [1, 1559],
+              [2, 1562],
+            ] as const) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(9, [
+                    ...protoNumber(1, modelId),
+                    ...protoNumber(2, 50),
+                    ...protoNumber(3, 10),
+                    ...protoText(11, `unnamed-${modelId}`),
+                  ]),
+                ),
+              ]);
+            }
+          }),
+        );
+
+        const cache = makeAntigravityUsageCache();
+        const result = yield* readAntigravityUsage(dir, 0, cache);
+        assert.deepStrictEqual(result.errors, []);
+
+        const byKey = new Map(
+          records(result).map((record) => [
+            record.dedupeKey,
+            { model: record.model, rateModel: record.rateModel },
+          ]),
+        );
+        assert.deepStrictEqual(byKey.get("antigravity:11:helium-0"), {
+          model: "gemini-helium-tiered-xhigh",
+          rateModel: "gemini-helium",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:helium-1"), {
+          model: "gemini-4-helium",
+          rateModel: "gemini-helium",
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:unnamed-1556"), {
+          model: "gemini-helium",
+          rateModel: undefined,
+        });
+        assert.deepStrictEqual(byKey.get("antigravity:11:unnamed-1559"), {
+          model: "gemini-helium",
+          rateModel: undefined,
+        });
+        assert.strictEqual(byKey.get("antigravity:11:unnamed-1562")?.model, "gemini-4-helium");
+        assert.strictEqual(byKey.get("antigravity:11:unnamed-1562")?.rateModel, "gemini-helium");
+
+        const cachedModels = [...cache.databases.values()][0]?.data?.models;
+        assert.strictEqual(cachedModels?.get(1562), "gemini-4-helium");
+
+        const rates = parseRateTable({
+          "vertex_ai/gemini-helium": {
+            input_cost_per_token: 1.5e-6,
+            output_cost_per_token: 7.5e-6,
+            cache_read_input_token_cost: 7.5e-8,
+          },
+        });
+        for (const record of records(result)) {
+          const priced = priceUsageWithCacheSavings(rates, record);
+          assert.strictEqual(priced.costSource, "modelPriced", record.model);
+          assert.isAbove(priced.costUsd, 0, record.model);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -467,6 +467,16 @@ export interface UsageModelSuggestion {
 // Fallback USD/1M token rates from LiteLLM / provider list prices (2026-12) for servers
 // without alias support or catalog entries unconfirmed by the server's own usage summary.
 export const KNOWN_BASE_MODEL_RATES: Readonly<Record<string, UsageModelPriceOverride>> = {
+  "gemini-helium": {
+    inputCostPerMillionTokens: 1.5,
+    outputCostPerMillionTokens: 7.5,
+    cacheReadCostPerMillionTokens: 0.075,
+  },
+  "gemini-4-helium": {
+    inputCostPerMillionTokens: 1.5,
+    outputCostPerMillionTokens: 7.5,
+    cacheReadCostPerMillionTokens: 0.075,
+  },
   "gemini-4-neon": {
     inputCostPerMillionTokens: 3,
     outputCostPerMillionTokens: 15,
@@ -513,6 +523,9 @@ const ANTIGRAVITY_NUMERIC_MODEL_MAP: Readonly<
   "1533": { alias: "gemini-4-neon", reason: msg("Antigravity Gemini 4 Neon ID") },
   "1534": { alias: "gemini-4-neon", reason: msg("Antigravity Gemini 4 Neon ID") },
   "1535": { alias: "gemini-4-neon", reason: msg("Antigravity Gemini 4 Neon ID") },
+  "1556": { alias: "gemini-helium", reason: msg("Antigravity Gemini Helium ID") },
+  "1559": { alias: "gemini-helium", reason: msg("Antigravity Gemini Helium ID") },
+  "1562": { alias: "gemini-helium", reason: msg("Antigravity Gemini Helium ID") },
   "1525": { alias: "gemini-4-hydrogen", reason: msg("Antigravity Gemini 4 Hydrogen ID") },
   "1526": { alias: "gemini-4-hydrogen", reason: msg("Antigravity Gemini 4 Hydrogen ID") },
   "1527": { alias: "gemini-4-hydrogen", reason: msg("Antigravity Gemini 4 Hydrogen ID") },
@@ -596,6 +609,18 @@ function buildConfirmedPricedModels(
   return confirmed;
 }
 
+const GEMINI_ELEMENT_FAMILY_RE = /^gemini-(?:4-)?(helium|neon|hydrogen|carbon|argon)$/i;
+
+function geminiElementEquivalentKeys(model: string): readonly string[] {
+  const lower = model.trim().toLowerCase();
+  const match = GEMINI_ELEMENT_FAMILY_RE.exec(lower);
+  if (!match) return [lower];
+  const element = match[1]!.toLowerCase();
+  const primary = element === "helium" ? `gemini-${element}` : `gemini-4-${element}`;
+  const secondary = element === "helium" ? `gemini-4-${element}` : `gemini-${element}`;
+  return lower === primary ? [primary, secondary] : [lower, primary, secondary];
+}
+
 function resolveAliasSuggestion(input: {
   readonly model: string;
   readonly targetAlias: string;
@@ -603,15 +628,28 @@ function resolveAliasSuggestion(input: {
   readonly confirmedPricedModels: ReadonlyMap<string, string> | null;
   readonly supportsAliases: boolean;
 }): UsageModelSuggestion | null {
-  const targetLower = input.targetAlias.toLowerCase();
-  const fallbackPrice = knownBaseModelRate(targetLower);
+  const candidateKeys = geminiElementEquivalentKeys(input.targetAlias);
+  const fallbackPrice = candidateKeys.map(knownBaseModelRate).find((rate) => rate !== undefined);
   const confirmedAlias =
     input.confirmedPricedModels === null
       ? input.targetAlias
-      : input.confirmedPricedModels.get(targetLower);
+      : candidateKeys
+          .map((key) => input.confirmedPricedModels!.get(key))
+          .find((entry) => entry !== undefined);
 
   if (input.supportsAliases && confirmedAlias !== undefined) {
-    if (confirmedAlias === input.model) return null;
+    if (confirmedAlias.toLowerCase() === input.model.toLowerCase()) {
+      if (fallbackPrice !== undefined) {
+        return {
+          model: input.model,
+          kind: "price",
+          price: fallbackPrice,
+          reason: input.reason,
+          isEstimate: true,
+        };
+      }
+      return null;
+    }
     return {
       model: input.model,
       kind: "alias",
@@ -692,19 +730,54 @@ export function suggestUsageModelFix(input: {
 
   if (input.provider === "antigravity") {
     const base = stripKnownModelVariantSuffixes(normalized);
+    const candidateKeys = geminiElementEquivalentKeys(base);
     if (base !== normalized) {
       const hasKnownCandidate =
         confirmedPricedModels !== null
-          ? confirmedPricedModels.has(base) || knownBaseModelRate(base) !== undefined
-          : knownBaseModelRate(base) !== undefined;
+          ? candidateKeys.some(
+              (key) => confirmedPricedModels.has(key) || knownBaseModelRate(key) !== undefined,
+            )
+          : candidateKeys.some((key) => knownBaseModelRate(key) !== undefined);
       if (hasKnownCandidate) {
         return resolveAliasSuggestion({
           model,
-          targetAlias: base,
+          targetAlias: candidateKeys[0] ?? base,
           reason: msg("Base model variant"),
           confirmedPricedModels,
           supportsAliases,
         });
+      }
+    } else if (GEMINI_ELEMENT_FAMILY_RE.test(normalized)) {
+      const alternateConfirmed =
+        confirmedPricedModels === null
+          ? undefined
+          : candidateKeys
+              .filter((key) => key !== normalized)
+              .map((key) => confirmedPricedModels.get(key))
+              .find((entry) => entry !== undefined);
+      if (supportsAliases && alternateConfirmed !== undefined) {
+        const fallbackPrice = candidateKeys
+          .map(knownBaseModelRate)
+          .find((rate) => rate !== undefined);
+        return {
+          model,
+          kind: "alias",
+          alias: alternateConfirmed,
+          ...(fallbackPrice === undefined ? {} : { fallbackPrice }),
+          reason: msg("Base model variant"),
+        };
+      }
+      const fallbackPrice = candidateKeys
+        .map(knownBaseModelRate)
+        .find((rate) => rate !== undefined);
+      if (fallbackPrice !== undefined) {
+        return {
+          model,
+          kind: "price",
+          price: fallbackPrice,
+          reason: msg("Base model variant"),
+          isEstimate: true,
+        };
       }
     }
   }

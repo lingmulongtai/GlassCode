@@ -7,6 +7,7 @@ import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  formatModelSlugName,
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
@@ -207,5 +208,16 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
+  });
+});
+
+describe("formatModelSlugName", () => {
+  it("formats digitless Gemini element models alongside numbered families", () => {
+    expect(formatModelSlugName("gemini-helium")).toBe("Gemini Helium");
+    expect(formatModelSlugName("gemini-helium-xhigh")).toBe("Gemini Helium Xhigh");
+    expect(formatModelSlugName("gemini-4-helium")).toBe("Gemini 4 Helium");
+    expect(formatModelSlugName("gemini-neon")).toBe("Gemini Neon");
+    expect(formatModelSlugName("vertex_ai/gemini-helium")).toBe("vertex_ai/Gemini Helium");
+    expect(formatModelSlugName("gemini-4-neon")).toBe("Gemini 4 Neon");
   });
 });

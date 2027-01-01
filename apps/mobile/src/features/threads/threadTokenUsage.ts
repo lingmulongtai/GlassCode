@@ -36,6 +36,9 @@ const ANTIGRAVITY_NUMERIC_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "1533": "gemini-4-neon",
   "1534": "gemini-4-neon",
   "1535": "gemini-4-neon",
+  "1556": "gemini-helium",
+  "1559": "gemini-helium",
+  "1562": "gemini-helium",
   "1525": "gemini-4-hydrogen",
   "1526": "gemini-4-hydrogen",
   "1527": "gemini-4-hydrogen",
@@ -178,8 +181,21 @@ function normalizeDottedClaudeVersion(slug: string): string {
   return prefix + name.replace(DOTTED_CLAUDE_VERSION_RE, "$1-$2");
 }
 
+const GEMINI_ELEMENT_FAMILY_RE = /^gemini-(?:4-)?(helium|neon|hydrogen|carbon|argon)$/i;
+const TIERED_SUFFIX_RE = /-tiered$/i;
+
+function normalizeGeminiElementAlias(slug: string): string {
+  const separator = slug.lastIndexOf("/") + 1;
+  const prefix = slug.slice(0, separator);
+  const name = slug.slice(separator);
+  if (/^gemini-4-helium$/i.test(name)) {
+    return `${prefix}gemini-helium`;
+  }
+  return slug;
+}
+
 /**
- * Strips effort and context-window suffixes so turns from the same base model
+ * Strips effort, tiered, and context-window suffixes so turns from the same base model
  * collapse together (e.g. `gemini-4-neon-high` + `gemini-4-neon-medium` -> `gemini-4-neon`).
  */
 export function canonicalizeModelSlug(rawModel: string): string {
@@ -196,11 +212,12 @@ export function canonicalizeModelSlug(rawModel: string): string {
       .replace(CONTEXT_BRACKET_SUFFIX_RE, "")
       .replace(EFFORT_PAREN_SUFFIX_RE, "")
       .replace(EFFORT_HYPHEN_SUFFIX_RE, "")
+      .replace(TIERED_SUFFIX_RE, "")
       .trim();
     if (next === current) break;
     current = next;
   }
-  return normalizeDottedClaudeVersion(current);
+  return normalizeGeminiElementAlias(normalizeDottedClaudeVersion(current));
 }
 
 function stripExtendedVariantSuffixes(slug: string): string {
@@ -264,6 +281,14 @@ function modelLookupKeys(rawModel: string): readonly string[] {
   add(withoutAnyNamespaceRaw);
   add(withoutAnyNamespaceCanonical);
   add(stripped);
+  const snapshot = [...candidates];
+  for (const key of snapshot) {
+    const match = GEMINI_ELEMENT_FAMILY_RE.exec(key);
+    if (!match) continue;
+    const element = match[1]!.toLowerCase();
+    candidates.add(`gemini-${element}`);
+    candidates.add(`gemini-4-${element}`);
+  }
   return [...candidates];
 }
 

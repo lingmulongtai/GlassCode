@@ -605,6 +605,51 @@ describe("usagePriceOverrides", () => {
         alias: "claude-opus-5-5",
         fallbackPrice: KNOWN_BASE_MODEL_RATES["claude-opus-5-5"],
       });
+      for (const id of ["1556", "1559", "1562"]) {
+        expect(
+          suggestUsageModelFix({ model: `antigravity-model-${id}`, provider: "antigravity" }),
+        ).toMatchObject({
+          kind: "alias",
+          alias: "gemini-helium",
+          fallbackPrice: KNOWN_BASE_MODEL_RATES["gemini-helium"],
+        });
+      }
+      expect(
+        suggestUsageModelFix({
+          model: "gemini-helium-tiered-xhigh",
+          provider: "antigravity",
+          knownPricedModels: new Set(["gemini-4-helium"]),
+          supportsAliases: true,
+        }),
+      ).toMatchObject({
+        kind: "alias",
+        alias: "gemini-4-helium",
+        fallbackPrice: KNOWN_BASE_MODEL_RATES["gemini-helium"],
+      });
+      expect(
+        suggestUsageModelFix({
+          model: "gemini-helium-tiered-xhigh",
+          provider: "antigravity",
+          knownPricedModels: new Set(["gpt-5"]),
+          supportsAliases: true,
+        }),
+      ).toMatchObject({
+        kind: "price",
+        price: KNOWN_BASE_MODEL_RATES["gemini-helium"],
+        isEstimate: true,
+      });
+      expect(
+        suggestUsageModelFix({
+          model: "gemini-helium",
+          provider: "antigravity",
+          knownPricedModels: new Set(["gpt-5"]),
+          supportsAliases: true,
+        }),
+      ).toMatchObject({
+        kind: "price",
+        price: KNOWN_BASE_MODEL_RATES["gemini-helium"],
+        isEstimate: true,
+      });
       expect(
         suggestUsageModelFix({ model: "muse/muse-glimmer-30b", provider: "muse" }),
       ).toMatchObject({
