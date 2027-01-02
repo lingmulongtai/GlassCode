@@ -100,7 +100,7 @@ export function TabletTriageBoard(props: {
           <View
             key={column.id}
             style={{
-              width: props.wide ? 268 : 244,
+              width: props.wide ? 242 : 238,
               borderRadius: 20,
               borderWidth: StyleSheet.hairlineWidth,
               borderColor: "rgba(255, 255, 255, 0.12)",

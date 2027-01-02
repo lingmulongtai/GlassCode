@@ -300,6 +300,29 @@ describe("WorkspaceTabPanes.android", () => {
     expect(freezeStateOfTab(container, "github")).toBe("false");
   });
 
+  it("mounts and activates a cold unvisited split-view tab even with deferActivity and empty preloadTabs", () => {
+    const { container, render } = createMountedRoot();
+    const renderSplit = (selected: "threads" | "usage" | "workflows") =>
+      render(
+        <WorkspaceTabPanes
+          tabs={["threads", "usage", "workflows"]}
+          preloadTabs={[]}
+          deferActivity
+          selected={selected}
+          renderTab={(tab) => <span data-tab={tab}>{tab}</span>}
+        />,
+      );
+
+    renderSplit("threads");
+    expect(container.querySelector('[data-tab="usage"]')).toBeNull();
+    renderSplit("usage");
+    expect(freezeStateOfTab(container, "threads")).toBe("true");
+    expect(freezeStateOfTab(container, "usage")).toBe("false");
+    renderSplit("workflows");
+    expect(freezeStateOfTab(container, "usage")).toBe("true");
+    expect(freezeStateOfTab(container, "workflows")).toBe("false");
+  });
+
   it("toggling swipeGestureEnabled disables only the pan gesture without unmounting active or preloaded tab panes", async () => {
     const { container, render } = createMountedRoot();
     const mountsByTab = new Map<string, number>();

@@ -28,6 +28,8 @@ import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
+const ALL_SIDEBAR_TABS: readonly WorkspaceTab[] = [...NAVIGATION_TAB_ORDER, "workflows"];
+
 function SidebarFabShell(props: {
   readonly disabled?: boolean;
   readonly onStartNewTask: () => void;
@@ -107,7 +109,7 @@ export function AndroidWorkspaceSidebar() {
       <SidebarFabShell disabled={selectedTab !== "threads"} onStartNewTask={startNewTask}>
         <WorkspaceAppBarScope>
           <WorkspaceTabPanes
-            tabs={NAVIGATION_TAB_ORDER}
+            tabs={ALL_SIDEBAR_TABS}
             preloadTabs={[]}
             deferActivity={false}
             selected={selectedTab}

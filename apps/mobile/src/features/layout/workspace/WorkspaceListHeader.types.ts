@@ -21,8 +21,6 @@ export interface WorkspaceListHeaderProps {
   readonly onOpenSettings?: () => void;
   /** Optional inline compose trigger used in tablet sidebar headers to reclaim bottom list space. */
   readonly onStartNewTask?: () => void;
-  /** Optional Agent Board shortcut shown in tablet sidebar headers. */
-  readonly onOpenAgentBoard?: () => void;
   /**
    * Set when the list is the workspace's sidebar column, which draws its own bar on iOS. Without
    * it the iOS workspace root's toolbar draws the list's bar and search.

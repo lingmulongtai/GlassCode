@@ -105,20 +105,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     selectedInTrack >= 0 ? baseTrackTabs : ([...baseTrackTabs, props.selected] as readonly Tab[]);
   const selectedIndex = selectedInTrack >= 0 ? selectedInTrack : trackTabs.length - 1;
   const hasBarSync = Boolean(props.swipeEnabled && selectedInTrack >= 0);
-  const deferredSelected = useDeferredValue(props.selected);
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
   const [preloadAdjacent, setPreloadAdjacent] = useState(false);
   const preloadedSplitTabs =
     !props.swipeEnabled && preloadAdjacent && props.preloadTabs ? props.preloadTabs : [];
-  // Defer mounting cold unvisited split-view detail tabs (e.g. GitHub) so rapid subsequent taps
-  // immediately interrupt the mount instead of blocking the JS thread; already-mounted tabs switch on frame 0.
-  const selectedSplitMountTab =
-    !props.swipeEnabled &&
-    props.deferActivity &&
-    !visited.includes(props.selected) &&
-    !preloadedSplitTabs.includes(props.selected)
-      ? deferredSelected
-      : props.selected;
+  // Mount cold unvisited split-view detail tabs on demand (first tap) without preloading every
+  // pane at startup, and commit the selected tab immediately so background reconnect timers
+  // cannot starve a deferred transition into showing a stale tab.
+  const selectedSplitMountTab = props.selected;
   if (!visited.includes(selectedSplitMountTab)) {
     setVisited([...visited, selectedSplitMountTab]);
   }

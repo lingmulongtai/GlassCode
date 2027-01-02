@@ -170,6 +170,7 @@ interface ThreadNavigationSidebarProps {
   readonly selectedThreadKey: string | null;
   readonly onStartNewTask?: () => void;
   readonly onOpenAgentBoard?: () => void;
+  readonly onOpenWorkflows?: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
@@ -1069,7 +1070,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       onStartNewTask={props.onStartNewTask}
-      onOpenAgentBoard={props.onOpenAgentBoard}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -1096,12 +1096,23 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               onProjectChange: setSelectedProjectKey,
               onAgentChange: setSelectedAgentKey,
               onToggleGroupByProject: toggleProjectFolders,
+              ...(props.onOpenAgentBoard ? { onOpenAgentBoard: props.onOpenAgentBoard } : {}),
               ...(visibleThreads.length > 0 && !selectionMode
                 ? { onSelectThreads: () => startSelection() }
                 : {}),
             },
             messages,
           ),
+          ...(props.onOpenWorkflows
+            ? [
+                {
+                  id: "open-workflows-board",
+                  title: gt`Workflows`,
+                  icon: "square.grid.2x2" as const,
+                  onPress: props.onOpenWorkflows,
+                },
+              ]
+            : []),
           ...(projects.length > 0
             ? [
                 {

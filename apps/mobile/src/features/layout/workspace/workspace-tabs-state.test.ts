@@ -402,19 +402,12 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
     ),
   );
 
-  const expectedClearance =
-    24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedBarHeight + 56 + fabClearanceAboveTabs;
+  // Tablet split-view sidebars move Compose into the header, reclaiming 68dp of bottom clearance
+  // above the floating tab bar while keeping floatingTabsComposePosition math intact for phones.
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedBarHeight;
   const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
-  expect(fabContainer?.style).toEqual({
-    right: floatingTabsEdge(paneWidth),
-    bottom: 24 + FLOATING_TABS.bottom + expectedBarHeight + fabClearanceAboveTabs,
-  });
-  expect(mocks.renderedPressables).toContainEqual(
-    expect.objectContaining({
-      accessibilityLabel: "New thread",
-      style: expect.objectContaining({ right: 0, width: 56 }),
-    }),
-  );
+  expect(fabContainer).toBeUndefined();
+  expect(mocks.renderedPressables).toHaveLength(0);
   // Narrow split panes still keep enough outer width for the unscaled 56dp native FAB.
   expect(floatingTabsComposePosition(24, 48, 60)).toEqual({
     left: 0,
@@ -433,9 +426,7 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
   const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
   const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
   const expectedBarHeight = Math.max(60, expectedMetrics.height);
-  const fabClearanceAboveTabs = 12;
-  const expectedClearance =
-    24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedBarHeight + 56 + fabClearanceAboveTabs;
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedBarHeight;
 
   let observedClearance: number | undefined;
   let observedBottomInset: number | undefined;

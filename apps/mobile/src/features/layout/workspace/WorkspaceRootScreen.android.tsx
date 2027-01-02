@@ -45,7 +45,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { dismissKeyboardSafely } from "../../../lib/dismissKeyboard";
 
-const TABS: readonly WorkspaceTab[] = NAVIGATION_TAB_ORDER;
+const TABS: readonly WorkspaceTab[] = [...NAVIGATION_TAB_ORDER, "workflows"];
 const COMPACT_TABS: readonly AndroidWorkspaceNavigationTab[] = [...TABS, "settings"];
 
 export function WorkspaceRootScreen() {

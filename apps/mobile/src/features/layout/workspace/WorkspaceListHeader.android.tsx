@@ -182,26 +182,13 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         },
       }}
       actions={
-        sidebar && connectionState.hasConnections
+        sidebar && connectionState.hasConnections && props.onStartNewTask
           ? [
-              ...(props.onOpenAgentBoard
-                ? [
-                    {
-                      accessibilityLabel: gt`Agent board`,
-                      icon: "square.grid.2x2" as const,
-                      onPress: props.onOpenAgentBoard,
-                    },
-                  ]
-                : []),
-              ...(props.onStartNewTask
-                ? [
-                    {
-                      accessibilityLabel: gt`New thread`,
-                      icon: "square.and.pencil" as const,
-                      onPress: props.onStartNewTask,
-                    },
-                  ]
-                : []),
+              {
+                accessibilityLabel: gt`New thread`,
+                icon: "square.and.pencil" as const,
+                onPress: props.onStartNewTask,
+              },
             ]
           : undefined
       }

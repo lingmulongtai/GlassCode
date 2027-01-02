@@ -148,6 +148,7 @@ export function resolveSelectedNavigationTab(
   hidden: readonly unknown[] | undefined,
   selected: NavigationTab,
 ) {
+  if (selected === "workflows") return "workflows";
   const enabled = enabledNavigationTabs(saved, hidden);
   return enabled.includes(selected) ? selected : enabled[0];
 }

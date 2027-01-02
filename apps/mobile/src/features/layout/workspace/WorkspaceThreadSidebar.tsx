@@ -5,7 +5,7 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { use } from "react";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -17,6 +17,7 @@ import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 
 type Route = { readonly name: string; readonly params?: object };
@@ -56,6 +57,7 @@ export function WorkspaceThreadSidebar() {
   } = useAdaptiveWorkspaceLayout();
   const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
+  const selectTab = useSelectWorkspaceTab();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
@@ -70,7 +72,8 @@ export function WorkspaceThreadSidebar() {
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
       onStartNewTask={startNewTask}
-      onOpenAgentBoard={() => openWorkspaceTab("workflows")}
+      onOpenAgentBoard={() => navigation.dispatch(StackActions.push("AgentBoard", {}))}
+      onOpenWorkflows={() => selectTab("workflows")}
       onOpenSettings={() => openWorkspaceTab("settings")}
       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
       onNewThreadInGroup={(group: ThreadGroup, projectRef: ScopedProjectRef) =>
