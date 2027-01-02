@@ -2448,7 +2448,7 @@ function AssistantMarkdownBlocks(props: {
         if (studySegment.kind === "study-pending") {
           return (
             <StudyBlockPendingCard
-              key={`study-pending:${subOffset}:${studyIdx}`}
+              key={`study-pending:${subOffset}:${studySegment.blockKind}`}
               blockKind={studySegment.blockKind}
             />
           );

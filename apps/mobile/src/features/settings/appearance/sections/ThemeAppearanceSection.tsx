@@ -357,6 +357,26 @@ function AccentColorSection() {
   );
 }
 
+async function pickCustomThemeJsonFile(): Promise<
+  | { readonly status: "canceled" }
+  | { readonly status: "loaded"; readonly text: string }
+  | { readonly status: "error" }
+> {
+  try {
+    const { getDocumentAsync } = await import("expo-document-picker");
+    const picked = await getDocumentAsync({
+      type: ["application/json", "text/plain"],
+      copyToCacheDirectory: true,
+    });
+    if (picked.canceled || picked.assets.length === 0) return { status: "canceled" };
+    const { File } = await import("expo-file-system");
+    const text = await new File(picked.assets[0]!.uri).text();
+    return { status: "loaded", text };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 function CustomThemesSection() {
   const gt = useGT();
   const {
@@ -391,20 +411,12 @@ function CustomThemesSection() {
     if (!isReady || importingFile) return;
     setImportingFile(true);
     setErrorMessage(null);
-    try {
-      const { getDocumentAsync } = await import("expo-document-picker");
-      const picked = await getDocumentAsync({
-        type: ["application/json", "text/plain"],
-        copyToCacheDirectory: true,
-      });
-      if (picked.canceled || picked.assets.length === 0) return;
-      const { File } = await import("expo-file-system");
-      const contents = await new File(picked.assets[0]!.uri).text();
-      importRawJson(contents);
-    } catch {
+    const result = await pickCustomThemeJsonFile();
+    setImportingFile(false);
+    if (result.status === "loaded") {
+      importRawJson(result.text);
+    } else if (result.status === "error") {
       setErrorMessage(gt`Could not read the selected theme file.`);
-    } finally {
-      setImportingFile(false);
     }
   };
 
