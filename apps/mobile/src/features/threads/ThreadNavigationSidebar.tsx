@@ -31,11 +31,13 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   StyleSheet,
   View,
+  type GestureResponderEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -105,6 +107,7 @@ import {
   sortHomeProjectScopes,
   type HomeProjectScope,
 } from "../home/homeThreadList";
+import { createSwipeRowActivation } from "../home/swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
@@ -142,6 +145,10 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RecentSearchList } from "../home/RecentSearchList";
 import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { HomeThreebotDock } from "../threebot/HomeThreebotDock";
+import { filterHomeThreebotItems, hydrateCachedThreebotBots } from "../threebot/threebotModel";
+import { useThreebotStoreState } from "../threebot/threebotStore";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
@@ -202,15 +209,36 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { fabSize } = useAndroidControlSizing();
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
-  const projects = useProjects();
+  const rawProjects = useProjects();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const searching = props.searchQuery.trim().length > 0;
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
   // list is off screen and catches up meanwhile.
   useThreadListOnScreen(tabActive && props.visible && !searching);
-  const threads = useAtomValueWhileVisible(
+  const rawThreads = useAtomValueWhileVisible(
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
+  );
+  const preferencesResult = useAtomValueWhileVisible(mobilePreferencesAtom, tabActive);
+  const threebotStore = useThreebotStoreState();
+  const knownThreebotBots = useMemo(() => {
+    const cached = AsyncResult.isSuccess(preferencesResult)
+      ? hydrateCachedThreebotBots(preferencesResult.value.threebotGateway?.cachedBots)
+      : [];
+    if (threebotStore.bots.length === 0) return cached;
+    if (cached.length === 0) return threebotStore.bots;
+    const bySlug = new Map(cached.map((bot) => [bot.slug, bot]));
+    for (const bot of threebotStore.bots) bySlug.set(bot.slug, bot);
+    return [...bySlug.values()];
+  }, [preferencesResult, threebotStore.bots]);
+  const { threads, projects } = useMemo(
+    () =>
+      filterHomeThreebotItems({
+        threads: rawThreads,
+        projects: rawProjects,
+        bots: knownThreebotBots,
+      }),
+    [knownThreebotBots, rawProjects, rawThreads],
   );
   const [prefetchViewport] = useState(createThreadPrefetchViewport);
   usePrewarmVisibleThreads(threads, props.visible, { viewport: prefetchViewport });
@@ -655,9 +683,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resetKey: "",
     count: 0,
   });
+  const [swipeRowActivation] = useState(createSwipeRowActivation);
   const reportVisibleSidebarRows = (rows: ReadonlyArray<SidebarListItem>) => {
     const state = listRef.current?.getState();
     if (state === undefined || !(state.end >= 0)) return;
+    swipeRowActivation.activate(
+      rows.slice(Math.max(0, state.start - 2), state.end + 3).map((row) => row.key),
+    );
     const visibleKeys: string[] = [];
     for (const row of rows.slice(Math.max(0, state.start), state.end + 1)) {
       if (row.type === "list-thread") {
@@ -665,6 +697,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }
     }
     prefetchViewport.setVisibleThreadKeys(visibleKeys);
+  };
+  const trackListTouches = (event: GestureResponderEvent, started: boolean) => {
+    const { changedTouches, touches } = event.nativeEvent;
+    swipeRowActivation.trackTouches(
+      started ? changedTouches.map((touch) => String(touch.identifier)) : [],
+      touches.map((touch) => String(touch.identifier)),
+    );
   };
   const handleSidebarScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
@@ -1015,7 +1054,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
-      accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
+      accessibilityLabel={gt`${{ appName: "trine" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       search={{
@@ -1115,12 +1154,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     />
   );
 
+  const floatingCompanionOverlay = (
+    <HomeThreebotDock
+      visible={sidebarVisible && !searching && !searchActive && !selectionMode}
+      topOffset={(Platform.OS === "android" ? glassHeaderTopInset : barInset) + 5}
+      rightOffset={Platform.OS === "android" ? 14 : 12}
+      bottomClearance={
+        (Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom + insets.bottom) +
+        12
+      }
+      defaultSize={56}
+      containerWidth={props.width > 0 ? props.width : undefined}
+    />
+  );
+
   if (Platform.OS === "ios") {
     return (
       <>
         {header}
         <View ref={bindContainer} className="flex-1">
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
                 ref={listRef}
@@ -1129,8 +1182,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   shelfAnchor.sync();
                   reportVisibleSidebarRows(listItems);
                 }}
+                onTouchStart={(event) => trackListTouches(event, true)}
+                onTouchEnd={(event) => trackListTouches(event, false)}
+                onTouchCancel={(event) => trackListTouches(event, false)}
                 renderScrollComponent={NativeScrollView}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={sidebarVisible ? THREAD_LIST_ROW_LAYOUT : undefined}
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}
@@ -1163,6 +1219,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {floatingCompanionOverlay}
           {recentSearchesOverlay}
           <ThreadUndoNotice
             visible={props.visible}
@@ -1203,7 +1260,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             </GlassSurface>
           </View>
         ) : (
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
@@ -1213,9 +1270,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   shelfAnchor.sync();
                   reportVisibleSidebarRows(listItems);
                 }}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                onTouchStart={(event) => trackListTouches(event, true)}
+                onTouchEnd={(event) => trackListTouches(event, false)}
+                onTouchCancel={(event) => trackListTouches(event, false)}
+                itemLayoutAnimation={sidebarVisible ? THREAD_LIST_ROW_LAYOUT : undefined}
                 data={listItems}
-                drawDistance={500}
+                drawDistance={260}
                 estimatedItemSize={64}
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
@@ -1243,6 +1303,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
         {recentSearchesOverlay}
       </View>
+      {floatingCompanionOverlay}
       {header}
       <ThreadUndoNotice
         visible={props.visible}

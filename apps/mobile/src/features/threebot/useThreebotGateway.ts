@@ -233,14 +233,17 @@ export function useThreebotGateway(
   options: {
     readonly enabled?: boolean;
     readonly autoProbe?: boolean;
+    readonly includeThreadShells?: boolean;
+    readonly includeRoutines?: boolean;
   } = {},
 ) {
   const enabled = options.enabled ?? true;
   const autoProbe = options.autoProbe ?? false;
+  const includeThreadShells = options.includeThreadShells ?? true;
+  const includeRoutines = options.includeRoutines ?? true;
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const { connectedEnvironments } = useRemoteConnections();
-  const threadShells = useThreadShells();
   const store = useThreebotStoreState();
 
   const savedConfig: ThreebotGatewayConfig | null = useMemo(() => {
@@ -261,6 +264,10 @@ export function useThreebotGateway(
       cachedBots: hydrateCachedThreebotBots(raw.cachedBots),
     };
   }, [preferencesResult]);
+
+  // Only subscribe to global thread shells when a Threebot gateway is configured and the caller
+  // renders live bot activity badges, keeping ThreadDetailScreen immune to unrelated thread updates.
+  const threadShells = useThreadShells(enabled && includeThreadShells && savedConfig !== null);
 
   const suggestions = useMemo(
     () => suggestThreebotGatewayUrls(connectedEnvironments),
@@ -734,7 +741,7 @@ export function useThreebotGateway(
   }, [connectedEnvironments, savedConfig, suggestions]);
 
   const scheduledTasksQuery = useEnvironmentQuery(
-    resolvedGatewayEnvironmentId
+    enabled && includeRoutines && savedConfig !== null && resolvedGatewayEnvironmentId
       ? serverEnvironment.scheduledTasksLive({
           environmentId: resolvedGatewayEnvironmentId,
           input: {},

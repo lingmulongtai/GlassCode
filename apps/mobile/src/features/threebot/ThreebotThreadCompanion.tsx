@@ -80,7 +80,12 @@ export function useThreebotThreadCompanion(options: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const gateway = useThreebotGateway({ enabled: options.enabled, autoProbe: false });
+  const gateway = useThreebotGateway({
+    enabled: options.enabled,
+    autoProbe: false,
+    includeThreadShells: false,
+    includeRoutines: false,
+  });
   // Match synchronously against live or cached gateway bots on frame 0 so opening a Threebot
   // thread never flashes regular non-bubble layout while the gateway refreshes.
   const matchedBot =
@@ -119,12 +124,22 @@ export function useThreebotThreadCompanion(options: {
 export function ThreebotThreadCompanionOverlay(props: {
   readonly topOffset: number;
   readonly bottomClearance?: number;
+  readonly containerWidth?: number | undefined;
+  readonly containerHeight?: number | undefined;
   readonly activeThreadBusy: boolean;
   readonly gateway: ReturnType<typeof useThreebotGateway>;
   readonly companion: EnrichedThreebotBot;
 }) {
   const gt = useGT();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const boundsWidth =
+    typeof props.containerWidth === "number" && props.containerWidth > 0
+      ? props.containerWidth
+      : windowWidth;
+  const boundsHeight =
+    typeof props.containerHeight === "number" && props.containerHeight > 0
+      ? props.containerHeight
+      : windowHeight;
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const { gateway, companion } = props;
@@ -156,8 +171,8 @@ export function ThreebotThreadCompanionOverlay(props: {
   const effectiveActivity = props.activeThreadBusy ? "working" : companion.activity;
 
   const pipBounds = computeHomePipBounds({
-    windowWidth,
-    windowHeight,
+    windowWidth: boundsWidth,
+    windowHeight: boundsHeight,
     orbSize: pillWidth,
     topOffset: props.topOffset,
     bottomClearance: (props.bottomClearance ?? 120) + Math.max(0, totalHeight - pillWidth),

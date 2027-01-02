@@ -312,13 +312,27 @@ export function HomeThreebotDock(props: {
   readonly rightOffset?: number;
   readonly bottomClearance?: number;
   readonly defaultSize?: number;
+  readonly containerWidth?: number | undefined;
+  readonly containerHeight?: number | undefined;
 }) {
   const gt = useGT();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const boundsWidth =
+    typeof props.containerWidth === "number" && props.containerWidth > 0
+      ? props.containerWidth
+      : windowWidth;
+  const boundsHeight =
+    typeof props.containerHeight === "number" && props.containerHeight > 0
+      ? props.containerHeight
+      : windowHeight;
   const selectDetail = useSelectWorkspaceDetail();
   const { connectedEnvironments } = useRemoteConnections();
 
-  const gateway = useThreebotGateway({ enabled: props.visible, autoProbe: true });
+  const gateway = useThreebotGateway({
+    enabled: props.visible,
+    autoProbe: true,
+    includeRoutines: false,
+  });
 
   const defaultOrbSize = props.defaultSize ?? THREEBOT_COMPANION_DEFAULT_SIZE;
   const [localOrbSize, setLocalOrbSize] = useState<number | null>(null);
@@ -355,8 +369,8 @@ export function HomeThreebotDock(props: {
 
   const edgeInset = props.rightOffset ?? 14;
   const pipBounds = computeHomePipBounds({
-    windowWidth,
-    windowHeight,
+    windowWidth: boundsWidth,
+    windowHeight: boundsHeight,
     orbSize,
     topOffset: props.topOffset,
     bottomClearance: props.bottomClearance ?? 116,

@@ -78,6 +78,40 @@ describe("threebotPhysics", () => {
     expect(leftSnap.y).toBe(310);
   });
 
+  it("keeps Home and Thread PiP bounds strictly contained inside tablet sidebar and detail panes", () => {
+    // 340dp tablet sidebar on a 1100dp landscape tablet must dock inside [14, 270], not window right edge.
+    const sidebarBounds = computeHomePipBounds({
+      windowWidth: 340,
+      windowHeight: 840,
+      orbSize: 56,
+      topOffset: 92,
+      bottomClearance: 100,
+      edgeInset: 14,
+    });
+    expect(sidebarBounds).toEqual({ minX: 14, maxX: 270, minY: 92, maxY: 684 });
+    const sidebarResting = resolveHomePipPosition({ side: "right", yRatio: 0 }, sidebarBounds);
+    expect(sidebarResting).toEqual({ side: "right", x: 270, y: 92 });
+
+    // 740dp tablet detail pane centers the thread companion inside the detail pane rather than the full window.
+    const detailBounds = computeHomePipBounds({
+      windowWidth: 740,
+      windowHeight: 840,
+      orbSize: 92,
+      topOffset: 88,
+      bottomClearance: 140,
+      edgeInset: 10,
+    });
+    expect(detailBounds).toEqual({ minX: 10, maxX: 638, minY: 88, maxY: 608 });
+    const detailCenter = computeThreadPipSnapTarget({
+      x: 320,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      bounds: detailBounds,
+    });
+    expect(detailCenter).toEqual({ slot: "center", x: 324, y: 88 });
+  });
+
   it("cycles varied tap reactions without repeating the previous reaction", () => {
     expect(THREEBOT_TAP_REACTIONS.length).toBeGreaterThanOrEqual(8);
     for (const previous of THREEBOT_TAP_REACTIONS) {

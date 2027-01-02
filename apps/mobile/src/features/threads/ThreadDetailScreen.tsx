@@ -1174,6 +1174,7 @@ function ThreadDetailBody(
     }
   };
   const windowHeight = useWindowDimensions().height;
+  const settledContentWidth = useWorkspaceSettledContentWidth();
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const navigationHeaderHeight = Math.max(useBarOverlap(), glassHeaderTopInset);
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
@@ -4742,6 +4743,8 @@ function ThreadDetailBody(
         <ThreebotThreadCompanionOverlay
           topOffset={navigationHeaderHeight + 4}
           bottomClearance={estimatedOverlayHeight + 28}
+          containerWidth={screenWidth ?? settledContentWidth ?? undefined}
+          containerHeight={screenHeight ?? undefined}
           activeThreadBusy={props.activeThreadBusy}
           gateway={threebotCompanion.gateway}
           companion={threebotCompanion.matchedBot}

@@ -433,7 +433,7 @@ export function HomeScreen(props: HomeScreenProps) {
       animated: false,
     });
   });
-  const swipeRowActivation = createSwipeRowActivation();
+  const [swipeRowActivation] = useState(createSwipeRowActivation);
   const activateVisibleRows = (rows: ReadonlyArray<HomeListItem>) => {
     const state = listRef.current?.getState();
     if (state === undefined || !(state.end >= 0)) return;
@@ -1223,6 +1223,8 @@ export function HomeScreen(props: HomeScreenProps) {
       rightOffset={companionRightOffset}
       bottomClearance={listPaddingBottom + 12}
       defaultSize={sidebarSurface ? 54 : 64}
+      containerWidth={sidebarSurface ? columnMetrics?.width : undefined}
+      containerHeight={sidebarSurface ? columnMetrics?.height : undefined}
     />
   );
 
