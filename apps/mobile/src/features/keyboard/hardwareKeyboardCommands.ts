@@ -12,6 +12,18 @@ export type HardwareKeyboardCommand =
   | "paletteDismiss"
   | "newTask"
   | "focusSearch"
+  | "focusComposer"
+  | "openSettings"
+  | "previousThread"
+  | "nextThread"
+  | "tab1"
+  | "tab2"
+  | "tab3"
+  | "tab4"
+  | "tab5"
+  | "panePresetFocus"
+  | "panePresetBalanced"
+  | "panePresetReview"
   | "back"
   | "files"
   | "agents"
@@ -23,6 +35,29 @@ export type HardwareKeyboardCommand =
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";
+
+export interface MenuBarShortcutDescriptor {
+  readonly command: HardwareKeyboardCommand;
+  readonly shortcut: string;
+  readonly category: "navigation" | "workspace" | "thread";
+}
+
+export const IPADOS_MENU_BAR_SHORTCUTS: ReadonlyArray<MenuBarShortcutDescriptor> = [
+  { command: "commandPalette", shortcut: "⌘K", category: "navigation" },
+  { command: "newTask", shortcut: "⌘N", category: "thread" },
+  { command: "focusComposer", shortcut: "⌘L", category: "thread" },
+  { command: "openSettings", shortcut: "⌘,", category: "navigation" },
+  { command: "previousThread", shortcut: "⌥↑", category: "navigation" },
+  { command: "nextThread", shortcut: "⌥↓", category: "navigation" },
+  { command: "tab1", shortcut: "⌘1", category: "navigation" },
+  { command: "tab2", shortcut: "⌘2", category: "navigation" },
+  { command: "tab3", shortcut: "⌘3", category: "navigation" },
+  { command: "tab4", shortcut: "⌘4", category: "navigation" },
+  { command: "tab5", shortcut: "⌘5", category: "navigation" },
+  { command: "panePresetFocus", shortcut: "⌘⌥1", category: "workspace" },
+  { command: "panePresetBalanced", shortcut: "⌘⌥2", category: "workspace" },
+  { command: "panePresetReview", shortcut: "⌘⌥3", category: "workspace" },
+];
 
 type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 

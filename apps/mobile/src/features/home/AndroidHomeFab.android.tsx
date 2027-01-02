@@ -78,12 +78,13 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const active = !props.disabled;
   // On compact phones with floating tabs, FloatingWorkspaceTabs renders the circular Liquid Glass
   // Compose button side-by-side on the same bottom row instead of stacking a second button above.
+  // In the tablet sidebar, Compose moves inline into the header bar to reclaim ~68dp of list height.
   const sideComposeInTabBar = floatingTabsEnabled && !props.sidebar;
   const fabActive =
     active &&
     !sideComposeInTabBar &&
+    !props.sidebar &&
     suppressedCount === 0 &&
-    (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);

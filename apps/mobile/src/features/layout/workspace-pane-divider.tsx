@@ -15,6 +15,8 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
+import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   clampResizedPaneWidth,
@@ -71,6 +73,10 @@ function fireSnapHaptic() {
   }
 }
 
+function fireRejectedHaptic() {
+  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+}
+
 function pulseGlassDuringDrag() {
   if (Platform.OS === "android") {
     pulseNativeGlassBackdrop(120);
@@ -97,6 +103,8 @@ function createDividerGesture(input: {
   readonly onCommitWidth: (width: number) => void;
   readonly onResetWidth: () => void;
   readonly onCollapse: () => void;
+  readonly onOpenPresets: () => void;
+  readonly onRejectedCollapse: () => void;
   readonly onResizeFinalize: () => void;
   readonly onSnapHaptic: () => void;
   readonly onPulseGlass: () => void;
@@ -121,6 +129,8 @@ function createDividerGesture(input: {
     onCommitWidth,
     onResetWidth,
     onCollapse,
+    onOpenPresets,
+    onRejectedCollapse,
     onResizeFinalize,
     onSnapHaptic,
     onPulseGlass,
@@ -201,6 +211,9 @@ function createDividerGesture(input: {
         runOnJS(onCollapse)();
         return;
       }
+      if (!collapsibleSv.get() && rawWidth <= bounds.collapseThreshold) {
+        runOnJS(onRejectedCollapse)();
+      }
       const committed = Math.min(
         bounds.maxWidth,
         Math.max(bounds.minWidth, Math.round(sample.visualWidth)),
@@ -231,7 +244,16 @@ function createDividerGesture(input: {
       runOnJS(onResetWidth)();
     });
 
-  return Gesture.Race(pan, doubleTap);
+  const longPress = Gesture.LongPress()
+    .minDuration(380)
+    .maxDistance(12)
+    .onStart(() => {
+      "worklet";
+      if (!isLiveSv.get()) return;
+      runOnJS(onOpenPresets)();
+    });
+
+  return Gesture.Race(pan, longPress, doubleTap);
 }
 
 export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
@@ -319,6 +341,32 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     }
   });
 
+  const [presetsOpen, setPresetsOpen] = useState(false);
+
+  const handleOpenPresets = useEffectEvent(() => {
+    fireSnapHaptic();
+    setPresetsOpen((open) => !open);
+  });
+
+  const handleRejectedCollapse = useEffectEvent(() => {
+    fireRejectedHaptic();
+  });
+
+  const applyPresetWidth = (targetWidth: number | null) => {
+    setPresetsOpen(false);
+    if (props.renderedWidth === undefined) return;
+    fireSnapHaptic();
+    if (targetWidth === null) {
+      renderedWidth.set(withSpring(props.bounds.defaultWidth, WORKSPACE_PANE_SPRING));
+      props.onResetWidth?.();
+      return;
+    }
+    const clamped = clampResizedPaneWidth(targetWidth, props.bounds);
+    renderedWidth.set(withSpring(clamped, WORKSPACE_PANE_SPRING));
+    props.onCommitWidth(clamped);
+    pulseGlassDuringDrag();
+  };
+
   const [gesture] = useState(() =>
     createDividerGesture({
       isLiveSv,
@@ -340,6 +388,8 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       onCommitWidth: handleCommitWidth,
       onResetWidth: handleResetWidth,
       onCollapse: handleCollapse,
+      onOpenPresets: handleOpenPresets,
+      onRejectedCollapse: handleRejectedCollapse,
       onResizeFinalize: handleResizeFinalize,
       onSnapHaptic: fireSnapHaptic,
       onPulseGlass: pulseGlassDuringDrag,
@@ -452,6 +502,49 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
         <View pointerEvents="none" style={[styles.pillHost, { top: headerClearance }]}>
           <Animated.View style={[styles.pill, pillAnimatedStyle]} />
         </View>
+        {presetsOpen && props.renderedWidth !== undefined ? (
+          <View
+            style={{
+              position: "absolute",
+              top: headerClearance + 24,
+              left: props.resizeDirection === 1 ? 18 : undefined,
+              right: props.resizeDirection === -1 ? 18 : undefined,
+              zIndex: 80,
+              minWidth: 136,
+            }}
+          >
+            <GlassSurface
+              tuningGroup="controls"
+              backdropChannel="wallpaper"
+              cornerRadius={18}
+              blurRadius={20}
+              refraction={0.22}
+              className="gap-1 p-1.5"
+            >
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => applyPresetWidth(props.bounds.minWidth)}
+                className="rounded-xl px-3 py-2 active:bg-subtle"
+              >
+                <Text className="text-xs font-t3-medium text-foreground">{gt`Focus`}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => applyPresetWidth(null)}
+                className="rounded-xl px-3 py-2 active:bg-subtle"
+              >
+                <Text className="text-xs font-t3-medium text-foreground">{gt`Balanced`}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => applyPresetWidth(props.bounds.maxWidth)}
+                className="rounded-xl px-3 py-2 active:bg-subtle"
+              >
+                <Text className="text-xs font-t3-medium text-foreground">{gt`Review 50:50`}</Text>
+              </Pressable>
+            </GlassSurface>
+          </View>
+        ) : null}
       </Pressable>
     </GestureDetector>
   );

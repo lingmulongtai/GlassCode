@@ -527,6 +527,22 @@ function AdaptiveWorkspaceLayoutContent(
   const resetInspectorWidth = () => {
     persistPaneWidth("inspector", null);
   };
+  useHardwareKeyboardCommand("panePresetFocus", () => {
+    if (!sidebarResizeBounds) return false;
+    setPrimarySidebarWidth(sidebarResizeBounds.minWidth);
+    return true;
+  });
+  useHardwareKeyboardCommand("panePresetBalanced", () => {
+    if (!sidebarResizeBounds) return false;
+    resetPrimarySidebarWidth();
+    resetInspectorWidth();
+    return true;
+  });
+  useHardwareKeyboardCommand("panePresetReview", () => {
+    if (!sidebarResizeBounds) return false;
+    setPrimarySidebarWidth(sidebarResizeBounds.maxWidth);
+    return true;
+  });
   const [workspaceInspector, setWorkspaceInspector] = useState<{
     readonly content: InspectorContent;
     readonly active: boolean;

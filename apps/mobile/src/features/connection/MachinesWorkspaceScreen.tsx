@@ -1,10 +1,12 @@
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
@@ -145,11 +147,58 @@ export function MachinesWorkspaceScreen(props: {
     Math.max(insets.bottom, 18) + 24,
   );
 
+  const phoneFilterBar = !usesSidebarSections ? (
+    <View className="flex-row items-center gap-2 px-4 pb-2 pt-1">
+      {(
+        [
+          { id: "all", label: gt`All`, count: totalCount },
+          { id: "connected", label: gt`Connected`, count: connectedCount },
+          { id: "this_device", label: gt`This device`, count: 1 },
+        ] as const
+      ).map((option) => {
+        const selected = filter === option.id;
+        return (
+          <Pressable
+            key={option.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            onPress={() => setFilter(option.id)}
+            className="active:opacity-75"
+          >
+            <GlassSurface
+              tuningGroup="controls"
+              backdropChannel="wallpaper"
+              cornerRadius={999}
+              blurRadius={14}
+              refraction={0.14}
+              className="flex-row items-center gap-1.5 px-3 py-1.5"
+              style={
+                selected ? { borderWidth: 1, borderColor: "rgba(110, 155, 255, 0.7)" } : undefined
+              }
+            >
+              <Text
+                className={
+                  selected
+                    ? "text-xs font-t3-semibold text-foreground"
+                    : "text-xs font-t3-medium text-foreground-muted"
+                }
+              >
+                {option.label}
+              </Text>
+              <Text className="text-[11px] tabular-nums text-foreground-muted">{option.count}</Text>
+            </GlassSurface>
+          </Pressable>
+        );
+      })}
+    </View>
+  ) : null;
+
   const content = (
     <ScreenContent>
+      {phoneFilterBar}
       <MachinesDashboardContent
         surface="workspace"
-        filter={usesSidebarSections ? filter : "all"}
+        filter={filter}
         bottomPadding={bottomPadding}
         onAddEnvironment={() => navigation.navigate("SettingsEnvironmentNew")}
         onAddRoute={(environmentId) =>

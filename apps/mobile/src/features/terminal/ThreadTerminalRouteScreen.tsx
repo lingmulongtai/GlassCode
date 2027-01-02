@@ -27,6 +27,11 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TerminalContextSheet } from "./TerminalContextSheet";
+import {
+  DEFAULT_TERMINAL_SNIPPETS,
+  expandTerminalSnippet,
+  type TerminalSnippetDefinition,
+} from "./terminalSnippets";
 import { hasNativeTerminalSurface, supportsNativeTerminalOutput } from "./nativeTerminalModule";
 import * as Clipboard from "expo-clipboard";
 import * as Schema from "effect/Schema";
@@ -593,6 +598,7 @@ function ThreadTerminal(props: {
     [hostOs, selectedEnvironmentConnection?.environmentLabel],
   );
 
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
   const terminalTheme = getMobileTerminalTheme(themeId, appearanceScheme);
   const headerSubtitle = selectedThreadProject?.title ?? "";
   const terminalToolbarActions = useMemo<ReadonlyArray<TerminalToolbarAction>>(() => {
@@ -608,13 +614,14 @@ function ThreadTerminal(props: {
           ];
 
     return [
+      { kind: "send", key: "esc", label: "esc", data: "\u001b" },
+      { kind: "send", key: "ctrl-c", label: "^C", data: "\u0003" },
+      { kind: "send", key: "tab", label: "tab", data: "\t" },
+      ...modifierActions,
       { kind: "send", key: "up", label: "↑", data: "\u001b[A" },
       { kind: "send", key: "down", label: "↓", data: "\u001b[B" },
       { kind: "send", key: "left", label: "←", data: "\u001b[D" },
       { kind: "send", key: "right", label: "→", data: "\u001b[C" },
-      { kind: "send", key: "esc", label: "esc", data: "\u001b" },
-      ...modifierActions,
-      { kind: "send", key: "tab", label: "tab", data: "\t" },
       { kind: "clear", key: "clear", label: "clear" },
       { kind: "send", key: "tilde", label: "~", data: "~" },
       { kind: "send", key: "pipe", label: "|", data: "|" },
@@ -997,6 +1004,87 @@ function ThreadTerminal(props: {
                     backgroundColor: terminalTheme.background,
                   }}
                 />
+                {terminalMenuSessions.length > 1 ? (
+                  <View
+                    className="flex-row items-center gap-1.5 border-b px-3 py-1.5"
+                    style={{
+                      backgroundColor: terminalTheme.background,
+                      borderBottomColor: terminalTheme.border,
+                    }}
+                  >
+                    {terminalMenuSessions.slice(0, 6).map((session) => {
+                      const active = session.terminalId === terminalId;
+                      return (
+                        <Pressable
+                          key={session.terminalId}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => handleSelectTerminal(session.terminalId)}
+                          className="rounded-full px-2.5 py-1 active:opacity-75"
+                          style={{
+                            backgroundColor: active
+                              ? "rgba(110, 155, 255, 0.22)"
+                              : "rgba(255, 255, 255, 0.06)",
+                            borderWidth: 1,
+                            borderColor: active
+                              ? "rgba(110, 155, 255, 0.65)"
+                              : "rgba(255, 255, 255, 0.1)",
+                          }}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: active
+                                ? terminalTheme.foreground
+                                : "rgba(255, 255, 255, 0.68)",
+                              fontSize: 11,
+                              fontWeight: active ? "600" : "500",
+                            }}
+                          >
+                            {session.displayLabel}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                {snippetsOpen && canOperateTerminal ? (
+                  <View
+                    className="flex-row flex-wrap items-center gap-1.5 border-b px-3 py-2"
+                    style={{
+                      backgroundColor: terminalTheme.background,
+                      borderBottomColor: terminalTheme.border,
+                    }}
+                  >
+                    {DEFAULT_TERMINAL_SNIPPETS.map((snippet: TerminalSnippetDefinition) => (
+                      <Pressable
+                        key={snippet.id}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          const data = expandTerminalSnippet(snippet, {
+                            branch: selectedThread.branch,
+                            cwd,
+                          });
+                          void writeInput(data);
+                          setSnippetsOpen(false);
+                        }}
+                        className="rounded-full px-2.5 py-1 active:opacity-75"
+                        style={{
+                          backgroundColor: "rgba(255, 255, 255, 0.08)",
+                          borderWidth: 1,
+                          borderColor: "rgba(255, 255, 255, 0.16)",
+                        }}
+                      >
+                        <Text
+                          className="font-mono text-[11px]"
+                          style={{ color: terminalTheme.foreground }}
+                        >
+                          {snippet.commandPreview}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
                 <TerminalSurface
                   ref={surfaceRef}
                   autoFocus={canOperateTerminal && terminalAutoFocus}
@@ -1027,17 +1115,73 @@ function ThreadTerminal(props: {
               </View>
 
               {Platform.OS === "android" && !isKeyboardVisible ? (
-                <View className="min-h-14 flex-row items-center gap-2 px-2">
-                  {hasNativeTerminalSurface() ? (
-                    <Button label={gt`Attach output`} tone="text" onPress={requestCapture} />
-                  ) : null}
-                  <View className="flex-1" />
-                  <IconButton
-                    accessibilityLabel={gt`Show keyboard`}
-                    disabled={!canOperateTerminal}
-                    icon="keyboard"
-                    onPress={handleShowKeyboard}
-                  />
+                <View
+                  pointerEvents="box-none"
+                  style={{
+                    position: "absolute",
+                    left: 12,
+                    right: 12,
+                    bottom: Math.max(insets.bottom, 12) + 8,
+                    alignItems: "center",
+                  }}
+                >
+                  <GlassSurface
+                    tuningGroup="controls"
+                    backdropChannel="wallpaper"
+                    cornerRadius={999}
+                    blurRadius={20}
+                    refraction={0.2}
+                    className="flex-row items-center gap-1.5 px-2.5 py-1.5"
+                  >
+                    {canOperateTerminal ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Send Escape`}
+                          onPress={() => void writeInput("\u001b")}
+                          className="rounded-full bg-subtle px-2.5 py-1.5 active:opacity-70"
+                        >
+                          <Text className="font-mono text-xs font-t3-semibold text-foreground">
+                            {gt`Esc`}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Send Ctrl+C`}
+                          onPress={() => void writeInput("\u0003")}
+                          className="rounded-full bg-subtle px-2.5 py-1.5 active:opacity-70"
+                        >
+                          <Text className="font-mono text-xs font-t3-semibold text-foreground">
+                            {gt`^C`}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Terminal snippets`}
+                          onPress={() => setSnippetsOpen((open) => !open)}
+                          className="rounded-full bg-subtle px-2.5 py-1.5 active:opacity-70"
+                        >
+                          <Text className="text-xs font-t3-medium text-foreground">
+                            {gt`Snippets`}
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : null}
+                    {hasNativeTerminalSurface() ? (
+                      <Button
+                        label={gt`Attach`}
+                        size="compact"
+                        tone="text"
+                        onPress={requestCapture}
+                      />
+                    ) : null}
+                    <IconButton
+                      accessibilityLabel={gt`Show keyboard`}
+                      disabled={!canOperateTerminal}
+                      icon="keyboard"
+                      onPress={handleShowKeyboard}
+                    />
+                  </GlassSurface>
                 </View>
               ) : Platform.OS !== "android" && !isKeyboardVisible && hasNativeTerminalSurface() ? (
                 // Under the keyboard this row is unreachable, and the surface's keyboard inset
@@ -1103,6 +1247,15 @@ function ThreadTerminal(props: {
                           );
                         })}
                       </ComposerToolbarScroller>
+                      <ComposerToolbarButton
+                        accessibilityLabel={gt`Terminal snippets`}
+                        active={snippetsOpen}
+                        label={gt`Snippets`}
+                        maxWidth={96}
+                        minWidth={68}
+                        onPress={() => setSnippetsOpen((open) => !open)}
+                        showChevron={false}
+                      />
                       <ComposerToolbarButton
                         accessibilityLabel={gt({ context: "verb" })`Paste`}
                         icon={{ ios: "doc.on.clipboard", android: "content_paste" }}

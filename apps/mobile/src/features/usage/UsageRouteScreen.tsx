@@ -628,6 +628,41 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+            {selectedEnvironmentIds !== null ||
+            (!hideProviderFilter && hiddenProviders.size > 0) ? (
+              <View className="flex-row flex-wrap items-center gap-2">
+                {selectedEnvironmentIds !== null ? (
+                  <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card/80 px-3 py-1">
+                    <SymbolView name="desktopcomputer" size={12} tintColorClassName="accent-icon" />
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {gt`${{ count: selectedEnvironmentIds.size }}/${{ total: environments.length }} environments`}
+                    </Text>
+                  </View>
+                ) : null}
+                {!hideProviderFilter && hiddenProviders.size > 0 ? (
+                  <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card/80 px-3 py-1">
+                    <SymbolView
+                      name="line.3.horizontal.decrease"
+                      size={12}
+                      tintColorClassName="accent-icon"
+                    />
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {gt`${{ count: PROVIDER_ORDER.length - hiddenProviders.size }} providers`}
+                    </Text>
+                  </View>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setSelectedEnvironmentIds(null);
+                    setHiddenProviders(new Set());
+                  }}
+                  className="rounded-full bg-subtle px-3 py-1 active:opacity-70"
+                >
+                  <Text className="text-xs font-t3-semibold text-primary">{gt`Clear filters`}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             <WrappedBanner
               unopened={isWrappedUnopened}
               onPress={() =>

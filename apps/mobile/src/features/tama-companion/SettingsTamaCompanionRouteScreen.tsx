@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -46,9 +46,9 @@ import {
   useTamaFirmwareUpdateState,
 } from "./tamaFirmwareUpdater";
 
-function formatRelativeSync(timestamp: number | null): string {
+function formatRelativeSync(timestamp: number | null, nowMs: number): string {
   if (!timestamp) return "-";
-  const sec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  const sec = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
   if (sec < 5) return "0s";
   if (sec < 60) return `${sec}s`;
   const min = Math.floor(sec / 60);
@@ -82,6 +82,13 @@ export function SettingsTamaCompanionRouteScreen() {
 
   const isAndroid = Platform.OS === "android";
   const isConnected = state.ble.state === "connected";
+  const [syncClockMs, setSyncClockMs] = useState<number>(() => state.stats.lastSyncedAt ?? 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks a lightweight 1s display clock while connected so relative sync age stays live
+  useEffect(() => {
+    if (!isConnected) return;
+    const timer = setInterval(() => setSyncClockMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isConnected]);
   const isConnecting = state.ble.state === "connecting" || state.ble.state === "reconnecting";
   const hasSavedDevice = Boolean(state.config.deviceId);
   const isOtaBusy =
@@ -163,7 +170,11 @@ export function SettingsTamaCompanionRouteScreen() {
                   {gt`PRs`}: {state.stats.prCount}
                 </Text>
                 <Text className="text-xs text-foreground-muted">
-                  {gt`Synced`}: {formatRelativeSync(state.stats.lastSyncedAt)}
+                  {gt`Synced`}:{" "}
+                  {formatRelativeSync(
+                    state.stats.lastSyncedAt,
+                    Math.max(syncClockMs, state.stats.lastSyncedAt ?? 0),
+                  )}
                 </Text>
               </View>
             ) : null}

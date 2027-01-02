@@ -8,6 +8,7 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -1563,6 +1564,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
+  useHardwareKeyboardCommand("focusComposer", () => {
+    if (props.hidden) return false;
+    inputRef.current?.focus();
+    return true;
+  });
   const isFocusedScreen = useOptionalScreenFocused();
   const { rowRef, rowHeight } = props;
   const [isFocused, setIsFocused] = useState(false);
@@ -2530,6 +2536,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
     : canSend;
 
+  const handleQuickUpdateModelOptions = (
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => {
+    if (props.onUpdateModelOptions) {
+      props.onUpdateModelOptions(options);
+      return;
+    }
+    if (props.isDraft) {
+      return;
+    }
+    rememberModelOptions({ ...currentModelSelection, options });
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      { ...currentModelSelection, options },
+      messages,
+    );
+  };
+
   const dispatchMountedSend = async (
     followUp?: ActiveTurnComposerAction,
   ): Promise<VoiceSendDraftResult> => {
@@ -2835,27 +2863,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         { ...option, selection: withRememberedModelOptions(option.selection) },
         props.selectedThread.modelSelection,
       ),
-      messages,
-    );
-  };
-  const handleQuickUpdateModelOptions = (
-    options: ReadonlyArray<ProviderOptionSelection> | undefined,
-  ) => {
-    if (props.onUpdateModelOptions) {
-      props.onUpdateModelOptions(options);
-      return;
-    }
-    if (props.isDraft) {
-      return;
-    }
-    rememberModelOptions({ ...currentModelSelection, options });
-    selectThreadModel(
-      {
-        environmentId: props.environmentId,
-        threadId: props.selectedThread.id,
-        draftKey: composerDraftKey,
-      },
-      { ...currentModelSelection, options },
       messages,
     );
   };

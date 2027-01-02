@@ -49,7 +49,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useBarInset } from "../../components/ui/useBarInset";
+import { emitManualConnectionWakeup } from "../../connection/platform";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import {
@@ -165,6 +168,8 @@ interface ThreadNavigationSidebarProps {
   readonly width: number;
   readonly visible: boolean;
   readonly selectedThreadKey: string | null;
+  readonly onStartNewTask?: () => void;
+  readonly onOpenAgentBoard?: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
@@ -198,6 +203,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const navigation = useNavigation();
   const rememberSearch = useRememberThreadSearch();
   const [searchActive, setSearchActive] = useState(false);
+  const [refreshingSidebar, setRefreshingSidebar] = useState(false);
+  const handleRefreshSidebar = () => {
+    setRefreshingSidebar(true);
+    emitManualConnectionWakeup();
+    setTimeout(() => setRefreshingSidebar(false), 450);
+  };
   const rowLayout = useThreadRowLayout();
   const threadSwipes = useThreadSwipes();
   const messages = useMessages();
@@ -1057,6 +1068,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       accessibilityLabel={gt`${{ appName: "trine" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
+      onStartNewTask={props.onStartNewTask}
+      onOpenAgentBoard={props.onOpenAgentBoard}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -1154,6 +1167,24 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     />
   );
 
+  useHardwareKeyboardCommand(["previousThread", "nextThread"], (command) => {
+    if (!props.visible || visibleThreads.length === 0) return false;
+    const currentIndex = visibleThreads.findIndex(
+      (thread) => scopedThreadKey(thread.environmentId, thread.id) === props.selectedThreadKey,
+    );
+    const delta = command === "previousThread" ? -1 : 1;
+    const nextIndex =
+      currentIndex < 0
+        ? command === "previousThread"
+          ? visibleThreads.length - 1
+          : 0
+        : Math.max(0, Math.min(visibleThreads.length - 1, currentIndex + delta));
+    const target = visibleThreads[nextIndex];
+    if (!target) return false;
+    props.onSelectThread(target);
+    return true;
+  });
+
   const floatingCompanionOverlay = (
     <HomeThreebotDock
       visible={sidebarVisible && !searching && !searchActive && !selectionMode}
@@ -1215,6 +1246,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                refreshControl={
+                  <RefreshControl refreshing={refreshingSidebar} onRefresh={handleRefreshSidebar} />
+                }
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -1296,6 +1330,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                refreshControl={
+                  <RefreshControl refreshing={refreshingSidebar} onRefresh={handleRefreshSidebar} />
+                }
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

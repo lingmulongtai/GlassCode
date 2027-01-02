@@ -115,6 +115,18 @@ export function HardwareKeyboardCommandProvider({
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
     commands.add("commandPalette");
+    commands.add("openSettings");
+    commands.add("focusComposer");
+    commands.add("previousThread");
+    commands.add("nextThread");
+    commands.add("tab1");
+    commands.add("tab2");
+    commands.add("tab3");
+    commands.add("tab4");
+    commands.add("tab5");
+    commands.add("panePresetFocus");
+    commands.add("panePresetBalanced");
+    commands.add("panePresetReview");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
@@ -167,6 +179,10 @@ export function HardwareKeyboardCommandProvider({
 
       if (command === "newTask") {
         navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
+        return;
+      }
+      if (command === "openSettings") {
+        (navigation as { navigate: (name: string) => void }).navigate("Settings");
         return;
       }
       if (command === "back") {
