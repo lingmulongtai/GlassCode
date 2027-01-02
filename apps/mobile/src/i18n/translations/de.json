@@ -3239,6 +3239,8 @@
   "7b421fa00833aeca": "Gib einen Namen ein.",
   "d9fa5c9ce5143da4": ["T3 Code verwendet den Namen ", ["name"], " für den Anbieter selbst. Wähle einen anderen für dieses Konto."],
   "964bf1f1730cb384": [["provider"], " ist nicht installiert"],
+  "3ec291a05872d6fc": "Handy-Benachrichtigungen zurückhalten, solange du am Computer bist",
+  "cfeaffbcbdad649a": "Ein fertiger Durchlauf wartet bis zu zwei Minuten. Liest du ihn vorher, entfällt die Benachrichtigung. Genehmigungen, Fragen und Fehler melden sich sofort.",
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3309,6 +3311,7 @@
   "be8d454af1a073e6": "Der Schlüssel wurde aus deinem Entwurf entfernt. Füge ihn erneut ein, um es noch einmal zu versuchen.",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
+  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],

@@ -255,7 +255,7 @@ export function matrixSignInNote(
 }
 
 /** What a write to several environments left behind. */
-export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> {
+export interface EnvironmentWriteOutcome<Environment extends { readonly label: string }> {
   readonly saved: ReadonlyArray<Environment>;
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
@@ -273,7 +273,7 @@ export interface RefusedWrite {
 }
 
 /** One write per environment, all at once; one that fails doesn't stop the others. */
-export async function writeToEnvironments<Environment extends MatrixEnvironment>(
+export async function writeToEnvironments<Environment extends { readonly label: string }>(
   environments: ReadonlyArray<Environment>,
   write: (environment: Environment) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>,
 ): Promise<EnvironmentWriteOutcome<Environment>> {
@@ -310,8 +310,8 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
 }
 
 /** Which environments took a write and which didn't, or null when all of them did. */
-export function environmentWriteFailure(
-  { saved, failed }: EnvironmentWriteOutcome<MatrixEnvironment>,
+export function environmentWriteFailure<Environment extends { readonly label: string }>(
+  { saved, failed }: EnvironmentWriteOutcome<Environment>,
   resolve: M,
 ): { readonly title: string; readonly message: string } | null {
   if (failed.length === 0) return null;

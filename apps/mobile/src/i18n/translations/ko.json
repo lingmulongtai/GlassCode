@@ -3204,6 +3204,8 @@
   "7b421fa00833aeca": "이름을 입력하세요.",
   "d9fa5c9ce5143da4": ["T3 Code는 ", ["name"], " 이름을 제공자 자체에 사용합니다. 이 계정에는 다른 이름을 선택하세요."],
   "964bf1f1730cb384": [["provider"], "이(가) 설치되어 있지 않음"],
+  "3ec291a05872d6fc": "컴퓨터를 사용하는 동안 휴대폰 알림 보류",
+  "cfeaffbcbdad649a": "완료된 턴은 최대 2분간 기다리며, 그 전에 읽으면 알림을 보내지 않습니다. 승인, 질문, 실패는 바로 알립니다.",
   "a4656c0da1840e7b": [["names"], "을(를) 사용하려면 ", ["providerName"], " ", ["version"], " 이상이 필요하지만 Homebrew claude-code cask에는 ", ["latestVersion"], "까지만 있습니다. claude-code@latest cask로 전환하세요: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3274,6 +3276,7 @@
   "be8d454af1a073e6": "키가 초안에서 제거되었습니다. 다시 붙여넣어 재시도하세요.",
   "5b9acf8a434c232e": "안전하게 저장되어 비공개로 유지됩니다",
   "383ec0d25615ca90": [["example"], "과(와) 같은 1Password 참조를 사용하세요."],
+  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["이 서버에서 사용할 수 없음: ", ["hint"]],
   "a033a865a7861bfe": [["account"], "(으)로 인증됨 · ", ["detail"]],
   "c0012a8eed24d513": [["account"], "(으)로 인증됨"],

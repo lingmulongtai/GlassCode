@@ -3205,6 +3205,8 @@
   "7b421fa00833aeca": "Ange ett namn.",
   "d9fa5c9ce5143da4": ["T3 Code använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "3ec291a05872d6fc": "Håll tillbaka mobilnotiser medan du är vid datorn",
+  "cfeaffbcbdad649a": "En avslutad tur väntar i upp till två minuter, och läser du den först skickas ingen notis. Godkännanden, frågor och fel meddelas direkt.",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3275,6 +3277,7 @@
   "be8d454af1a073e6": "Nyckeln togs bort från ditt utkast. Klistra in den igen för att försöka på nytt.",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],

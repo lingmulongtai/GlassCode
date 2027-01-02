@@ -57,6 +57,8 @@
     "./acp-agents": "./src/acpAgents.ts",
     "./acp-sessions": "./src/acpSessions.ts",
     "./environment-form": "./src/environmentForm.ts",
+    "./setting-switch": "./src/settingSwitch.ts",
+    "./phone-alert-hold": "./src/phoneAlertHold.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",

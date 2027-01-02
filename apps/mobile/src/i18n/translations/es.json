@@ -3211,6 +3211,8 @@
   "7b421fa00833aeca": "Introduce un nombre.",
   "d9fa5c9ce5143da4": ["T3 Code usa el nombre ", ["name"], " para el propio proveedor. Elige otro para esta cuenta."],
   "964bf1f1730cb384": [["provider"], " no está instalado"],
+  "3ec291a05872d6fc": "Retener los avisos del teléfono mientras estás en el ordenador",
+  "cfeaffbcbdad649a": "Un turno terminado espera hasta dos minutos y, si lo lees antes, no se envía el aviso. Las aprobaciones, preguntas y fallos avisan al instante.",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requiere ", ["providerName"], " ", ["version"], " o posterior, pero el cask de Homebrew claude-code solo tiene ", ["latestVersion"], ". Cambia al cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3281,6 +3283,7 @@
   "be8d454af1a073e6": "La clave se quitó de tu borrador. Pégala de nuevo para reintentarlo.",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],

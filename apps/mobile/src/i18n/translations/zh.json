@@ -3196,6 +3196,8 @@
   "7b421fa00833aeca": "请输入名称。",
   "d9fa5c9ce5143da4": ["T3 Code 将名称 ", ["name"], " 用于提供方本身。请为此账户选择其他名称。"],
   "964bf1f1730cb384": ["未安装 ", ["provider"]],
+  "3ec291a05872d6fc": "使用电脑时暂缓手机提醒",
+  "cfeaffbcbdad649a": "已完成的轮次最多等待两分钟，若先读过则不再提醒。审批、提问和失败会立即提醒。",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3266,6 +3268,7 @@
   "be8d454af1a073e6": "密钥已从草稿中移除。请重新粘贴以重试。",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
+  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["此服务器上不可用：", ["hint"]],
   "a033a865a7861bfe": ["已认证为 ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["已认证为 ", ["account"]],
