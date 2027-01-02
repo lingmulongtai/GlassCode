@@ -438,6 +438,12 @@ vi.mock("../../state/server", async () => {
     },
   };
 });
+vi.mock("../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    steadyNavigationThreadShellsAtom: Atom.make(() => []),
+  };
+});
 vi.mock("../mobile-host/mobileHostController", () => ({
   useMobileHostState: () => mockState.mobileHost,
 }));
