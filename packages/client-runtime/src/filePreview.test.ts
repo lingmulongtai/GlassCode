@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { readFilePreviewResponse } from "./filePreview.ts";
+import { externalFileMimeType, readFilePreviewResponse } from "./filePreview.ts";
+
+describe("externalFileMimeType", () => {
+  const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  it.each([
+    ["report.docx", "text/plain; charset=utf-8", docx],
+    ["report.docx", "application/octet-stream", docx],
+    ["report.docx", "application/x-Custom", "application/x-Custom"],
+    ["notes.txt", "text/plain", "text/plain"],
+  ])("gives %s labeled %s the type %s", (name, mimeType, expected) => {
+    expect(externalFileMimeType({ name, mimeType })).toBe(expected);
+  });
+});
 
 describe("readFilePreviewResponse", () => {
   it("supports native AbortSignal implementations without throwIfAborted", async () => {

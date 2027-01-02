@@ -403,6 +403,27 @@ describe("composer file attachments", () => {
       expect(result.images).toEqual([expect.objectContaining({ name: "photo.jpg" })]);
       expect(result.error).toBe("missing file");
     });
+
+    it("deletes ImagePicker cache copies after import or refusal and keeps external originals", async () => {
+      mocks.cacheUri = "file:///caches";
+      const staged = "file:///caches/ImagePicker/11111111-1111-4111-8111-111111111111.png";
+      const external = "file:///picker/keep.png";
+      imageFiles.set(staged, ONE_PIXEL_PNG);
+      imageFiles.set(external, ONE_PIXEL_PNG);
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [staged, external].map((uri) => ({ ...photo, uri, mimeType: "image/png" })),
+      });
+
+      const accepted = await pickComposerMedia({ existingCount: 0 });
+      expect(accepted.attachments).toHaveLength(2);
+      expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
+      expect(mocks.delete.mock.calls).toEqual([[staged]]);
+
+      mocks.delete.mockClear();
+      await pickComposerMedia({ existingCount: 0, acceptSelection: () => false });
+      expect(mocks.delete.mock.calls).toEqual([[staged]]);
+    });
   });
 
   describe("composer videos", () => {
@@ -761,6 +782,7 @@ describe("composer file attachments", () => {
         error: null,
       });
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
+      expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
     });
 
     it("releases the owned copy when persisting a resized image fails", async () => {

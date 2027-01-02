@@ -24,7 +24,7 @@ import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
   resolveOwnedComposerAttachmentFileUri,
-  isDocumentPickerCacheFile,
+  isPickerCacheFile,
 } from "./composerAttachmentFiles";
 import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -32,6 +32,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import {
   fitComposerImage,
   fitComposerImageFile,
+  removePhotoRender,
   renderPhoto,
   renderPhotoFile,
 } from "./composerImageFit";
@@ -504,14 +505,14 @@ function resolveFileUploadMaxBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-/** Deletes the cache copies `getDocumentAsync({ copyToCacheDirectory: true })` made once they are consumed. */
-export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
+/** Deletes the cache copies Expo's document and photo pickers made once they are consumed. */
+export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
   if (uris.length === 0) {
     return;
   }
   const { File, Paths } = await import("expo-file-system");
   for (const uri of uris) {
-    if (!isDocumentPickerCacheFile(uri, Paths.cache.uri)) {
+    if (!isPickerCacheFile(uri, Paths.cache.uri)) {
       continue;
     }
     try {
@@ -608,7 +609,7 @@ export async function pickComposerFiles(
               mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
             moveSource,
           });
-          if (moveSource && (!cacheDirUri || !isDocumentPickerCacheFile(file.uri, cacheDirUri))) {
+          if (moveSource && (!cacheDirUri || !isPickerCacheFile(file.uri, cacheDirUri))) {
             cleanedCacheUris.add(file.uri);
           }
           if (input.isAssetCancelled?.(placeholder.id)) {
@@ -619,7 +620,7 @@ export async function pickComposerFiles(
             return { ok: true, attachment };
           }
           let fileUri = attachment.fileUri;
-          let fittedUri: string | null = null;
+          let renderUri: string | undefined;
           try {
             const candidate = await fitComposerImageFile({
               uri: fileUri,
@@ -628,7 +629,7 @@ export async function pickComposerFiles(
             }).catch(() => {
               throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
             });
-            fittedUri = candidate?.uri ?? null;
+            renderUri = candidate?.uri;
             const fitted =
               candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
                 ? candidate
@@ -645,8 +646,8 @@ export async function pickComposerFiles(
             await removePersistedComposerAttachmentFile(attachment.fileUri);
             throw cause;
           } finally {
-            if (fittedUri !== null) {
-              await deleteTemporaryFileQuietly(fittedUri);
+            if (renderUri !== undefined) {
+              await removePhotoRender(renderUri);
             }
           }
           return {
@@ -668,11 +669,11 @@ export async function pickComposerFiles(
       : prepared.error;
     return { files: prepared.attachments, error };
   } finally {
-    await removeDocumentPickerCacheFiles(stagedUris.filter((uri) => !cleanedCacheUris.has(uri)));
+    await removePickerCacheFiles(stagedUris.filter((uri) => !cleanedCacheUris.has(uri)));
     for (const uri of stagedUris) {
       if (
         !cleanedCacheUris.has(uri) &&
-        (!cacheDirUri || !isDocumentPickerCacheFile(uri, cacheDirUri)) &&
+        (!cacheDirUri || !isPickerCacheFile(uri, cacheDirUri)) &&
         isTemporaryPickerCacheUri(uri, cacheDirUri)
       ) {
         cleanedCacheUris.add(uri);
@@ -794,6 +795,8 @@ export async function pickComposerMedia(
   } finally {
     if (source !== "library") {
       for (const asset of result.assets) await removeTemporaryCapture(asset.uri);
+    } else {
+      await removePickerCacheFiles(result.assets.map((asset) => asset.uri));
     }
   }
 }

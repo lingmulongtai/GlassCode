@@ -190,6 +190,23 @@ describe("downloadAndShareAttachment", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
+  it("declares no type on iOS when it came from the name, which iOS would rename", async () => {
+    mocks.platform.OS = "ios";
+    const share = (mimeType: string) =>
+      downloadAndShareAttachment({
+        ...input,
+        attachment: { name: "SCAN.PDF", mimeType },
+        signal: new AbortController().signal,
+      });
+    await share("application/octet-stream");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), { dialogTitle: "SCAN.PDF" });
+    await share("application/pdf");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), {
+      mimeType: "application/pdf",
+      dialogTitle: "SCAN.PDF",
+    });
+  });
+
   it.each([
     ["../../résumé.pdf", "application/pdf", "résumé.pdf"],
     ["Generated clip", "video/mp4", "Generated clip.mp4"],

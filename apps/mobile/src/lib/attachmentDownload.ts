@@ -1,8 +1,10 @@
+import { externalFileMimeType } from "@t3tools/client-runtime/file-preview";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -352,8 +354,12 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         if (Sharing === null || disposed) return;
         const endHandoff = beginForegroundHandoff();
         try {
+          const reported = attachment.mimeType.split(";", 1)[0]?.trim();
+          const mimeType = externalFileMimeType(attachment);
           const options: SharingOptions = {
-            mimeType: attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
+            // expo-sharing on iOS appends the type's extension (SCAN.PDF.pdf), so a type that
+            // came from the name is left out there.
+            ...(Platform.OS === "ios" && mimeType !== reported ? {} : { mimeType }),
             dialogTitle: attachment.name,
           };
           if (sourceIdentifier) {
@@ -474,10 +480,7 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "T3NativeControls",
-      ).openFile(
-        cached.file.uri,
-        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
-      );
+      ).openFile(cached.file.uri, externalFileMimeType(input.attachment));
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
