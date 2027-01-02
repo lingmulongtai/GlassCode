@@ -2,6 +2,12 @@ import { glassCodeReleaseTagPageUrl, type GitHubReleaseNotes } from "./github-ap
 import { normalizeReleaseVersion } from "./release-notes";
 
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
+  "3.2.0": [
+    "- **Headroom-Aware Tama3code Voice Model Routing & Live Picker**: Adds a **Voice Model** selector in **Settings -> Tama3code** and over BLE (`Auto (Best available)`, **Thread default**, or any connected provider model) that automatically picks a high-capability model from the connected provider with the most remaining quota headroom, localized across all 11 languages.",
+    "- **Primary Threebot Bot Voice Default & Destination Picker**: Routes Tama3code voice prompts outside a thread detail screen to your primary Threebot bot (**Default Bot (trine)**) by default, with a new **Voice Destination** selector supporting any Threebot bot, **Latest active chat (Auto)**, or a specific synced thread.",
+    "- **Richer Multi-Environment Tama3code Sync, Timestamps & History Pagination**: Filters archived/deleted chats, subagents, remote delegates, workflow runs, and hidden Threebot threads out of Tama3code's main list, prioritizes live connected environments with forced sync refresh, enriches synced payloads with environment/project/status/branch/model metadata plus relative chat timestamps, and adds on-demand chat history pagination.",
+    "- **Complete `lingmulongtai/trine` Transition & Bilingual Showcase README**: Points default APK update checks, podspecs, and repository links to `lingmulongtai/trine` and ships the overhauled English & Japanese README with real production screenshots and animated WebP demos.",
+  ].join("\n"),
   "3.1.0": [
     "- **Tama3code BLE Companion, Automatic Firmware Update Checks & Wireless Phone OTA**: Pairs directly with Tama3code ESP32-S3 displays over Bluetooth LE (syncing usage limits, chats, pull requests, and streaming IMA ADPCM voice captions without a Wi-Fi hotspot or PC bridge), automatically checks GitHub Releases on connect, posts a tappable OS update notification + Liquid Glass update sheet, verifies SHA-256 on the phone before transfer, and flashes verified firmware wirelessly over BLE with sliding-window NAK recovery and automatic ESP-IDF rollback protection.",
     "- **iOS PiP Companion Physics, Instant Zero-Flash Bot Threads & Full Liquid Glass Polish**: Removes the 18dp drag cap on the floating Threebot companion orb in favor of unrestricted iOS Picture-in-Picture damped drag with velocity edge-snapping and persisted docking, replaces single wink taps with 8 randomized playful expressions & micro-motions, eliminates the 0.5s layout flash when opening Bot threads via a shared cached gateway store, hides Bot threads and dedicated Bot projects from the Home Chats list, migrates all Threebot sheets (with a streamlined **New Bot** environment picker) and GitHub token sign-in to real native Liquid Glass (`PaneSheet` / `Sheet`), upgrades user & Bot chat bubbles to directional asymmetric-corner Liquid Glass, and fixes duplicate Bot thread header subtitles.",
@@ -184,6 +190,12 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, string>> = {
 };
 
 export const BUNDLED_RELEASE_NOTES_JA: Readonly<Record<string, string>> = {
+  "3.2.0": [
+    "- **Tama3code 音声の自動モデル選択（使用量余裕ベース）＆モデルピッカー**: **設定 → Tama3code** および BLE 同期に **音声の実行モデル** 選択（**自動（余裕のある主力モデル）**・**スレッドの既定モデル**・接続中の個別モデル）を追加し、残りクォータに余裕のあるプロバイダの主力モデルを自動選択できるようにしました（全 11 言語対応）。",
+    "- **Tama3code 音声のプライマリ Threebot Bot 既定送信＆送信先ピッカー**: チャット詳細画面以外から Tama3code で音声入力した際の既定送信先をプライマリ Threebot Bot（**デフォルト Bot（trine）**）に設定し、任意の Bot・**最新のチャット（自動）**・特定スレッドを切り替えられる **音声の送信先** ピッカーを追加しました。",
+    "- **マルチ環境 Tama3code 同期の強化・相対時刻・履歴ページネーション**: アーカイブ／削除済み・サブエージェント・リモート委譲・ワークフロー・非表示 Bot スレッドを Tama3code 一覧から除外し、接続中ライブ環境を優先しつつ強制同期リフレッシュに対応。環境・プロジェクト・状態・ブランチ・モデル情報とチャットの相対時刻、さらに過去メッセージのオンデマンド読み込み（ページネーション）を追加しました。",
+    "- **`lingmulongtai/trine` への完全移行＆日英 README 刷新**: 自動アップデート参照先や podspec 等のデフォルトリポジトリ URL を `lingmulongtai/trine` へ切り替え、実機スクリーンショット・アニメーション WebP デモ付きの日英 README（`README.md` / `README.ja.md`）を整備しました。",
+  ].join("\n"),
   "3.1.0": [
     "- **Tama3code BLE 連携・自動ファームウェア更新通知・スマホ経由ワイヤレス OTA**: Tama3code（ESP32-S3）と Bluetooth LE で直接ペアリングして使用量・チャット・PR・リアルタイム音声入力を同期し、接続時に GitHub Releases の最新ファームウェアを自動確認。新バージョンがあれば OS 通知と Liquid Glass 更新シートを表示し、スマホ側で SHA-256 事前検証のうえ BLE 経由でそのままワイヤレス書き込みできます（NAK 巻き戻し再送・ESP-IDF 自動ロールバック対応）。",
     "- **Threebot コンパニオンの iOS PiP 減衰ドラッグ・0ms 遷移・全面 Liquid Glass 刷新**: フローティングオーブの移動距離制限を撤廃して iOS PiP 風の自由減衰ドラッグ＆端スナップ永続化と 8 種類のランダムタップ反応へ進化させ、共有キャッシュストアにより Bot スレッド遷移直後の 0.5 秒フラッシュを完全に解消。Bot スレッドおよび Bot 専用プロジェクトをホーム一覧から非表示にし、新規 Bot 作成（環境選択ピッカー付き）・Gateway・Look Studio・詳細・ドラフト確認・GitHub トークン入力まで全シートをネイティブ Liquid Glass 化、チャット吹き出し（ユーザー／Bot 双方）も発言側コーナーのみタイトな R の Liquid Glass へ刷新しました。",
