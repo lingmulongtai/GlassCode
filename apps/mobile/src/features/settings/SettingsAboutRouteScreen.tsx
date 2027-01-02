@@ -5,6 +5,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { commit } from "@t3tools/mobile-build-info";
 import { useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -44,6 +45,9 @@ import {
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+
+// Fewer than the taps that check for an update, so both can be used.
+const COMMIT_TAP_COUNT = 3;
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -253,6 +257,7 @@ function AppSettingsSection() {
     checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
 
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
@@ -286,10 +291,11 @@ function AppSettingsSection() {
   }
 
   function handleVersionPress() {
-    if (!updateCheckAvailable || updateInFlight.current) return;
+    if (updateInFlight.current) return;
     const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
     hiddenUpdateTapCount.current = tap.nextCount;
-    if (tap.shouldCheck) {
+    if (tap.nextCount === COMMIT_TAP_COUNT) setCommitShown(true);
+    if (updateCheckAvailable && tap.shouldCheck) {
       void checkForUpdate();
     }
   }
@@ -373,18 +379,22 @@ function AppSettingsSection() {
           ) : null}
         </View>
       ) : null}
-      {updateCheckAvailable ? (
-        <Pressable
-          accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
-          accessibilityRole="text"
-          disabled={busy}
-          onPress={handleVersionPress}
-        >
-          {versionRow}
-        </Pressable>
-      ) : (
-        versionRow
-      )}
+      <Pressable
+        accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
+        accessibilityRole="text"
+        disabled={busy}
+        onPress={handleVersionPress}
+      >
+        {versionRow}
+      </Pressable>
+      {commitShown && commit ? (
+        <SettingsRow
+          icon="git.commit"
+          label={gt({ context: "a git commit" })`Commit`}
+          value={commit}
+          onPress={() => void tryOpenExternalUrl(`${GLASSCODE_PROJECT_URL}/commit/${commit}`)}
+        />
+      ) : null}
     </SettingsSection>
   );
 }

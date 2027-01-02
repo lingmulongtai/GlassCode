@@ -15,7 +15,18 @@ import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 
 export function CodeAppearanceSection() {
   const gt = useGT();
-  const { isReady, appearance, setCodeFontSize, setCodeWordBreak } = useAppearancePreferences();
+  const {
+    isReady,
+    appearance,
+    setCodeFontSize,
+    setCodeWordBreak,
+    diffStyle,
+    setDiffStyle,
+    diffIgnoreWhitespace,
+    setDiffIgnoreWhitespace,
+    diffStartCollapsed,
+    setDiffStartCollapsed,
+  } = useAppearancePreferences();
   const custom = appearance.isCodeFontSizeCustom;
 
   const handleToggleCustom = (enabled: boolean) => {
@@ -55,6 +66,30 @@ export function CodeAppearanceSection() {
         label={gt`Word break`}
         onValueChange={setCodeWordBreak}
         value={appearance.codeWordBreak}
+      />
+      <SettingsSwitchRow
+        disabled={!isReady}
+        icon="sidebar.left"
+        label={gt`Compact diff bars`}
+        subtitle={gt`Use crisp left gutter bars instead of full-row diff tinting.`}
+        onValueChange={(enabled) => setDiffStyle(enabled ? "bars" : "tint")}
+        value={diffStyle === "bars"}
+      />
+      <SettingsSwitchRow
+        disabled={!isReady}
+        icon="eye.slash"
+        label={gt`Ignore whitespace changes`}
+        subtitle={gt`Hide indentation and spacing-only line changes in diff reviews.`}
+        onValueChange={setDiffIgnoreWhitespace}
+        value={diffIgnoreWhitespace}
+      />
+      <SettingsSwitchRow
+        disabled={!isReady}
+        icon="chevron.up.chevron.down"
+        label={gt`Start diff files collapsed`}
+        subtitle={gt`Open multi-file reviews with files collapsed so you can scan paths first.`}
+        onValueChange={setDiffStartCollapsed}
+        value={diffStartCollapsed}
       />
     </SettingsSection>
   );

@@ -14,6 +14,7 @@ import {
   type ReactElement,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -66,6 +67,7 @@ import { NATIVE_REVIEW_DIFF_CONTENT_WIDTH } from "./nativeReviewDiffAdapter";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useReviewDiffData } from "./useReviewDiffData";
 import { useReviewDiffPrewarming } from "./useReviewDiffPrewarming";
+import { filterWhitespaceOnlyDiffRows } from "./diffPreferences";
 import { useReviewFileVisibility } from "./reviewFileVisibility";
 import { useReviewSections } from "./useReviewSections";
 import { useNativeReviewDiffBridge } from "./useNativeReviewDiffBridge";
@@ -638,12 +640,27 @@ export function ReviewSheet(props: ReviewSheetProps) {
       ? undefined
       : nativeReviewDiffData.files.find((file) => file.path === initialFilePath)?.id;
   const reviewFiles = parsedDiff.kind === "files" ? parsedDiff.files : [];
+  const { diffIgnoreWhitespace, diffStartCollapsed } = useAppearancePreferences();
+  const effectiveReviewDiffData = useMemo(() => {
+    if (!diffIgnoreWhitespace) {
+      return { data: nativeReviewDiffData, hiddenLines: 0 };
+    }
+    const filtered = filterWhitespaceOnlyDiffRows(nativeReviewDiffData.rows, true);
+    return {
+      data:
+        filtered.hiddenLines > 0
+          ? { ...nativeReviewDiffData, rows: [...filtered.rows] }
+          : nativeReviewDiffData,
+      hiddenLines: filtered.hiddenLines,
+    };
+  }, [diffIgnoreWhitespace, nativeReviewDiffData]);
   // Hidden files keep their viewed and expanded state for when they are shown again.
   const fileVisibility = useReviewFileVisibility({
     threadKey: reviewCache.threadKey,
     sectionId: selectedSection?.id ?? null,
     files: allFiles,
     sectionFiles,
+    startCollapsed: diffStartCollapsed,
     cachedExpandedFileIds: selectedSection?.id
       ? reviewCache.expandedFileIdsBySection[selectedSection.id]
       : undefined,
@@ -663,7 +680,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     selectedSection,
-    nativeReviewDiffData,
+    nativeReviewDiffData: effectiveReviewDiffData.data,
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
   const selectionBottomInset =
@@ -680,7 +697,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadKey: reviewCache.threadKey,
     sectionId: reviewContentKey,
     diff: selectedSection?.diff,
-    data: nativeReviewDiffData,
+    data: effectiveReviewDiffData.data,
     collapsedFileIds,
     viewedFileIds,
     selectedRowIds: commentSelection.selectedRowIds,
@@ -825,6 +842,16 @@ export function ReviewSheet(props: ReviewSheetProps) {
               This turn's changes in <Var>{selectedSection.unlistedRepositories.join(", ")}</Var>{" "}
               cannot be listed.
             </T>
+          </Text>
+        </ContentBand>,
+      );
+    }
+
+    if (effectiveReviewDiffData.hiddenLines > 0) {
+      children.push(
+        <ContentBand key="review-whitespace-hidden">
+          <Text className="text-xs leading-normal text-foreground-muted">
+            {gt`Whitespace-only changes hidden (${{ count: effectiveReviewDiffData.hiddenLines }} lines).`}
           </Text>
         </ContentBand>,
       );

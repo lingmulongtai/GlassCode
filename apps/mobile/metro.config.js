@@ -1,6 +1,8 @@
+const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { promisify } = require("node:util");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const extraThemes = require("./generated-uniwind-theme-names.json");
@@ -20,6 +22,7 @@ const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-str
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 const generatedDesktopStreamRoot = path.join(__dirname, ".generated", "desktop-stream");
 const generatedAsciiAnimalsRoot = path.join(__dirname, ".generated", "ascii-animals");
+const generatedBuildInfoRoot = path.join(__dirname, ".generated", "build-info");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
 config.resolver = {
@@ -39,6 +42,7 @@ config.resolver = {
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
     "@t3tools/mobile-desktop-stream": generatedDesktopStreamRoot,
     "@t3tools/mobile-ascii-animals": generatedAsciiAnimalsRoot,
+    "@t3tools/mobile-build-info": generatedBuildInfoRoot,
   },
 };
 
@@ -123,6 +127,26 @@ async function prepareStreamScripts() {
   }
 }
 
+// The commit this JavaScript comes from. Not in app.config.ts: the native fingerprint hashes that,
+// so every commit would need its own store build.
+async function generateBuildInfo() {
+  const commit =
+    process.env.EAS_BUILD_GIT_COMMIT_HASH ||
+    process.env.GITHUB_SHA ||
+    (await promisify(execFile)("git", ["rev-parse", "HEAD"], { cwd: __dirname }).then(
+      ({ stdout }) => stdout.trim(),
+      () => "",
+    ));
+  await fs.promises.mkdir(generatedBuildInfoRoot, { recursive: true });
+  await Promise.all([
+    writeFileIfChanged(
+      path.join(generatedBuildInfoRoot, "index.js"),
+      `module.exports = ${JSON.stringify({ commit: commit.slice(0, 9) })};\n`,
+    ),
+    writeFileIfChanged(path.join(generatedBuildInfoRoot, "package.json"), '{"main":"index.js"}\n'),
+  ]);
+}
+
 async function prepareAsciiAnimals() {
   const { generateAsciiAnimalsHtml } = await import(
     pathToFileURL(path.join(__dirname, "scripts", "generate-ascii-animals.mts")).href
@@ -132,6 +156,7 @@ async function prepareAsciiAnimals() {
 
 module.exports = Promise.all([
   generateMobileThirdPartyLicenses(),
+  generateBuildInfo(),
   prepareStreamScripts(),
   prepareAsciiAnimals(),
 ]).then(() =>

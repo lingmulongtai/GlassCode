@@ -38,6 +38,13 @@ import {
   type MaterialYouPalettes,
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
+import {
+  applyCustomThemeOverrides,
+  sanitizeStoredCustomThemes,
+  upsertCustomTheme,
+  type StoredCustomTheme,
+} from "../../../lib/customThemes";
+import type { DiffVisualStyle } from "../../review/diffPreferences";
 import { normalizeCustomAccentHex } from "../../../lib/liquidGlassTheme";
 import {
   DEFAULT_EFFORT_COLOR_STOPS,
@@ -79,6 +86,17 @@ interface AppearancePreferencesContextValue {
   readonly themeMode: MobileThemeMode;
   readonly accentColor: string | null;
   readonly setAccentColor: (value: string | null) => void;
+  readonly customThemes: ReadonlyArray<StoredCustomTheme>;
+  readonly activeCustomThemeId: string | null;
+  readonly selectCustomTheme: (id: string | null) => void;
+  readonly saveCustomTheme: (theme: StoredCustomTheme) => void;
+  readonly removeCustomTheme: (id: string) => void;
+  readonly diffStyle: DiffVisualStyle;
+  readonly setDiffStyle: (value: DiffVisualStyle) => void;
+  readonly diffIgnoreWhitespace: boolean;
+  readonly setDiffIgnoreWhitespace: (value: boolean) => void;
+  readonly diffStartCollapsed: boolean;
+  readonly setDiffStartCollapsed: (value: boolean) => void;
   readonly composerEffortColorsEnabled: boolean;
   readonly setComposerEffortColorsEnabled: (value: boolean) => void;
   readonly composerEffectStyle: ComposerEffectStyle;
@@ -152,17 +170,20 @@ function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
   accentColor: string | null,
+  customTheme: StoredCustomTheme | null,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
     const base = getMobileThemeRuntimeVariables(
       themeIds[appearance],
       appearance,
       Platform.OS,
-      accentColor,
+      customTheme?.accent ?? accentColor,
     );
-    return Platform.OS !== "android" && themeIds[appearance] === "material-you" && palettes
-      ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
-      : base;
+    const withSystem =
+      Platform.OS !== "android" && themeIds[appearance] === "material-you" && palettes
+        ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
+        : base;
+    return applyCustomThemeOverrides(withSystem, customTheme);
   };
   return { light: resolve("light"), dark: resolve("dark") };
 }
@@ -313,10 +334,24 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     Platform.OS !== "android" && themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
   const accentColor = normalizeCustomAccentHex(storedPreferences?.accentColor);
+  const customThemes = useMemo(
+    () => sanitizeStoredCustomThemes(storedPreferences?.customThemes),
+    [storedPreferences?.customThemes],
+  );
+  const activeCustomThemeId =
+    typeof storedPreferences?.activeCustomThemeId === "string" &&
+    customThemes.some((item) => item.id === storedPreferences.activeCustomThemeId)
+      ? storedPreferences.activeCustomThemeId
+      : null;
+  const activeCustomTheme =
+    activeCustomThemeId === null
+      ? null
+      : (customThemes.find((item) => item.id === activeCustomThemeId) ?? null);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
     accentColor,
+    activeCustomTheme,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
@@ -349,6 +384,32 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setAccentColor = (value: string | null) => {
     updateThemePreferences({ accentColor: normalizeCustomAccentHex(value) });
   };
+
+  const selectCustomTheme = (id: string | null) => {
+    updateThemePreferences({ activeCustomThemeId: id });
+  };
+
+  const saveCustomTheme = (theme: StoredCustomTheme) => {
+    const next = upsertCustomTheme(customThemes, theme);
+    updateThemePreferences({ customThemes: next, activeCustomThemeId: theme.id });
+  };
+
+  const removeCustomTheme = (id: string) => {
+    const next = customThemes.filter((item) => item.id !== id);
+    updateThemePreferences({
+      customThemes: next,
+      ...(activeCustomThemeId === id ? { activeCustomThemeId: null } : {}),
+    });
+  };
+
+  const diffStyle: DiffVisualStyle = storedPreferences?.diffStyle === "bars" ? "bars" : "tint";
+  const setDiffStyle = (value: DiffVisualStyle) => updatePreferences({ diffStyle: value });
+  const diffIgnoreWhitespace = storedPreferences?.diffIgnoreWhitespace === true;
+  const setDiffIgnoreWhitespace = (value: boolean) =>
+    updatePreferences({ diffIgnoreWhitespace: value });
+  const diffStartCollapsed = storedPreferences?.diffStartCollapsed === true;
+  const setDiffStartCollapsed = (value: boolean) =>
+    updatePreferences({ diffStartCollapsed: value });
 
   const setBaseFontSize = (value: number) => {
     applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
@@ -429,6 +490,17 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      customThemes,
+      activeCustomThemeId,
+      selectCustomTheme,
+      saveCustomTheme,
+      removeCustomTheme,
+      diffStyle,
+      setDiffStyle,
+      diffIgnoreWhitespace,
+      setDiffIgnoreWhitespace,
+      diffStartCollapsed,
+      setDiffStartCollapsed,
       composerEffortColorsEnabled,
       setComposerEffortColorsEnabled,
       composerEffectStyle,
@@ -471,6 +543,17 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      customThemes,
+      activeCustomThemeId,
+      selectCustomTheme,
+      saveCustomTheme,
+      removeCustomTheme,
+      diffStyle,
+      setDiffStyle,
+      diffIgnoreWhitespace,
+      setDiffIgnoreWhitespace,
+      diffStartCollapsed,
+      setDiffStartCollapsed,
       composerEffortColorsEnabled,
       setComposerEffortColorsEnabled,
       composerEffectStyle,

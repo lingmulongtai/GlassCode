@@ -32,6 +32,8 @@ import {
   type MobileFontId,
   type MobileMonoFontId,
 } from "../lib/fontCatalog";
+import { sanitizeStoredCustomThemes, type StoredCustomTheme } from "../lib/customThemes";
+import { isDiffVisualStyle, type DiffVisualStyle } from "../features/review/diffPreferences";
 import { isGlassPowerMode, type GlassPowerMode } from "../lib/glassPowerMode";
 import {
   HEADER_CORNER_RADIUS,
@@ -318,6 +320,8 @@ export interface Preferences {
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
+  readonly customThemes?: ReadonlyArray<StoredCustomTheme>;
+  readonly activeCustomThemeId?: string | null;
   readonly accentColor?: string | null;
   /** Unset means on: tint the composer border/label and show effort glow. */
   readonly composerEffortColorsEnabled?: boolean;
@@ -337,7 +341,11 @@ export interface Preferences {
   readonly markdownFontSize?: number;
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
+  readonly diffStyle?: DiffVisualStyle;
+  readonly diffIgnoreWhitespace?: boolean;
+  readonly diffStartCollapsed?: boolean;
   readonly usageLimitsShowUsed?: boolean;
+  readonly usageLimitsShowOtherModels?: boolean;
   /** Unset means on: render LaTeX math unless the user turns it off. */
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -523,6 +531,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
     themeMode?: MobileThemeMode;
+    customThemes?: ReadonlyArray<StoredCustomTheme>;
+    activeCustomThemeId?: string | null;
     androidNavigationStyle?: AndroidNavigationStyle;
     tabletNavigationSide?: TabletNavigationSide;
     tabletPaneWidths?: TabletPaneWidths;
@@ -535,7 +545,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     markdownFontSize?: number;
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
+    diffStyle?: DiffVisualStyle;
+    diffIgnoreWhitespace?: boolean;
+    diffStartCollapsed?: boolean;
     usageLimitsShowUsed?: boolean;
+    usageLimitsShowOtherModels?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
@@ -817,8 +831,22 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.codeFontSize = parsed.codeFontSize;
   }
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
+  if (isDiffVisualStyle(parsed.diffStyle)) preferences.diffStyle = parsed.diffStyle;
+  if (typeof parsed.diffIgnoreWhitespace === "boolean")
+    preferences.diffIgnoreWhitespace = parsed.diffIgnoreWhitespace;
+  if (typeof parsed.diffStartCollapsed === "boolean")
+    preferences.diffStartCollapsed = parsed.diffStartCollapsed;
+  if (Array.isArray(parsed.customThemes)) {
+    const sanitized = sanitizeStoredCustomThemes(parsed.customThemes);
+    if (sanitized.length > 0) preferences.customThemes = sanitized;
+  }
+  if (typeof parsed.activeCustomThemeId === "string" || parsed.activeCustomThemeId === null) {
+    preferences.activeCustomThemeId = parsed.activeCustomThemeId;
+  }
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
+  if (typeof parsed.usageLimitsShowOtherModels === "boolean")
+    preferences.usageLimitsShowOtherModels = parsed.usageLimitsShowOtherModels;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
   if (typeof parsed.crashReportsEnabled === "boolean") {

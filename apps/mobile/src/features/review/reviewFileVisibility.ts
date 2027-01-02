@@ -20,8 +20,9 @@ function getReviewFileExpansionKeys(
 function getExpandedReviewFileKeys(
   keys: ReadonlyArray<string>,
   storedKeys: ReadonlyArray<string> | undefined,
+  startCollapsed = false,
 ): ReadonlyArray<string> {
-  if (storedKeys === undefined) return keys;
+  if (storedKeys === undefined) return startCollapsed ? [] : keys;
   const stored = new Set(storedKeys);
   return keys.filter((key) => stored.has(key));
 }
@@ -77,22 +78,32 @@ export function useReviewFileVisibility(input: {
   readonly sectionFiles: ReadonlyArray<ReviewRenderableFile>;
   readonly cachedExpandedFileIds: ReadonlyArray<string> | undefined;
   readonly cachedViewedFileIds: ReadonlyArray<string> | undefined;
+  readonly startCollapsed?: boolean;
 }) {
-  const { cachedExpandedFileIds, cachedViewedFileIds, files, sectionFiles, sectionId, threadKey } =
-    input;
+  const {
+    cachedExpandedFileIds,
+    cachedViewedFileIds,
+    files,
+    sectionFiles,
+    sectionId,
+    startCollapsed = false,
+    threadKey,
+  } = input;
 
   const expansionKeys = useMemo(() => getReviewFileExpansionKeys(files), [files]);
-  // Nothing stored means every file is expanded, which the first change has to write down.
+  // Nothing stored means every file is expanded unless startCollapsed is enabled.
   const sectionExpansionKeys = useMemo(
-    () => getReviewFileExpansionKeys(sectionFiles),
-    [sectionFiles],
+    () => (startCollapsed ? [] : getReviewFileExpansionKeys(sectionFiles)),
+    [sectionFiles, startCollapsed],
   );
   const expandedFileIds = useMemo(() => {
-    const expandedKeys = new Set(getExpandedReviewFileKeys(expansionKeys, cachedExpandedFileIds));
+    const expandedKeys = new Set(
+      getExpandedReviewFileKeys(expansionKeys, cachedExpandedFileIds, startCollapsed),
+    );
     return files
       .filter((_, index) => expandedKeys.has(expansionKeys[index]!))
       .map((file) => file.id);
-  }, [cachedExpandedFileIds, expansionKeys, files]);
+  }, [cachedExpandedFileIds, expansionKeys, files, startCollapsed]);
   const viewedFileIds = useMemo(
     () => getValidExplicitReviewFileIds(files, cachedViewedFileIds),
     [cachedViewedFileIds, files],
@@ -121,11 +132,14 @@ export function useReviewFileVisibility(input: {
         withStoredOutsideView(
           expansionKeys,
           existing,
-          toggleReviewFileId(getExpandedReviewFileKeys(expansionKeys, existing), key),
+          toggleReviewFileId(
+            getExpandedReviewFileKeys(expansionKeys, existing, startCollapsed),
+            key,
+          ),
         ),
       );
     },
-    [expansionKeys, files, sectionExpansionKeys, sectionId, threadKey],
+    [expansionKeys, files, sectionExpansionKeys, sectionId, startCollapsed, threadKey],
   );
 
   const toggleViewedFile = useCallback(
@@ -149,12 +163,23 @@ export function useReviewFileVisibility(input: {
           withStoredOutsideView(
             expansionKeys,
             existing,
-            removeReviewFileId(getExpandedReviewFileKeys(expansionKeys, existing), key),
+            removeReviewFileId(
+              getExpandedReviewFileKeys(expansionKeys, existing, startCollapsed),
+              key,
+            ),
           ),
         );
       }
     },
-    [expansionKeys, files, sectionExpansionKeys, sectionId, threadKey, viewedFileIds],
+    [
+      expansionKeys,
+      files,
+      sectionExpansionKeys,
+      sectionId,
+      startCollapsed,
+      threadKey,
+      viewedFileIds,
+    ],
   );
 
   return {

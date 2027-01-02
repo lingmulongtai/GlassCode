@@ -9,6 +9,7 @@ import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { Button } from "../../../../components/ui/Button";
 import { GlassSurface } from "../../../../components/ui/GlassSurface";
+import { parseCustomThemeJson } from "../../../../lib/customThemes";
 import { GLASS_ACCENT_PRESETS, normalizeCustomAccentHex } from "../../../../lib/liquidGlassTheme";
 import {
   getMobileThemePreviewColors,
@@ -356,6 +357,188 @@ function AccentColorSection() {
   );
 }
 
+function CustomThemesSection() {
+  const gt = useGT();
+  const {
+    activeCustomThemeId,
+    customThemes,
+    isReady,
+    removeCustomTheme,
+    saveCustomTheme,
+    selectCustomTheme,
+    themeVariables,
+  } = useAppearancePreferences();
+  const [jsonDraft, setJsonDraft] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [importingFile, setImportingFile] = useState(false);
+
+  const importRawJson = (raw: string) => {
+    const parsed = parseCustomThemeJson(raw);
+    if (!parsed.ok) {
+      setErrorMessage(
+        parsed.reason === "invalid-json"
+          ? gt`Theme JSON could not be parsed. Paste a valid t3themes.com or VS Code JSON file.`
+          : gt`Theme JSON must include at least canvas/background and accent colors.`,
+      );
+      return;
+    }
+    setErrorMessage(null);
+    setJsonDraft("");
+    saveCustomTheme(parsed.theme);
+  };
+
+  const handlePickJsonFile = async () => {
+    if (!isReady || importingFile) return;
+    setImportingFile(true);
+    setErrorMessage(null);
+    try {
+      const { getDocumentAsync } = await import("expo-document-picker");
+      const picked = await getDocumentAsync({
+        type: ["application/json", "text/plain"],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || picked.assets.length === 0) return;
+      const { File } = await import("expo-file-system");
+      const contents = await new File(picked.assets[0]!.uri).text();
+      importRawJson(contents);
+    } catch {
+      setErrorMessage(gt`Could not read the selected theme file.`);
+    } finally {
+      setImportingFile(false);
+    }
+  };
+
+  return (
+    <View className="gap-2.5">
+      <SectionLabel>{gt`Custom themes`}</SectionLabel>
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={22}
+        refraction={0.22}
+        className="gap-3.5 p-4"
+      >
+        <Text textRole="caption" className="text-foreground-muted">
+          {gt`Import t3themes.com or VS Code theme JSON to customize canvas, surface, and accent tokens.`}
+        </Text>
+        {customThemes.length > 0 ? (
+          <View className="gap-2">
+            {customThemes.map((theme) => {
+              const selected = activeCustomThemeId === theme.id;
+              return (
+                <View
+                  key={theme.id}
+                  className="flex-row items-center gap-3 rounded-2xl border px-3 py-2.5"
+                  style={{
+                    borderColor: selected ? theme.accent : "rgba(255, 255, 255, 0.14)",
+                    backgroundColor: selected
+                      ? "rgba(255, 255, 255, 0.08)"
+                      : "rgba(255, 255, 255, 0.03)",
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Select custom theme ${{ name: theme.name }}`}
+                    onPress={() => selectCustomTheme(selected ? null : theme.id)}
+                    className="flex-1 flex-row items-center gap-2.5 active:opacity-75"
+                  >
+                    <View
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 12,
+                        backgroundColor: theme.canvas,
+                        borderWidth: 2,
+                        borderColor: theme.accent,
+                      }}
+                    />
+                    <View className="min-w-0 flex-1">
+                      <Text numberOfLines={1} className="text-sm font-t3-medium text-foreground">
+                        {theme.name}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        className="text-[11px] font-mono text-foreground-muted"
+                      >
+                        {`${theme.canvas} · ${theme.accent}`}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Remove custom theme ${{ name: theme.name }}`}
+                    onPress={() => removeCustomTheme(theme.id)}
+                    className="size-8 items-center justify-center rounded-full active:opacity-60"
+                  >
+                    <SymbolView name="trash" size={14} tintColorClassName="accent-icon" />
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+        <TextInput
+          value={jsonDraft}
+          onChangeText={(next) => {
+            setJsonDraft(next);
+            if (errorMessage) setErrorMessage(null);
+          }}
+          placeholder={gt`Paste t3themes.com or VS Code theme JSON…`}
+          placeholderTextColor="rgba(255, 255, 255, 0.42)"
+          multiline
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={isReady}
+          style={{
+            minHeight: 72,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: "rgba(255, 255, 255, 0.16)",
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            color: themeVariables?.["--color-foreground"] ?? "#FFFFFF",
+            backgroundColor: "rgba(255, 255, 255, 0.05)",
+            fontSize: 12,
+            textAlignVertical: "top",
+          }}
+        />
+        {errorMessage ? (
+          <Text textRole="caption" className="text-destructive">
+            {errorMessage}
+          </Text>
+        ) : null}
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Button
+            tone="primary"
+            size="compact"
+            label={gt`Import JSON`}
+            disabled={!isReady || jsonDraft.trim().length === 0}
+            onPress={() => importRawJson(jsonDraft)}
+          />
+          <Button
+            tone="secondary"
+            size="compact"
+            label={gt`Pick JSON file`}
+            loading={importingFile}
+            disabled={!isReady || importingFile}
+            onPress={() => void handlePickJsonFile()}
+          />
+          {activeCustomThemeId !== null ? (
+            <Button
+              tone="text"
+              size="compact"
+              label={gt`Use built-in`}
+              disabled={!isReady}
+              onPress={() => selectCustomTheme(null)}
+            />
+          ) : null}
+        </View>
+      </GlassSurface>
+    </View>
+  );
+}
+
 export function ThemeAppearanceSection() {
   const gt = useGT();
   const m = useMessages();
@@ -365,6 +548,7 @@ export function ThemeAppearanceSection() {
   return (
     <View className="gap-6">
       <AccentColorSection />
+      <CustomThemesSection />
 
       {Platform.OS === "android" ? null : (
         <View className="gap-3">
