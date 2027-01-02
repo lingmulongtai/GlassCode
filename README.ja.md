@@ -20,7 +20,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT ライセンス" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>最新 APK をダウンロード (v3.1.0)</strong></a>
+    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>最新 APK をダウンロード (v3.2.0)</strong></a>
     ·
     <a href="#動きで見る-trine">動作デモ</a>
     ·
@@ -307,6 +307,7 @@ Waveshare ESP32-S3 1.75 インチ丸型 AMOLED デスクコンパニオン **[Ta
 
 ## 最近のリリースハイライト
 
+- **`v3.2.0` — Tama3code 音声の余裕ベース自動モデル選択・プライマリ Bot 既定送信・相対時刻＆履歴ページネーション**: **音声の実行モデル**（残りクォータに余裕のある主力モデルを自動選択する **自動**・**スレッドの既定モデル**・個別モデル）とプライマリ Threebot Bot を既定とする **音声の送信先** ピッカーを全 11 言語で追加。Tama3code の一覧からサブエージェント・リモート委譲・ワークフローを除外し、接続中ライブ環境優先・強制同期リフレッシュ・環境／プロジェクト／状態／ブランチ／モデル情報・相対時刻・履歴ページネーションに対応。さらにデフォルトリポジトリ URL を `lingmulongtai/trine` へ完全移行。
 - **`v3.1.0` — Tama3code ワイヤレス BLE OTA・iOS PiP 減衰物理・全面 Liquid Glass 刷新・リポジトリ移行ブリッジ**: Tama3code 接続時のファームウェア自動確認・通知・SHA-256 検証付きワイヤレス BLE OTA 書き込みに対応。Threebot オーブを移動制限なしの iOS PiP 減衰ドラッグ＋8 種ランダムタップ反応＋共有キャッシュによる 0ms 即時遷移へ進化させ、Bot スレッドをホーム一覧から分離。全 Threebot シート（`/api/machines` 環境選択付き New Bot）と GitHub サインイン、さらにユーザー／Bot 吹き出しを方向付き Liquid Glass へ刷新し、全メインタブの `01` ロゴ＆`Inter-Bold` 統一拡大、待機中バー荒ぶり抑制、新旧リポジトリ両対応アップデートブリッジを搭載。
 - **`v3.0.0` — 「trine」ブランド刷新・フローティング Threebot コンパニオン・Look Studio・Gemini Helium 対応**: C1 連続曲線の `01` ロゴマーク、アプリ内ライト／ダークアイコン切替、8 種スキン＆シームレス猫耳／たれ耳＆24 表情＆日英自然文カスタム対応の **Look Studio**、1 タップ直結の Bot チャット、Gemini Helium 使用量＆単価計算を実装。
 
@@ -333,7 +334,7 @@ Waveshare ESP32-S3 1.75 インチ丸型 AMOLED デスクコンパニオン **[Ta
 
 `v*` タグごとに [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) が署名済みリリース APK（`trine-v*.apk`）と `SHA256SUMS.txt` を自動ビルドします。
 
-1. [Releases](https://github.com/lingmulongtai/trine/releases/latest) ページから **`trine-v3.1.0.apk`** をダウンロード。
+1. [Releases](https://github.com/lingmulongtai/trine/releases/latest) ページから **`trine-v3.2.0.apk`** をダウンロード。
 2. 必要に応じてチェックサムを確認（`sha256sum -c SHA256SUMS.txt`）し、Android 8.0+（API 26+）端末へインストール。
 3. 以降のバージョンはアプリ内自動アップデータから `SHA-256` 検証付きでそのまま更新できます。
 
