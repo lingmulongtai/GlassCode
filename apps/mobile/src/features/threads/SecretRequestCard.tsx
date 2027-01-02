@@ -46,6 +46,12 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import {
+  forgetRememberedSecret,
+  loadRememberedSecret,
+  saveRememberedSecret,
+} from "./rememberedSecrets";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -135,9 +141,24 @@ function PendingSecretRequestForm(props: {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [rememberOnDevice, setRememberOnDevice] = useState(false);
+  const [rememberedValues, setRememberedValues] = useState<Readonly<Record<string, string>> | null>(
+    null,
+  );
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads optional Keychain/Keystore remembered secret for this environment and label
+  useEffect(() => {
+    let active = true;
+    void loadRememberedSecret(String(props.environmentId), item.label).then((stored) => {
+      if (active) setRememberedValues(stored);
+    });
+    return () => {
+      active = false;
+    };
+  }, [props.environmentId, item.label]);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
@@ -178,6 +199,9 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success") {
+      if (reply.type === "save" && rememberOnDevice) {
+        void saveRememberedSecret(String(props.environmentId), item.label, typed);
+      }
       setReference("");
       return;
     }
@@ -264,6 +288,38 @@ function PendingSecretRequestForm(props: {
           ))}
         </View>
       ) : null}
+      {rememberedValues !== null && source === null ? (
+        <View className="flex-row items-center justify-between gap-2 rounded-2xl bg-primary/10 px-3 py-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <SymbolView name={LOCK_SYMBOL} size={13} tintColorClassName="accent-primary" />
+            <Text className="text-xs font-t3-medium text-foreground" numberOfLines={1}>
+              {gt`Saved on this device`}
+            </Text>
+          </View>
+          <View className="flex-row items-center gap-1.5">
+            <Button
+              label={gt`Use remembered`}
+              tone="primary"
+              size="compact"
+              disabled={submitting}
+              onPress={() => {
+                setValues(rememberedValues);
+                save(rememberedValues);
+              }}
+            />
+            <Button
+              label={gt`Forget`}
+              tone="text"
+              size="compact"
+              disabled={submitting}
+              onPress={() => {
+                setRememberedValues(null);
+                void forgetRememberedSecret(String(props.environmentId), item.label);
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
       {source === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
@@ -331,6 +387,16 @@ function PendingSecretRequestForm(props: {
         >
           {error}
         </Text>
+      ) : null}
+      {source === null ? (
+        <View className="flex-row items-center justify-between gap-2 pt-0.5">
+          <Text className="text-xs text-foreground-muted">{gt`Remember on this device`}</Text>
+          <ThemedSwitch
+            value={rememberOnDevice}
+            disabled={submitting}
+            onValueChange={setRememberOnDevice}
+          />
+        </View>
       ) : null}
       <Button
         label={gt`Save securely`}

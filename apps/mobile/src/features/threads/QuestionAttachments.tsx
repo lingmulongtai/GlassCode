@@ -53,6 +53,7 @@ export function QuestionAttachments(props: {
   question: UserInputQuestion;
   questions: ReadonlyArray<UserInputQuestion>;
   disabled: boolean;
+  hasSelectedOption?: boolean;
   value: string;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
@@ -302,7 +303,9 @@ export function QuestionAttachments(props: {
             placeholder={
               props.question.options.length === 0
                 ? gt`Type your answer`
-                : gt`Or type a custom answer`
+                : props.hasSelectedOption
+                  ? gt`Add note (optional)`
+                  : gt`Or type a custom answer`
             }
             className="min-h-[46px] rounded-[14px] border px-3.5 py-2.5 font-sans text-base text-foreground"
             style={inputSurfaceStyle}

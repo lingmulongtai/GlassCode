@@ -226,6 +226,11 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
+  applyPresetEffortToOptions,
+  COMPOSER_PRESET_CHIPS,
+  parseComposerPresetDirective,
+} from "./composerPresets";
+import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
@@ -2529,17 +2534,40 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     followUp?: ActiveTurnComposerAction,
   ): Promise<VoiceSendDraftResult> => {
     const liveDraft = getComposerDraftSnapshot(composerDraftKey);
+    const parsedPreset = parseComposerPresetDirective(liveDraft.text);
+    if (parsedPreset) {
+      const selectedModel = findSelectedModel(
+        selectedProviderStatus ?? undefined,
+        currentModelSelection.model,
+      );
+      const descriptors = resolveProviderOptionDescriptors({
+        capabilities: selectedModel?.capabilities,
+        selections: currentModelSelection.options,
+      });
+      const nextOptions = applyPresetEffortToOptions(
+        currentModelSelection.options,
+        descriptors,
+        parsedPreset.effortTier,
+      );
+      if (nextOptions !== currentModelSelection.options) {
+        handleQuickUpdateModelOptions(nextOptions);
+      }
+      if (parsedPreset.finalPromptText !== liveDraft.text) {
+        setComposerDraftText(composerDraftKey, parsedPreset.finalPromptText);
+      }
+    }
+    const effectiveDraft = getComposerDraftSnapshot(composerDraftKey);
     if (
       usageLimitsOffered &&
-      isUsageLimitsCommand(liveDraft.text) &&
-      liveDraft.attachments.length === 0
+      isUsageLimitsCommand(effectiveDraft.text) &&
+      effectiveDraft.attachments.length === 0
     ) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return { ok: true };
     }
     if (
-      liveDraft.text.trim().length === 0 &&
-      liveDraft.attachments.length === 0 &&
+      effectiveDraft.text.trim().length === 0 &&
+      effectiveDraft.attachments.length === 0 &&
       queuedEditAttachments.length === 0
     ) {
       return { ok: false, reason: m(msg`Nothing to send.`) };
@@ -3441,6 +3469,80 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   </Text>
                 </View>
               ) : null}
+              {(() => {
+                const activePreset = parseComposerPresetDirective(shellDraft.localCommandText);
+                const showPresetChips =
+                  !activePreset &&
+                  queuedEdit === null &&
+                  !isVoiceInputPresented &&
+                  (shellDraft.localCommandText === "@" || shellDraft.localCommandText === "^");
+                const showActiveTurnChoices =
+                  props.activeThreadBusy && !draftRunsLocally && canTapSend && queuedEdit === null;
+                if (!activePreset && !showPresetChips && !showActiveTurnChoices) return null;
+                return (
+                  <View className="flex-row flex-wrap items-center gap-1.5 px-3.5 pb-1 pt-1.5">
+                    {showPresetChips
+                      ? COMPOSER_PRESET_CHIPS.map((chip) => (
+                          <Pressable
+                            key={chip.id}
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              onChangeDraftMessage(`${chip.token} `);
+                            }}
+                            className="rounded-full bg-subtle-strong px-2.5 py-1 active:opacity-75"
+                          >
+                            <Text className="text-[11px] font-t3-medium text-foreground">
+                              {`${chip.token} · ${messages(chip.label)}`}
+                            </Text>
+                          </Pressable>
+                        ))
+                      : null}
+                    {activePreset ? (
+                      <View className="flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1">
+                        <Text className="text-[11px] font-t3-semibold text-primary">
+                          {gt`Preset ${{ token: activePreset.rawToken }} · ${{ effort: activePreset.effortTier }}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {showActiveTurnChoices ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => void submitDraft("queue")}
+                          className="rounded-full bg-subtle-strong px-2.5 py-1 active:opacity-75"
+                        >
+                          <Text className="text-[11px] font-t3-medium text-foreground">
+                            {gt`Queue`}
+                          </Text>
+                        </Pressable>
+                        {props.canSteerActiveTurn ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => void submitDraft("steer")}
+                            className="rounded-full bg-primary/18 px-2.5 py-1 active:opacity-75"
+                          >
+                            <Text className="text-[11px] font-t3-semibold text-primary">
+                              {gt`Interrupt & send`}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                        {props.redirectsApproval ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => void submitDraft("steer")}
+                            className="rounded-full bg-danger/18 px-2.5 py-1 active:opacity-75"
+                          >
+                            <Text className="text-[11px] font-t3-semibold text-danger">
+                              {gt`Decline & send`}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+                );
+              })()}
             </>
           )}
           <View

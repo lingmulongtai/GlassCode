@@ -40,6 +40,7 @@ import { cn } from "../../lib/cn";
 import { scaleAnimationDuration, scaleSpringConfig } from "../../lib/liquidGlass";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope } from "../../state/session";
+import { analyzeApprovalSafety } from "./approvalSafety";
 
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
@@ -53,6 +54,7 @@ export interface PendingApprovalCardProps {
 }
 
 const APPROVAL_PRESS_SCALE = 0.97;
+const HOLD_TO_APPROVE_MS = 650;
 const APPROVAL_PRESS_IN_TIMING = {
   duration: 105,
   easing: Easing.out(Easing.cubic),
@@ -78,6 +80,9 @@ function ApprovalActionButton(props: {
   readonly tone: ApprovalButtonTone;
   readonly disabled: boolean;
   readonly isDark: boolean;
+  readonly holdToConfirm?: boolean;
+  readonly holdHintLabel?: string;
+  readonly holdAccessibilityLabel?: string;
   readonly onPress: () => void;
 }) {
   const reducedMotion = Boolean(useReducedMotion());
@@ -88,17 +93,30 @@ function ApprovalActionButton(props: {
   };
   const releaseSpring = scaleSpringConfig(APPROVAL_RELEASE_SPRING, animationSpeed);
   const pressScale = useSharedValue(1);
+  const holdProgress = useSharedValue(0);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdFiredRef = useRef(false);
+  const [holdHintActive, setHoldHintActive] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press animation on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels press/hold timers and animations on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(pressScale);
+      cancelAnimation(holdProgress);
+      if (holdTimerRef.current !== null) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
     },
-    [pressScale],
+    [holdProgress, pressScale],
   );
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pressScale.value }],
+  }));
+
+  const holdFillStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(holdProgress.value * 100)}%`,
   }));
 
   const containerClassName = props.disabled
@@ -129,25 +147,56 @@ function ApprovalActionButton(props: {
           ? "rgba(255, 255, 255, 0.14)"
           : "rgba(15, 23, 42, 0.10)";
 
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdProgress.set(withTiming(0, { duration: 140 }));
+  };
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={
+        props.holdToConfirm ? (props.holdAccessibilityLabel ?? props.label) : props.label
+      }
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPressIn={() => {
         if (props.disabled) return;
+        holdFiredRef.current = false;
         if (!reducedMotion) {
           pressScale.set(withTiming(APPROVAL_PRESS_SCALE, pressInTiming));
         }
         void Haptics.selectionAsync();
+        if (props.holdToConfirm) {
+          setHoldHintActive(false);
+          holdProgress.set(withTiming(1, { duration: HOLD_TO_APPROVE_MS, easing: Easing.linear }));
+          holdTimerRef.current = setTimeout(() => {
+            holdTimerRef.current = null;
+            holdFiredRef.current = true;
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            props.onPress();
+          }, HOLD_TO_APPROVE_MS);
+        }
       }}
       onPressOut={() => {
         if (!reducedMotion) {
           pressScale.set(withSpring(1, releaseSpring));
         }
+        if (props.holdToConfirm) {
+          clearHold();
+        }
       }}
       onPress={() => {
+        if (props.holdToConfirm) {
+          if (!holdFiredRef.current) {
+            setHoldHintActive(true);
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }
+          return;
+        }
         void Haptics.impactAsync(
           props.tone === "danger"
             ? Haptics.ImpactFeedbackStyle.Medium
@@ -159,7 +208,7 @@ function ApprovalActionButton(props: {
       <Animated.View
         collapsable={false}
         className={cn(
-          "min-h-[44px] w-full flex-row items-center justify-center rounded-full px-5 android:min-h-[48px]",
+          "min-h-[44px] w-full flex-row items-center justify-center overflow-hidden rounded-full px-5 android:min-h-[48px]",
           containerClassName,
           props.disabled && "opacity-50",
         )}
@@ -172,11 +221,30 @@ function ApprovalActionButton(props: {
           animatedStyle,
         ]}
       >
+        {props.holdToConfirm ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: 0,
+                backgroundColor: "rgba(255, 255, 255, 0.24)",
+              },
+              holdFillStyle,
+            ]}
+          />
+        ) : null}
         <Text
           numberOfLines={1}
           className={cn("min-w-0 shrink text-center font-t3-medium text-sm", labelClassName)}
         >
-          {props.label}
+          {props.holdToConfirm && holdHintActive && props.holdHintLabel
+            ? props.holdHintLabel
+            : props.holdToConfirm
+              ? `${props.label} · ${props.holdHintLabel ?? "Hold"}`
+              : props.label}
         </Text>
       </Animated.View>
     </Pressable>
@@ -207,11 +275,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const isResponding = props.respondingApprovalId === props.approval.requestId;
   const disabled = !canRespond || isResponding;
   const [expandedRequestId, setExpandedRequestId] = useState<RuntimeRequestId | null>(null);
+  const [fullDetailRequestId, setFullDetailRequestId] = useState<RuntimeRequestId | null>(null);
   const [submittedChoice, setSubmittedChoice] = useState<SubmittedApprovalChoice | null>(null);
   if (submittedChoice !== null && submittedChoice.requestId !== props.approval.requestId) {
     setSubmittedChoice(null);
   }
   const explanationOpen = expandedRequestId === props.approval.requestId;
+  const fullDetailExpanded = fullDetailRequestId === props.approval.requestId;
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const headingTitle = pushHooks
@@ -219,6 +289,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     : (props.approval.appName ?? props.approval.requestKind);
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const safety = analyzeApprovalSafety({
+    title: headingTitle,
+    detail: props.approval.detail,
+    reason: props.approval.reason,
+    hasPushHooks: Boolean(pushHooks),
+  });
   const activeChoice =
     submittedChoice !== null && submittedChoice.requestId === props.approval.requestId
       ? submittedChoice
@@ -236,9 +312,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     ? isDark
       ? "rgba(52, 211, 153, 0.24)"
       : "rgba(5, 150, 105, 0.20)"
-    : isDark
-      ? "rgba(251, 191, 36, 0.24)"
-      : "rgba(217, 119, 6, 0.20)";
+    : safety.tier === "destructive"
+      ? isDark
+        ? "rgba(251, 113, 133, 0.34)"
+        : "rgba(225, 29, 72, 0.26)"
+      : isDark
+        ? "rgba(251, 191, 36, 0.24)"
+        : "rgba(217, 119, 6, 0.20)";
 
   const cardElevationStyle = {
     borderWidth: StyleSheet.hairlineWidth,
@@ -297,18 +377,96 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     </Animated.View>
   ) : (
     <>
-      <View className="flex-row items-center gap-2">
-        <AgentPixelMatrix
-          seed={props.approval.requestId}
-          active={canRespond}
-          tone="approval"
-          size={20}
-        />
-        <Text className="font-t3-bold text-2xs tracking-[1.1px] text-adaptive-amber-700-300">
-          {gt`Approval needed`.toUpperCase()}
-        </Text>
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="flex-row items-center gap-2">
+          <AgentPixelMatrix
+            seed={props.approval.requestId}
+            active={canRespond}
+            tone="approval"
+            size={20}
+          />
+          <Text className="font-t3-bold text-2xs tracking-[1.1px] text-adaptive-amber-700-300">
+            {gt`Approval needed`.toUpperCase()}
+          </Text>
+        </View>
+        <View
+          className="rounded-full px-2 py-0.5"
+          style={{
+            backgroundColor:
+              safety.tier === "destructive"
+                ? "rgba(244, 63, 94, 0.20)"
+                : safety.tier === "safe"
+                  ? "rgba(16, 185, 129, 0.18)"
+                  : "rgba(245, 158, 11, 0.18)",
+          }}
+        >
+          <Text
+            className={cn(
+              "text-[10px] font-t3-semibold",
+              safety.tier === "destructive"
+                ? "text-danger"
+                : safety.tier === "safe"
+                  ? "text-adaptive-emerald-700-300"
+                  : "text-adaptive-amber-700-300",
+            )}
+          >
+            {safety.tier === "destructive"
+              ? gt`Destructive · Hold`
+              : safety.tier === "safe"
+                ? gt`Read-only`
+                : gt`Caution`}
+          </Text>
+        </View>
       </View>
       <Text className="font-t3-bold text-lg text-foreground">{headingTitle}</Text>
+      {safety.flags.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {safety.flags.map((flag) => (
+            <View
+              key={flag.token}
+              className="rounded-lg px-2 py-1"
+              style={{
+                backgroundColor:
+                  safety.tier === "destructive"
+                    ? "rgba(244, 63, 94, 0.16)"
+                    : "rgba(245, 158, 11, 0.14)",
+              }}
+            >
+              <Text className="font-mono text-[11px] font-t3-semibold text-foreground">
+                {`${flag.token} · ${flag.reason}`}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {safety.diffLines.length > 0 ? (
+        <View
+          className="rounded-xl p-2.5"
+          style={{
+            backgroundColor: isDark ? "rgba(0, 0, 0, 0.34)" : "rgba(15, 23, 42, 0.05)",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
+          }}
+        >
+          {safety.diffLines.map((line, index) => (
+            <Text
+              // oxlint-disable-next-line react/no-array-index-key -- diff lines are ordered snapshots
+              key={index}
+              numberOfLines={1}
+              className={cn(
+                "font-mono text-[11px] leading-4",
+                line.kind === "add"
+                  ? "text-adaptive-emerald-700-300"
+                  : line.kind === "del"
+                    ? "text-danger"
+                    : "text-foreground-muted",
+              )}
+            >
+              {line.text}
+            </Text>
+          ))}
+        </View>
+      ) : null}
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -324,20 +482,49 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll parts={detail.parts} />
-          {detail.hiddenLength > 0 ? (
-            <>
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {gt`${plural(
-                  { count: detail.hiddenLength },
-                  {
-                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.`,
-                  },
-                )} The text ends with:`}
+          {fullDetailExpanded && props.approval.detail ? (
+            <ScrollView
+              className="max-h-64 grow-0"
+              nestedScrollEnabled
+              alwaysBounceVertical={false}
+            >
+              <Text selectable className="font-mono text-xs leading-5 text-foreground">
+                {props.approval.detail}
               </Text>
-              <ApprovalTextScroll parts={detail.tail} fromEnd />
+            </ScrollView>
+          ) : (
+            <>
+              <ApprovalTextScroll parts={detail.parts} />
+              {detail.hiddenLength > 0 ? (
+                <>
+                  <Text className="font-sans text-xs leading-normal text-warning-foreground">
+                    {gt`${plural(
+                      { count: detail.hiddenLength },
+                      {
+                        one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
+                        other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle is not shown.`,
+                      },
+                    )} The text ends with:`}
+                  </Text>
+                  <ApprovalTextScroll parts={detail.tail} fromEnd />
+                </>
+              ) : null}
             </>
+          )}
+          {props.approval.detail && props.approval.detail.length > 180 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setFullDetailRequestId((cur) =>
+                  cur === props.approval.requestId ? null : props.approval.requestId,
+                );
+              }}
+            >
+              <Text className="font-t3-medium text-xs text-primary">
+                {fullDetailExpanded ? gt`Collapse command` : gt`Show full command`}
+              </Text>
+            </Pressable>
           ) : null}
         </>
       ) : null}
@@ -389,6 +576,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                 : option.decision === "decline"
                   ? "danger"
                   : "secondary";
+            const requireHold = safety.requiresHoldToApprove && option.decision !== "decline";
             return (
               <ApprovalActionButton
                 key={option.decision}
@@ -396,6 +584,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                 tone={tone}
                 disabled={disabled || !props.canOperateThread}
                 isDark={isDark}
+                holdToConfirm={requireHold}
+                holdHintLabel={gt`Hold`}
+                holdAccessibilityLabel={gt`${{ label }} (hold to confirm)`}
                 onPress={() => handleSelectOption(option.decision, label)}
               />
             );

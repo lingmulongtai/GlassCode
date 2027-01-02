@@ -11,7 +11,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef, type ComponentRef } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import {
   Platform,
   Pressable,
@@ -200,6 +200,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
   const cardHeight = useSharedValue(0);
+  const [optionNotes, setOptionNotes] = useState<Readonly<Record<string, string>>>({});
 
   const isQuestionAnswered = (question: ThreadUserInputQuestion): boolean => {
     const draft = props.drafts[question.id];
@@ -592,20 +593,52 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   })}
                 </View>
               ) : null}
-              {question.allowCustomAnswer !== false ? (
-                <QuestionAttachments
-                  key={`${props.pendingUserInput.requestId}:${question.id}`}
-                  requestId={props.pendingUserInput.requestId}
-                  question={question}
-                  questions={props.pendingUserInput.questions}
-                  disabled={responseDisabled}
-                  value={draft?.customAnswer ?? ""}
-                  onChangeText={(value) =>
-                    props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
-                  }
-                  onInputFocusChange={props.onInputFocusChange}
-                />
-              ) : null}
+              {question.allowCustomAnswer !== false
+                ? (() => {
+                    const selectedLabels = question.options
+                      .map((opt) => opt.value ?? opt.label.trim())
+                      .filter((val) => isPendingUserInputOptionSelected(question, draft, val));
+                    const hasSelectedOption = selectedLabels.length > 0;
+                    const activeNote = optionNotes[question.id] ?? "";
+                    return (
+                      <QuestionAttachments
+                        key={`${props.pendingUserInput.requestId}:${question.id}`}
+                        requestId={props.pendingUserInput.requestId}
+                        question={question}
+                        questions={props.pendingUserInput.questions}
+                        disabled={responseDisabled}
+                        hasSelectedOption={hasSelectedOption}
+                        value={hasSelectedOption ? activeNote : (draft?.customAnswer ?? "")}
+                        onChangeText={(value) => {
+                          if (hasSelectedOption) {
+                            setOptionNotes((prev) => ({ ...prev, [question.id]: value }));
+                            const trimmed = value.trim();
+                            if (trimmed.length > 0) {
+                              props.onChangeCustomAnswer(
+                                props.pendingUserInput.requestId,
+                                question.id,
+                                `${selectedLabels.join(", ")}: ${trimmed}`,
+                              );
+                            } else {
+                              props.onChangeCustomAnswer(
+                                props.pendingUserInput.requestId,
+                                question.id,
+                                "",
+                              );
+                            }
+                          } else {
+                            props.onChangeCustomAnswer(
+                              props.pendingUserInput.requestId,
+                              question.id,
+                              value,
+                            );
+                          }
+                        }}
+                        onInputFocusChange={props.onInputFocusChange}
+                      />
+                    );
+                  })()
+                : null}
             </View>
           );
         })}
