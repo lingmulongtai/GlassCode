@@ -778,4 +778,17 @@ describe("mobile voice preferences persistence", () => {
         });
       }),
   );
+
+  it.effect("persists and sanitizes glassPowerMode and streamThrottleMode", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({ glassPowerMode: "static", streamThrottleMode: true });
+      expect(yield* store.load).toEqual({ glassPowerMode: "static", streamThrottleMode: true });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({ glassPowerMode: "turbo", streamThrottleMode: "yes", baseFontSize: 15 }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 15 });
+    }),
+  );
 });

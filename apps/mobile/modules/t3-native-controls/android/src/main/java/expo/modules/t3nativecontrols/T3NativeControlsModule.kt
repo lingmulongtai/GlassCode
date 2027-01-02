@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
@@ -89,6 +90,12 @@ class T3NativeControlsModule : Module() {
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
+    }
+
+    Function("isPowerSaveMode") {
+      val context = appContext.reactContext ?: return@Function false
+      val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      powerManager?.isPowerSaveMode == true
     }
 
     // Synchronous, so it runs on the JS thread it watches.

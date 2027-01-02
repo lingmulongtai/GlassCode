@@ -85,6 +85,10 @@ public final class T3NativeControlsModule: Module {
       }
     }
 
+    Function("isPowerSaveMode") {
+      ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("getAppIcon") { () -> String in

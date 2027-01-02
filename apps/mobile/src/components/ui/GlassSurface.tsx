@@ -11,7 +11,10 @@ import {
 } from "react-native";
 import { withUniwind } from "uniwind";
 
-import { GlassClarityContext } from "../../features/liquid-glass/glassClarityContext";
+import {
+  GlassClarityContext,
+  StaticGlassContext,
+} from "../../features/liquid-glass/glassClarityContext";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
@@ -115,6 +118,7 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const glassClarity = use(GlassClarityContext);
+  const staticGlassActive = use(StaticGlassContext);
   const depth = useGlassPanelDepth();
   const inBottomSheet = use(BottomSheetContext);
   const inNativeFormSheet = use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
@@ -206,6 +210,57 @@ export function GlassSurface({
             };
     const nextDepth = headerScrim ? depth : depth + 1;
 
+    // Static Glass fallback (Battery Saver, Reduce Transparency, or explicit Static mode):
+    // skips live AGSL refraction/blur RenderNodes and renders a high-legibility tonal slab with crisp outline.
+    if (staticGlassActive) {
+      const staticFill: ColorValue =
+        typeof fallbackColor === "string"
+          ? fallbackColor
+          : nested
+            ? nestedFlat
+            : headerScrim
+              ? isDarkMode
+                ? "rgba(12, 16, 24, 0.86)"
+                : "rgba(246, 248, 252, 0.92)"
+              : isDarkMode
+                ? "rgba(18, 22, 32, 0.92)"
+                : "rgba(246, 248, 252, 0.96)";
+      const staticBorderColor: ColorValue =
+        typeof rimColor === "string"
+          ? rimColor
+          : isDarkMode
+            ? "rgba(255, 255, 255, 0.16)"
+            : "rgba(17, 17, 20, 0.16)";
+      const staticStyle: ViewStyle = {
+        ...containerRadiusStyle,
+        backgroundColor: staticFill,
+        ...(chrome === "none"
+          ? undefined
+          : {
+              borderWidth: headerScrim ? StyleSheet.hairlineWidth : 1,
+              borderColor: staticBorderColor,
+            }),
+      };
+      return (
+        <GlassPanelDepthContext value={nextDepth}>
+          <View
+            {...props}
+            ref={ref}
+            className={cn(fallbackClassName, className)}
+            style={[staticStyle, style]}
+          >
+            {shadeColor ? (
+              <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+              />
+            ) : null}
+            {children}
+          </View>
+        </GlassPanelDepthContext>
+      );
+    }
+
     return (
       <GlassPanelDepthContext value={nextDepth}>
         <ThemedAndroidGlassSurfaceView
@@ -251,7 +306,7 @@ export function GlassSurface({
     );
   }
 
-  const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
+  const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable() && !staticGlassActive;
   const hasShadow = chrome !== "none";
   const iosResolvedRadius = cornerRadius ?? MOBILE_SHAPE.glass;
   const iosHasPerCorner =

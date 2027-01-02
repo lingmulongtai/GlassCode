@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -123,7 +122,7 @@ function ThreebotGlassSheetBody(props: {
   );
 }
 
-/** Nested translucent Liquid Glass card inside Threebot sheets. */
+/** Matte tonal card inside Threebot glass sheets (strict 2-layer rule: no Glass-on-Glass). */
 export function ThreebotGlassCard(props: {
   readonly children: ReactNode;
   readonly className?: string;
@@ -132,20 +131,21 @@ export function ThreebotGlassCard(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   return (
-    <GlassSurface
-      tuningGroup="controls"
-      backdropChannel="none"
-      forceNested
-      cornerRadius={18}
-      tintColor={isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 23, 42, 0.04)"}
-      fallbackColor={isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 23, 42, 0.04)"}
-      rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.10)"}
-      blurRadius={0}
-      refraction={0}
+    <View
       className={props.className}
-      style={props.style}
+      style={[
+        {
+          borderRadius: 18,
+          borderCurve: "continuous",
+          overflow: "hidden",
+          backgroundColor: isDark ? "rgba(255, 255, 255, 0.065)" : "rgba(15, 23, 42, 0.045)",
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.10)",
+        },
+        props.style,
+      ]}
     >
       {props.children}
-    </GlassSurface>
+    </View>
   );
 }

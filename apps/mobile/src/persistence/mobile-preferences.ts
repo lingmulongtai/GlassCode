@@ -32,6 +32,7 @@ import {
   type MobileFontId,
   type MobileMonoFontId,
 } from "../lib/fontCatalog";
+import { isGlassPowerMode, type GlassPowerMode } from "../lib/glassPowerMode";
 import {
   HEADER_CORNER_RADIUS,
   normalizeGlassClarity,
@@ -415,6 +416,8 @@ export interface Preferences {
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
   readonly glassDeveloperSettings?: GlassDeveloperSettings;
   readonly glassClarity?: number;
+  readonly glassPowerMode?: GlassPowerMode;
+  readonly streamThrottleMode?: boolean;
   readonly hapticsEnabled?: boolean;
   readonly headerCornerRadius?: number;
   readonly wallpaperEnabled?: boolean;
@@ -589,6 +592,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     glassDeveloperSettings?: GlassDeveloperSettings;
     glassClarity?: number;
+    glassPowerMode?: GlassPowerMode;
+    streamThrottleMode?: boolean;
     accentColor?: string | null;
     composerEffortColorsEnabled?: boolean;
     effortColors?: EffortColorStops;
@@ -1052,6 +1057,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.glassClarity === "number" && Number.isFinite(parsed.glassClarity)) {
     preferences.glassClarity = normalizeGlassClarity(parsed.glassClarity);
+  }
+  if (isGlassPowerMode(parsed.glassPowerMode)) {
+    preferences.glassPowerMode = parsed.glassPowerMode;
+  }
+  if (typeof parsed.streamThrottleMode === "boolean") {
+    preferences.streamThrottleMode = parsed.streamThrottleMode;
   }
   if (parsed.accentColor === null) {
     preferences.accentColor = null;

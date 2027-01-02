@@ -10,6 +10,7 @@ import {
   glassClarityToMaterialPreset,
   type GlassMaterialPreset,
 } from "../../../../lib/liquidGlass";
+import type { GlassPowerMode } from "../../../../lib/powerSaveMode";
 import { useLiquidGlass } from "../../../liquid-glass/LiquidGlassProvider";
 import { SettingsRow } from "../../components/SettingsRow";
 import { SettingsSection } from "../../components/SettingsSection";
@@ -24,6 +25,13 @@ export function LiquidGlassAppearanceSection() {
     glassSettings,
     glassClarity,
     setGlassClarity,
+    glassPowerMode,
+    setGlassPowerMode,
+    osPowerSaveMode,
+    reduceTransparency,
+    staticGlassActive,
+    streamThrottleMode,
+    setStreamThrottleMode,
     hapticsEnabled,
     setHapticsEnabled,
     headerCornerRadius,
@@ -41,13 +49,24 @@ export function LiquidGlassAppearanceSection() {
       : clarityPercent >= 100
         ? gt`Clear`
         : gt`${{ percent: clarityPercent }}%`;
-  const renderTier = isIos
+  const baseRenderTier = isIos
     ? gt`iOS Liquid Glass`
     : capabilities.supportsRefraction
       ? gt`QuartzCore (API ${{ api: capabilities.apiLevel }})`
       : capabilities.supportsBlur
         ? gt`Backdrop Blur (API ${{ api: capabilities.apiLevel }})`
         : gt`Tinted Fallback`;
+  const renderTier = staticGlassActive ? gt`${{ tier: baseRenderTier }} · Static` : baseRenderTier;
+  const powerModeHint =
+    glassPowerMode === "static"
+      ? gt`Static`
+      : glassPowerMode === "full"
+        ? gt`Full`
+        : reduceTransparency
+          ? gt`Auto (Reduce Transparency)`
+          : osPowerSaveMode
+            ? gt`Auto (Battery Saver)`
+            : gt`Auto`;
 
   return (
     <SettingsSection
@@ -91,6 +110,37 @@ export function LiquidGlassAppearanceSection() {
           onChange={(percent) => setGlassClarity(percent / 100)}
         />
       ) : null}
+      <View className={isReady ? "gap-2.5 p-4" : "gap-2.5 p-4 opacity-45"}>
+        <View className="flex-row items-center gap-3">
+          <SymbolView name="bolt.fill" size={20} tintColorClassName="accent-icon" />
+          <Text className="min-w-0 flex-1 text-base">{gt`Glass power mode`}</Text>
+          <Text className="text-sm font-t3-medium text-foreground-muted">{powerModeHint}</Text>
+        </View>
+        <SegmentedControl<GlassPowerMode>
+          variant="card"
+          options={[
+            { label: gt`Auto`, value: "auto" },
+            { label: gt`Full`, value: "full" },
+            { label: gt`Static`, value: "static" },
+          ]}
+          selected={glassPowerMode}
+          onSelect={(mode) => {
+            if (!isReady) return;
+            setGlassPowerMode(mode);
+          }}
+        />
+        <Text className="text-xs leading-4 text-foreground-muted">
+          {gt`Auto switches to Static Glass during Battery Saver or Reduce Transparency to save GPU and battery.`}
+        </Text>
+      </View>
+      <SettingsSwitchRow
+        disabled={!isReady}
+        icon="leaf.fill"
+        label={gt`Battery-saving stream throttle`}
+        subtitle={gt`Coalesce rapid streaming tokens to ~4 fps during long replies; completes instantly when a turn finishes.`}
+        value={streamThrottleMode}
+        onValueChange={setStreamThrottleMode}
+      />
       {!isIos ? (
         <SettingsSwitchRow
           disabled={!isReady}

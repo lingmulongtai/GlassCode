@@ -43,7 +43,18 @@ import {
   syncNativeGlassSettings,
   type LiquidGlassCapabilities,
 } from "../../native/T3LiquidGlass";
-import { GlassClarityContext } from "./glassClarityContext";
+import {
+  normalizeGlassPowerMode,
+  resolveStaticGlassActive,
+  useLowPowerMode,
+  useReduceTransparencyEnabled,
+  type GlassPowerMode,
+} from "../../lib/powerSaveMode";
+import {
+  GlassClarityContext,
+  StaticGlassContext,
+  StreamThrottleContext,
+} from "./glassClarityContext";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -72,12 +83,19 @@ interface LiquidGlassContextValue {
   readonly glassSettings: GlassDeveloperSettings;
   readonly savedGlassSettings: GlassDeveloperSettings;
   readonly glassClarity: number;
+  readonly glassPowerMode: GlassPowerMode;
+  readonly osPowerSaveMode: boolean;
+  readonly reduceTransparency: boolean;
+  readonly staticGlassActive: boolean;
+  readonly streamThrottleMode: boolean;
   readonly hapticsEnabled: boolean;
   readonly headerCornerRadius: number;
   readonly wallpaper: LiquidGlassWallpaperState;
   readonly previewGlassSettings: (next: GlassDeveloperSettings | null) => void;
   readonly saveGlassSettings: (next: GlassDeveloperSettings) => void;
   readonly setGlassClarity: (clarity: number, options?: { readonly preview?: boolean }) => void;
+  readonly setGlassPowerMode: (mode: GlassPowerMode) => void;
+  readonly setStreamThrottleMode: (enabled: boolean) => void;
   readonly setAnimationSpeed: (speed: number, options?: { readonly preview?: boolean }) => void;
   readonly setHapticsEnabled: (enabled: boolean) => void;
   readonly setHeaderCornerRadius: (radius: number) => void;
@@ -251,6 +269,15 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const savedGlassClarity = normalizeGlassClarity(stored?.glassClarity);
   const [previewClarity, setPreviewClarity] = useState<number | null>(null);
   const glassClarity = previewClarity ?? savedGlassClarity;
+  const glassPowerMode = normalizeGlassPowerMode(stored?.glassPowerMode);
+  const osPowerSaveMode = useLowPowerMode();
+  const reduceTransparency = useReduceTransparencyEnabled();
+  const staticGlassActive = resolveStaticGlassActive({
+    mode: glassPowerMode,
+    osPowerSaveMode,
+    reduceTransparency,
+  });
+  const streamThrottleMode = stored?.streamThrottleMode ?? false;
   const hapticsEnabled = stored?.hapticsEnabled ?? true;
   const headerCornerRadius = stored?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
   const wallpaperEnabled = stored?.wallpaperEnabled ?? true;
@@ -491,6 +518,14 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     }
   };
 
+  const setGlassPowerMode = (mode: GlassPowerMode) => {
+    void savePreferences({ glassPowerMode: mode });
+  };
+
+  const setStreamThrottleMode = (enabled: boolean) => {
+    void savePreferences({ streamThrottleMode: enabled });
+  };
+
   const setAnimationSpeed = (speed: number, options?: { readonly preview?: boolean }) => {
     const next = normalizeGlassDeveloperSettings({
       ...glassSettings,
@@ -572,6 +607,11 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     glassSettings,
     savedGlassSettings,
     glassClarity,
+    glassPowerMode,
+    osPowerSaveMode,
+    reduceTransparency,
+    staticGlassActive,
+    streamThrottleMode,
     hapticsEnabled,
     headerCornerRadius,
     wallpaper: {
@@ -589,6 +629,8 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     previewGlassSettings,
     saveGlassSettings,
     setGlassClarity,
+    setGlassPowerMode,
+    setStreamThrottleMode,
     setAnimationSpeed,
     setHapticsEnabled,
     setHeaderCornerRadius,
@@ -602,7 +644,11 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
 
   return (
     <GlassClarityContext.Provider value={glassClarity}>
-      <LiquidGlassContext.Provider value={value}>{props.children}</LiquidGlassContext.Provider>
+      <StaticGlassContext.Provider value={staticGlassActive}>
+        <StreamThrottleContext.Provider value={streamThrottleMode}>
+          <LiquidGlassContext.Provider value={value}>{props.children}</LiquidGlassContext.Provider>
+        </StreamThrottleContext.Provider>
+      </StaticGlassContext.Provider>
     </GlassClarityContext.Provider>
   );
 }

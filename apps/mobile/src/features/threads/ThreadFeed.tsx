@@ -104,6 +104,8 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { StreamThrottleContext } from "../liquid-glass/glassClarityContext";
+import { useThrottledStreamingText } from "../../lib/useThrottledStreamingText";
 import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -2960,6 +2962,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const studyFeed = use(StudyModeFeedContext);
   const companionFeed = use(ThreebotCompanionFeedContext);
+  const streamThrottleEnabled = use(StreamThrottleContext);
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const itemId = message.projectedItem?.item.id;
@@ -2968,7 +2971,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
-  const renderedText = liveText ?? message.text;
+  const rawRenderedText = liveText ?? message.text;
+  const renderedText = useThrottledStreamingText(
+    rawRenderedText,
+    message.streaming,
+    streamThrottleEnabled,
+  );
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
