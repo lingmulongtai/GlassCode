@@ -167,6 +167,7 @@ import { TamaFirmwareUpdateSheetHost } from "./features/tama-companion/TamaFirmw
 import { GlobalFileTransferBannerHost } from "./components/GlobalFileTransferBannerHost";
 import { TailscalePromptHost } from "./features/connection/TailscalePromptHost";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
+import { enableIdleFrames } from "./lib/idleFrames";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -526,7 +527,12 @@ function SplashScreenCoordinator({
     void SplashScreen.hide();
     scheduleDeferredAppServices();
     // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
-    requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        markLaunchSettled();
+        enableIdleFrames();
+      }),
+    );
   }, [
     isReady,
     shellCachesRead,
