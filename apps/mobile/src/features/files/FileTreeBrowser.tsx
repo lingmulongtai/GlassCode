@@ -47,6 +47,7 @@ interface FileTreeRowHandlers {
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile: (path: string) => void;
   readonly onPressFile: (path: string) => void;
+  readonly onQuickDropFile?: (path: string) => void;
 }
 
 // Memoized on plain fields: the list renders every visible row again on each selection, and the
@@ -61,6 +62,7 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
+  readonly canQuickDrop: boolean;
   readonly handlers: FileTreeRowHandlers;
 }) {
   const { path, name, kind, handlers } = props;
@@ -119,6 +121,22 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       {kind === "directory" && props.expanded && props.loading ? (
         <AppActivityIndicator size="small" accessibilityLabel={gt`Loading ${{ name }}`} />
       ) : null}
+      {kind === "file" && props.canQuickDrop ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Send ${{ name }} to composer`}
+          hitSlop={8}
+          onPress={() => handlers.onQuickDropFile?.(path)}
+          className="size-8 items-center justify-center rounded-full active:bg-subtle-strong"
+        >
+          <SymbolView
+            name="paperplane"
+            size={13}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
     </Pressable>
   );
   if (isAndroid) {
@@ -159,6 +177,7 @@ export function FileTreeBrowser(props: {
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
+  readonly onQuickDropFile?: (path: string) => void;
   readonly bottomPadding?: number;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
@@ -252,6 +271,7 @@ export function FileTreeBrowser(props: {
     onPressDirectory: toggleDirectory,
     onPreviewFile: (path) => onPreviewFile?.(path),
     onPressFile: handleSelectFile,
+    ...(props.onQuickDropFile ? { onQuickDropFile: props.onQuickDropFile } : {}),
   };
   const handlersRef = useRef(handlers);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed handlers to a ref that the rows' stable handlers call
@@ -262,7 +282,9 @@ export function FileTreeBrowser(props: {
     onPressDirectory: (path, expand) => handlersRef.current.onPressDirectory(path, expand),
     onPreviewFile: (path) => handlersRef.current.onPreviewFile(path),
     onPressFile: (path) => handlersRef.current.onPressFile(path),
+    onQuickDropFile: (path) => handlersRef.current.onQuickDropFile?.(path),
   }));
+  const canQuickDrop = props.onQuickDropFile !== undefined;
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
       path={item.node.path}
@@ -278,11 +300,12 @@ export function FileTreeBrowser(props: {
           : expandedPaths.has(item.node.path)
       }
       loading={loadingDirectories.has(item.node.path)}
+      canQuickDrop={canQuickDrop}
       handlers={rowHandlers}
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath, isDark };
+  const extraData = { expandedPaths, loadingDirectories, selectedPath, isDark, canQuickDrop };
 
   const headerNotices =
     (props.error && props.entries.length > 0) || props.searchTruncated ? (

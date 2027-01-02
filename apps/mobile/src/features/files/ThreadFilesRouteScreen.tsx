@@ -32,7 +32,10 @@ import {
 } from "@t3tools/shared/filePreview";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 
+import * as Haptics from "expo-haptics";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { appendComposerDraftText } from "../../state/use-composer-drafts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
@@ -790,6 +793,14 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
             entriesQuery.selectPath(path);
             handleSelectFile(path);
           }}
+          onQuickDropFile={
+            threadId !== null
+              ? (path) => {
+                  void Haptics.selectionAsync();
+                  appendComposerDraftText(scopedThreadKey(environmentId, threadId), `@${path} `);
+                }
+              : undefined
+          }
           bottomPadding={bottomInset}
         />
         <FilesToolbarBottomFade />

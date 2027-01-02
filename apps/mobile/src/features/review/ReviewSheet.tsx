@@ -67,6 +67,8 @@ import { NATIVE_REVIEW_DIFF_CONTENT_WIDTH } from "./nativeReviewDiffAdapter";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useReviewDiffData } from "./useReviewDiffData";
 import { useReviewDiffPrewarming } from "./useReviewDiffPrewarming";
+import { appendComposerDraftText } from "../../state/use-composer-drafts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { filterWhitespaceOnlyDiffRows } from "./diffPreferences";
 import { useReviewFileVisibility } from "./reviewFileVisibility";
 import { useReviewSections } from "./useReviewSections";
@@ -1140,6 +1142,20 @@ export function ReviewSheet(props: ReviewSheetProps) {
                       <Text className="text-[10px] text-foreground-muted" numberOfLines={1}>
                         {showRationale ? activeHunk.rationale : activeHunk.hunkHeader}
                       </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Send hunk to composer`}
+                      onPress={() => {
+                        appendComposerDraftText(
+                          scopedThreadKey(environmentId, threadId),
+                          `@${activeHunk.filePath} (${activeHunk.hunkHeader}) `,
+                        );
+                        setQuotedToastCount((count) => count + 1);
+                      }}
+                      className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
+                    >
+                      <SymbolView name="paperplane" size={12} tintColorClassName="accent-primary" />
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"

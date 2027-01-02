@@ -33,7 +33,9 @@ import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { StatusPill } from "../../components/StatusPill";
 import { environmentCatalog } from "../../connection/catalog";
+import { emitManualConnectionWakeup } from "../../connection/platform";
 import { pairRouteDirectly } from "../../connection/onboarding";
+import { rankConnectionRouteIdsForLanPriority } from "../connection/connectionRoutePriority";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { cn } from "../../lib/cn";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
@@ -158,6 +160,19 @@ export function EnvironmentRoutesSection({
 
   const dragFrom = drag === null ? -1 : order.indexOf(drag.id);
   const dragTo = drag === null ? -1 : dropIndex(dragFrom, drag.translation);
+  const lanRanking = rankConnectionRouteIdsForLanPriority(
+    routes.map((route) => ({
+      id: connectionRouteId(route.target),
+      kind: connectionRouteKind(route),
+      address: connectionRouteAddress(route),
+    })),
+  );
+  const canAutoSwitchbackToLan =
+    routes.length > 1 &&
+    (lanRanking.changed ||
+      (activeRouteId !== null &&
+        lanRanking.preferredLanRouteId !== null &&
+        activeRouteId !== lanRanking.preferredLanRouteId));
 
   return (
     <SettingsSection
@@ -222,6 +237,22 @@ export function EnvironmentRoutesSection({
           />
         );
       })}
+      {canAutoSwitchbackToLan ? (
+        <SettingsActionRow
+          icon="wifi"
+          label={
+            lanRanking.changed
+              ? gt`Prioritize LAN (.local) > Tailscale > Relay`
+              : gt`Switch back to LAN (.local) route`
+          }
+          onPress={() => {
+            if (lanRanking.changed) {
+              commit(lanRanking.orderedIds);
+            }
+            emitManualConnectionWakeup();
+          }}
+        />
+      ) : null}
       <SettingsActionRow icon="plus" label={gt`Add route`} onPress={onAddRoute} />
     </SettingsSection>
   );

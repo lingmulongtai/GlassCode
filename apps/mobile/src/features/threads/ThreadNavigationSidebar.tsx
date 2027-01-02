@@ -1082,25 +1082,42 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           options.selectedEnvironmentId !== null ||
           selectedProjectKey !== null ||
           selectedAgentKey !== null,
-        items: buildHomeListFilterMenuItems(
-          {
-            environments,
-            projects: projectFilterOptions,
-            agents: agentFilterOptions,
-            selectedEnvironmentId: options.selectedEnvironmentId,
-            selectedProjectKey,
-            selectedAgentKey,
-            groupByProject: projectFoldersEnabled,
-            onEnvironmentChange: setSelectedEnvironmentId,
-            onProjectChange: setSelectedProjectKey,
-            onAgentChange: setSelectedAgentKey,
-            onToggleGroupByProject: toggleProjectFolders,
-            ...(visibleThreads.length > 0 && !selectionMode
-              ? { onSelectThreads: () => startSelection() }
-              : {}),
-          },
-          messages,
-        ),
+        items: [
+          ...buildHomeListFilterMenuItems(
+            {
+              environments,
+              projects: projectFilterOptions,
+              agents: agentFilterOptions,
+              selectedEnvironmentId: options.selectedEnvironmentId,
+              selectedProjectKey,
+              selectedAgentKey,
+              groupByProject: projectFoldersEnabled,
+              onEnvironmentChange: setSelectedEnvironmentId,
+              onProjectChange: setSelectedProjectKey,
+              onAgentChange: setSelectedAgentKey,
+              onToggleGroupByProject: toggleProjectFolders,
+              ...(visibleThreads.length > 0 && !selectionMode
+                ? { onSelectThreads: () => startSelection() }
+                : {}),
+            },
+            messages,
+          ),
+          ...(projects.length > 0
+            ? [
+                {
+                  id: "magic-compose-projects",
+                  title: gt`New thread in project`,
+                  icon: "square.and.pencil" as const,
+                  items: projects.slice(0, 8).map((project) => ({
+                    id: `magic-compose:${project.environmentId}:${project.id}`,
+                    title: project.title,
+                    icon: "folder" as const,
+                    onPress: () => props.onNewThreadInProject(project),
+                  })),
+                },
+              ]
+            : []),
+        ],
       }}
       sidebar={{
         width: props.width,
