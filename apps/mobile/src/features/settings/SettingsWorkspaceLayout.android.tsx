@@ -125,11 +125,16 @@ function notifyHomeReappearing() {
   recordHomeTransitionStart(false);
 }
 
-function dismissKeyboardAndGoBack() {
+function dismissKeyboardAndGoBack(expectedRouteKey?: string) {
   dismissKeyboardSafely();
-  if (rootNavigationRef.canGoBack()) {
-    rootNavigationRef.goBack();
+  if (!rootNavigationRef.canGoBack()) return;
+  if (
+    expectedRouteKey !== undefined &&
+    rootNavigationRef.getCurrentRoute()?.key !== expectedRouteKey
+  ) {
+    return;
   }
+  rootNavigationRef.goBack();
 }
 
 function sameEntryKeys(
@@ -346,6 +351,7 @@ function AndroidSettingsStackStage({
   }, [animationSpeed, depthSv, finishTransition, hasBase, pendingDepthSv, targetDepth]);
 
   const topLiveEntry = entries.at(-1);
+  const topLiveEntryKey = topLiveEntry?.key;
   const topPrevented = topLiveEntry
     ? Boolean(preventedRoutes[topLiveEntry.key]?.preventRemove)
     : false;
@@ -353,6 +359,32 @@ function AndroidSettingsStackStage({
     swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true && !topPrevented;
   const snapDuration = scaleAnimationDuration(STACK_SNAP_DURATION_MS, animationSpeed);
   const dragStartPulseDuration = Math.max(640, scaleAnimationDuration(640, animationSpeed));
+
+  // Safety net: if a swipe-back withTiming gets cancelled by a competing OS gesture or back event,
+  // guarantee exiting entries unmount instead of stranding a screen over the stack.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears stranded exiting entries if a UI-thread slide animation is interrupted
+  useEffect(() => {
+    if (snapshot.exiting.length === 0) return;
+    const timeoutMs =
+      Math.max(
+        scaleAnimationDuration(STACK_SLIDE_DURATION_MS, animationSpeed),
+        scaleAnimationDuration(STACK_SNAP_DURATION_MS, animationSpeed),
+      ) + 180;
+    const timer = setTimeout(() => {
+      pendingDepthSv.set(-1);
+      depthSv.set(targetDepth);
+      finishTransition(targetDepth, hasBase);
+    }, timeoutMs);
+    return () => clearTimeout(timer);
+  }, [
+    animationSpeed,
+    depthSv,
+    finishTransition,
+    hasBase,
+    pendingDepthSv,
+    snapshot.exiting.length,
+    targetDepth,
+  ]);
 
   const swipeBackGesture = androidSettingsSwipeBackGestureConfig(isRtl);
   const panGesture = createPanGesture()
@@ -411,12 +443,12 @@ function AndroidSettingsStackStage({
         if (snapDuration + 140 > navigatorPulseMs) {
           runOnJS(pulseSettingsBackdrop)(snapDuration + 140);
         }
-        runOnJS(dismissKeyboardAndGoBack)();
+        runOnJS(dismissKeyboardAndGoBack)(topLiveEntryKey);
       }
     })
     .onFinalize((_, success) => {
       "worklet";
-      if (!success) {
+      if (!success && pendingDepthSv.get() === -1) {
         const target = targetDepthSv.get();
         if (Math.abs(depthSv.get() - target) > 0.001) {
           pendingDepthSv.set(-1);

@@ -1216,4 +1216,44 @@ describe("calibration store persistence helpers", () => {
     expect(parseCalibrationStore("{not json")).toEqual({});
     expect(parseCalibrationStore(null)).toEqual({});
   });
+
+  it("ignores older recordedAt observations and keeps duplicate-key batches idempotent", () => {
+    const resetAt = "2026-08-15T12:00:00.000Z";
+    const newer: LimitCalibrationObservation = {
+      key: "antigravity:gemini-weekly:1",
+      resetAt,
+      impliedTotalTokens: 100_000_000,
+      impliedTotalCostUsd: 12,
+      recordedAt: 20_000,
+      basisModel: "gemini-4-neon",
+    };
+    const older: LimitCalibrationObservation = {
+      key: "antigravity:gemini-weekly:1",
+      resetAt,
+      impliedTotalTokens: 80_000_000,
+      impliedTotalCostUsd: 9,
+      recordedAt: 10_000,
+      basisModel: "gemini-4-neon",
+    };
+
+    const first = mergeCalibrationObservations({}, [newer]);
+    expect(first.changed).toBe(true);
+
+    // An older background view reporting a different total for the same reset window must not
+    // overwrite the newer entry and trigger a ping-pong update loop.
+    const stale = mergeCalibrationObservations(first.store, [older]);
+    expect(stale.changed).toBe(false);
+    expect(stale.store["antigravity:gemini-weekly:1"]?.[0]?.impliedTotalTokens).toBe(100_000_000);
+
+    // Duplicate observations for the same (key, resetAt) in one batch must collapse deterministically
+    // and be idempotent on the second merge.
+    const batch = [older, newer];
+    const mergedBatch = mergeCalibrationObservations({}, batch);
+    expect(mergedBatch.changed).toBe(true);
+    expect(mergedBatch.store["antigravity:gemini-weekly:1"]?.[0]?.impliedTotalTokens).toBe(
+      100_000_000,
+    );
+    const repeatBatch = mergeCalibrationObservations(mergedBatch.store, batch);
+    expect(repeatBatch.changed).toBe(false);
+  });
 });

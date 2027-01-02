@@ -92,7 +92,11 @@ export function CollapsibleUserMessageBody(props: {
 
   return (
     <View>
-      <View style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}>
+      {/* Measuring unclips this box right after mount; collapsable={false} prevents Android Fabric view-flattening crashes (react-native#60018). */}
+      <View
+        collapsable={false}
+        style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}
+      >
         <View
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {

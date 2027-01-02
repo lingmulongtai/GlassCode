@@ -74,6 +74,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useAppAnimationSpeed } from "../../lib/appAnimationSpeed";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
+import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
@@ -254,6 +255,20 @@ function UsageScreen(props: {
   };
   const selectSectionView = (nextView: UsageView) => {
     setView(nextView);
+    if (props.workspace && typeof navigation.getParent === "function") {
+      const rootState = rootStackState(navigation);
+      if (rootState && rootState.index > 0) {
+        const homeIndex = rootState.routes.findIndex((candidate) => candidate.name === "Home");
+        const topName = rootState.routes[rootState.index]?.name;
+        if (homeIndex >= 0 && homeIndex < rootState.index && topName === "SettingsUsageAccount") {
+          dispatchRootStackReset(navigation, rootState, {
+            ...rootState,
+            index: homeIndex,
+            routes: rootState.routes.slice(0, homeIndex + 1),
+          });
+        }
+      }
+    }
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
   };
   const revealInScroll = (target: ViewInstance) => {
@@ -707,6 +722,7 @@ function UsageScreen(props: {
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
                   loading={limits.refreshing}
+                  active={isFocused && tabActive && !headerOnly}
                 />
               ) : (
                 <>

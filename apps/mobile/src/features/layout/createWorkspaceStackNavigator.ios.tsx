@@ -353,11 +353,16 @@ function WorkspaceColumns(
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const sharedColumns = use(WorkspaceColumnMetricsContext);
   const slotOptions = use(WorkspaceSlotOptionsContext);
+  const workspaceTabs = useWorkspaceTabs();
+  const selectedTab = workspaceTabs?.state.selectedTab;
+  const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   // UIKit can reserve a blank column if a rotation hides the inspector but still gives it a width.
   const inspectorWidth = panes.supportsAuxiliaryPane ? nativeInspectorWidth : 0;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
-    layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
+    settingsOpen && layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name)
+      ? detail[0]
+      : undefined;
   // Split screens must remain mounted while UIKit animates a detached route away.
   const [screens, setScreens] = useState({
     routes: props.detail,
@@ -403,9 +408,6 @@ function WorkspaceColumns(
     });
   }
 
-  const workspaceTabs = useWorkspaceTabs();
-  const selectedTab = workspaceTabs?.state.selectedTab;
-  const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
@@ -658,9 +660,7 @@ function WorkspaceColumns(
                     <Stack.Screen
                       screenKey="workspace-section"
                       activityMode={
-                        sectionSidebarTab !== null && layout.usesSplitView && !activeDetailKey
-                          ? "attached"
-                          : "detached"
+                        sectionSidebarTab !== null && layout.usesSplitView ? "attached" : "detached"
                       }
                     >
                       <PaneContext value="content">

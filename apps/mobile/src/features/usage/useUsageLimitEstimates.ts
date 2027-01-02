@@ -14,7 +14,7 @@ import {
 } from "@t3tools/shared/usageLimitEstimates";
 import type { LimitPool } from "@t3tools/shared/usageLimits";
 import type { EnvironmentUsage } from "@t3tools/shared/usageMerge";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 
@@ -72,6 +72,18 @@ function subscribeCalibration(listener: () => void): () => void {
   return () => {
     calibrationListeners.delete(listener);
   };
+}
+
+function calibrationObservationsSignature(
+  observations: readonly LimitCalibrationObservation[] | undefined,
+): string {
+  if (!observations || observations.length === 0) return "";
+  return observations
+    .map(
+      (obs) =>
+        `${obs.key}|${obs.resetAt}|${obs.impliedTotalTokens}|${obs.impliedTotalCostUsd ?? ""}|${obs.basisModel ?? ""}|${obs.recordedAt}`,
+    )
+    .join(";");
 }
 
 function recordCalibrationObservations(observations: readonly LimitCalibrationObservation[]): void {
@@ -153,12 +165,19 @@ export function useUsageLimitEstimates(input: {
       : null;
 
   const observations = computed?.observations;
+  const observationsSignature = calibrationObservationsSignature(observations);
+  const lastRecordedSignatureRef = useRef("");
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists newly observed limit-window capacity calibrations to local SQLite kv-store
   useEffect(() => {
+    if (!observationsSignature || observationsSignature === lastRecordedSignatureRef.current) {
+      return;
+    }
     if (observations && observations.length > 0) {
+      lastRecordedSignatureRef.current = observationsSignature;
       recordCalibrationObservations(observations);
     }
-  }, [observations]);
+  }, [observations, observationsSignature]);
 
   return {
     poolWindowEstimates: computed?.poolWindowEstimates ?? EMPTY_ESTIMATES,

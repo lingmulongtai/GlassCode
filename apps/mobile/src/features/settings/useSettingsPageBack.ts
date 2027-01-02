@@ -21,5 +21,9 @@ export function useSettingsPageBack() {
     resetAndroidWorkspace(navigation);
     return true;
   });
-  return columnRoot ? undefined : () => navigation.goBack();
+  return columnRoot
+    ? undefined
+    : () => {
+        if (navigation.canGoBack()) navigation.goBack();
+      };
 }

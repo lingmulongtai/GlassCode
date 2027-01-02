@@ -873,9 +873,10 @@ export function mergeCalibrationObservations(
   maxPerKey = MAX_CALIBRATION_SAMPLES_PER_KEY,
 ): { readonly store: LimitCalibrationStore; readonly changed: boolean } {
   if (observations.length === 0) return { store, changed: false };
-  let changed = false;
-  const next: Record<string, readonly LimitCalibrationObservation[]> = { ...store };
 
+  // Collapse duplicate observations for the same (key, reset window) within one batch so
+  // repeated merges with identical inputs stay idempotent and never oscillate `changed`.
+  const deduped: LimitCalibrationObservation[] = [];
   for (const observation of observations) {
     if (
       !observation.key ||
@@ -885,12 +886,38 @@ export function mergeCalibrationObservations(
     ) {
       continue;
     }
+    const existingIndex = deduped.findIndex(
+      (candidate) =>
+        candidate.key === observation.key &&
+        sameResetWindow(candidate.resetAt, observation.resetAt),
+    );
+    if (existingIndex < 0) {
+      deduped.push(observation);
+      continue;
+    }
+    const existing = deduped[existingIndex]!;
+    if (
+      observation.recordedAt > existing.recordedAt ||
+      (observation.recordedAt === existing.recordedAt &&
+        observation.impliedTotalTokens > existing.impliedTotalTokens)
+    ) {
+      deduped[existingIndex] = observation;
+    }
+  }
+  if (deduped.length === 0) return { store, changed: false };
+
+  let changed = false;
+  const next: Record<string, readonly LimitCalibrationObservation[]> = { ...store };
+
+  for (const observation of deduped) {
     const existing = next[observation.key] ?? [];
     const matchIndex = existing.findIndex((entry) =>
       sameResetWindow(entry.resetAt, observation.resetAt),
     );
     if (matchIndex >= 0) {
       const previous = existing[matchIndex]!;
+      // Never let a background screen with an older `nowMs` overwrite a newer observation.
+      if (observation.recordedAt < previous.recordedAt) continue;
       if (!isMeaningfulSampleChange(previous, observation)) continue;
       const updated = [...existing];
       updated[matchIndex] = observation;

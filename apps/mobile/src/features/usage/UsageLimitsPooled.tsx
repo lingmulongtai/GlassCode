@@ -1,6 +1,6 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -134,15 +134,15 @@ function PaceBadge({
 
   return (
     <View
-      className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+      className="shrink-0 flex-row items-center gap-1 rounded-full px-2 py-0.5"
       style={{
         backgroundColor: palette.bg,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: palette.border,
       }}
     >
-      <View className="size-1.5 rounded-full" style={{ backgroundColor: palette.dot }} />
-      <Text className="text-xs font-t3-medium" style={{ color: palette.text }}>
+      <View className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: palette.dot }} />
+      <Text numberOfLines={1} className="text-xs font-t3-medium" style={{ color: palette.text }}>
         {m(PACE_LABEL[pace])}
       </Text>
     </View>
@@ -163,6 +163,7 @@ function PaceGap({
   const tickX = computePaceTickX(tickFraction, width, 3);
   return (
     <View
+      collapsable={false}
       pointerEvents="none"
       className="absolute inset-0"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -177,10 +178,15 @@ function PaceGap({
           ).map(([start, end]) => (
             <View
               key={start}
+              collapsable={false}
               className="absolute top-0 bottom-0 overflow-hidden"
               style={{ left: start, width: Math.max(0, end - start) }}
             >
-              <View className="absolute top-0 bottom-0" style={{ left: -start, width }}>
+              <View
+                collapsable={false}
+                className="absolute top-0 bottom-0"
+                style={{ left: -start, width }}
+              >
                 {children}
               </View>
             </View>
@@ -272,6 +278,7 @@ function AccountSegment({
 
   return (
     <View
+      collapsable={false}
       pointerEvents="none"
       className="absolute inset-0"
       onLayout={(event) => {
@@ -829,15 +836,17 @@ export function UsageLimitsSection({
   selectedEnvironmentIds,
   wide = false,
   loading = false,
+  active = true,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
   readonly loading?: boolean;
+  readonly active?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const tabActive = (use(NativeWorkspaceTabActivityContext)?.active ?? true) && active;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
     tabActive,
@@ -1058,12 +1067,18 @@ type AccountScreenProps = StaticScreenProps<{
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const { accountKey, windowId, windowKind, environmentIds } = route.params;
+  const params = route.params;
+  const accountKey = params?.accountKey ?? "";
+  const windowId = params?.windowId ?? "";
+  const windowKind = params?.windowKind ?? "weekly";
+  const environmentIds = params?.environmentIds ?? null;
   const now = useNowMinuteMs();
-  const selectedIds =
-    environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
+  const selectedIds = Array.isArray(environmentIds)
+    ? new Set(environmentIds.map((id) => EnvironmentId.make(id)))
+    : null;
   const selected =
     selectedIds === null
       ? presentations
@@ -1079,7 +1094,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     pools,
     selectedEnvironmentIds: selectedIds,
     now,
-    active: Boolean(account && window),
+    active: isFocused && Boolean(account && window),
   });
   const estimate =
     account && window
@@ -1232,7 +1247,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   : gt({ context: "heading for where account limits come from" })`Source`}
               </Text>
               {account.environments.length ? (
-                account.environments.map((environment) => (
+                [
+                  ...new Map(account.environments.map((env) => [env.environmentId, env])).values(),
+                ].map((environment) => (
                   <Text key={environment.environmentId} className="text-sm text-foreground-muted">
                     {environment.label}
                   </Text>

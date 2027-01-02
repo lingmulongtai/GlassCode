@@ -65,12 +65,31 @@ const testState = vi.hoisted(() => ({
   },
   focused: true,
   appActive: true,
+  usesSplitView: false,
+  deviceType: "phone" as "phone" | "pad",
+  navigation: {
+    navigate: vi.fn(),
+    dispatch: vi.fn(),
+    getParent: () => undefined as unknown,
+    getState: () => undefined as unknown,
+  },
 }));
 
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => testState.focused,
-  useNavigation: () => ({ navigate: vi.fn() }),
+  useNavigation: () => testState.navigation,
   useRoute: () => ({ params: undefined }),
+}));
+vi.mock("../../components/CompactBrandTitle", () => ({
+  CompactBrandTitle: () => null,
+}));
+vi.mock("../layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({
+    layout: { usesSplitView: testState.usesSplitView },
+  }),
+}));
+vi.mock("../../native/native-layout-metrics", () => ({
+  useDeviceType: () => testState.deviceType,
 }));
 vi.mock("../../state/environmentSymbol", () => ({
   useEnvironmentSymbol: () => () => "desktopcomputer",
@@ -298,6 +317,10 @@ vi.mock("../../state/usage", () => ({
 }));
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import {
+  getWorkspaceSectionNavigation,
+  resetWorkspaceSectionNavigationForTests,
+} from "../layout/workspace/workspace-section-navigation";
 import { UsageRouteScreen } from "./UsageRouteScreen";
 
 const roots: Root[] = [];
@@ -316,6 +339,15 @@ beforeEach(() => {
   };
   testState.focused = true;
   testState.appActive = true;
+  testState.usesSplitView = false;
+  testState.deviceType = "phone";
+  testState.navigation = {
+    navigate: vi.fn(),
+    dispatch: vi.fn(),
+    getParent: () => undefined,
+    getState: () => undefined,
+  };
+  resetWorkspaceSectionNavigationForTests();
 });
 
 afterEach(() => {
@@ -383,6 +415,116 @@ describe("UsageRouteScreen tab activity gating", () => {
     expect(monitor).not.toBeNull();
     expect(testState.systemMonitorActiveCalls.at(-1)).toBe(true);
     expect(testState.systemMonitorInitialEnvCalls.at(-1)).toBe("env-oap16");
+  });
+
+  it("pops SettingsUsageAccount from the root stack when switching tablet sidebar sections", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    testState.usesSplitView = true;
+    testState.deviceType = "pad";
+    const dispatch = vi.fn();
+    const rootState = {
+      key: "root-stack",
+      index: 1,
+      routes: [
+        { key: "home-1", name: "Home" },
+        { key: "account-1", name: "SettingsUsageAccount" },
+      ],
+    };
+    const rootNav = {
+      dispatch,
+      getParent: () => undefined,
+      getState: () => rootState,
+    };
+    testState.navigation = {
+      navigate: vi.fn(),
+      dispatch,
+      getParent: () => rootNav,
+      getState: () => ({ key: "tabs", index: 0, routes: [{ key: "usage", name: "Usage" }] }),
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+          <UsageRouteScreen workspace />
+        </NativeWorkspaceTabActivityContext>,
+      ),
+    );
+
+    const navConfig = getWorkspaceSectionNavigation("usage");
+    expect(navConfig).not.toBeNull();
+    const costItem = navConfig!.groups[0]?.items.find((item) => item.id === "cost");
+    const limitsItem = navConfig!.groups[0]?.items.find((item) => item.id === "limits");
+    expect(costItem).toBeDefined();
+    expect(limitsItem).toBeDefined();
+
+    act(() => costItem!.onPress());
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "RESET",
+      payload: {
+        ...rootState,
+        index: 0,
+        routes: [{ key: "home-1", name: "Home" }],
+      },
+      target: "root-stack",
+    });
+
+    dispatch.mockClear();
+    act(() => limitsItem!.onPress());
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "RESET",
+      payload: {
+        ...rootState,
+        index: 0,
+        routes: [{ key: "home-1", name: "Home" }],
+      },
+      target: "root-stack",
+    });
+  });
+
+  it("does not dispatch POP when switching tablet sidebar sections from Home directly", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    testState.usesSplitView = true;
+    testState.deviceType = "pad";
+    const dispatch = vi.fn();
+    const rootNav = {
+      dispatch,
+      getParent: () => undefined,
+      getState: () => ({
+        key: "root-stack",
+        index: 0,
+        routes: [{ key: "home-1", name: "Home" }],
+      }),
+    };
+    testState.navigation = {
+      navigate: vi.fn(),
+      dispatch,
+      getParent: () => rootNav,
+      getState: () => ({ key: "tabs", index: 0, routes: [{ key: "usage", name: "Usage" }] }),
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+          <UsageRouteScreen workspace />
+        </NativeWorkspaceTabActivityContext>,
+      ),
+    );
+
+    const navConfig = getWorkspaceSectionNavigation("usage");
+    const costItem = navConfig?.groups[0]?.items.find((item) => item.id === "cost");
+    expect(costItem).toBeDefined();
+    act(() => costItem!.onPress());
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });
 
