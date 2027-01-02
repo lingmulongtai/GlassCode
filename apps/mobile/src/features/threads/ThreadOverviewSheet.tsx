@@ -6,6 +6,7 @@ import type {
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2ListThreadArtifactsResult,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Haptics from "expo-haptics";
 import { T, useGT } from "gt-react-native";
 import { useMemo } from "react";
@@ -29,6 +30,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { browserTabTitle, browserTabUrl } from "../browser/browserTabs";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { extractProjectDecisions } from "./projectDecisions";
 
 const LOCAL_PREVIEW_URL_RE =
   /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)(?:\/[^\s)"'`<>]*)?/gi;
@@ -129,6 +131,35 @@ export function ThreadOverviewSheet({ route }: StaticScreenProps<ThreadOverviewR
     return paths.size;
   }, [detail?.projection.turnItems]);
 
+  const projectDecisions = useMemo(() => {
+    const candidatePaths = new Set<string>();
+    for (const item of detail?.projection.turnItems ?? []) {
+      if (item.type === "file_change") {
+        for (const change of item.changes ?? []) candidatePaths.add(change.path);
+      }
+    }
+    for (const artifact of artifacts) {
+      if (artifact.relativePath) candidatePaths.add(artifact.relativePath);
+    }
+    return extractProjectDecisions({
+      messages: (detail?.projection.messages ?? []).map((message) => ({
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        createdAt: message.createdAt ? DateTime.formatIso(message.createdAt) : null,
+      })),
+      turnItems: (detail?.projection.turnItems ?? []).map((item) => ({
+        id: item.id,
+        type: item.type,
+        title: "title" in item && typeof item.title === "string" ? item.title : null,
+        summary: "summary" in item && typeof item.summary === "string" ? item.summary : null,
+        detail: "detail" in item && typeof item.detail === "string" ? item.detail : null,
+        status: "status" in item && typeof item.status === "string" ? item.status : null,
+      })),
+      candidatePaths: [...candidatePaths],
+    });
+  }, [artifacts, detail?.projection.messages, detail?.projection.turnItems]);
+
   return (
     <SheetGlassRoot>
       <SheetHeader
@@ -227,6 +258,49 @@ export function ThreadOverviewSheet({ route }: StaticScreenProps<ThreadOverviewR
               </>
             )}
           </ListSection>
+
+          {/* Decisions & Project Context */}
+          {projectDecisions.decisions.length > 0 || projectDecisions.contextDocs.length > 0 ? (
+            <ListSection title={gt`Decisions & context`}>
+              {projectDecisions.decisions.slice(0, 5).map((entry) => (
+                <View key={entry.id} className="gap-1 border-b border-border-subtle px-4 py-2.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <SymbolView
+                      name={entry.kind === "qa-answer" ? "checkmark.circle" : "pin"}
+                      size={13}
+                      tintColorClassName="accent-primary"
+                      type="monochrome"
+                    />
+                    <Text
+                      numberOfLines={1}
+                      className="flex-1 text-xs font-t3-medium text-foreground-muted"
+                    >
+                      {entry.prompt}
+                    </Text>
+                  </View>
+                  <Text numberOfLines={2} className="text-sm text-foreground">
+                    {entry.resolution}
+                  </Text>
+                </View>
+              ))}
+              {projectDecisions.contextDocs.map((doc) => (
+                <ListActionRow
+                  key={doc.path}
+                  icon="doc.text"
+                  label={doc.name}
+                  detail={doc.path}
+                  onPress={() =>
+                    navigation.dispatch(
+                      StackActions.replace("ThreadFiles", {
+                        environmentId: String(environmentId),
+                        threadId: String(threadId),
+                      }),
+                    )
+                  }
+                />
+              ))}
+            </ListSection>
+          ) : null}
 
           {/* Modified files & Git */}
           <ListSection title={gt`Workspace & diffs`}>

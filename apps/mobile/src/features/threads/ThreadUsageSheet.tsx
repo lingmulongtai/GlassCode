@@ -6,6 +6,7 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
+import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, T, useGT, Var } from "gt-react-native";
 import { useMemo, type ReactNode } from "react";
@@ -33,6 +34,7 @@ import { useUsage } from "../../state/usage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { KNOWN_BASE_MODEL_RATES } from "../usage/usagePriceOverrides";
 import { useUsageLimitEstimates } from "../usage/useUsageLimitEstimates";
+import { computeThreadContextHud, formatCountdownMmSs } from "./threadContextHud";
 import {
   aggregateThreadTokenUsage,
   buildModelRateMapFromUsageSummary,
@@ -186,6 +188,24 @@ export function ThreadUsageSheet({ route }: StaticScreenProps<ThreadUsageRoutePa
     threadShell?.modelSelection.instanceId,
     threadShell?.runtime?.providerInstanceId,
   ]);
+
+  const contextHud = useMemo(
+    () =>
+      computeThreadContextHud({
+        modelId: fallbackModel,
+        providerDriver,
+        nowMs: now,
+        turns: (detail?.projection.providerTurns ?? []).map((turn) => ({
+          startedAt: turn.startedAt ? DateTime.formatIso(turn.startedAt) : null,
+          completedAt: turn.completedAt ? DateTime.formatIso(turn.completedAt) : null,
+          inputTokens: turn.turnTokenUsage?.inputTokens ?? null,
+          outputTokens: turn.turnTokenUsage?.outputTokens ?? null,
+          cachedInputTokens: turn.turnTokenUsage?.cachedInputTokens ?? null,
+          cacheCreationTokens: turn.turnTokenUsage?.cacheCreationTokens ?? null,
+        })),
+      }),
+    [detail?.projection.providerTurns, fallbackModel, now, providerDriver],
+  );
 
   const limitShares = useMemo(
     () =>
@@ -342,6 +362,70 @@ export function ThreadUsageSheet({ route }: StaticScreenProps<ThreadUsageRoutePa
                     </T>
                   </Text>
                 ) : null}
+              </UsageGlassCard>
+
+              {/* Context Window, Prompt Cache TTL & Throughput HUD */}
+              <UsageGlassCard className="gap-3 p-4">
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-sm font-t3-semibold text-foreground-secondary">
+                    {gt`Context & cache HUD`}
+                  </Text>
+                  <View className="flex-row items-center gap-1.5">
+                    {contextHud.tokensPerSecond !== null ? (
+                      <View className="rounded-full bg-subtle px-2.5 py-0.5">
+                        <Text className="text-xs font-t3-semibold tabular-nums text-foreground">
+                          {gt`${{ speed: contextHud.tokensPerSecond }} tok/s`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <View
+                      className="rounded-full px-2.5 py-0.5"
+                      style={{
+                        backgroundColor: contextHud.promptCacheWarm
+                          ? "rgba(52, 211, 153, 0.16)"
+                          : "rgba(255, 255, 255, 0.08)",
+                      }}
+                    >
+                      <Text
+                        className={cn(
+                          "text-xs font-t3-semibold tabular-nums",
+                          contextHud.promptCacheWarm
+                            ? "text-adaptive-emerald-700-300"
+                            : "text-foreground-muted",
+                        )}
+                      >
+                        {contextHud.promptCacheWarm
+                          ? gt`Cache warm · ${{ ttl: formatCountdownMmSs(contextHud.promptCacheTtlRemainingMs) }}`
+                          : gt`Cache cold`}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View className="gap-1.5">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs text-foreground-muted">
+                      {gt`Context window (${{ used: formatTokens(contextHud.contextUsedTokens, locale) }} / ${{ max: formatTokens(contextHud.contextWindowTokens, locale) }})`}
+                    </Text>
+                    <Text
+                      className={cn(
+                        "text-xs font-t3-semibold tabular-nums",
+                        contextHud.isContextNearLimit ? "text-amber-400" : "text-foreground",
+                      )}
+                    >
+                      {`${contextHud.contextUsedPercent}%`}
+                    </Text>
+                  </View>
+                  <View className="h-2 overflow-hidden rounded-full bg-subtle">
+                    <View
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${contextHud.contextUsedPercent}%`,
+                        backgroundColor: contextHud.isContextNearLimit ? "#F59E0B" : "#60A5FA",
+                      }}
+                    />
+                  </View>
+                </View>
               </UsageGlassCard>
 
               {/* Empty Token Data Guidance */}

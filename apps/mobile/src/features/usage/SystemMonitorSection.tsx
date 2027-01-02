@@ -16,8 +16,14 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
+import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useMobileHostState } from "../mobile-host/mobileHostController";
-import type { SystemMonitorHistoryPoint, SystemMonitorSample } from "./systemMonitor";
+import {
+  formatSystemBytes,
+  type SystemMonitorHistoryPoint,
+  type SystemMonitorSample,
+} from "./systemMonitor";
+import { attributeHostResourcesToThreads } from "./threadResourceAttribution";
 import { useSystemMonitorDisplayClock } from "./SystemMonitorChart";
 import { SystemMonitorHistory } from "./SystemMonitorHistory";
 import { getSystemMonitorPalette } from "./systemMonitorModel";
@@ -102,6 +108,76 @@ function ConnectingCard(props: {
           {gt`Still connecting · ${{ seconds: elapsedSeconds }} s`}
         </Text>
       ) : null}
+    </MonitorCard>
+  );
+}
+
+function ThreadResourceAttributionCard(props: {
+  readonly environmentId: EnvironmentId | null;
+  readonly latest: SystemMonitorSample;
+}) {
+  const gt = useGT();
+  const allThreadShells = useAtomValue(steadyNavigationThreadShellsAtom);
+  const { environmentId, latest } = props;
+  const threadAttribution = useMemo(() => {
+    if (!environmentId) return null;
+    const hostThreads = allThreadShells
+      .filter((shell) => shell.environmentId === environmentId && !shell.archivedAt)
+      .map((shell) => ({
+        key: `${shell.environmentId}:${shell.id}`,
+        title: shell.title,
+        worktreePath: shell.worktreePath,
+        branch: shell.branch,
+        isActive:
+          shell.runtime?.status === "running" ||
+          shell.runtime?.status === "starting" ||
+          shell.runtime?.status === "preparing",
+      }));
+    if (hostThreads.length === 0) return null;
+    return attributeHostResourcesToThreads({
+      processes: (latest.top ?? []).map((proc) => ({
+        name: proc.name,
+        cpuPercent: proc.cpu,
+        memoryBytes: proc.mem,
+      })),
+      threads: hostThreads,
+      totalRamBytes: latest.mem.total,
+      otherLabel: gt`Other / System`,
+    });
+  }, [allThreadShells, environmentId, gt, latest]);
+
+  if (!threadAttribution) return null;
+
+  return (
+    <MonitorCard className="gap-2.5 p-4">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-sm font-t3-semibold text-foreground">
+          {gt`Per-thread load attribution`}
+        </Text>
+        {threadAttribution.idleWorktreeCount > 0 ? (
+          <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-muted">
+            {gt`${{ count: threadAttribution.idleWorktreeCount }} idle worktrees (~${{ size: formatSystemBytes(threadAttribution.estimatedReclaimableBytes) }})`}
+          </Text>
+        ) : null}
+      </View>
+      <View className="gap-2">
+        {threadAttribution.rows.map((row) => (
+          <View key={row.key} className="flex-row items-center justify-between gap-3">
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "min-w-0 flex-1 text-xs",
+                row.isOtherSystem ? "text-foreground-muted" : "font-t3-medium text-foreground",
+              )}
+            >
+              {row.label}
+            </Text>
+            <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
+              {gt`CPU ${{ cpu: row.cpuSharePercent }}% · RAM ${{ ram: row.ramSharePercent }}%`}
+            </Text>
+          </View>
+        ))}
+      </View>
     </MonitorCard>
   );
 }
@@ -497,13 +573,21 @@ export function SystemMonitorSection(props: {
             onRevealDetail={props.onRevealDetail}
           />
         ) : deferredSubTab === "processes" ? (
-          <SystemMonitorProcesses
-            samples={displayedSamples}
-            latest={latest}
-            wide={props.wide}
-            palette={palette}
-            scheme={scheme}
-          />
+          <View className="gap-3.5">
+            {!viewingClientDevice ? (
+              <ThreadResourceAttributionCard
+                environmentId={selectedEnvironment?.environmentId ?? null}
+                latest={latest}
+              />
+            ) : null}
+            <SystemMonitorProcesses
+              samples={displayedSamples}
+              latest={latest}
+              wide={props.wide}
+              palette={palette}
+              scheme={scheme}
+            />
+          </View>
         ) : (
           <SystemMonitorHistory
             history={displayedHistory}

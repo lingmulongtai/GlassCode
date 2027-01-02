@@ -50,7 +50,19 @@ import {
   setRememberedWorkspaceSection,
   useRegisterWorkspaceSectionNavigation,
 } from "../layout/workspace/workspace-section-navigation";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  remainingPercent,
+} from "@t3tools/shared/usageLimits";
+import { useProjects } from "../../state/entities";
+import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { useNowMinuteMs } from "../../lib/clock";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { TabletFleetCanvas, TabletTriageBoard } from "./TabletFleetWorkspace";
+import type { FleetThreadInput } from "./tabletFleetModel";
 
 const TABS = [
   {
@@ -408,6 +420,82 @@ function WorkflowsScreenContent() {
   );
 
   const workflowsTitle = gt({ context: "navigation tab, durable workflow runs" })`Workflows`;
+  const [boardView, setBoardView] = useState<"runs" | "triage" | "canvas">("runs");
+  const selectDetail = useSelectWorkspaceDetail();
+  const nowMs = useNowMinuteMs();
+  const allThreads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const allProjects = useProjects();
+  const presentationsWithProviders = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    active,
+  );
+  const fleetThreads = useMemo<ReadonlyArray<FleetThreadInput>>(() => {
+    if (boardView === "runs") return [];
+    const projectTitleByKey = new Map(
+      allProjects.map(
+        (project) => [`${project.environmentId}:${project.id}`, project.title] as const,
+      ),
+    );
+    const pools = collectLimitPools(collectLimitAccounts(presentationsWithProviders), nowMs);
+    const quotaByDriver = new Map<string, number>();
+    for (const pool of pools) {
+      const firstWindow = pool.windows[0];
+      if (!firstWindow || firstWindow.members.length === 0) continue;
+      const avgRemaining = Math.round(
+        firstWindow.members.reduce((sum, member) => sum + remainingPercent(member.window), 0) /
+          firstWindow.members.length,
+      );
+      quotaByDriver.set(pool.driver, avgRemaining);
+    }
+    return allThreads
+      .filter((thread) => !thread.archivedAt)
+      .map((thread) => {
+        const status = thread.runtime?.status;
+        const isWorking =
+          status === "running" ||
+          status === "starting" ||
+          status === "preparing" ||
+          status === "queued" ||
+          status === "waiting";
+        const needsUserAttention =
+          thread.hasPendingApprovals ||
+          thread.hasPendingUserInput ||
+          thread.hasActionableProposedPlan;
+        const hasUnreviewedDiffOrPr =
+          thread.pullRequests.length > 0 ||
+          Boolean(thread.linkedPullRequest) ||
+          Boolean(thread.branchPullRequest);
+        const providerDriver = String(thread.providerInstanceId ?? "").toLowerCase();
+        const matchedQuota = [...quotaByDriver.entries()].find(([driver]) =>
+          providerDriver.includes(driver.toLowerCase()),
+        )?.[1];
+        return {
+          environmentId: String(thread.environmentId),
+          threadId: String(thread.id),
+          title: thread.title,
+          projectTitle:
+            projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+          parentThreadId:
+            thread.forkedFrom && "threadId" in thread.forkedFrom
+              ? String(thread.forkedFrom.threadId)
+              : null,
+          driverKind: providerDriver,
+          needsUserAttention,
+          isWorking,
+          hasUnreviewedDiffOrPr,
+          updatedAtMs: Date.parse(thread.updatedAt) || 0,
+          quotaRemainingPercent: isWorking && matchedQuota !== undefined ? matchedQuota : null,
+        };
+      });
+  }, [allProjects, allThreads, boardView, nowMs, presentationsWithProviders]);
+  const openFleetThread = (environmentId: string, threadId: string) => {
+    selectDetail({ name: "Thread", params: { environmentId, threadId } });
+  };
+  const boardViewOptions = [
+    { value: "runs" as const, label: gt`Runs` },
+    { value: "triage" as const, label: gt`Triage 4-Col` },
+    { value: "canvas" as const, label: gt`Fleet Canvas` },
+  ];
   const appBar = (
     <AppBar
       title={usesSidebarSections ? m(activeTabLabel) : workflowsTitle}
@@ -472,76 +560,102 @@ function WorkflowsScreenContent() {
       >
         <View
           className="w-full self-center"
-          style={layout.usesSplitView ? { maxWidth: 880 } : undefined}
+          style={boardView === "runs" && layout.usesSplitView ? { maxWidth: 880 } : undefined}
         >
-          {sections.flatMap(({ environment, snapshot, error }) =>
-            snapshot === null && error !== null
-              ? [
-                  <Text
-                    key={`error:${environment.environmentId}`}
-                    className="px-5 py-3 text-sm text-danger-foreground"
-                  >
-                    {environments.length > 1 ? `${environment.label}: ${error}` : error}
-                  </Text>,
-                ]
-              : [],
-          )}
-          {withRuns.length === 0 ? (
-            settled ? (
-              <View className={Platform.OS === "ios" ? "px-5 py-6" : undefined}>
-                <EmptyState
-                  variant="plain"
-                  title={gt`No workflow runs yet`}
-                  detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
-                />
-              </View>
-            ) : null
+          <View
+            className="px-4 pb-1 pt-2"
+            style={layout.usesSplitView ? { maxWidth: 440 } : undefined}
+          >
+            <SegmentedControl
+              options={boardViewOptions}
+              selected={boardView}
+              onSelect={setBoardView}
+              size="compact"
+              role="tab"
+            />
+          </View>
+          {boardView === "triage" ? (
+            <TabletTriageBoard
+              threads={fleetThreads}
+              wide={layout.usesSplitView}
+              onOpenThread={openFleetThread}
+            />
+          ) : boardView === "canvas" ? (
+            <TabletFleetCanvas threads={fleetThreads} onOpenThread={openFleetThread} />
           ) : (
             <>
-              {usesSidebarSections ? null : (
-                <View className="px-5 pb-2 pt-3">
-                  <SegmentedControl
-                    options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
-                    selected={shown}
-                    onSelect={setTab}
-                    role="tab"
-                  />
-                </View>
+              {sections.flatMap(({ environment, snapshot, error }) =>
+                snapshot === null && error !== null
+                  ? [
+                      <Text
+                        key={`error:${environment.environmentId}`}
+                        className="px-5 py-3 text-sm text-danger-foreground"
+                      >
+                        {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                      </Text>,
+                    ]
+                  : [],
               )}
-              {kinds.length === 0 ? null : (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerClassName="gap-2 px-5 pb-2 pt-3"
-                >
-                  <Chip
-                    label={gt({ context: "filter, every kind of workflow question" })`All kinds`}
-                    selected={kind === null}
-                    onPress={() => pickKind(undefined)}
-                  />
-                  {kinds.map((candidate) => (
-                    <Chip
-                      key={candidate.kind}
-                      label={`${
-                        candidate.label ??
-                        gt({ context: "workflow questions that have no kind" })`Other`
-                      } ${candidate.count}`}
-                      selected={kind === candidate.kind}
-                      onPress={() => pickKind(candidate.kind)}
+              {withRuns.length === 0 ? (
+                settled ? (
+                  <View className={Platform.OS === "ios" ? "px-5 py-6" : undefined}>
+                    <EmptyState
+                      variant="plain"
+                      title={gt`No workflow runs yet`}
+                      detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+                    />
+                  </View>
+                ) : null
+              ) : (
+                <>
+                  {usesSidebarSections ? null : (
+                    <View className="px-5 pb-2 pt-3">
+                      <SegmentedControl
+                        options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
+                        selected={shown}
+                        onSelect={setTab}
+                        role="tab"
+                      />
+                    </View>
+                  )}
+                  {kinds.length === 0 ? null : (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerClassName="gap-2 px-5 pb-2 pt-3"
+                    >
+                      <Chip
+                        label={gt({
+                          context: "filter, every kind of workflow question",
+                        })`All kinds`}
+                        selected={kind === null}
+                        onPress={() => pickKind(undefined)}
+                      />
+                      {kinds.map((candidate) => (
+                        <Chip
+                          key={candidate.kind}
+                          label={`${
+                            candidate.label ??
+                            gt({ context: "workflow questions that have no kind" })`Other`
+                          } ${candidate.count}`}
+                          selected={kind === candidate.kind}
+                          onPress={() => pickKind(candidate.kind)}
+                        />
+                      ))}
+                    </ScrollView>
+                  )}
+                  {withRuns.map(({ environment, snapshot }) => (
+                    <EnvironmentRuns
+                      key={environment.environmentId}
+                      environmentId={environment.environmentId}
+                      label={environments.length > 1 ? environment.label : null}
+                      snapshot={snapshot}
+                      tab={shown}
+                      kind={kind}
                     />
                   ))}
-                </ScrollView>
+                </>
               )}
-              {withRuns.map(({ environment, snapshot }) => (
-                <EnvironmentRuns
-                  key={environment.environmentId}
-                  environmentId={environment.environmentId}
-                  label={environments.length > 1 ? environment.label : null}
-                  snapshot={snapshot}
-                  tab={shown}
-                  kind={kind}
-                />
-              ))}
             </>
           )}
         </View>

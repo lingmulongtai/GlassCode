@@ -76,6 +76,11 @@ import {
   resetLabels,
   TokenEstimatePill,
 } from "./UsageLimitsSection";
+import {
+  formatShortDurationHoursMinutes,
+  projectQuotaBurnRate,
+  recommendPoolFailover,
+} from "./quotaBurnRate";
 import { useUsageLimitEstimates } from "./useUsageLimitEstimates";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 import {
@@ -1036,9 +1041,102 @@ export function UsageLimitsSection({
             pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
         }));
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+        const primaryWindow = rows[0]?.window;
+        const poolHeadroom =
+          primaryWindow && primaryWindow.members.length > 0
+            ? Math.round(
+                primaryWindow.members.reduce(
+                  (sum, member) => sum + remainingPercent(member.window),
+                  0,
+                ) / primaryWindow.members.length,
+              )
+            : null;
+        const primaryMemberWindow = primaryWindow?.members[0]?.window;
+        const inferredWindowDurationMs =
+          primaryMemberWindow?.kind === "session"
+            ? 5 * 3_600_000
+            : primaryMemberWindow?.kind === "weekly"
+              ? 7 * 24 * 3_600_000
+              : primaryMemberWindow?.kind === "monthly"
+                ? 30 * 24 * 3_600_000
+                : null;
+        const burnProjection =
+          poolHeadroom !== null
+            ? projectQuotaBurnRate({
+                remainingPercent: poolHeadroom,
+                resetAtMs: primaryMemberWindow?.resetsAt
+                  ? Date.parse(primaryMemberWindow.resetsAt)
+                  : null,
+                windowDurationMs: inferredWindowDurationMs,
+                nowMs: now,
+              })
+            : null;
+        const failoverRec =
+          primaryWindow && primaryWindow.members.length >= 2
+            ? recommendPoolFailover(
+                primaryWindow.members.map((member) => ({
+                  accountKey: member.account.key,
+                  label: accountName(member.account, m),
+                  remainingPercent: remainingPercent(member.window),
+                  resetAtMs: member.window.resetsAt ? Date.parse(member.window.resetsAt) : null,
+                })),
+              )
+            : null;
         return (
           <LimitsCard key={pool.driver} className="gap-3 p-4">
             {inlineHeading ? null : heading}
+            {burnProjection?.isLowQuotaWarning ||
+            burnProjection?.willExhaustBeforeReset ||
+            failoverRec ? (
+              <View className="flex-row flex-wrap items-center gap-1.5">
+                {burnProjection?.isLowQuotaWarning ? (
+                  <View
+                    className="flex-row items-center gap-1 rounded-full px-2.5 py-0.5"
+                    style={{
+                      backgroundColor: "rgba(245, 158, 11, 0.16)",
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: "rgba(245, 158, 11, 0.45)",
+                    }}
+                  >
+                    <SymbolView name="exclamationmark.triangle" size={11} tintColor="#F59E0B" />
+                    <Text className="text-[11px] font-t3-semibold text-amber-400">
+                      {gt`Low quota · ${{ remaining: burnProjection.remainingPercent }}% left`}
+                    </Text>
+                  </View>
+                ) : null}
+                {burnProjection?.willExhaustBeforeReset &&
+                burnProjection.timeUntilExhaustionMs !== null &&
+                burnProjection.burnRatePerHour !== null ? (
+                  <View className="rounded-full bg-subtle px-2.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-muted">
+                      {gt`Est. empty in ${{ eta: formatShortDurationHoursMinutes(burnProjection.timeUntilExhaustionMs) }} (${{ rate: burnProjection.burnRatePerHour }}%/h)`}
+                    </Text>
+                  </View>
+                ) : null}
+                {failoverRec ? (
+                  <View
+                    className="rounded-full px-2.5 py-0.5"
+                    style={{
+                      backgroundColor: failoverRec.failoverNeeded
+                        ? "rgba(52, 211, 153, 0.16)"
+                        : "rgba(255, 255, 255, 0.08)",
+                    }}
+                  >
+                    <Text
+                      className={
+                        failoverRec.failoverNeeded
+                          ? "text-[11px] font-t3-semibold text-emerald-400"
+                          : "text-[11px] font-t3-medium text-foreground-muted"
+                      }
+                    >
+                      {failoverRec.failoverNeeded
+                        ? gt`Failover ready: ${{ account: failoverRec.recommendedLabel }} (${{ pct: failoverRec.recommendedRemainingPercent }}%)`
+                        : gt`Healthiest pool account: ${{ account: failoverRec.recommendedLabel }}`}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
             {rows.map(({ window, details }, rowIndex) => (
               <View
                 key={`${window.kind}:${window.id}`}

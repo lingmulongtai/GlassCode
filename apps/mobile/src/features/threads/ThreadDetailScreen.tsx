@@ -274,6 +274,7 @@ import {
   ThreebotThreadCompanionOverlay,
   useThreebotThreadCompanion,
 } from "../threebot/ThreebotThreadCompanion";
+import { SameFileConflictBanner } from "./SameFileConflictBanner";
 import type { StudyStudioAction, ThreadChatMode } from "../study/studyMode.types";
 import { buildStudyStudioActionPrompt, wrapStudyModePrompt } from "../study/studyPrompts";
 import { computeThreadStudyStats, studyStore, useThreadStudyState } from "../study/studyStore";
@@ -4747,6 +4748,15 @@ function ThreadDetailBody(
                   <McpServerIconsProvider environmentId={props.environmentId}>
                     <ThreebotCompanionFeedContext value={threebotCompanion.feedContextValue}>
                       <StudyModeFeedContext value={studyFeedContextValue}>
+                        {!props.draftMode ? (
+                          <SameFileConflictBanner
+                            environmentId={props.environmentId}
+                            threadId={props.selectedThread.id}
+                            projectId={props.selectedThread.projectId}
+                            threadTitle={props.selectedThread.title}
+                            topOffset={navigationHeaderHeight + 2}
+                          />
+                        ) : null}
                         {props.selectedThreadFeed !== undefined ? (
                           <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
                         ) : (
