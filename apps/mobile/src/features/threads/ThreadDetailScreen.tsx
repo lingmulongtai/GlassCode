@@ -2299,15 +2299,20 @@ function ThreadDetailBody(
       }
     },
   );
+  // An in-flow question shares the room above it with the floating control.
+  const inFlowControlReserve =
+    questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
   const pendingUserInputMaxHeight = useDerivedValue(() =>
     derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      // An in-flow question shares the room above it with the floating control.
-      composerOverlapHeight:
-        composerBottomInset +
-        (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
+      composerOverlapHeight: composerBottomInset + inFlowControlReserve,
+      // Reserved even while no control shows: resizing when scroll-to-end appears could loop.
+      growthReserve:
+        activeUserInputRequestId !== null
+          ? FLOATING_WORKING_CONTROL_COVERAGE - inFlowControlReserve + controlInsets.bottom
+          : null,
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
@@ -2325,6 +2330,7 @@ function ThreadDetailBody(
       navigationHeaderHeight,
       composerOverlapHeight:
         Platform.OS === "android" ? composerOverlapHeightSv.value : composerOverlapHeight,
+      growthReserve: null,
     }),
     flexGrow: 0,
   }));
