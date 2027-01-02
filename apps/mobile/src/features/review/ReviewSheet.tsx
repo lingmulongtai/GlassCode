@@ -76,6 +76,7 @@ import {
 import { resolveReviewAvailability } from "./reviewAvailability";
 import { resolveSelectedReviewFileId } from "./reviewPaneSelection";
 import { buildReviewSectionMenu } from "./review-section-menu";
+import { extractReviewHunkTargets, stepReviewHunkIndex } from "./reviewHunkStepper";
 import { reportShowcaseSceneRendered } from "../showcase/showcaseRenderSignal";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
@@ -355,26 +356,31 @@ export function ReviewSelectionActionBar(props: {
         left: 16,
         right: 16,
         bottom: Math.max(props.bottomInset, 10) + 14,
+        alignItems: "center",
       }}
     >
-      {Platform.OS === "android" ? (
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="content"
-          forceNested={false}
-          cornerRadius={22}
-          blurRadius={18}
-          refraction={0.22}
-          shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
-          className="gap-2.5 border border-border p-3"
-        >
-          {cardContent}
-        </GlassSurface>
-      ) : (
-        <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
-          {cardContent}
-        </View>
-      )}
+      <View style={{ width: "100%", maxWidth: 520 }}>
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={22}
+            blurRadius={18}
+            refraction={0.22}
+            shadeColor={
+              Platform.OS === "android" && isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined
+            }
+            className="gap-2.5 border border-border p-3"
+          >
+            {cardContent}
+          </GlassSurface>
+        ) : (
+          <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
+            {cardContent}
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -861,6 +867,24 @@ export function ReviewSheet(props: ReviewSheetProps) {
     .filter(Boolean)
     .join(" · ");
   const headerTitleText = selectedSection?.title ?? gt`Review changes`;
+  const [activeHunkIndex, setActiveHunkIndex] = useState(0);
+  const [showRationale, setShowRationale] = useState(false);
+  const hunkTargets =
+    parsedDiff.kind === "files" && !allFilesHidden
+      ? extractReviewHunkTargets(parsedDiff.files)
+      : [];
+  const safeHunkIndex =
+    hunkTargets.length > 0 ? Math.min(activeHunkIndex, hunkTargets.length - 1) : 0;
+  const activeHunk = hunkTargets[safeHunkIndex] ?? null;
+  const jumpToHunk = (delta: number) => {
+    if (hunkTargets.length === 0) return;
+    const nextIdx = stepReviewHunkIndex(safeHunkIndex, delta, hunkTargets.length);
+    setActiveHunkIndex(nextIdx);
+    const target = hunkTargets[nextIdx];
+    if (target) {
+      nativeReviewDiffViewRef.current?.scrollToFile(target.fileId, true);
+    }
+  };
 
   // Android headers are clear glass: keep the code background behind them, not the wallpaper.
   const body = (
@@ -1036,6 +1060,88 @@ export function ReviewSheet(props: ReviewSheetProps) {
             action={commentSelection.selectionAction}
             onClear={commentSelection.clearSelection}
           />
+          {!commentSelection.selectionAction && activeHunk && hunkTargets.length > 0 ? (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: "absolute",
+                left: 16,
+                right: 16,
+                bottom: Math.max(insets.bottom, 10) + 14,
+                alignItems: "center",
+              }}
+            >
+              <View style={{ width: "100%", maxWidth: 460 }}>
+                <GlassSurface
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  forceNested={false}
+                  cornerRadius={22}
+                  blurRadius={16}
+                  refraction={0.18}
+                  shadeColor={
+                    Platform.OS === "android" && selectedTheme === "dark"
+                      ? ANDROID_DARK_FLOATING_GLASS_SHADE
+                      : undefined
+                  }
+                  className="gap-1.5 border border-border px-3 py-2"
+                >
+                  <View className="flex-row items-center gap-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Previous hunk`}
+                      onPress={() => jumpToHunk(-1)}
+                      className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
+                    >
+                      <SymbolView
+                        name="chevron.left"
+                        size={13}
+                        tintColorClassName="accent-foreground"
+                      />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setShowRationale((prev) => !prev)}
+                      className="min-w-0 flex-1 items-center px-1"
+                    >
+                      <Text
+                        className="font-mono text-xs font-t3-semibold text-foreground tabular-nums"
+                        numberOfLines={1}
+                      >
+                        {`${safeHunkIndex + 1}/${hunkTargets.length} · ${activeHunk.filePath.split("/").pop() ?? activeHunk.filePath}`}
+                      </Text>
+                      <Text className="text-[10px] text-foreground-muted" numberOfLines={1}>
+                        {showRationale ? activeHunk.rationale : activeHunk.hunkHeader}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Next hunk`}
+                      onPress={() => jumpToHunk(1)}
+                      className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
+                    >
+                      <SymbolView
+                        name="chevron.right"
+                        size={13}
+                        tintColorClassName="accent-foreground"
+                      />
+                    </Pressable>
+                    {pendingReviewCommentCount > 0 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={handleReturnToThread}
+                        className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
+                      >
+                        <Text className="text-[11px] font-t3-semibold text-primary-foreground">
+                          {gt`Send ${{ count: pendingReviewCommentCount }}`}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </GlassSurface>
+              </View>
+            </View>
+          ) : null}
           {quotedToastCount > 0 ? (
             <View
               pointerEvents="none"

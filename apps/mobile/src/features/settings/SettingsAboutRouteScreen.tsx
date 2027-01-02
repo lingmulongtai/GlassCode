@@ -6,14 +6,13 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BrandMark } from "../../components/BrandMark";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -206,23 +205,19 @@ function GlassCodeEditionSection() {
           </Text>
         ) : null}
         {(isAndroid || isIos) && availableReleaseNotes ? (
-          <GlassSurface
-            tuningGroup="controls"
-            backdropChannel="none"
-            forceNested
-            cornerRadius={18}
-            tintColor="rgba(255, 255, 255, 0.05)"
-            fallbackColor="rgba(255, 255, 255, 0.05)"
-            rimColor="rgba(255, 255, 255, 0.14)"
-            blurRadius={0}
-            refraction={0}
-            className="gap-2.5 p-3.5"
+          <View
+            className="gap-2.5 rounded-[18px] p-3.5"
+            style={{
+              backgroundColor: "rgba(255, 255, 255, 0.05)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: "rgba(255, 255, 255, 0.14)",
+            }}
           >
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
               {gt`What's new in v${{ version: autoUpdate.availableUpdate?.version ?? "" }}`}
             </Text>
             <ReleaseNotesContent markdown={availableReleaseNotes} compact />
-          </GlassSurface>
+          </View>
         ) : null}
         {Platform.OS === "android" &&
         autoUpdate.availableUpdate &&

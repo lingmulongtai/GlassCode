@@ -15,6 +15,8 @@ import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
+import { LocalPreviewViewportToolbar } from "./LocalPreviewViewportToolbar";
+import { previewViewportWidthPx, type PreviewViewportPreset } from "../annotation/annotationShapes";
 import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
@@ -60,8 +62,10 @@ export function LocalPreviewScreen(props: {
   const [outdated, setOutdated] = useState(false);
   const [debug, setDebug] = useState<string | undefined>(undefined);
   const [unsupported, setUnsupported] = useState<string | null>(null);
+  const [viewport, setViewport] = useState<PreviewViewportPreset>("desktop");
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
   const current = (!failed && page?.url) || requested;
+  const maxViewportWidth = previewViewportWidthPx(viewport);
 
   const open = (value: string) => {
     const normalized = normalizedOrNull(value);
@@ -106,30 +110,47 @@ export function LocalPreviewScreen(props: {
       >
         {({ topInset, onScrollDirection }) => (
           <>
-            <TunnelWebView
-              key={environmentId}
-              ref={webView}
-              className="flex-1"
-              environmentId={environmentId}
-              url={initialUrl}
-              topInset={topInset}
-              onNavigationChange={(next) => {
-                if (next.loading) setFailed(false);
-                setPage(next);
-              }}
-              onScrollDirection={onScrollDirection}
-              onAccess={(available) => setDisconnected(!available)}
-              onLoadError={(failure) => {
-                if (failure.unsupported) return setUnsupported(failure.description);
-                // A link to another port fails with that port's address, not the one typed earlier.
-                if (failure.url) setRequested(failure.url);
-                setDebug(failure.debug);
-                // Without a cause, a refused tunnel request reported through onAccess stands in.
-                if (failure.cause) setDisconnected(failure.cause === "environment");
-                setOutdated(failure.cause === "outdated");
-                setFailed(true);
-              }}
-            />
+            <View
+              className="flex-1 self-center"
+              style={
+                maxViewportWidth !== null
+                  ? { width: "100%", maxWidth: maxViewportWidth }
+                  : { width: "100%" }
+              }
+            >
+              <TunnelWebView
+                key={environmentId}
+                ref={webView}
+                className="flex-1"
+                environmentId={environmentId}
+                url={initialUrl}
+                topInset={topInset}
+                onNavigationChange={(next) => {
+                  if (next.loading) setFailed(false);
+                  setPage(next);
+                }}
+                onScrollDirection={onScrollDirection}
+                onAccess={(available) => setDisconnected(!available)}
+                onLoadError={(failure) => {
+                  if (failure.unsupported) return setUnsupported(failure.description);
+                  // A link to another port fails with that port's address, not the one typed earlier.
+                  if (failure.url) setRequested(failure.url);
+                  setDebug(failure.debug);
+                  // Without a cause, a refused tunnel request reported through onAccess stands in.
+                  if (failure.cause) setDisconnected(failure.cause === "environment");
+                  setOutdated(failure.cause === "outdated");
+                  setFailed(true);
+                }}
+              />
+            </View>
+            {!tunnelOff && unsupported === null ? (
+              <LocalPreviewViewportToolbar
+                url={current}
+                viewport={viewport}
+                onChangeViewport={setViewport}
+                consoleErrors={debug ? [debug] : undefined}
+              />
+            ) : null}
             {tunnelOff ? (
               <View
                 className="absolute inset-0 items-center justify-center"

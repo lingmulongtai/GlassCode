@@ -26,6 +26,9 @@ vi.mock("./BrowserBar", () => ({
     children: (page: { topInset: number; onScrollDirection: () => void }) => ReactNode;
   }) => <>{props.children({ topInset: 0, onScrollDirection: () => {} })}</>,
 }));
+vi.mock("./LocalPreviewViewportToolbar", () => ({
+  LocalPreviewViewportToolbar: () => null,
+}));
 vi.mock("./TunnelWebView", () => ({
   TunnelWebView: ({ url }: { url: string }) => {
     loaded.push(url);

@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -16,7 +16,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { Button } from "../../components/ui/Button";
-import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -241,17 +240,13 @@ function GlassCodeUpdateSheet(props: {
           className="flex-1"
           contentContainerClassName="gap-4 px-5 pt-2 pb-4"
         >
-          <GlassSurface
-            tuningGroup="controls"
-            backdropChannel="none"
-            forceNested
-            cornerRadius={18}
-            tintColor="rgba(255, 255, 255, 0.06)"
-            fallbackColor="rgba(255, 255, 255, 0.06)"
-            rimColor="rgba(255, 255, 255, 0.14)"
-            blurRadius={0}
-            refraction={0}
-            className="flex-row items-center justify-between gap-3 px-4 py-3"
+          <View
+            className="flex-row items-center justify-between gap-3 rounded-[18px] px-4 py-3"
+            style={{
+              backgroundColor: "rgba(255, 255, 255, 0.06)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: "rgba(255, 255, 255, 0.14)",
+            }}
           >
             <View className="min-w-0 flex-1 gap-0.5">
               <Text textRole="body" className="font-t3-semibold text-foreground">
@@ -273,20 +268,16 @@ function GlassCodeUpdateSheet(props: {
               tintColorClassName="accent-primary-text"
               type="monochrome"
             />
-          </GlassSurface>
+          </View>
 
           {showStatusCard ? (
-            <GlassSurface
-              tuningGroup="controls"
-              backdropChannel="none"
-              forceNested
-              cornerRadius={18}
-              tintColor="rgba(255, 255, 255, 0.07)"
-              fallbackColor="rgba(255, 255, 255, 0.07)"
-              rimColor="rgba(255, 255, 255, 0.16)"
-              blurRadius={0}
-              refraction={0}
-              className="gap-2.5 px-4 py-3.5"
+            <View
+              className="gap-2.5 rounded-[18px] px-4 py-3.5"
+              style={{
+                backgroundColor: "rgba(255, 255, 255, 0.07)",
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: "rgba(255, 255, 255, 0.16)",
+              }}
             >
               {isIos ? (
                 <>
@@ -374,7 +365,7 @@ function GlassCodeUpdateSheet(props: {
                   </Text>
                 </View>
               )}
-            </GlassSurface>
+            </View>
           ) : null}
 
           <View className="gap-2.5">
