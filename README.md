@@ -21,7 +21,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>Download Latest APK (v3.2.0)</strong></a>
+    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>Download Latest APK (v3.3.0)</strong></a>
     ·
     <a href="#see-it-move">Live Demos</a>
     ·
@@ -308,6 +308,7 @@ Side-by-side comparison captured across the exact same showcase environments (`M
 
 ## Recent Release Highlights
 
+- **`v3.3.0` — Tablet Fleet/Triage Workspace, 3K Liquid Glass Power Mode, Context/Cache HUD, Quota Burn-Rate, Zero-Blind Approvals & Custom JSON Themes**: Fixes 2-line tablet glass card darkening, sidebar orb bounds, Usage Limits back/sidebar navigation, and cold split-view tab mounts; adds 3-tier **Liquid Glass Power Mode** (`Full` / `Balanced` / `Battery`) with 3K GPU blur optimization, **Triage 4-Col** & zoomable **Fleet Canvas** inside **Workflows**, **Context/5m Cache TTL/`tok/s`** HUD, **Quota Burn-Rate & Exhaustion ETA**, per-thread **CPU/RAM attribution**, **Same-File Conflict** banner, **Desktop-Active Alert Hold**, **Zero-Blind** diff/command approvals, single-pen redaction annotation, **Terminal Snippets**, **LAN > Tailscale > Relay** route priority, Threebot v0.1.72 memory/QR pairing, **Diff preferences**, and **t3themes.com / VS Code JSON** custom themes.
 - **`v3.2.0` — Tama3code Headroom-Aware Voice Model Routing, Primary Bot Voice Default, Timestamps & History Pagination**: Adds a **Voice Model** selector (**Auto (Best available)** picking from the provider with the most quota headroom, **Thread default**, or explicit models) and **Voice Destination** picker defaulting to your primary Threebot bot across all 11 locales; filters subagents, remote delegates, and workflow runs out of Tama3code's chat list while prioritizing live connected environments with forced sync refresh; enriches BLE payloads with environment/project/status/branch/model metadata, relative timestamps, and paginated chat history; and finishes pointing default repository URLs to `lingmulongtai/trine`.
 - **`v3.1.0` — Tama3code Wireless BLE OTA, iOS PiP Companion Physics, Full Liquid Glass Audit & Repo Bridge**: Adds automatic Tama3code firmware update checks, OS alerts, and SHA-256 verified wireless BLE OTA flashing; upgrades the floating Threebot orb to unrestricted iOS PiP damped drag + 8 randomized tap reactions + 0ms cached Bot threads hidden from Home Chats; migrates all Threebot sheets (with authoritative `/api/machines` New Bot picker), GitHub token sign-in, and opposing User/Bot chat bubbles to real directional Liquid Glass; unifies the persistent `01` mark & locked `Inter-Bold` header across every main tab; eliminates Waiting/Stop/Scroll-to-End bar jitter on thread open; and ships a dual-repo rename bridge (`GlassCode` ↔ `trine`).
 - **`v3.0.0` — Rebrand to trine, Floating Threebot Companion, Look Studio & Gemini Helium Pricing**: Introduces the **trine** identity, C1-tangent `01` mark, in-app Light/Dark app icon switching, floating Threebot companion orb with Look Studio (8 skins, seamless cat/droopy ears, 24 expressions, EN/JA prompt styling), direct 1-tap Muse-style Bot threads, and full Gemini Helium usage scanning & pricing.
@@ -335,7 +336,7 @@ Side-by-side comparison captured across the exact same showcase environments (`M
 
 Signed release APKs (`trine-v*.apk`) and `SHA256SUMS.txt` are built automatically by [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every `v*` tag:
 
-1. Download **`trine-v3.2.0.apk`** from the [Releases](https://github.com/lingmulongtai/trine/releases/latest) page.
+1. Download **`trine-v3.3.0.apk`** from the [Releases](https://github.com/lingmulongtai/trine/releases/latest) page.
 2. Optionally verify integrity (`sha256sum -c SHA256SUMS.txt`) and install on Android 8.0+ (API 26+).
 3. Future updates arrive automatically inside the app with SHA-256 verification.
 

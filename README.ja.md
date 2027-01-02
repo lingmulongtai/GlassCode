@@ -20,7 +20,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT ライセンス" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>最新 APK をダウンロード (v3.2.0)</strong></a>
+    <a href="https://github.com/lingmulongtai/trine/releases/latest"><strong>最新 APK をダウンロード (v3.3.0)</strong></a>
     ·
     <a href="#動きで見る-trine">動作デモ</a>
     ·
@@ -307,6 +307,7 @@ Waveshare ESP32-S3 1.75 インチ丸型 AMOLED デスクコンパニオン **[Ta
 
 ## 最近のリリースハイライト
 
+- **`v3.3.0` — タブレット 4 列トリアージ／Fleet Canvas・3K Liquid Glass 省電力モード・コンテキスト／消費速度 HUD・ゼロブラインド承認・カスタム JSON テーマ**: 2 行タブレットカード暗転・オーブ境界・Usage Limits 戻り／サイドバー切替・未訪問スプリットタブを修正。3 段階の **Liquid Glass 省電力モード**（3K GPU キャッシュ最適化）、**Workflows** 内 **Triage 4-Col**＆ズーム対応 **Fleet Canvas**、**コンテキスト／5 分キャッシュ TTL／`tok/s`** HUD、**クォータ消費速度＆枯渇 ETA**、スレッド別 **CPU/RAM 帰属**、**同一ファイル競合バナー**、**PC 操作中の通知保留**、**ゼロブラインド承認**、シングルペン伏字注釈、**ターミナルスニペット**、**LAN > Tailscale > Relay** ルート優先、Threebot v0.1.72 メモリ／QR ペアリング、差分表示設定、**t3themes.com / VS Code JSON** カスタムテーマを搭載。
 - **`v3.2.0` — Tama3code 音声の余裕ベース自動モデル選択・プライマリ Bot 既定送信・相対時刻＆履歴ページネーション**: **音声の実行モデル**（残りクォータに余裕のある主力モデルを自動選択する **自動**・**スレッドの既定モデル**・個別モデル）とプライマリ Threebot Bot を既定とする **音声の送信先** ピッカーを全 11 言語で追加。Tama3code の一覧からサブエージェント・リモート委譲・ワークフローを除外し、接続中ライブ環境優先・強制同期リフレッシュ・環境／プロジェクト／状態／ブランチ／モデル情報・相対時刻・履歴ページネーションに対応。さらにデフォルトリポジトリ URL を `lingmulongtai/trine` へ完全移行。
 - **`v3.1.0` — Tama3code ワイヤレス BLE OTA・iOS PiP 減衰物理・全面 Liquid Glass 刷新・リポジトリ移行ブリッジ**: Tama3code 接続時のファームウェア自動確認・通知・SHA-256 検証付きワイヤレス BLE OTA 書き込みに対応。Threebot オーブを移動制限なしの iOS PiP 減衰ドラッグ＋8 種ランダムタップ反応＋共有キャッシュによる 0ms 即時遷移へ進化させ、Bot スレッドをホーム一覧から分離。全 Threebot シート（`/api/machines` 環境選択付き New Bot）と GitHub サインイン、さらにユーザー／Bot 吹き出しを方向付き Liquid Glass へ刷新し、全メインタブの `01` ロゴ＆`Inter-Bold` 統一拡大、待機中バー荒ぶり抑制、新旧リポジトリ両対応アップデートブリッジを搭載。
 - **`v3.0.0` — 「trine」ブランド刷新・フローティング Threebot コンパニオン・Look Studio・Gemini Helium 対応**: C1 連続曲線の `01` ロゴマーク、アプリ内ライト／ダークアイコン切替、8 種スキン＆シームレス猫耳／たれ耳＆24 表情＆日英自然文カスタム対応の **Look Studio**、1 タップ直結の Bot チャット、Gemini Helium 使用量＆単価計算を実装。
@@ -334,7 +335,7 @@ Waveshare ESP32-S3 1.75 インチ丸型 AMOLED デスクコンパニオン **[Ta
 
 `v*` タグごとに [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) が署名済みリリース APK（`trine-v*.apk`）と `SHA256SUMS.txt` を自動ビルドします。
 
-1. [Releases](https://github.com/lingmulongtai/trine/releases/latest) ページから **`trine-v3.2.0.apk`** をダウンロード。
+1. [Releases](https://github.com/lingmulongtai/trine/releases/latest) ページから **`trine-v3.3.0.apk`** をダウンロード。
 2. 必要に応じてチェックサムを確認（`sha256sum -c SHA256SUMS.txt`）し、Android 8.0+（API 26+）端末へインストール。
 3. 以降のバージョンはアプリ内自動アップデータから `SHA-256` 検証付きでそのまま更新できます。
 
@@ -364,12 +365,12 @@ cd android
 <details>
 <summary><strong>独自フォークで自動リリース CI を使う場合の Secrets</strong></summary>
 
-| Secret 名                   | 用途                                       |
-| --------------------------- | ------------------------------------------ |
+| Secret 名                   | 用途                                        |
+| --------------------------- | ------------------------------------------- |
 | `ANDROID_KEYSTORE_BASE64`   | Base64 エンコードした JKS / PKCS12 鍵ストア |
 | `ANDROID_KEYSTORE_PASSWORD` | 鍵ストアパスワード                          |
 | `ANDROID_KEY_ALIAS`         | 鍵ストア内のエイリアス名                    |
-| `ANDROID_KEY_PASSWORD`      | 鍵パスワード                               |
+| `ANDROID_KEY_PASSWORD`      | 鍵パスワード                                |
 
 未設定の場合はデバッグ署名へ自動フォールバックし、そのままインストール可能な APK を生成します。
 
