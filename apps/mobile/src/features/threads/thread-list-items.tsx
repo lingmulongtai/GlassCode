@@ -661,10 +661,10 @@ function wrapAndroidThreadCard(
 ): ReactNode {
   if (Platform.OS !== "android" && Platform.OS !== "ios") return content;
   const highlighted = options.selected || options.multiSelected === true;
-  // On iOS split-view sidebars, keep full Liquid Glass on the selected pill and phone cards,
-  // while unselected sidebar rows use translucent hairline cards to avoid 20-40 concurrent
-  // UIVisualEffectView/CABackdropLayer blur passes beside an active chat.
-  if (Platform.OS === "ios" && options.sidebarPane && !highlighted) {
+  // On split-view sidebars (iOS and Android), keep full Liquid Glass on the selected pill and
+  // phone cards, while unselected sidebar rows use translucent hairline cards to avoid 25-35
+  // concurrent AGSL / UIVisualEffectView blur passes beside an active chat.
+  if (options.sidebarPane && !highlighted) {
     return (
       <View
         className="overflow-hidden"

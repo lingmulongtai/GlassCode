@@ -34,8 +34,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
-internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 3200
-internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
+internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 4096
+internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 2048
+internal const val MAX_CACHED_OUTPUT_LAYER_AREA_PX = 3_500_000L
 internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 450L
 internal const val OUTPUT_LAYER_BURST_WINDOW_MS = 120L
 
@@ -57,7 +58,8 @@ internal fun canCacheGlassOutputLayer(
 ): Boolean =
   hasRenderEffect &&
     width in 1..MAX_CACHED_OUTPUT_LAYER_WIDTH &&
-    sliceHeight in 1..MAX_CACHED_OUTPUT_LAYER_HEIGHT
+    sliceHeight in 1..MAX_CACHED_OUTPUT_LAYER_HEIGHT &&
+    width.toLong() * sliceHeight.toLong() <= MAX_CACHED_OUTPUT_LAYER_AREA_PX
 
 internal fun shouldUseCachedGlassOutputLayer(
   width: Int,
@@ -402,8 +404,9 @@ internal fun shouldTrackGlassPreDraw(
   backdropChannel: GlassBackdropChannel,
   hasWallpaper: Boolean,
   followStyleBorderRadius: Boolean,
+  isVisible: Boolean = true,
 ): Boolean {
-  if (!isAttachedToWindow || nested || backdropChannel == GlassBackdropChannel.NONE) {
+  if (!isAttachedToWindow || !isVisible || nested || backdropChannel == GlassBackdropChannel.NONE) {
     return false
   }
   return backdropChannel.samplesContent || hasWallpaper || followStyleBorderRadius
@@ -1421,6 +1424,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
     syncConsumerVisibility(visibility)
+    updatePreDrawTracking()
     if (visibility == View.VISIBLE && isConsumerVisible(visibility)) {
       invalidate()
     } else if (visibility != View.VISIBLE) {
@@ -1432,6 +1436,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   override fun onVisibilityChanged(changedView: View, visibility: Int) {
     super.onVisibilityChanged(changedView, visibility)
     syncConsumerVisibility()
+    updatePreDrawTracking()
     if (visibility == View.VISIBLE && isConsumerVisible()) {
       invalidate()
     } else if (!isConsumerVisible()) {
@@ -1527,6 +1532,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       backdropChannel = backdropChannel,
       hasWallpaper = hasWallpaper,
       followStyleBorderRadius = followStyleBorderRadius,
+      isVisible = isConsumerVisible(),
     )
     if (shouldTrack && !preDrawRegistered) {
       val observer = viewTreeObserver

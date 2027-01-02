@@ -960,6 +960,10 @@ class GlassLogicTest {
   fun cachedOutputLayerPolicyRespectsEffectSizeCapsAndStationaryState() {
     assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
     assertTrue(canCacheGlassOutputLayer(width = 2960, sliceHeight = 240, hasRenderEffect = true))
+    // 3K wide tablet header / tall narrow panel stay within the 3.5M px area budget.
+    assertTrue(canCacheGlassOutputLayer(width = 3840, sliceHeight = 320, hasRenderEffect = true))
+    assertTrue(canCacheGlassOutputLayer(width = 1600, sliceHeight = 1800, hasRenderEffect = true))
+    assertFalse(canCacheGlassOutputLayer(width = 3200, sliceHeight = 1400, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
     assertFalse(canCacheGlassOutputLayer(width = 0, sliceHeight = 240, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 0, hasRenderEffect = true))
@@ -2162,6 +2166,17 @@ class GlassLogicTest {
         backdropChannel = GlassBackdropChannel.CONTENT,
         hasWallpaper = true,
         followStyleBorderRadius = true,
+      ),
+    )
+    // Hidden off-tab panes detach OnPreDrawListeners completely so zero per-frame work runs.
+    assertFalse(
+      shouldTrackGlassPreDraw(
+        isAttachedToWindow = true,
+        nested = false,
+        backdropChannel = GlassBackdropChannel.CONTENT,
+        hasWallpaper = true,
+        followStyleBorderRadius = true,
+        isVisible = false,
       ),
     )
     // Live non-nested glass views still track OnPreDraw for content, wallpaper, or style radius.

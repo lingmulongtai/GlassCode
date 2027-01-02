@@ -93,8 +93,9 @@ export interface TamaCompanionSnapshot {
 }
 
 const HEARTBEAT_INTERVAL_MS = 12_000;
+const FORCE_HEARTBEAT_INTERVAL_MS = 60_000;
 const PR_REFRESH_INTERVAL_MS = 60_000;
-const SYNC_DEBOUNCE_MS = 350;
+const SYNC_DEBOUNCE_MS = 900;
 
 const fetchThreadProjectionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "tama-companion.getThreadProjection",
@@ -130,6 +131,8 @@ let cachedPrs: PullRequestListEntry[] = [];
 let threadEnvironmentMap = new Map<string, EnvironmentId>();
 let lastPrRefreshMs = 0;
 let prRefreshInFlight = false;
+let lastSentStateJson: string | null = null;
+let lastSentStateAtMs = 0;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let prTimer: ReturnType<typeof setInterval> | null = null;
@@ -379,6 +382,7 @@ async function forceRefreshEnvironments(): Promise<void> {
 
 export async function syncTamaNow(forceRefresh = false): Promise<boolean> {
   if (forceRefresh) {
+    lastSentStateJson = null;
     await forceRefreshEnvironments();
   }
   const { payload, modelChoices, autoBestModel } = buildCurrentStatePayload();
@@ -386,14 +390,25 @@ export async function syncTamaNow(forceRefresh = false): Promise<boolean> {
     updateSnapshot({ recentThreads: payload.threads, modelChoices, autoBestModel });
     return false;
   }
-  const ok = await sendTamaBleLine(JSON.stringify(payload));
+  const serialized = JSON.stringify(payload);
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    serialized === lastSentStateJson &&
+    now - lastSentStateAtMs < FORCE_HEARTBEAT_INTERVAL_MS
+  ) {
+    return true;
+  }
+  const ok = await sendTamaBleLine(serialized);
   if (ok) {
+    lastSentStateJson = serialized;
+    lastSentStateAtMs = now;
     updateSnapshot({
       recentThreads: payload.threads,
       modelChoices,
       autoBestModel,
       stats: {
-        lastSyncedAt: Date.now(),
+        lastSyncedAt: now,
         providerCount: payload.providers.length,
         threadCount: payload.threads.length,
         prCount: payload.prs.length,
@@ -546,10 +561,12 @@ function handleBleStateChange(ble: TamaBleNativeStatus): void {
   const wasConnected = snapshot.ble.state === "connected";
   updateSnapshot({ ble });
   if (ble.state === "connected" && !wasConnected) {
+    lastSentStateJson = null;
     handleTamaBleConnectionChange(true);
     void refreshPullRequests(true);
     scheduleStateSync(true);
   } else if (ble.state !== "connected" && wasConnected) {
+    lastSentStateJson = null;
     resetTamaVoiceSessions();
     handleTamaBleConnectionChange(false);
   }

@@ -2,7 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
 import { memo } from "react";
-import { Platform, Pressable, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -65,6 +65,25 @@ export function AndroidBlurredListCard(props: {
   readonly sidebar?: boolean;
   readonly children: React.ReactNode;
 }) {
+  // Keep full Liquid Glass on selected rows and phone list cards; unselected tablet sidebar rows
+  // use a lightweight translucent hairline surface to eliminate 20-35 concurrent blur passes.
+  if (props.sidebar && !props.selected) {
+    return (
+      <View
+        style={[
+          ANDROID_SIDEBAR_LIST_CARD_CONTAINER_STYLE,
+          {
+            borderCurve: "continuous",
+            backgroundColor: props.isDark ? "rgba(18, 25, 40, 0.42)" : "rgba(255, 255, 255, 0.56)",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: props.isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(17, 17, 20, 0.08)",
+          },
+        ]}
+      >
+        {props.children}
+      </View>
+    );
+  }
   return (
     <GlassSurface
       tuningGroup="containers"
