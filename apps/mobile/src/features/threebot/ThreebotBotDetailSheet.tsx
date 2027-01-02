@@ -1,7 +1,8 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -9,6 +10,14 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
+import {
+  addMemoryCard,
+  deleteMemoryCard,
+  flattenMemoryCards,
+  parseMemoryMarkdown,
+  serializeMemoryDocument,
+  updateMemoryCard,
+} from "./threebotMemoryCards";
 import type {
   EnrichedThreebotBot,
   ThreebotBotPatch,
@@ -16,9 +25,12 @@ import type {
   ThreebotMemoryFiles,
   ThreebotMemorySaveResult,
   ThreebotMemoryScope,
+  ThreebotMemoryTidyResult,
+  ThreebotOpenTask,
 } from "./threebotTypes";
 
-type DetailTab = "settings" | "memory" | "instructions";
+type DetailTab = "settings" | "tasks" | "memory" | "instructions";
+type MemoryViewMode = "cards" | "markdown";
 
 export interface ThreebotBotDetailSheetProps {
   readonly bot: EnrichedThreebotBot | null;
@@ -27,7 +39,18 @@ export interface ThreebotBotDetailSheetProps {
   readonly onClose: () => void;
   readonly onOpenChat?: () => void;
   readonly onUpdateBot: (slug: string, patch: ThreebotBotPatch) => Promise<unknown>;
+  readonly onSetMainBot?: (slug: string) => Promise<void>;
   readonly onDeleteBot: (slug: string) => Promise<void>;
+  readonly fetchOpenTasks?: (slug: string) => Promise<readonly ThreebotOpenTask[]>;
+  readonly updateOpenTask?: (
+    slug: string,
+    taskId: string,
+    patch: {
+      readonly status?: "open" | "done" | "snoozed";
+      readonly owner?: "user" | "bot" | "other";
+      readonly note?: string | null;
+    },
+  ) => Promise<ThreebotOpenTask>;
   readonly fetchMemory: (slug: string) => Promise<ThreebotMemoryFiles>;
   readonly saveMemory: (input: {
     readonly slug: string;
@@ -35,6 +58,10 @@ export interface ThreebotBotDetailSheetProps {
     readonly text: string;
     readonly expectedRevision: string;
   }) => Promise<ThreebotMemorySaveResult>;
+  readonly tidyMemory?: (input: {
+    readonly slug: string;
+    readonly scope?: ThreebotMemoryScope;
+  }) => Promise<ThreebotMemoryTidyResult>;
   readonly fetchInstructions: (slug: string) => Promise<ThreebotInstructionsFile>;
   readonly saveInstructions: (input: {
     readonly slug: string;
@@ -74,9 +101,13 @@ function ThreebotBotDetailSheetInner(
     onClose,
     onOpenChat,
     onUpdateBot,
+    onSetMainBot,
     onDeleteBot,
+    fetchOpenTasks,
+    updateOpenTask,
     fetchMemory,
     saveMemory,
+    tidyMemory,
     fetchInstructions,
     saveInstructions,
   } = props;
@@ -92,13 +123,23 @@ function ThreebotBotDetailSheetInner(
   const [notifications, setNotifications] = useState(Boolean(bot.bot.notifications));
   const [hidden, setHidden] = useState(Boolean(bot.bot.hidden));
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingMain, setSettingMain] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const [openTasks, setOpenTasks] = useState<readonly ThreebotOpenTask[] | null>(null);
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+
   const [memoryScope, setMemoryScope] = useState<ThreebotMemoryScope>("bot");
+  const [memoryViewMode, setMemoryViewMode] = useState<MemoryViewMode>("cards");
   const [memoryFiles, setMemoryFiles] = useState<ThreebotMemoryFiles | null>(null);
   const [memoryText, setMemoryText] = useState("");
+  const [newCardSection, setNewCardSection] = useState("Notes");
+  const [newCardText, setNewCardText] = useState("");
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingCardText, setEditingCardText] = useState("");
   const [savingMemory, setSavingMemory] = useState(false);
+  const [tidyingMemory, setTidyingMemory] = useState(false);
 
   const [instructionsFile, setInstructionsFile] = useState<ThreebotInstructionsFile | null>(null);
   const [instructionsText, setInstructionsText] = useState("");
@@ -106,6 +147,23 @@ function ThreebotBotDetailSheetInner(
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Open Tasks from gateway when switching to Tasks tab
+  useEffect(() => {
+    if (!visible || tab !== "tasks" || openTasks !== null || !fetchOpenTasks) return;
+    let cancelled = false;
+    void fetchOpenTasks(slug).then(
+      (loaded) => {
+        if (!cancelled) setOpenTasks(loaded);
+      },
+      () => {
+        if (!cancelled) setOpenTasks([]);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, tab, openTasks, slug, fetchOpenTasks]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Memory when the user switches to the Memory tab
   useEffect(() => {
@@ -147,6 +205,9 @@ function ThreebotBotDetailSheetInner(
     };
   }, [visible, tab, instructionsFile, slug, fetchInstructions, gt]);
 
+  const parsedMemoryDoc = useMemo(() => parseMemoryMarkdown(memoryText), [memoryText]);
+  const memoryCards = useMemo(() => flattenMemoryCards(parsedMemoryDoc), [parsedMemoryDoc]);
+
   const inputStyle = {
     color: isDark ? "#FFFFFF" : "#0F172A",
     backgroundColor: isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(15, 23, 42, 0.05)",
@@ -184,6 +245,23 @@ function ThreebotBotDetailSheetInner(
     );
   };
 
+  const handleSetMainBot = () => {
+    if (!onSetMainBot) return;
+    setSettingMain(true);
+    setError(null);
+    setNotice(null);
+    void onSetMainBot(slug).then(
+      () => {
+        setSettingMain(false);
+        setNotice(gt`Set as main companion`);
+      },
+      (caught: unknown) => {
+        setSettingMain(false);
+        setError(caught instanceof Error ? caught.message : gt`Could not set main Bot.`);
+      },
+    );
+  };
+
   const handleDelete = () => {
     if (!confirmDelete) {
       setConfirmDelete(true);
@@ -199,6 +277,24 @@ function ThreebotBotDetailSheetInner(
       (caught: unknown) => {
         setDeleting(false);
         setError(caught instanceof Error ? caught.message : gt`Could not delete Bot.`);
+      },
+    );
+  };
+
+  const handleUpdateTaskStatus = (taskId: string, status: "done" | "snoozed" | "open") => {
+    if (!updateOpenTask) return;
+    setUpdatingTaskId(taskId);
+    setError(null);
+    void updateOpenTask(slug, taskId, { status }).then(
+      (updated) => {
+        setOpenTasks((prev) =>
+          prev ? prev.map((t) => (t.id === taskId ? { ...t, ...updated, status } : t)) : prev,
+        );
+        setUpdatingTaskId(null);
+      },
+      (caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : gt`Could not update task.`);
+        setUpdatingTaskId(null);
       },
     );
   };
@@ -250,6 +346,50 @@ function ThreebotBotDetailSheetInner(
     );
   };
 
+  const handleTidyMemory = () => {
+    if (!tidyMemory) return;
+    setTidyingMemory(true);
+    setError(null);
+    setNotice(null);
+    void tidyMemory({ slug, scope: memoryScope }).then(
+      (result) => {
+        if (typeof result.text === "string") {
+          setMemoryText(result.text);
+          setMemoryFiles((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  [memoryScope]: {
+                    ...prev[memoryScope],
+                    text: result.text!,
+                    revision: result.revision ?? prev[memoryScope].revision,
+                  },
+                }
+              : prev,
+          );
+        }
+        setNotice(result.summary || gt`Memory tidied`);
+        setTidyingMemory(false);
+      },
+      (caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : gt`Could not tidy memory.`);
+        setTidyingMemory(false);
+      },
+    );
+  };
+
+  const handleAddMemoryCard = () => {
+    const trimmed = newCardText.trim();
+    if (!trimmed) return;
+    const nextDoc = addMemoryCard(parsedMemoryDoc, {
+      section: newCardSection.trim() || "Notes",
+      text: trimmed,
+    });
+    setMemoryText(serializeMemoryDocument(nextDoc));
+    setNewCardText("");
+    setNotice(null);
+  };
+
   const instructionsDirty = instructionsFile ? instructionsText !== instructionsFile.text : false;
 
   const handleSaveInstructions = () => {
@@ -282,6 +422,10 @@ function ThreebotBotDetailSheetInner(
     );
   };
 
+  const activeOpenTasks = (openTasks ?? []).filter((t) => t.status === "open");
+  const userTurnTasks = activeOpenTasks.filter((t) => t.owner === "user");
+  const botTurnTasks = activeOpenTasks.filter((t) => t.owner !== "user");
+
   const footer =
     tab === "settings" ? (
       <>
@@ -302,15 +446,29 @@ function ThreebotBotDetailSheetInner(
           onPress={handleDelete}
         />
       </>
-    ) : tab === "memory" ? (
-      <Button
-        tone="primary"
-        fullWidth
-        label={gt`Save memory`}
-        loading={savingMemory}
-        disabled={!memoryDirty || !activeMemoryFile}
-        onPress={handleSaveMemory}
-      />
+    ) : tab === "tasks" ? undefined : tab === "memory" ? (
+      <View className="flex-row items-center gap-2">
+        {tidyMemory ? (
+          <Button
+            tone="secondary"
+            size="compact"
+            icon="arrow.clockwise"
+            label={gt`Tidy`}
+            loading={tidyingMemory}
+            onPress={handleTidyMemory}
+          />
+        ) : null}
+        <View className="flex-1">
+          <Button
+            tone="primary"
+            fullWidth
+            label={gt`Save memory`}
+            loading={savingMemory}
+            disabled={!memoryDirty || !activeMemoryFile}
+            onPress={handleSaveMemory}
+          />
+        </View>
+      </View>
     ) : (
       <Button
         tone="primary"
@@ -364,8 +522,9 @@ function ThreebotBotDetailSheetInner(
       <SegmentedControl
         options={[
           { value: "settings" as const, label: gt`Settings` },
+          { value: "tasks" as const, label: gt`Tasks` },
           { value: "memory" as const, label: gt`Memory` },
-          { value: "instructions" as const, label: gt`Instructions` },
+          { value: "instructions" as const, label: gt`Rules` },
         ]}
         selected={tab}
         onSelect={(next) => {
@@ -385,7 +544,7 @@ function ThreebotBotDetailSheetInner(
       ) : null}
       {notice ? (
         <View
-          className="rounded-2xl px-3.5 py-2"
+          className="rounded-2xl px-3.5 py-2.5"
           style={{ backgroundColor: "rgba(16, 185, 129, 0.16)" }}
         >
           <Text className="text-xs text-foreground">{notice}</Text>
@@ -433,28 +592,292 @@ function ThreebotBotDetailSheetInner(
               <Text className="text-sm text-foreground">{gt`Hide from Bots list`}</Text>
               <ThemedSwitch value={hidden} onValueChange={setHidden} />
             </View>
+            {!bot.bot.primary && onSetMainBot ? (
+              <View className="pt-1">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  icon="star"
+                  label={gt`Set as Main Bot`}
+                  loading={settingMain}
+                  onPress={handleSetMainBot}
+                />
+              </View>
+            ) : null}
+          </ThreebotGlassCard>
+        </>
+      ) : tab === "tasks" ? (
+        <>
+          <ThreebotGlassCard className="gap-2 p-4">
+            <Text className="font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
+              {gt`Active goal`}
+            </Text>
+            {bot.goal ? (
+              <View className="gap-1">
+                <Text className="font-t3-medium text-sm text-foreground">{bot.goal.title}</Text>
+                <Text className="text-xs text-foreground-muted">{bot.goal.status}</Text>
+              </View>
+            ) : (
+              <Text className="text-xs text-foreground-muted">
+                {gt`No active /goal on this Bot's main thread.`}
+              </Text>
+            )}
+          </ThreebotGlassCard>
+
+          <ThreebotGlassCard className="gap-3 p-4">
+            <View className="flex-row items-center justify-between">
+              <Text className="font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
+                {gt`Open tasks · Who acts next`}
+              </Text>
+              {fetchOpenTasks ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setOpenTasks(null)}
+                  className="rounded-full px-2 py-1 active:opacity-70"
+                >
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={13}
+                    tintColorClassName="accent-foreground-muted"
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+            {openTasks === null ? (
+              <Text className="text-xs text-foreground-muted">{gt`Loading open tasks…`}</Text>
+            ) : activeOpenTasks.length === 0 ? (
+              <Text className="text-xs text-foreground-muted">
+                {gt`No open tasks waiting right now.`}
+              </Text>
+            ) : (
+              <View className="gap-3">
+                {[
+                  { key: "user", title: gt`Your turn`, list: userTurnTasks },
+                  { key: "bot", title: gt`Bot's turn`, list: botTurnTasks },
+                ]
+                  .filter((group) => group.list.length > 0)
+                  .map((group) => (
+                    <View key={group.key} className="gap-2">
+                      <Text className="text-[11px] font-t3-semibold text-foreground-muted">
+                        {group.title}
+                      </Text>
+                      {group.list.map((task) => {
+                        const busy = updatingTaskId === task.id;
+                        return (
+                          <View
+                            key={task.id}
+                            className="flex-row items-start gap-2.5 rounded-2xl p-3"
+                            style={{
+                              backgroundColor: isDark
+                                ? "rgba(255,255,255,0.05)"
+                                : "rgba(15,23,42,0.04)",
+                            }}
+                          >
+                            <View className="min-w-0 flex-1 gap-0.5">
+                              <Text className="text-sm font-t3-medium text-foreground">
+                                {task.title}
+                              </Text>
+                              {task.note ? (
+                                <Text className="text-xs text-foreground-muted">{task.note}</Text>
+                              ) : null}
+                            </View>
+                            {updateOpenTask ? (
+                              <View className="flex-row items-center gap-1">
+                                <Pressable
+                                  disabled={busy}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={gt`Mark done`}
+                                  onPress={() => handleUpdateTaskStatus(task.id, "done")}
+                                  className="rounded-full px-2.5 py-1 active:opacity-70"
+                                  style={{ backgroundColor: "rgba(16, 185, 129, 0.2)" }}
+                                >
+                                  <Text className="text-[11px] font-t3-semibold text-foreground">
+                                    {gt`Done`}
+                                  </Text>
+                                </Pressable>
+                                <Pressable
+                                  disabled={busy}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={gt`Snooze task`}
+                                  onPress={() => handleUpdateTaskStatus(task.id, "snoozed")}
+                                  className="rounded-full px-2.5 py-1 active:opacity-70"
+                                  style={{
+                                    backgroundColor: isDark
+                                      ? "rgba(255,255,255,0.08)"
+                                      : "rgba(15,23,42,0.08)",
+                                  }}
+                                >
+                                  <Text className="text-[11px] text-foreground-muted">
+                                    {gt`Later`}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))}
+              </View>
+            )}
           </ThreebotGlassCard>
         </>
       ) : tab === "memory" ? (
         <>
-          <SegmentedControl
-            options={[
-              { value: "bot" as const, label: gt`Bot MEMORY.md` },
-              { value: "shared" as const, label: gt`Shared memory` },
-            ]}
-            selected={memoryScope}
-            onSelect={(nextScope) => {
-              setMemoryScope(nextScope);
-              setNotice(null);
-              setError(null);
-              if (memoryFiles) {
-                setMemoryText(nextScope === "bot" ? memoryFiles.bot.text : memoryFiles.shared.text);
-              }
-            }}
-          />
+          <View className="gap-2">
+            <SegmentedControl
+              options={[
+                { value: "bot" as const, label: gt`Bot MEMORY.md` },
+                { value: "shared" as const, label: gt`Shared memory` },
+              ]}
+              selected={memoryScope}
+              onSelect={(nextScope) => {
+                setMemoryScope(nextScope);
+                setEditingCardId(null);
+                setNotice(null);
+                setError(null);
+                if (memoryFiles) {
+                  setMemoryText(
+                    nextScope === "bot" ? memoryFiles.bot.text : memoryFiles.shared.text,
+                  );
+                }
+              }}
+            />
+            <SegmentedControl
+              options={[
+                { value: "cards" as const, label: gt`Cards (${{ count: memoryCards.length }})` },
+                { value: "markdown" as const, label: gt`Markdown` },
+              ]}
+              selected={memoryViewMode}
+              onSelect={setMemoryViewMode}
+            />
+          </View>
           {memoryFiles === null && error === null ? (
             <View className="items-center py-10">
               <Text className="text-sm text-foreground-muted">{gt`Loading memory…`}</Text>
+            </View>
+          ) : memoryViewMode === "cards" ? (
+            <View className="gap-2.5">
+              <ThreebotGlassCard className="gap-2 p-3.5">
+                <View className="flex-row items-center gap-2">
+                  <TextInput
+                    value={newCardSection}
+                    onChangeText={setNewCardSection}
+                    placeholder={gt`Section`}
+                    placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+                    className="w-28 rounded-xl px-2.5 py-2 text-xs"
+                    style={inputStyle}
+                  />
+                  <TextInput
+                    value={newCardText}
+                    onChangeText={setNewCardText}
+                    onSubmitEditing={handleAddMemoryCard}
+                    placeholder={gt`Add a memory note…`}
+                    placeholderTextColor={isDark ? "rgba(255,255,255,0.38)" : "rgba(15,23,42,0.4)"}
+                    className="min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
+                    style={inputStyle}
+                  />
+                  <Button
+                    tone="secondary"
+                    size="compact"
+                    icon="plus"
+                    label={gt`Add`}
+                    disabled={!newCardText.trim()}
+                    onPress={handleAddMemoryCard}
+                  />
+                </View>
+              </ThreebotGlassCard>
+              {memoryCards.length === 0 ? (
+                <ThreebotGlassCard className="p-4">
+                  <Text className="text-xs text-foreground-muted">
+                    {gt`No structured memory cards yet. Add a note above or switch to Markdown.`}
+                  </Text>
+                </ThreebotGlassCard>
+              ) : (
+                memoryCards.map((card) => {
+                  const isEditing = editingCardId === card.id;
+                  return (
+                    <ThreebotGlassCard key={card.id} className="gap-2 p-3.5">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <View className="flex-row items-center gap-1.5">
+                          {card.pinned ? (
+                            <SymbolView name="pin" size={11} tintColorClassName="accent-primary" />
+                          ) : null}
+                          <Text className="text-[11px] font-t3-semibold uppercase tracking-wide text-foreground-muted">
+                            {card.section}
+                          </Text>
+                        </View>
+                        <View className="flex-row items-center gap-2">
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={card.pinned ? gt`Unpin card` : gt`Pin card`}
+                            onPress={() => {
+                              const nextDoc = updateMemoryCard(parsedMemoryDoc, card.id, {
+                                pinned: !card.pinned,
+                              });
+                              setMemoryText(serializeMemoryDocument(nextDoc));
+                            }}
+                          >
+                            <SymbolView
+                              name={card.pinned ? "pin.slash" : "pin"}
+                              size={13}
+                              tintColorClassName="accent-foreground-muted"
+                            />
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt`Edit card`}
+                            onPress={() => {
+                              setEditingCardId(card.id);
+                              setEditingCardText(card.text);
+                            }}
+                          >
+                            <SymbolView
+                              name="pencil"
+                              size={13}
+                              tintColorClassName="accent-foreground-muted"
+                            />
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt`Delete card`}
+                            onPress={() => {
+                              const nextDoc = deleteMemoryCard(parsedMemoryDoc, card.id);
+                              setMemoryText(serializeMemoryDocument(nextDoc));
+                            }}
+                          >
+                            <SymbolView name="trash" size={13} tintColorClassName="accent-danger" />
+                          </Pressable>
+                        </View>
+                      </View>
+                      {isEditing ? (
+                        <View className="flex-row items-center gap-2">
+                          <TextInput
+                            value={editingCardText}
+                            onChangeText={setEditingCardText}
+                            className="min-w-0 flex-1 rounded-xl px-2.5 py-1.5 text-xs"
+                            style={inputStyle}
+                          />
+                          <Button
+                            tone="primary"
+                            size="compact"
+                            label={gt`Done`}
+                            onPress={() => {
+                              const nextDoc = updateMemoryCard(parsedMemoryDoc, card.id, {
+                                text: editingCardText,
+                              });
+                              setMemoryText(serializeMemoryDocument(nextDoc));
+                              setEditingCardId(null);
+                            }}
+                          />
+                        </View>
+                      ) : (
+                        <Text className="text-sm leading-5 text-foreground">{card.text}</Text>
+                      )}
+                    </ThreebotGlassCard>
+                  );
+                })
+              )}
             </View>
           ) : (
             <TextInput

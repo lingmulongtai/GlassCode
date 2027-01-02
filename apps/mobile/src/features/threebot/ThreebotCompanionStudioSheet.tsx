@@ -6,9 +6,15 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
+import {
+  CAPTAIN_QUICK_REPLY_PRESETS,
+  DEFAULT_THREEBOT_QUIET_HOURS,
+  type ThreebotQuietHoursConfig,
+} from "./threebotCaptains";
 import {
   parseAppearanceFromPrompt,
   THREEBOT_EXPRESSION_PRESETS,
@@ -43,6 +49,11 @@ export function ThreebotCompanionStudioSheet(props: {
   readonly orbSize: number;
   readonly defaultOrbSize: number;
   readonly showOpenChat?: boolean;
+  readonly quietHours?: ThreebotQuietHoursConfig | null;
+  readonly escalationLadderEnabled?: boolean;
+  readonly onChangeQuietHours?: (next: ThreebotQuietHoursConfig) => void;
+  readonly onChangeEscalationLadder?: (enabled: boolean) => void;
+  readonly onQuickReply?: (prompt: string) => void;
   readonly onChangeAppearance: (next: ThreebotAppearanceSpec) => void;
   readonly onChangeSize: (nextSize: number | null) => void;
   readonly onClose: () => void;
@@ -57,6 +68,7 @@ export function ThreebotCompanionStudioSheet(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const [lookPrompt, setLookPrompt] = useState("");
+  const [lookPromptHint, setLookPromptHint] = useState<string | null>(null);
   const [previewReaction, setPreviewReaction] = useState<ThreebotTapReaction | null>(null);
   const lastReactionIdRef = useRef<string | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,10 +121,16 @@ export function ThreebotCompanionStudioSheet(props: {
 
   const handleApplyLookPrompt = () => {
     const parsed = parseAppearanceFromPrompt(lookPrompt, props.appearance);
-    if (!parsed) return;
+    if (!parsed) {
+      setLookPromptHint(
+        gt`Try keywords like: aurora, glass, plush, jelly, cat ears, sleepy, focused, excited`,
+      );
+      return;
+    }
     void Haptics.selectionAsync();
     props.onChangeAppearance(parsed);
     setLookPrompt("");
+    setLookPromptHint(null);
   };
 
   const earLabel = (id: ThreebotEarStyle) => {
@@ -322,7 +340,10 @@ export function ThreebotCompanionStudioSheet(props: {
             <View className="flex-row items-center gap-2 pt-0.5">
               <TextInput
                 value={lookPrompt}
-                onChangeText={setLookPrompt}
+                onChangeText={(next) => {
+                  setLookPrompt(next);
+                  if (lookPromptHint) setLookPromptHint(null);
+                }}
                 onSubmitEditing={handleApplyLookPrompt}
                 returnKeyType="done"
                 placeholder={gt`Try "sleepy cat ears" or "aurora"`}
@@ -345,7 +366,86 @@ export function ThreebotCompanionStudioSheet(props: {
                 onPress={handleApplyLookPrompt}
               />
             </View>
+            {lookPromptHint ? (
+              <Text className="text-[11px] leading-4 text-foreground-muted">{lookPromptHint}</Text>
+            ) : null}
           </ThreebotGlassCard>
+
+          {props.onQuickReply ? (
+            <ThreebotGlassCard className="gap-2.5 p-4">
+              <Text className="text-xs font-t3-medium text-foreground-muted">
+                {gt`Quick replies`}
+              </Text>
+              <View className="flex-row flex-wrap gap-2">
+                {CAPTAIN_QUICK_REPLY_PRESETS.map((preset) => (
+                  <Pressable
+                    key={preset.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onQuickReply?.(preset.prompt);
+                      props.onClose();
+                    }}
+                    className="rounded-full px-3 py-1.5 active:opacity-80"
+                    style={{
+                      backgroundColor: isDark
+                        ? "rgba(110, 155, 255, 0.16)"
+                        : "rgba(47, 107, 255, 0.10)",
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: isDark
+                        ? "rgba(148, 184, 255, 0.32)"
+                        : "rgba(47, 107, 255, 0.24)",
+                    }}
+                  >
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {m(preset.label)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </ThreebotGlassCard>
+          ) : null}
+
+          {props.onChangeQuietHours || props.onChangeEscalationLadder ? (
+            <ThreebotGlassCard className="gap-3 p-4">
+              <Text className="text-xs font-t3-medium text-foreground-muted">
+                {gt`Captains mode`}
+              </Text>
+              {props.onChangeQuietHours ? (
+                <View className="flex-row items-center justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-sm text-foreground">{gt`Quiet hours (23:00–07:00)`}</Text>
+                    <Text className="text-[11px] text-foreground-muted">
+                      {gt`Doze companion & mute routine pings overnight`}
+                    </Text>
+                  </View>
+                  <ThemedSwitch
+                    value={props.quietHours?.enabled ?? false}
+                    onValueChange={(enabled) =>
+                      props.onChangeQuietHours?.({
+                        ...(props.quietHours ?? DEFAULT_THREEBOT_QUIET_HOURS),
+                        enabled,
+                      })
+                    }
+                  />
+                </View>
+              ) : null}
+              {props.onChangeEscalationLadder ? (
+                <View className="flex-row items-center justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-sm text-foreground">{gt`Silent escalation ladder`}</Text>
+                    <Text className="text-[11px] text-foreground-muted">
+                      {gt`Escalate gradually from badge to nudge before interrupting`}
+                    </Text>
+                  </View>
+                  <ThemedSwitch
+                    value={props.escalationLadderEnabled !== false}
+                    onValueChange={(enabled) => props.onChangeEscalationLadder?.(enabled)}
+                  />
+                </View>
+              ) : null}
+            </ThreebotGlassCard>
+          ) : null}
 
           {/* Size stepper */}
           <ThreebotGlassCard className="flex-row items-center justify-between gap-3 px-4 py-3">

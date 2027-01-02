@@ -54,6 +54,8 @@ export interface TamaPrPayload {
 export interface TamaStatePayload {
   readonly ok: boolean;
   readonly activity: TamaPetMood;
+  readonly wave?: "idle" | "dozing" | "waving" | "working" | "alert";
+  readonly aura?: number;
   readonly threads: ReadonlyArray<TamaThreadPayload>;
   readonly target: string;
   readonly tname?: string;
@@ -431,6 +433,8 @@ export function buildTamaStatePayload(params: {
   readonly voiceModelDisplayName?: string;
   readonly modelOptions?: ReadonlyArray<TamaModelOptionPayload>;
   readonly hiddenThreadIds?: ReadonlySet<string>;
+  readonly wave?: "idle" | "dozing" | "waving" | "working" | "alert";
+  readonly aura?: number;
   readonly nowMs?: number;
 }): {
   readonly payload: TamaStatePayload;
@@ -458,6 +462,8 @@ export function buildTamaStatePayload(params: {
     payload: {
       ok: params.ok,
       activity,
+      ...(params.wave ? { wave: params.wave } : {}),
+      ...(typeof params.aura === "number" ? { aura: Math.round(params.aura * 100) / 100 } : {}),
       threads,
       target: params.targetThreadId || "bot",
       ...(tname ? { tname } : {}),

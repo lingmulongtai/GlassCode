@@ -26,6 +26,7 @@ import { ThreebotCompanionStudioSheet } from "./ThreebotCompanionStudioSheet";
 import { ThreebotCreateBotSheet, ThreebotGatewayConnectSheet } from "./ThreebotGatewaySheet";
 import { ThreebotGlassCard, ThreebotGlassSheet } from "./ThreebotGlassSheet";
 import { DEFAULT_THREEBOT_APPEARANCE, type ThreebotAppearanceSpec } from "./threebotAppearance";
+import { computeCaptainAuraIntensity, resolveCaptainWaveState } from "./threebotCaptains";
 import {
   clampThreebotCompanionSize,
   selectPrimaryThreebotCompanion,
@@ -812,6 +813,15 @@ export function HomeThreebotDock(props: {
                   bot={primaryCompanion.bot}
                   appearance={appearance}
                   activity={primaryCompanion.activity}
+                  waveState={resolveCaptainWaveState({
+                    activity: primaryCompanion.activity,
+                    activeThreadCount: gateway.activeWorkingCount,
+                    quietHoursActive: gateway.quietHoursActive,
+                  })}
+                  auraIntensity={computeCaptainAuraIntensity(
+                    gateway.activeWorkingCount,
+                    primaryCompanion.activity,
+                  )}
                   expressionOverride={activeReaction?.expression}
                   gazeOffset={pullGaze}
                   size={orbSize}
@@ -875,6 +885,8 @@ export function HomeThreebotDock(props: {
         gatewayEnvironmentId={gateway.resolvedGatewayEnvironmentId}
         gatewayLabel={gateway.config?.label ?? null}
         onCreate={gateway.createBot}
+        fetchAdoptableProjects={gateway.fetchAdoptableProjects}
+        onAdoptProject={gateway.adoptProjectAsBot}
       />
 
       {gateway.config ? (
@@ -889,12 +901,20 @@ export function HomeThreebotDock(props: {
             appearance={appearance}
             orbSize={orbSize}
             defaultOrbSize={defaultOrbSize}
+            quietHours={gateway.config.quietHours}
+            escalationLadderEnabled={gateway.config.escalationLadderEnabled}
+            onChangeQuietHours={(next) => {
+              void gateway.updateLocalOptions({ quietHours: next });
+            }}
+            onChangeEscalationLadder={(enabled) => {
+              void gateway.updateLocalOptions({ escalationLadderEnabled: enabled });
+            }}
             onChangeAppearance={applyAppearance}
             onChangeSize={applyOrbSize}
             onClose={() => setCompanionSheetOpen(false)}
             onOpenChat={handleBotPress}
             onSelectPrimary={(slug) => {
-              void gateway.updateLocalOptions({ primaryBotSlug: slug });
+              void gateway.setMainBot(slug);
             }}
             onInspectBot={(item) => setManagedBot(item)}
             onCreateBot={() => setCreateBotOpen(true)}
@@ -913,9 +933,13 @@ export function HomeThreebotDock(props: {
                 : undefined
             }
             onUpdateBot={gateway.updateBot}
+            onSetMainBot={gateway.setMainBot}
             onDeleteBot={gateway.deleteBot}
+            fetchOpenTasks={gateway.fetchBotOpenTasks}
+            updateOpenTask={gateway.updateBotOpenTask}
             fetchMemory={gateway.fetchBotMemory}
             saveMemory={gateway.saveBotMemory}
+            tidyMemory={gateway.tidyBotMemory}
             fetchInstructions={gateway.fetchBotInstructions}
             saveInstructions={gateway.saveBotInstructions}
           />

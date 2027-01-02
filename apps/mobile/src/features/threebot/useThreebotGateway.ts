@@ -12,6 +12,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { sanitizeThreebotAppearance, type ThreebotAppearanceSpec } from "./threebotAppearance";
 import {
+  isInQuietHours,
+  sanitizeThreebotQuietHours,
+  type ThreebotQuietHoursConfig,
+} from "./threebotCaptains";
+import {
   createThreebotClient,
   isThreebotApiError,
   normalizeThreebotGatewayUrl,
@@ -39,6 +44,7 @@ import {
 } from "./threebotStore";
 import type {
   ThreebotAccessState,
+  ThreebotAdoptableProject,
   ThreebotAutoRefreshSeconds,
   ThreebotBot,
   ThreebotBotPatch,
@@ -53,6 +59,8 @@ import type {
   ThreebotMachineInfo,
   ThreebotMemoryFiles,
   ThreebotMemoryScope,
+  ThreebotMemoryTidyResult,
+  ThreebotOpenTask,
   ThreebotPendingDraft,
   ThreebotProbeResult,
   ThreebotReviewedAction,
@@ -223,6 +231,10 @@ function buildStoredGatewayPatch(next: ThreebotGatewayConfig) {
         }
       : {}),
     ...(next.companionAppearance ? { companionAppearance: next.companionAppearance } : {}),
+    ...(next.quietHours ? { quietHours: next.quietHours } : {}),
+    ...(next.escalationLadderEnabled !== undefined
+      ? { escalationLadderEnabled: next.escalationLadderEnabled }
+      : {}),
     ...(next.cachedBots && next.cachedBots.length > 0
       ? { cachedBots: serializeCachedThreebotBots(next.cachedBots) }
       : {}),
@@ -261,6 +273,8 @@ export function useThreebotGateway(
       companionSize: raw.companionSize ?? null,
       companionDock: raw.companionDock ?? null,
       companionAppearance: sanitizeThreebotAppearance(raw.companionAppearance) ?? null,
+      quietHours: sanitizeThreebotQuietHours(raw.quietHours) ?? null,
+      escalationLadderEnabled: raw.escalationLadderEnabled ?? true,
       cachedBots: hydrateCachedThreebotBots(raw.cachedBots),
     };
   }, [preferencesResult]);
@@ -512,6 +526,8 @@ export function useThreebotGateway(
         companionSize: savedConfig?.companionSize ?? null,
         companionDock: savedConfig?.companionDock ?? null,
         companionAppearance: savedConfig?.companionAppearance ?? null,
+        quietHours: savedConfig?.quietHours ?? null,
+        escalationLadderEnabled: savedConfig?.escalationLadderEnabled ?? true,
         cachedBots: savedConfig?.cachedBots ?? [],
       };
       await persistConfig(nextConfig);
@@ -532,6 +548,8 @@ export function useThreebotGateway(
       readonly companionSize?: number | null;
       readonly companionDock?: ThreebotCompanionDockAnchor | null;
       readonly companionAppearance?: ThreebotAppearanceSpec | null;
+      readonly quietHours?: ThreebotQuietHoursConfig | null;
+      readonly escalationLadderEnabled?: boolean;
     }) => {
       if (!savedConfig) return;
       await persistConfig({
@@ -719,6 +737,106 @@ export function useThreebotGateway(
     [savedConfig],
   );
 
+  const fetchBotOpenTasks = useCallback(
+    async (slug: string): Promise<readonly ThreebotOpenTask[]> => {
+      if (!savedConfig?.baseUrl) {
+        throw new ThreebotApiError({ message: "Connect a Threebot gateway first", status: 400 });
+      }
+      const client = createThreebotClient({
+        baseUrl: savedConfig.baseUrl,
+        cookieHeader: getThreebotStoreState().cookieHeader,
+      });
+      return client.fetchBotOpenTasks(slug);
+    },
+    [savedConfig],
+  );
+
+  const updateBotOpenTask = useCallback(
+    async (
+      slug: string,
+      taskId: string,
+      patch: {
+        readonly status?: "open" | "done" | "snoozed";
+        readonly owner?: "user" | "bot" | "other";
+        readonly note?: string | null;
+      },
+    ): Promise<ThreebotOpenTask> => {
+      if (!savedConfig?.baseUrl) {
+        throw new ThreebotApiError({ message: "Connect a Threebot gateway first", status: 400 });
+      }
+      const client = createThreebotClient({
+        baseUrl: savedConfig.baseUrl,
+        cookieHeader: getThreebotStoreState().cookieHeader,
+      });
+      return client.updateBotOpenTask(slug, taskId, patch);
+    },
+    [savedConfig],
+  );
+
+  const setMainBot = useCallback(
+    async (slug: string) => {
+      if (!savedConfig?.baseUrl) {
+        throw new ThreebotApiError({ message: "Connect a Threebot gateway first", status: 400 });
+      }
+      const client = createThreebotClient({
+        baseUrl: savedConfig.baseUrl,
+        cookieHeader: getThreebotStoreState().cookieHeader,
+      });
+      await client.setMainBot(slug).catch(() => undefined);
+      await persistConfig({ ...savedConfig, primaryBotSlug: slug });
+      await refresh({ force: true });
+    },
+    [persistConfig, refresh, savedConfig],
+  );
+
+  const tidyBotMemory = useCallback(
+    async (input: {
+      readonly slug: string;
+      readonly scope?: ThreebotMemoryScope;
+    }): Promise<ThreebotMemoryTidyResult> => {
+      if (!savedConfig?.baseUrl) {
+        throw new ThreebotApiError({ message: "Connect a Threebot gateway first", status: 400 });
+      }
+      const client = createThreebotClient({
+        baseUrl: savedConfig.baseUrl,
+        cookieHeader: getThreebotStoreState().cookieHeader,
+      });
+      return client.tidyBotMemory(input);
+    },
+    [savedConfig],
+  );
+
+  const fetchAdoptableProjects = useCallback(async (): Promise<
+    readonly ThreebotAdoptableProject[]
+  > => {
+    if (!savedConfig?.baseUrl) return [];
+    const client = createThreebotClient({
+      baseUrl: savedConfig.baseUrl,
+      cookieHeader: getThreebotStoreState().cookieHeader,
+    });
+    return client.fetchAdoptableProjects().catch(() => []);
+  }, [savedConfig]);
+
+  const adoptProjectAsBot = useCallback(
+    async (input: {
+      readonly projectId: string;
+      readonly name?: string;
+      readonly environmentId?: string | null;
+    }) => {
+      if (!savedConfig?.baseUrl) {
+        throw new ThreebotApiError({ message: "Connect a Threebot gateway first", status: 400 });
+      }
+      const client = createThreebotClient({
+        baseUrl: savedConfig.baseUrl,
+        cookieHeader: getThreebotStoreState().cookieHeader,
+      });
+      const created = await client.adoptProjectAsBot(input);
+      await refresh({ force: true });
+      return created;
+    },
+    [refresh, savedConfig],
+  );
+
   const probedSuggestions: readonly ProbedGatewaySuggestion[] = useMemo(() => {
     const items = suggestions.map((item) => ({
       ...item,
@@ -838,6 +956,12 @@ export function useThreebotGateway(
         ? "connected"
         : "connecting";
 
+  const quietHoursActive = isInQuietHours(savedConfig?.quietHours);
+  const activeWorkingCount = useMemo(
+    () => enrichedBots.filter((item) => item.activity === "working").length,
+    [enrichedBots],
+  );
+
   return {
     config: savedConfig,
     cookieHeader: store.cookieHeader,
@@ -851,6 +975,8 @@ export function useThreebotGateway(
     isScanning: store.isScanning,
     errorMessage: store.errorMessage,
     lastSyncedAt: store.lastSyncedAt,
+    quietHoursActive,
+    activeWorkingCount,
     suggestions,
     probedSuggestions,
     resolvedGatewayEnvironmentId,
@@ -873,6 +999,12 @@ export function useThreebotGateway(
     saveBotMemory,
     fetchBotInstructions,
     saveBotInstructions,
+    fetchBotOpenTasks,
+    updateBotOpenTask,
+    setMainBot,
+    tidyBotMemory,
+    fetchAdoptableProjects,
+    adoptProjectAsBot,
     toggleRoutineEnabled,
     runRoutineNow,
   };

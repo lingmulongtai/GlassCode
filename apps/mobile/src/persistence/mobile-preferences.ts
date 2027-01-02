@@ -98,6 +98,10 @@ import {
   sanitizeThreebotAppearance,
   type ThreebotAppearanceSpec,
 } from "../features/threebot/threebotAppearance";
+import {
+  sanitizeThreebotQuietHours,
+  type ThreebotQuietHoursConfig,
+} from "../features/threebot/threebotCaptains";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import {
   isMobilePromptSuggestionLanguage,
@@ -278,6 +282,8 @@ export interface StoredThreebotGateway {
   readonly companionSize?: number;
   readonly companionDock?: StoredThreebotCompanionDock;
   readonly companionAppearance?: ThreebotAppearanceSpec;
+  readonly quietHours?: ThreebotQuietHoursConfig;
+  readonly escalationLadderEnabled?: boolean;
   readonly cachedBots?: ReadonlyArray<StoredThreebotCachedBot>;
 }
 export type TailscalePromptMode = "prompt" | "auto" | "off";
@@ -1247,6 +1253,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
           }
         : undefined;
     const companionAppearance = sanitizeThreebotAppearance(rawGateway.companionAppearance);
+    const quietHours = sanitizeThreebotQuietHours(rawGateway.quietHours);
+    const escalationLadderEnabled =
+      typeof rawGateway.escalationLadderEnabled === "boolean"
+        ? rawGateway.escalationLadderEnabled
+        : undefined;
     const cachedBots = Array.isArray(rawGateway.cachedBots)
       ? rawGateway.cachedBots
           .filter(
@@ -1309,6 +1320,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ...(companionSize !== undefined ? { companionSize } : {}),
       ...(companionDock !== undefined ? { companionDock } : {}),
       ...(companionAppearance !== undefined ? { companionAppearance } : {}),
+      ...(quietHours !== undefined ? { quietHours } : {}),
+      ...(escalationLadderEnabled !== undefined ? { escalationLadderEnabled } : {}),
       ...(cachedBots && cachedBots.length > 0 ? { cachedBots } : {}),
     };
   }

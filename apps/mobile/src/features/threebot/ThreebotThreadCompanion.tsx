@@ -19,6 +19,7 @@ import { TamaBotOrb } from "./TamaBotOrb";
 import { ThreebotBotDetailSheet } from "./ThreebotBotDetailSheet";
 import { ThreebotCompanionStudioSheet } from "./ThreebotCompanionStudioSheet";
 import { DEFAULT_THREEBOT_APPEARANCE, type ThreebotAppearanceSpec } from "./threebotAppearance";
+import { computeCaptainAuraIntensity, resolveCaptainWaveState } from "./threebotCaptains";
 import {
   clampThreebotCompanionSize,
   matchThreebotCompanionForThread,
@@ -129,6 +130,7 @@ export function ThreebotThreadCompanionOverlay(props: {
   readonly activeThreadBusy: boolean;
   readonly gateway: ReturnType<typeof useThreebotGateway>;
   readonly companion: EnrichedThreebotBot;
+  readonly onQuickReply?: (prompt: string) => void;
 }) {
   const gt = useGT();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -169,6 +171,15 @@ export function ThreebotThreadCompanionOverlay(props: {
     DEFAULT_THREEBOT_APPEARANCE;
   const botName = companion.bot.name || companion.bot.slug || gt`Bot`;
   const effectiveActivity = props.activeThreadBusy ? "working" : companion.activity;
+  const captainWaveState = resolveCaptainWaveState({
+    activity: effectiveActivity,
+    activeThreadCount: gateway.activeWorkingCount + (props.activeThreadBusy ? 1 : 0),
+    quietHoursActive: gateway.quietHoursActive,
+  });
+  const captainAuraIntensity = computeCaptainAuraIntensity(
+    gateway.activeWorkingCount + (props.activeThreadBusy ? 1 : 0),
+    effectiveActivity,
+  );
 
   const pipBounds = computeHomePipBounds({
     windowWidth: boundsWidth,
@@ -464,6 +475,8 @@ export function ThreebotThreadCompanionOverlay(props: {
               bot={companion.bot}
               appearance={appearance}
               activity={effectiveActivity}
+              waveState={captainWaveState}
+              auraIntensity={captainAuraIntensity}
               expressionOverride={activeReaction?.expression}
               gazeOffset={pullGaze}
               size={orbSize}
@@ -522,6 +535,15 @@ export function ThreebotThreadCompanionOverlay(props: {
             orbSize={orbSize}
             defaultOrbSize={defaultOrbSize}
             showOpenChat={false}
+            quietHours={gateway.config.quietHours}
+            escalationLadderEnabled={gateway.config.escalationLadderEnabled}
+            onChangeQuietHours={(next) => {
+              void gateway.updateLocalOptions({ quietHours: next });
+            }}
+            onChangeEscalationLadder={(enabled) => {
+              void gateway.updateLocalOptions({ escalationLadderEnabled: enabled });
+            }}
+            onQuickReply={props.onQuickReply}
             onChangeAppearance={applyAppearance}
             onChangeSize={applyOrbSize}
             onClose={() => setStudioOpen(false)}
@@ -533,9 +555,13 @@ export function ThreebotThreadCompanionOverlay(props: {
             cookieHeader={gateway.cookieHeader}
             onClose={() => setDetailBot(null)}
             onUpdateBot={gateway.updateBot}
+            onSetMainBot={gateway.setMainBot}
             onDeleteBot={gateway.deleteBot}
+            fetchOpenTasks={gateway.fetchBotOpenTasks}
+            updateOpenTask={gateway.updateBotOpenTask}
             fetchMemory={gateway.fetchBotMemory}
             saveMemory={gateway.saveBotMemory}
+            tidyMemory={gateway.tidyBotMemory}
             fetchInstructions={gateway.fetchBotInstructions}
             saveInstructions={gateway.saveBotInstructions}
           />

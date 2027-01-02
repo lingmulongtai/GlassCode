@@ -169,6 +169,16 @@ export function enrichThreebotBots(input: {
               ? "idle"
               : "unlinked";
 
+      const matchedGoal = matchedShell?.goal
+        ? {
+            title: matchedShell.goal.objective.trim(),
+            status: matchedShell.goal.status,
+            ...((matchedShell.goal.lastCheck ?? matchedShell.goal.startedAt)
+              ? { updatedAt: matchedShell.goal.lastCheck ?? matchedShell.goal.startedAt }
+              : {}),
+          }
+        : null;
+
       return {
         bot,
         resolvedEnvironmentId: effectiveEnvId,
@@ -179,6 +189,7 @@ export function enrichThreebotBots(input: {
         pendingApprovalCount,
         latestActivityAt: matchedShell?.updatedAt ?? bot.updatedAt ?? bot.createdAt ?? null,
         lastTitle: matchedShell?.title ?? null,
+        goal: matchedGoal && matchedGoal.title.trim().length > 0 ? matchedGoal : null,
         canOpenChat: Boolean(effectiveEnvId && resolvedThreadId),
       };
     });

@@ -4776,6 +4776,9 @@ function ThreadDetailBody(
           activeThreadBusy={props.activeThreadBusy}
           gateway={threebotCompanion.gateway}
           companion={threebotCompanion.matchedBot}
+          onQuickReply={(prompt) => {
+            appendComposerDraftText(selectedThreadKey, prompt);
+          }}
         />
       ) : null}
 

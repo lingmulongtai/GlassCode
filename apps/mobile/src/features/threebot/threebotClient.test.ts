@@ -45,6 +45,13 @@ describe("buildBotAvatarUrl", () => {
     ).toBe("https://oap16.tail.ts.net/api/bots/ship/avatar/deadbeef.webp");
     expect(
       buildBotAvatarUrl("https://oap16.tail.ts.net/", {
+        slug: "ship",
+        avatarImage: null,
+        avatarHash: "abcdef123456",
+      }),
+    ).toBe("https://oap16.tail.ts.net/api/bots/ship/avatar/abcdef123456.webp");
+    expect(
+      buildBotAvatarUrl("https://oap16.tail.ts.net/", {
         slug: "my bot",
         avatarImage: null,
       }),
@@ -225,5 +232,79 @@ describe("createThreebotClient", () => {
     const localBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body ?? "{}"));
     expect(localBody.name).toBe("Local");
     expect(localBody.environmentId).toBeUndefined();
+  });
+
+  it("supports Threebot v0.1.72 open-tasks, main-bot, memory tidy, and project adoption endpoints", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tasks: [{ id: "t1", title: "Review release notes", owner: "user", status: "open" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "t1",
+            title: "Review release notes",
+            owner: "user",
+            status: "done",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, slug: "ship" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, text: "## Notes\n- Tidied\n", revision: "rev2" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            projects: [{ id: "proj1", title: "trine", cwd: "/repo/trine", alreadyAdopted: false }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ slug: "trine", name: "trine" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    const client = createThreebotClient({
+      baseUrl: "https://oap16.tail4204cd.ts.net:8444",
+      fetchImpl: fetchMock,
+    });
+
+    const tasks = await client.fetchBotOpenTasks("ship");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.owner).toBe("user");
+
+    const updated = await client.updateBotOpenTask("ship", "t1", { status: "done" });
+    expect(updated.status).toBe("done");
+
+    const main = await client.setMainBot("ship");
+    expect(main).toEqual({ ok: true, mainBotSlug: "ship" });
+
+    const tidy = await client.tidyBotMemory({ slug: "ship", scope: "bot" });
+    expect(tidy.revision).toBe("rev2");
+
+    const projects = await client.fetchAdoptableProjects();
+    expect(projects[0]?.id).toBe("proj1");
+
+    const adopted = await client.adoptProjectAsBot({ projectId: "proj1", name: "trine" });
+    expect(adopted.slug).toBe("trine");
   });
 });

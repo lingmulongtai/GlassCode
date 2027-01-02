@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import type {
   ThreebotAccessState,
+  ThreebotAdoptableProject,
   ThreebotBot,
   ThreebotBotPatch,
   ThreebotConversationRef,
@@ -12,6 +13,8 @@ import type {
   ThreebotMemoryFiles,
   ThreebotMemorySaveResult,
   ThreebotMemoryScope,
+  ThreebotMemoryTidyResult,
+  ThreebotOpenTask,
   ThreebotPendingDraft,
   ThreebotProbeResult,
   ThreebotReviewedAction,
@@ -105,11 +108,15 @@ export function extractSessionCookieHeader(headers: Headers): string | null {
 
 export function buildBotAvatarUrl(
   baseUrl: string,
-  bot: Pick<ThreebotBot, "slug" | "avatarImage">,
+  bot: Pick<ThreebotBot, "slug" | "avatarImage" | "avatarHash">,
 ): string {
   const normalized = normalizeThreebotGatewayUrl(baseUrl) ?? baseUrl.replace(/\/+$/, "");
-  if (bot.avatarImage && bot.avatarImage.startsWith("/")) {
-    return `${normalized}${bot.avatarImage}`;
+  if (bot.avatarImage) {
+    if (/^https?:\/\//i.test(bot.avatarImage)) return bot.avatarImage;
+    if (bot.avatarImage.startsWith("/")) return `${normalized}${bot.avatarImage}`;
+  }
+  if (bot.avatarHash && /^[a-f0-9]{8,64}$/i.test(bot.avatarHash.trim())) {
+    return `${normalized}/api/bots/${encodeURIComponent(bot.slug)}/avatar/${encodeURIComponent(bot.avatarHash.trim())}.webp`;
   }
   return `${normalized}/api/bots/${encodeURIComponent(bot.slug)}/avatar.png`;
 }
@@ -419,6 +426,144 @@ export function createThreebotClient(options: ThreebotClientOptions) {
         allowConflict: true,
       });
       return data as ThreebotMemorySaveResult;
+    },
+
+    async fetchBotOpenTasks(slug: string): Promise<readonly ThreebotOpenTask[]> {
+      const { data } = await requestRaw(`/api/bots/${encodeURIComponent(slug)}/open-tasks`);
+      const record = (data ?? {}) as { readonly tasks?: unknown; readonly items?: unknown };
+      const rawList = Array.isArray(record.tasks)
+        ? record.tasks
+        : Array.isArray(record.items)
+          ? record.items
+          : Array.isArray(data)
+            ? data
+            : [];
+      return rawList
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).id === "string" &&
+            typeof (entry as Record<string, unknown>).title === "string",
+        )
+        .map((entry): ThreebotOpenTask => ({
+          id: entry.id as string,
+          title: (entry.title as string).trim(),
+          owner:
+            entry.owner === "user" || entry.owner === "bot" || entry.owner === "other"
+              ? entry.owner
+              : entry.who === "user"
+                ? "user"
+                : "bot",
+          status:
+            entry.status === "done" || entry.status === "snoozed" || entry.status === "open"
+              ? entry.status
+              : "open",
+          ...(typeof entry.note === "string" ? { note: entry.note } : {}),
+          ...(typeof entry.dueAt === "string" ? { dueAt: entry.dueAt } : {}),
+          ...(typeof entry.updatedAt === "string" ? { updatedAt: entry.updatedAt } : {}),
+        }));
+    },
+
+    async updateBotOpenTask(
+      slug: string,
+      taskId: string,
+      patch: {
+        readonly status?: "open" | "done" | "snoozed";
+        readonly owner?: "user" | "bot" | "other";
+        readonly note?: string | null;
+      },
+    ): Promise<ThreebotOpenTask> {
+      const { data } = await requestRaw(
+        `/api/bots/${encodeURIComponent(slug)}/open-tasks/${encodeURIComponent(taskId)}`,
+        {
+          method: "PATCH",
+          body: patch,
+        },
+      );
+      return data as ThreebotOpenTask;
+    },
+
+    async setMainBot(
+      slug: string,
+    ): Promise<{ readonly ok: boolean; readonly mainBotSlug: string }> {
+      const { data } = await requestRaw("/api/main-bot", {
+        method: "PUT",
+        body: { slug },
+      });
+      const record = (data ?? {}) as Record<string, unknown>;
+      return {
+        ok: record.ok !== false,
+        mainBotSlug: typeof record.slug === "string" ? record.slug : slug,
+      };
+    },
+
+    async tidyBotMemory(input: {
+      readonly slug: string;
+      readonly scope?: ThreebotMemoryScope;
+    }): Promise<ThreebotMemoryTidyResult> {
+      const { data } = await requestRaw("/api/memory/tidy", {
+        method: "POST",
+        body: input,
+      });
+      const record = (data ?? {}) as Record<string, unknown>;
+      return {
+        ok: record.ok !== false,
+        ...(typeof record.text === "string" ? { text: record.text } : {}),
+        ...(typeof record.revision === "string" ? { revision: record.revision } : {}),
+        ...(typeof record.summary === "string" ? { summary: record.summary } : {}),
+      };
+    },
+
+    async fetchAdoptableProjects(): Promise<readonly ThreebotAdoptableProject[]> {
+      const { data } = await requestRaw("/api/bots/adoptable-projects");
+      const record = (data ?? {}) as { readonly projects?: unknown };
+      const rawList = Array.isArray(record.projects)
+        ? record.projects
+        : Array.isArray(data)
+          ? data
+          : [];
+      return rawList
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).id === "string",
+        )
+        .map((entry): ThreebotAdoptableProject => ({
+          id: entry.id as string,
+          title:
+            typeof entry.title === "string" && entry.title.trim()
+              ? entry.title.trim()
+              : typeof entry.name === "string" && entry.name.trim()
+                ? entry.name.trim()
+                : (entry.id as string),
+          cwd: typeof entry.cwd === "string" ? entry.cwd : "",
+          ...(typeof entry.environmentId === "string"
+            ? { environmentId: entry.environmentId }
+            : {}),
+          ...(typeof entry.alreadyAdopted === "boolean"
+            ? { alreadyAdopted: entry.alreadyAdopted }
+            : {}),
+        }));
+    },
+
+    async adoptProjectAsBot(input: {
+      readonly projectId: string;
+      readonly name?: string;
+      readonly environmentId?: string | null;
+    }): Promise<ThreebotBot> {
+      const { data } = await requestRaw("/api/bots/adopt", {
+        method: "POST",
+        body: {
+          projectId: input.projectId,
+          ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+          ...(input.environmentId && input.environmentId !== "local"
+            ? { environmentId: input.environmentId }
+            : {}),
+        },
+      });
+      return data as ThreebotBot;
     },
   };
 }

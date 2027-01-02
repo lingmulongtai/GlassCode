@@ -17,6 +17,12 @@ import { environmentShell } from "../../state/shell";
 import { showLatestThreadRows } from "../../state/threads";
 import { subscribeThreebotStore } from "../threebot/threebotStore";
 import {
+  computeCaptainAuraIntensity,
+  isInQuietHours,
+  resolveCaptainWaveState,
+} from "../threebot/threebotCaptains";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import {
   INITIAL_TAMA_BLE_STATUS,
   connectTamaBle,
   disconnectTamaBle,
@@ -296,6 +302,16 @@ function buildCurrentStatePayload() {
   );
 
   const { hiddenThreadIds } = getTamaThreebotVoiceInfo();
+  const prefsRes = appAtomRegistry.get(mobilePreferencesAtom);
+  const quietHoursConfig = AsyncResult.isSuccess(prefsRes)
+    ? prefsRes.value.threebotGateway?.quietHours
+    : null;
+  const activeWorkingThreads = effectiveThreads.filter(
+    (entry) =>
+      entry.thread.status === "running" ||
+      entry.thread.status === "starting" ||
+      entry.thread.status === "preparing",
+  ).length;
   const previewBuilt = buildTamaStatePayload({
     ok: hasConnectedEnv || accounts.length > 0 || effectiveThreads.length > 0,
     accounts,
@@ -308,12 +324,28 @@ function buildCurrentStatePayload() {
     hiddenThreadIds,
     nowMs: Date.now(),
   });
+  const captainActivity =
+    previewBuilt.payload.activity === "waiting"
+      ? ("needs_you" as const)
+      : previewBuilt.payload.activity === "running"
+        ? ("working" as const)
+        : ("idle" as const);
+  const wave = resolveCaptainWaveState({
+    activity: captainActivity,
+    activeThreadCount: activeWorkingThreads,
+    quietHoursActive: isInQuietHours(quietHoursConfig),
+    recentlyCompleted: previewBuilt.payload.activity === "done",
+  });
+  const aura =
+    Math.round(computeCaptainAuraIntensity(activeWorkingThreads, captainActivity) * 100) / 100;
   const targetDisplayName = resolveTamaTargetDisplayName(
     snapshot.config.targetThreadId,
     previewBuilt.payload.threads,
   );
   const payload = {
     ...previewBuilt.payload,
+    wave,
+    aura,
     ...(targetDisplayName ? { tname: targetDisplayName } : {}),
   };
   threadEnvironmentMap = previewBuilt.threadEnvironmentMap;

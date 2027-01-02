@@ -25,6 +25,7 @@ import {
   type ThreebotSkinId,
 } from "./threebotAppearance";
 import { buildBotAvatarUrl } from "./threebotClient";
+import type { CaptainWaveState } from "./threebotCaptains";
 import type { ThreebotBot, ThreebotBotActivityState } from "./threebotTypes";
 
 export type TamaOrbExpression = ThreebotExpressionId | "normal" | "waiting";
@@ -577,10 +578,13 @@ export function TamaBotOrb(props: {
   readonly cookieHeader?: string | null;
   readonly bot?: Pick<
     ThreebotBot,
-    "slug" | "avatarImage" | "color" | "shape" | "appearance"
+    "slug" | "avatarImage" | "avatarHash" | "color" | "shape" | "appearance"
   > | null;
   readonly appearance?: ThreebotAppearanceSpec | null;
   readonly activity?: ThreebotBotActivityState;
+  readonly waveState?: CaptainWaveState;
+  /** Aura glow intensity in [0.15, 1.0] scaling with live active thread count. */
+  readonly auraIntensity?: number;
   readonly expressionOverride?: TamaOrbExpression;
   readonly winking?: boolean;
   readonly gazeOffset?: { readonly x: number; readonly y: number } | null;
@@ -590,7 +594,9 @@ export function TamaBotOrb(props: {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [imageFailed, setImageFailed] = useState(false);
 
-  const hasCustomImage = Boolean(props.baseUrl && props.bot?.avatarImage && !imageFailed);
+  const hasCustomImage = Boolean(
+    props.baseUrl && (props.bot?.avatarImage || props.bot?.avatarHash) && !imageFailed,
+  );
   const avatarUri =
     hasCustomImage && props.baseUrl && props.bot
       ? buildBotAvatarUrl(props.baseUrl, props.bot)
@@ -600,15 +606,32 @@ export function TamaBotOrb(props: {
     props.appearance ?? props.bot?.appearance ?? DEFAULT_THREEBOT_APPEARANCE;
   const skinId = effectiveAppearance.skin;
   const skin = getThreebotSkinPreset(skinId);
+  const waveExpression: TamaOrbExpression | undefined =
+    props.expressionOverride ??
+    (props.waveState === "dozing" ? "sleepy" : props.waveState === "waving" ? "happy" : undefined);
   const expressionId = resolveExpression({
     activity: props.activity,
     winking: props.winking === true,
     defaultExpression: effectiveAppearance.defaultExpression,
-    override: props.expressionOverride,
+    override: waveExpression,
   });
   const expressionPreset = getThreebotExpressionPreset(expressionId);
   const effectiveEars = resolveEffectiveEars(effectiveAppearance.ears, expressionId, skinId);
   const warmRim = expressionPreset.warmRim === true || props.activity === "needs_you";
+  const auraOpacity = Math.max(
+    0.15,
+    Math.min(
+      1,
+      props.auraIntensity ??
+        (props.waveState === "dozing"
+          ? 0.25
+          : warmRim
+            ? 0.95
+            : props.activity === "working"
+              ? 0.8
+              : 0.55),
+    ),
+  );
 
   const cx = 50;
   const cy = effectiveEars === "none" ? 50 : 52;
@@ -750,8 +773,8 @@ export function TamaBotOrb(props: {
           </RadialGradient>
         </Defs>
 
-        {/* Soft ambient outer glow halo */}
-        <Circle cx={cx} cy={cy} r={47} fill={`url(#${auraId})`} />
+        {/* Soft ambient outer glow halo scaled by active-thread aura intensity */}
+        <Circle cx={cx} cy={cy} r={47} fill={`url(#${auraId})`} opacity={auraOpacity} />
 
         {/* Organic body clipped to sphere or seamless cat-ear contour */}
         <G key={clipId} clipPath={`url(#${clipId})`}>
@@ -803,15 +826,58 @@ export function TamaBotOrb(props: {
               ))
             : null}
           {skinId === "plush" ? (
-            <Circle
-              cx={cx}
-              cy={cy}
-              r={radius * 0.84}
-              fill="none"
-              stroke="rgba(255, 245, 250, 0.65)"
-              strokeWidth={1.6}
-              strokeDasharray="3.2 2.4"
-            />
+            <>
+              <Circle
+                cx={cx}
+                cy={cy}
+                r={radius * 0.84}
+                fill="none"
+                stroke="rgba(255, 245, 250, 0.65)"
+                strokeWidth={1.6}
+                strokeDasharray="3.2 2.4"
+              />
+              <Ellipse
+                cx={cx - radius * 0.24}
+                cy={cy - radius * 0.34}
+                rx={radius * 0.34}
+                ry={radius * 0.16}
+                fill="rgba(255, 250, 252, 0.28)"
+                transform={`rotate(-22 ${cx - radius * 0.24} ${cy - radius * 0.34})`}
+              />
+            </>
+          ) : null}
+          {skinId === "glass" ? (
+            <>
+              <Circle
+                cx={cx - radius * 0.38}
+                cy={cy - radius * 0.32}
+                r={1.5}
+                fill="#E0EEFF"
+                opacity={0.85}
+              />
+              <Circle
+                cx={cx + radius * 0.34}
+                cy={cy - radius * 0.42}
+                r={1.1}
+                fill="#BBD8FF"
+                opacity={0.7}
+              />
+              <Circle
+                cx={cx + radius * 0.42}
+                cy={cy + radius * 0.24}
+                r={1.2}
+                fill="#D6E6FF"
+                opacity={0.62}
+              />
+              <Ellipse
+                cx={cx - radius * 0.22}
+                cy={cy - radius * 0.44}
+                rx={radius * 0.34}
+                ry={radius * 0.11}
+                fill="rgba(255, 255, 255, 0.22)"
+                transform={`rotate(-18 ${cx - radius * 0.22} ${cy - radius * 0.44})`}
+              />
+            </>
           ) : null}
 
           {skinId !== "glass" ? <Path d={contourPath} fill={`url(#${fresnelId})`} /> : null}

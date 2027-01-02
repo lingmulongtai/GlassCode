@@ -3,6 +3,14 @@ import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 import type { ThreebotAppearanceSpec } from "./threebotAppearance";
 
+export interface ThreebotQuietHoursConfig {
+  readonly enabled: boolean;
+  /** Start hour in local 24h time [0..23], default 23. */
+  readonly startHour: number;
+  /** End hour in local 24h time [0..23], default 7. */
+  readonly endHour: number;
+}
+
 export type ThreebotAutoRefreshSeconds = 0 | 30 | 60 | 300;
 export type ThreebotDefaultSection = "bots" | "needsYou" | "routines";
 
@@ -32,6 +40,8 @@ export interface ThreebotGatewayConfig {
   readonly companionSize?: number | null;
   readonly companionDock?: ThreebotCompanionDockAnchor | null;
   readonly companionAppearance?: ThreebotAppearanceSpec | null;
+  readonly quietHours?: ThreebotQuietHoursConfig | null;
+  readonly escalationLadderEnabled?: boolean;
   /** Lightweight cached Bot roster used for frame-0 thread detection and Home filtering. */
   readonly cachedBots?: readonly ThreebotBot[];
 }
@@ -96,6 +106,7 @@ export interface ThreebotBot {
   readonly shape: string;
   readonly color: string;
   readonly avatarImage?: string | null;
+  readonly avatarHash?: string | null;
   readonly section: string | null;
   readonly pinned: boolean;
   readonly hidden: boolean;
@@ -208,6 +219,37 @@ export type ThreebotMemorySaveResult =
       readonly text?: string;
     };
 
+export interface ThreebotOpenTask {
+  readonly id: string;
+  readonly title: string;
+  readonly owner: "user" | "bot" | "other";
+  readonly status: "open" | "done" | "snoozed";
+  readonly note?: string | null;
+  readonly dueAt?: string | null;
+  readonly updatedAt?: string | null;
+}
+
+export interface ThreebotAdoptableProject {
+  readonly id: string;
+  readonly title: string;
+  readonly cwd: string;
+  readonly environmentId?: string | null;
+  readonly alreadyAdopted?: boolean;
+}
+
+export interface ThreebotGoalSummary {
+  readonly title: string;
+  readonly status: string;
+  readonly updatedAt?: string | null;
+}
+
+export interface ThreebotMemoryTidyResult {
+  readonly ok: boolean;
+  readonly text?: string;
+  readonly revision?: string;
+  readonly summary?: string;
+}
+
 export interface ThreebotCreateBotInput {
   readonly name: string;
   readonly label?: string;
@@ -230,6 +272,7 @@ export interface EnrichedThreebotBot {
   readonly pendingApprovalCount: number;
   readonly latestActivityAt: string | null;
   readonly lastTitle: string | null;
+  readonly goal: ThreebotGoalSummary | null;
   readonly canOpenChat: boolean;
 }
 
