@@ -44,16 +44,25 @@ internal data class BlurredWallpaperKey(
     fun from(wallpaperVersion: Long, blurRadiusPx: Float, width: Int, height: Int): BlurredWallpaperKey =
       BlurredWallpaperKey(
         wallpaperVersion = wallpaperVersion,
-        blurRadiusCentiPx = (blurRadiusPx.coerceAtLeast(0f) * 100f).roundToInt(),
+        // Quantize to 0.5px buckets so subtle radius variance shares one pre-blurred wallpaper FBO.
+        blurRadiusCentiPx = (blurRadiusPx.coerceAtLeast(0f) * 2f).roundToInt() * 50,
         width = width,
         height = height,
       )
   }
 }
 
+internal fun computePreBlurredWallpaperScale(
+  width: Int,
+  height: Int,
+  blurRadiusPx: Float,
+): Float =
+  if (max(width, height) > 1280 && blurRadiusPx >= 3f) 0.5f else 1f
+
 internal class BlurredWallpaperCache<TEntry : Any>(
   private val maxEntries: Int = 3,
   private val onEvict: (TEntry) -> Unit = {},
+  private val onClear: (TEntry) -> Unit = onEvict,
 ) {
   private val entries = LinkedHashMap<BlurredWallpaperKey, TEntry>(maxEntries + 1, 0.75f, true)
   private var activeWallpaperVersion: Long = Long.MIN_VALUE
@@ -74,7 +83,7 @@ internal class BlurredWallpaperCache<TEntry : Any>(
     if (existing != null) {
       if (isValid(existing)) return existing
       entries.remove(key)
-      onEvict(existing)
+      onClear(existing)
     }
     val created = create() ?: return null
     entries[key] = created
@@ -94,7 +103,7 @@ internal class BlurredWallpaperCache<TEntry : Any>(
       return
     }
     for (entry in entries.values) {
-      onEvict(entry)
+      onClear(entry)
     }
     entries.clear()
     activeWallpaperVersion = Long.MIN_VALUE
@@ -1687,6 +1696,8 @@ object T3GlassBackdropRegistry {
     private class BlurredWallpaperNodePair(
       val innerBlurNode: RenderNode,
       val cachedLayerNode: RenderNode,
+      val invScaleX: Float = 1f,
+      val invScaleY: Float = 1f,
     ) {
       fun hasDisplayList(): Boolean =
         innerBlurNode.hasDisplayList() && cachedLayerNode.hasDisplayList()
@@ -1701,11 +1712,17 @@ object T3GlassBackdropRegistry {
 
     private val blurredWallpaperCache: BlurredWallpaperCache<Any>? =
       if (channel == GlassBackdropChannel.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        BlurredWallpaperCache(maxEntries = MAX_CACHED_BLUR_VARIANTS) { entry ->
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (entry as? BlurredWallpaperNodePair)?.dispose()
-          }
-        }
+        // Never synchronously discardDisplayList() on LRU eviction: earlier cards in the same frame
+        // (or stationary lensNodes) may still reference that RenderNode; only dispose on version change/trim.
+        BlurredWallpaperCache(
+          maxEntries = MAX_CACHED_BLUR_VARIANTS,
+          onEvict = {},
+          onClear = { entry ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+              (entry as? BlurredWallpaperNodePair)?.dispose()
+            }
+          },
+        )
       } else {
         null
       }
@@ -1878,10 +1895,18 @@ object T3GlassBackdropRegistry {
             key = key,
             isValid = { (it as? BlurredWallpaperNodePair)?.hasDisplayList() == true },
             create = {
+              val blurScale = computePreBlurredWallpaperScale(w, h, blurRadiusPx)
+              val bw = max(1, (w * blurScale).roundToInt())
+              val bh = max(1, (h * blurScale).roundToInt())
+              val sx = bw.toFloat() / w.toFloat()
+              val sy = bh.toFloat() / h.toFloat()
               val inner = RenderNode("T3GlassWallpaperBlurInner")
-              inner.setPosition(0, 0, w, h)
-              val innerCanvas = inner.beginRecording(w, h)
+              inner.setPosition(0, 0, bw, bh)
+              val innerCanvas = inner.beginRecording(bw, bh)
               try {
+                if (bw != w || bh != h) {
+                  innerCanvas.scale(sx, sy)
+                }
                 innerCanvas.drawRenderNode(rawNode)
               } finally {
                 inner.endRecording()
@@ -1890,15 +1915,19 @@ object T3GlassBackdropRegistry {
                 return@getOrCreate null
               }
               inner.setRenderEffect(
-                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP),
+                RenderEffect.createBlurEffect(
+                  (blurRadiusPx * sx).coerceAtLeast(0.5f),
+                  (blurRadiusPx * sy).coerceAtLeast(0.5f),
+                  Shader.TileMode.CLAMP,
+                ),
               )
 
               // Bake the blurred wallpaper into an outer compositing layer so scrolling cards blit
               // a cached GPU texture instead of re-running Gaussian blur per card per frame.
               val outer = RenderNode("T3GlassWallpaperBlurLayer")
-              outer.setPosition(0, 0, w, h)
+              outer.setPosition(0, 0, bw, bh)
               outer.setUseCompositingLayer(true, null)
-              val outerCanvas = outer.beginRecording(w, h)
+              val outerCanvas = outer.beginRecording(bw, bh)
               try {
                 outerCanvas.drawRenderNode(inner)
               } finally {
@@ -1910,7 +1939,12 @@ object T3GlassBackdropRegistry {
                 inner.discardDisplayList()
                 return@getOrCreate null
               }
-              BlurredWallpaperNodePair(inner, outer)
+              BlurredWallpaperNodePair(
+                innerBlurNode = inner,
+                cachedLayerNode = outer,
+                invScaleX = w.toFloat() / bw.toFloat(),
+                invScaleY = h.toFloat() / bh.toFloat(),
+              )
             },
           ) as? BlurredWallpaperNodePair
         } ?: return@runCatching false
@@ -1923,6 +1957,9 @@ object T3GlassBackdropRegistry {
         ).toFloat()
         canvas.save()
         canvas.translate(dx, dy)
+        if (pair.invScaleX != 1f || pair.invScaleY != 1f) {
+          canvas.scale(pair.invScaleX, pair.invScaleY)
+        }
         canvas.drawRenderNode(pair.cachedLayerNode)
         canvas.restore()
         true
@@ -2837,6 +2874,6 @@ object T3GlassBackdropRegistry {
   }
 
   private const val LOG_TAG = "T3GlassBackdrop"
-  private const val MAX_CACHED_BLUR_VARIANTS = 3
+  private const val MAX_CACHED_BLUR_VARIANTS = 8
   private const val MAX_CACHED_BLUR_EDGE = 4096
 }

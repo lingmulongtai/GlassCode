@@ -98,9 +98,14 @@ private fun rimParams(density: Float): Triple<Float, Float, Float> {
 private fun highlightSpreadRad(sideDp: Float): Float =
   lerpF(58f * PI_F / 180f, 64f * PI_F / 180f, clamp01((sideDp - 96f) / 96f))
 
+// Keep 1-line through 3-line list cards (<= 128dp short edge) on the small-glass tier so
+// wrapping a title never darkens the card or splits pre-blurred wallpaper cache entries.
+private fun largeGlassFactor(sideDp: Float): Float =
+  clamp01((sideDp - 128f) / 112f)
+
 fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreRecipe {
   val side = sideDp.coerceAtLeast(1f)
-  val large = clamp01((side - 64f) / 96f)
+  val large = largeGlassFactor(side)
   val (rimH, rimOff, rimBias) = rimParams(density)
   return QuartzCoreRecipe(
     innerAmount = -min(side * 0.5f, 60f),
@@ -127,7 +132,7 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
     bleedBlack = if (dark) 0.125f else 0.9f,
     bleedSaturation = if (dark) 1f else 1.2f,
     bleedDarkens = if (dark) 0f else 1f,
-    ovalization = if (large > 0f) 0.5f else 0f,
+    ovalization = 0.5f * large,
     ringWidth = 4f,
     ringBlur = 5f,
     ringOffset = 8f,
@@ -149,7 +154,7 @@ fun quartzCoreRegular(sideDp: Float, dark: Boolean, density: Float): QuartzCoreR
 
 fun quartzCoreClear(sideDp: Float, density: Float, dark: Boolean = false): QuartzCoreRecipe {
   val side = sideDp.coerceAtLeast(1f)
-  val large = clamp01((side - 64f) / 96f)
+  val large = largeGlassFactor(side)
   val (rimH, rimOff, rimBias) = rimParams(density)
   return QuartzCoreRecipe(
     innerAmount = -min(0.65f * side, 60f),

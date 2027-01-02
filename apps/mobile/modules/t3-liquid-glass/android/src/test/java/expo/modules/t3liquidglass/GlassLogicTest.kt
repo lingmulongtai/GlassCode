@@ -491,6 +491,8 @@ class GlassLogicTest {
     repeat(19) {
       assertEquals(first, fetch(version = 1L, blurPx = 24f))
     }
+    // Sub-half-pixel float drift shares the same cached blur FBO instead of evicting.
+    assertEquals(first, fetch(version = 1L, blurPx = 24.18f))
     assertEquals(1, createdCount)
     assertEquals(1, cache.size)
 
@@ -517,6 +519,28 @@ class GlassLogicTest {
     assertEquals(5, createdCount)
     assertEquals(2, cache.size)
     assertTrue(nextVersion != null)
+
+    // Separating onEvict from onClear ensures LRU capacity eviction never discards live RenderNodes,
+    // while version changes and explicit clear() still dispose old GPU layers.
+    val lruEvicted = mutableListOf<String>()
+    val cleared = mutableListOf<String>()
+    val separated = BlurredWallpaperCache<String>(
+      maxEntries = 2,
+      onEvict = { lruEvicted.add(it) },
+      onClear = { cleared.add(it) },
+    )
+    separated.getOrCreate(BlurredWallpaperKey.from(1L, 4f, 2960, 1848)) { "a" }
+    separated.getOrCreate(BlurredWallpaperKey.from(1L, 6f, 2960, 1848)) { "b" }
+    separated.getOrCreate(BlurredWallpaperKey.from(1L, 8f, 2960, 1848)) { "c" }
+    assertEquals(listOf("a"), lruEvicted)
+    assertTrue(cleared.isEmpty())
+    separated.clear()
+    assertEquals(listOf("b", "c"), cleared)
+
+    // 3K tablet regular blur uses half-res FBO (4x less VRAM/fill); crisp clear blur stays 1.0x.
+    assertEquals(0.5f, computePreBlurredWallpaperScale(2960, 1848, 5.4f), 0.0001f)
+    assertEquals(1.0f, computePreBlurredWallpaperScale(2960, 1848, 2.25f), 0.0001f)
+    assertEquals(1.0f, computePreBlurredWallpaperScale(1080, 1200, 6.0f), 0.0001f)
   }
 
   @Test
@@ -935,6 +959,7 @@ class GlassLogicTest {
   @Test
   fun cachedOutputLayerPolicyRespectsEffectSizeCapsAndStationaryState() {
     assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
+    assertTrue(canCacheGlassOutputLayer(width = 2960, sliceHeight = 240, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
     assertFalse(canCacheGlassOutputLayer(width = 0, sliceHeight = 240, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 0, hasRenderEffect = true))
@@ -2735,6 +2760,21 @@ class GlassLogicTest {
     assertEquals(0f, smallDark.bleedOpacity, 0.0001f)
     assertEquals(-0.30f, smallDark.rimBias, 0.0001f)
 
+    // 1-line (~64dp) and 2/3-line (~88-112dp) thread cards must keep identical luminance and zero bleed.
+    val oneLineCard = quartzCoreRegular(sideDp = 64f, dark = true, density = 2f)
+    val twoLineCard = quartzCoreRegular(sideDp = 96f, dark = true, density = 2f)
+    val threeLineCard = quartzCoreRegular(sideDp = 116f, dark = true, density = 2f)
+    assertEquals(oneLineCard.maxLuma, twoLineCard.maxLuma, 0.0001f)
+    assertEquals(oneLineCard.maxLuma, threeLineCard.maxLuma, 0.0001f)
+    assertEquals(oneLineCard.preBlurDp, twoLineCard.preBlurDp, 0.0001f)
+    assertEquals(0f, twoLineCard.bleedOpacity, 0.0001f)
+    assertEquals(0f, twoLineCard.ovalization, 0.0001f)
+    assertEquals(
+      quartzCoreClear(sideDp = 64f, density = 2f, dark = true).maxLuma,
+      quartzCoreClear(sideDp = 112f, density = 2f, dark = true).maxLuma,
+      0.0001f,
+    )
+
     val largeDark = quartzCoreRegular(sideDp = 240f, dark = true, density = 3f)
     assertEquals(3.2f, largeDark.preBlurDp, 0.0001f)
     assertEquals(0.35f, largeDark.maxLuma, 0.0001f)
@@ -2908,5 +2948,12 @@ class GlassLogicTest {
     assertTrue(sx > 0f && sx < 5f)
     assertTrue(sy < 7f && sy > 5f)
     assertTrue(sz < 7f && sz > 6f)
+
+    // Hero chrome keeps live tilt specular rim; scrolling container cards stay cached at 0 Hz.
+    assertTrue(shouldSubscribeGlassTiltLight(GlassSurfaceGroup.HEADER, false, GlassBackdropChannel.CONTENT))
+    assertTrue(shouldSubscribeGlassTiltLight(GlassSurfaceGroup.CONTROLS, false, GlassBackdropChannel.WALLPAPER))
+    assertFalse(shouldSubscribeGlassTiltLight(GlassSurfaceGroup.CONTAINERS, false, GlassBackdropChannel.WALLPAPER))
+    assertFalse(shouldSubscribeGlassTiltLight(GlassSurfaceGroup.CONTROLS, true, GlassBackdropChannel.CONTENT))
+    assertFalse(shouldSubscribeGlassTiltLight(GlassSurfaceGroup.HEADER, false, GlassBackdropChannel.NONE))
   }
 }

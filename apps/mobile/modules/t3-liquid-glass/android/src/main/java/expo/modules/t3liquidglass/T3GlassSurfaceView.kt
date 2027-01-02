@@ -34,10 +34,21 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
-internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
+internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 3200
 internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
 internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 450L
 internal const val OUTPUT_LAYER_BURST_WINDOW_MS = 120L
+
+internal fun shouldSubscribeGlassTiltLight(
+  tuningGroup: GlassSurfaceGroup,
+  nested: Boolean,
+  backdropChannel: GlassBackdropChannel,
+): Boolean =
+  !nested &&
+    backdropChannel != GlassBackdropChannel.NONE &&
+    // Reserve 50Hz tilt specular updates for floating chrome (headers, controls/composer/tabs) so
+    // dozens of scrolling list cards preserve their stationary GPU cachedOutputNode while handheld.
+    tuningGroup != GlassSurfaceGroup.CONTAINERS
 
 internal fun canCacheGlassOutputLayer(
   width: Int,
@@ -991,8 +1002,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         isAttachedToWindow &&
         visible &&
-        !nested &&
-        backdropChannel != GlassBackdropChannel.NONE
+        shouldSubscribeGlassTiltLight(tuningGroup, nested, backdropChannel)
     if (shouldListen && removeTiltListener == null) {
       removeTiltListener = T3GlassTiltLight.addListener(context) {
         if (isConsumerVisible() && (!backdropChannel.samplesContent || lastInViewport)) {
